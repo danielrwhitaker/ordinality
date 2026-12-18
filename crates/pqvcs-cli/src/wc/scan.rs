@@ -153,11 +153,34 @@ pub fn snapshot_with(
     signer: &Signer,
     include: &[Vec<u8>],
 ) -> Result<SnapshotReport, CliError> {
+    snapshot_with_options(repo, idx, signer, include, &[])
+}
+
+/// [`snapshot_with`] that preserves the existing `EntryKind::Conflict` entries
+/// and `WC_State` records for `preserve_conflicts` instead of auto-resolving
+/// them if edited on disk. Used by `ord resolve` so unrelated working-copy
+/// edits are snapshotted safely while targeted conflicts remain intact.
+pub fn snapshot_preserving_conflicts(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &Signer,
+    preserve_conflicts: &[Vec<u8>],
+) -> Result<SnapshotReport, CliError> {
+    snapshot_with_options(repo, idx, signer, &[], preserve_conflicts)
+}
+
+fn snapshot_with_options(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &Signer,
+    include: &[Vec<u8>],
+    preserve_conflicts: &[Vec<u8>],
+) -> Result<SnapshotReport, CliError> {
     let RevisionScan {
         changed,
         state,
         mut report,
-    } = scan_revision(repo, idx, include)?;
+    } = scan_revision_with_preserved(repo, idx, include, preserve_conflicts)?;
     if let Some((view, rev)) = changed {
         report.op = Some(record(
             repo,
@@ -256,8 +279,18 @@ pub fn scan_revision(
     idx: &OpIndex,
     include: &[Vec<u8>],
 ) -> Result<RevisionScan, CliError> {
+    scan_revision_with_preserved(repo, idx, include, &[])
+}
+
+fn scan_revision_with_preserved(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    preserve_conflicts: &[Vec<u8>],
+) -> Result<RevisionScan, CliError> {
     let batch = repo.store().batch();
-    let scan = scan_revision_with_store(repo, idx, include, &batch)?;
+    let scan =
+        scan_revision_with_store_and_preserved(repo, idx, include, preserve_conflicts, &batch)?;
     batch.finish()?;
     Ok(scan)
 }
@@ -268,6 +301,16 @@ pub(crate) fn scan_revision_with_store(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
+) -> Result<RevisionScan, CliError> {
+    scan_revision_with_store_and_preserved(repo, idx, include, &[], scan_store)
+}
+
+fn scan_revision_with_store_and_preserved(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    preserve_conflicts: &[Vec<u8>],
     scan_store: &dyn ObjectStore,
 ) -> Result<RevisionScan, CliError> {
     let started = SystemClock.now();
@@ -303,6 +346,20 @@ pub(crate) fn scan_revision_with_store(
         include.to_vec()
     };
     let git_rules = git_wc_rules(repo)?;
+    let mut skip_paths: BTreeSet<Vec<u8>> = git_rules.sparse.iter().cloned().collect();
+    let mut kept = git_rules.sparse;
+    for path in preserve_conflicts {
+        if old
+            .get(path)
+            .is_some_and(|entry| entry.kind == EntryKind::Conflict)
+        {
+            kept.push(path.clone());
+            skip_paths.insert(path.clone());
+            if repo.config().case_insensitive {
+                skip_paths.insert(resolve_include_path(repo.root(), path));
+            }
+        }
+    }
     let mut scan = Scan {
         batch: scan_store,
         alg: repo.config().hash,
@@ -313,11 +370,11 @@ pub(crate) fn scan_revision_with_store(
         old_state: &old_state,
         rules: IgnoreRules::new(),
         symlinks_as_files: git_rules.symlinks_as_files,
-        sparse: git_rules.sparse.iter().cloned().collect(),
+        skip_paths,
         new: BTreeMap::new(),
         new_state: WcState::new(started),
         seen: HashSet::new(),
-        kept: git_rules.sparse,
+        kept,
         report: SnapshotReport::default(),
     };
     // Requirement 5.1: a Repository with a Colocated_Git also reads Git's own
@@ -543,8 +600,10 @@ struct Scan<'a> {
     rules: IgnoreRules,
     /// Whether plain files written for symlinks read back as symlinks.
     symlinks_as_files: bool,
-    /// Sparse-checkout skip-worktree paths kept without reading them.
-    sparse: BTreeSet<Vec<u8>>,
+    /// Paths kept from the previous Tree without reading disk (Git sparse
+    /// checkout skip-worktree paths and targeted conflict paths preserved for
+    /// `ord resolve`).
+    skip_paths: BTreeSet<Vec<u8>>,
     /// The new Tree, by path.
     new: BTreeMap<Vec<u8>, Entry>,
     new_state: WcState,
@@ -706,9 +765,10 @@ impl Scan<'_> {
 
     /// Step 3 for one directory entry.
     fn entry(&mut self, abs: &Path, path: Vec<u8>, ignored: bool) -> Result<(), CliError> {
-        // Git's sparse checkout owns this path. It is added back from the
-        // Tree in step 4, whatever is or is not on disk here.
-        if self.sparse.contains(&path) {
+        // Git's sparse checkout or `ord resolve`'s preserved conflict list owns
+        // this path. It is added back from the Tree in step 4, whatever is or
+        // is not on disk here.
+        if self.skip_paths.contains(&path) {
             return Ok(());
         }
         let meta = match fs::symlink_metadata(abs) {
@@ -2079,6 +2139,71 @@ mod tests {
         let t = tree(&f);
         assert_eq!(t["c"], file("resolved"));
         assert_eq!(t["gone"].0, EntryKind::Conflict);
+    }
+
+    #[test]
+    fn snapshot_preserving_conflicts_keeps_targeted_conflict_while_snapshotting_unrelated_edits() {
+        let mut f = setup();
+        let c = conflict(&f);
+        let entry = Entry {
+            kind: EntryKind::Conflict,
+            target: c.clone(),
+        };
+        let old_u = blob(&f, b"old");
+        set_tree(
+            &mut f,
+            &[
+                ("a.txt", entry.clone()),
+                ("b.txt", entry.clone()),
+                (
+                    "u.txt",
+                    Entry {
+                        kind: EntryKind::File,
+                        target: old_u,
+                    },
+                ),
+            ],
+        );
+        let markers = b"<<<<<<< current\ncur\n=======\noth\n>>>>>>> before agent run\n";
+        write(&f, "a.txt", markers);
+        write(&f, "b.txt", markers);
+        write(&f, "u.txt", b"old");
+        let markers_id = blob(&f, markers);
+        put_record(
+            &f,
+            "a.txt",
+            PathState::ConflictWritten {
+                conflict: c.clone(),
+                written: Some(markers_id.clone()),
+            },
+        );
+        put_record(
+            &f,
+            "b.txt",
+            PathState::ConflictWritten {
+                conflict: c.clone(),
+                written: Some(markers_id),
+            },
+        );
+
+        // Edit targeted conflict `a.txt` only: preserving `a.txt` records no snapshot.
+        write(&f, "a.txt", b"manually edited\n");
+        let report =
+            snapshot_preserving_conflicts(&f.repo, &mut f.idx, &f.device, &[b"a.txt".to_vec()])
+                .unwrap();
+        assert_eq!(report.op, None);
+        assert_eq!(tree(&f)["a.txt"].0, EntryKind::Conflict);
+
+        // Edit unrelated `u.txt` as well: `u.txt` is snapshotted while `a.txt` stays conflicted.
+        write(&f, "u.txt", b"unrelated edit\n");
+        let report =
+            snapshot_preserving_conflicts(&f.repo, &mut f.idx, &f.device, &[b"a.txt".to_vec()])
+                .unwrap();
+        assert!(report.op.is_some());
+        let t = tree(&f);
+        assert_eq!(t["a.txt"].0, EntryKind::Conflict);
+        assert_eq!(t["b.txt"].0, EntryKind::Conflict);
+        assert_eq!(t["u.txt"], file("unrelated edit\n"));
     }
 
     #[test]

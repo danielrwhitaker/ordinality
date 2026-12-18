@@ -26,7 +26,8 @@ use crate::repo::{LockMode, Repo};
 use crate::wc::checkout::{self, CheckoutReport};
 use crate::wc::conflict;
 use crate::wc::portable::fold_key;
-use crate::wc::state::Entry;
+use crate::wc::scan;
+use crate::wc::state::{mtime_ns, Entry, PathState, WcState};
 use crate::wc::tree::{build_tree, flatten, join, EmptyDirs};
 
 use super::save::{paths_for_repo, print_snapshot_warnings, write_stdout};
@@ -85,6 +86,10 @@ pub struct ResolveArgs {
     #[arg(long, conflicts_with_all = ["extract", "side", "take"])]
     pub mark_resolved: bool,
 
+    /// Allow --mark-resolved when a text file still contains Ordinality conflict markers.
+    #[arg(long, requires = "mark_resolved")]
+    pub allow_markers: bool,
+
     /// Allow resolve during a Git operation (reserved for the Git bridge).
     #[arg(long)]
     pub force: bool,
@@ -109,7 +114,14 @@ pub fn resolve(args: &ResolveArgs) -> Result<(), CliError> {
         return apply_resolution(&cwd, args.force, &args.paths, ResolutionMode::Take(side));
     }
     if args.mark_resolved {
-        return apply_resolution(&cwd, args.force, &args.paths, ResolutionMode::MarkResolved);
+        return apply_resolution(
+            &cwd,
+            args.force,
+            &args.paths,
+            ResolutionMode::MarkResolved {
+                allow_markers: args.allow_markers,
+            },
+        );
     }
     Err(CliError::Resolve(
         "choose one of --list, --extract, --take, or --mark-resolved".to_owned(),
@@ -119,7 +131,7 @@ pub fn resolve(args: &ResolveArgs) -> Result<(), CliError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResolutionMode {
     Take(ConflictSideArg),
-    MarkResolved,
+    MarkResolved { allow_markers: bool },
 }
 
 struct WorkingCopy {
@@ -144,12 +156,15 @@ fn list_conflicts(cwd: &Path) -> Result<(), CliError> {
     if conflicts.is_empty() {
         return write_stdout("no conflicts\n");
     }
+    let wc_state = WcState::load(&repo)?;
     let mut out = String::new();
     for (path, entry) in conflicts {
         let conflict = load_conflict(&repo, &entry.target)?;
         let summary = conflict::summarize(repo.store(), &conflict)?;
+        let modified = is_conflict_modified_on_disk(&repo, &wc_state, &path, &conflict)?;
+        let status = if modified { " (modified on disk)" } else { "" };
         out.push_str(&format!(
-            "{} [{}]\n  current: {}\n  after:   {}\n  before:  {}\n",
+            "{} [{}]{status}\n  current: {}\n  after:   {}\n  before:  {}\n",
             escape(&path),
             summary.kind.as_str(),
             summary.current.render_detailed(),
@@ -158,6 +173,66 @@ fn list_conflicts(cwd: &Path) -> Result<(), CliError> {
         ));
     }
     write_stdout(&out)
+}
+
+fn is_conflict_modified_on_disk(
+    repo: &Repo,
+    wc_state: &WcState,
+    path: &[u8],
+    conflict: &Conflict,
+) -> Result<bool, CliError> {
+    let abs = disk_path(repo.root(), path)?;
+    let meta = match fs::symlink_metadata(&abs) {
+        Ok(meta) => Some(meta),
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            None
+        }
+        Err(source) => return Err(CliError::Io { path: abs, source }),
+    };
+
+    if let Some(rec) = wc_state.records.get(path) {
+        if let PathState::ConflictWritten { written, .. } = &rec.state {
+            return match (written, meta) {
+                (None, None) => Ok(false),
+                (None, Some(_)) | (Some(_), None) => Ok(true),
+                (Some(written_id), Some(meta)) => {
+                    if !meta.file_type().is_file() {
+                        return Ok(true);
+                    }
+                    if wc_state.is_fresh(rec, meta.len(), mtime_ns(&meta)) {
+                        return Ok(false);
+                    }
+                    let disk_bytes = fs::read(&abs).map_err(|source| CliError::Io {
+                        path: abs.clone(),
+                        source,
+                    })?;
+                    let expected_bytes = read_file(repo.store(), written_id)?;
+                    Ok(disk_bytes != expected_bytes)
+                }
+            };
+        }
+    }
+
+    let expected = conflict::render(repo.store(), conflict)?;
+    match (expected, meta) {
+        (None, None) => Ok(false),
+        (None, Some(_)) | (Some(_), None) => Ok(true),
+        (Some(expected_bytes), Some(meta)) => {
+            if !meta.file_type().is_file() {
+                return Ok(true);
+            }
+            let disk_bytes = fs::read(&abs).map_err(|source| CliError::Io {
+                path: abs.clone(),
+                source,
+            })?;
+            Ok(disk_bytes != expected_bytes)
+        }
+    }
 }
 
 fn extract_side(
@@ -247,7 +322,7 @@ fn apply_resolution(
     if raw_paths.is_empty() {
         let flag = match mode {
             ResolutionMode::Take(_) => "--take",
-            ResolutionMode::MarkResolved => "--mark-resolved",
+            ResolutionMode::MarkResolved { .. } => "--mark-resolved",
         };
         return Err(CliError::Resolve(format!(
             "{flag} requires at least one conflicted path"
@@ -259,22 +334,43 @@ fn apply_resolution(
     let key_store = KeyStore::device_default()?;
     let signer = current_signer(&repo, &key_store, SystemClock.now())?;
     let paths = paths_for_repo(&repo, cwd, raw_paths)?;
-    let report = super::prepare(&repo, &mut idx, &signer, &key_store, &[])?;
+
+    // Run recovery, dead-run cleanup, and Git import before inspecting
+    // conflicts, without snapshotting targeted conflict paths yet.
+    super::prepare_before_snapshot(&repo, &mut idx, &signer, &key_store)?;
+
+    let pre_wc = load_working_copy(&repo, &idx)?;
+    let pre_conflicts = conflict_entries(&pre_wc.flat);
+    let case_insensitive = repo.config().case_insensitive;
+    let mut resolved_paths = Vec::with_capacity(paths.len());
+    let mut seen = BTreeSet::new();
+    for req in &paths {
+        let resolved = resolve_conflict_path(&pre_conflicts, req, case_insensitive)?;
+        if seen.insert(resolved.clone()) {
+            resolved_paths.push(resolved);
+        }
+    }
+
+    // Validate conflict markers before snapshotting unrelated edits so a
+    // refused `--mark-resolved` records no operation at all.
+    if let ResolutionMode::MarkResolved {
+        allow_markers: false,
+    } = mode
+    {
+        for path in &resolved_paths {
+            check_disk_markers(&repo, path)?;
+        }
+    }
+
+    // Snapshot unrelated working-copy edits while preserving targeted
+    // `EntryKind::Conflict` entries intact for resolution.
+    let report = scan::snapshot_preserving_conflicts(&repo, &mut idx, &signer, &resolved_paths)?;
     print_snapshot_warnings(&report);
     let snapshot_op = report.op.clone();
 
     let result = (|| -> Result<PreparedResolution, CliError> {
         let wc = load_working_copy(&repo, &idx)?;
         let conflicts = conflict_entries(&wc.flat);
-        let case_insensitive = repo.config().case_insensitive;
-        let mut resolved_paths = Vec::with_capacity(paths.len());
-        let mut seen = BTreeSet::new();
-        for req in &paths {
-            let resolved = resolve_conflict_path(&conflicts, req, case_insensitive)?;
-            if seen.insert(resolved.clone()) {
-                resolved_paths.push(resolved);
-            }
-        }
 
         let mut target_flat = wc.flat;
         for path in &resolved_paths {
@@ -287,8 +383,8 @@ fn apply_resolution(
                     let side = select_side(&conflict, side_arg);
                     apply_conflict_side(repo.store(), &mut target_flat, path, side)?;
                 }
-                ResolutionMode::MarkResolved => {
-                    apply_disk_state(&repo, &mut target_flat, path)?;
+                ResolutionMode::MarkResolved { allow_markers } => {
+                    apply_disk_state(&repo, &mut target_flat, path, allow_markers)?;
                 }
             }
         }
@@ -458,10 +554,45 @@ fn apply_conflict_side(
     }
 }
 
+fn conflict_markers_error(path: &[u8]) -> CliError {
+    let escaped = escape(path);
+    CliError::Resolve(format!(
+        "refusing to mark {escaped} resolved: file still contains conflict markers; edit it to remove the markers, use 'ord resolve --take <side> {escaped}', or pass --allow-markers if the marker lines are intentional"
+    ))
+}
+
+fn check_disk_markers(repo: &Repo, path: &[u8]) -> Result<(), CliError> {
+    let abs = disk_path(repo.root(), path)?;
+    let meta = match fs::symlink_metadata(&abs) {
+        Ok(meta) => meta,
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(());
+        }
+        Err(source) => return Err(CliError::Io { path: abs, source }),
+    };
+    if !meta.file_type().is_file() {
+        return Ok(());
+    }
+    let bytes = fs::read(&abs).map_err(|source| CliError::Io {
+        path: abs.clone(),
+        source,
+    })?;
+    if conflict::contains_markers(&bytes) {
+        return Err(conflict_markers_error(path));
+    }
+    Ok(())
+}
+
 fn apply_disk_state(
     repo: &Repo,
     target_flat: &mut BTreeMap<Vec<u8>, Entry>,
     path: &[u8],
+    allow_markers: bool,
 ) -> Result<(), CliError> {
     target_flat.remove(path);
     let abs = disk_path(repo.root(), path)?;
@@ -506,6 +637,9 @@ fn apply_disk_state(
             path: abs.clone(),
             source,
         })?;
+        if !allow_markers && conflict::contains_markers(&bytes) {
+            return Err(conflict_markers_error(path));
+        }
         let kind = if is_executable(&meta) {
             EntryKind::Executable
         } else {
@@ -1032,7 +1166,7 @@ fn render_resolved(paths: &[Vec<u8>], mode: ResolutionMode, report: &CheckoutRep
     let mut out = String::new();
     let how = match mode {
         ResolutionMode::Take(side) => format!("took {}", side.as_str()),
-        ResolutionMode::MarkResolved => "marked resolved".to_owned(),
+        ResolutionMode::MarkResolved { .. } => "marked resolved".to_owned(),
     };
     for path in paths {
         out.push_str(&format!("resolved {} ({how})\n", escape(path)));

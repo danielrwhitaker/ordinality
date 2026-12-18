@@ -896,3 +896,321 @@ fn resolve_extract_symlink_side_rejects_symlink_ancestor_but_replaces_leaf_symli
     );
     assert!(outside.path().exists());
 }
+
+#[test]
+fn text_conflict_edit_then_mark_resolved_and_marker_guard() {
+    let sor = Sor::new("resolve-text-mark");
+    init_repo(&sor);
+    write_work(&sor, "notes.txt", b"before\n");
+    write_work(&sor, "unrelated.txt", b"initial\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x71; 16], || {
+        write_work(&sor, "notes.txt", b"after\n");
+    });
+
+    write_work(&sor, "notes.txt", b"current\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+    let undo_out = text(&undo.stdout);
+    assert!(
+        undo_out.contains("ord resolve --mark-resolved"),
+        "{undo_out}"
+    );
+    assert!(undo_out.contains("ord resolve --take"), "{undo_out}");
+
+    // Untouched text conflict is not flagged as modified on disk.
+    let list_untouched = sor.run(["resolve", "--list"]);
+    assert_eq!(
+        list_untouched.status.code(),
+        Some(0),
+        "{}",
+        text(&list_untouched.stderr)
+    );
+    let list_untouched_out = text(&list_untouched.stdout);
+    assert!(
+        list_untouched_out.contains("notes.txt [text]\n"),
+        "{list_untouched_out}"
+    );
+    assert!(
+        !list_untouched_out.contains("modified on disk"),
+        "{list_untouched_out}"
+    );
+
+    // Modify an unrelated file on disk, then attempt `--mark-resolved` on the untouched
+    // text conflict: must fail with actionable error and record zero operations.
+    write_work(&sor, "unrelated.txt", b"unrelated edit\n");
+    let ops_before_refusal = op_count(&sor);
+    let refused_untouched = sor.run(["resolve", "--mark-resolved", "notes.txt"]);
+    assert_eq!(refused_untouched.status.code(), Some(1));
+    let err = text(&refused_untouched.stderr);
+    assert!(err.contains("conflict markers"), "{err}");
+    assert!(err.contains("--allow-markers"), "{err}");
+    assert!(!err.contains("recorded operation"), "{err}");
+    assert!(!err.contains("ord undo"), "{err}");
+    assert_eq!(op_count(&sor), ops_before_refusal);
+
+    // Partially edit `notes.txt` leaving a single marker line: still refused with no op recorded.
+    write_work(&sor, "notes.txt", b"partial\n=======\nstill conflicted\n");
+    let refused_partial = sor.run(["resolve", "--mark-resolved", "notes.txt"]);
+    assert_eq!(refused_partial.status.code(), Some(1));
+    assert!(text(&refused_partial.stderr).contains("conflict markers"));
+    assert_eq!(op_count(&sor), ops_before_refusal);
+
+    // Cleanly edit `notes.txt` to remove all markers, then run `--mark-resolved`:
+    // succeeds, records edited content, and preserves unrelated edits.
+    write_work(&sor, "notes.txt", b"manually resolved\n");
+    let mark = sor.run(["resolve", "--mark-resolved", "notes.txt"]);
+    assert_eq!(mark.status.code(), Some(0), "{}", text(&mark.stderr));
+    assert_eq!(
+        fs::read(sor.work().join("notes.txt")).unwrap(),
+        b"manually resolved\n"
+    );
+    assert_eq!(
+        fs::read(sor.work().join("unrelated.txt")).unwrap(),
+        b"unrelated edit\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"notes.txt"), Some(EntryKind::File));
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}
+
+#[test]
+fn text_conflict_mark_resolved_allow_markers_override() {
+    let sor = Sor::new("resolve-allow-markers");
+    init_repo(&sor);
+    write_work(&sor, "doc.md", b"before\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x72; 16], || {
+        write_work(&sor, "doc.md", b"after\n");
+    });
+
+    write_work(&sor, "doc.md", b"current\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    // File intentionally contains a marker-like separator line.
+    write_work(&sor, "doc.md", b"example:\n=======\nend\n");
+    let refused = sor.run(["resolve", "--mark-resolved", "doc.md"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(text(&refused.stderr).contains("--allow-markers"));
+
+    let allowed = sor.run(["resolve", "--mark-resolved", "--allow-markers", "doc.md"]);
+    assert_eq!(allowed.status.code(), Some(0), "{}", text(&allowed.stderr));
+    assert_eq!(
+        fs::read(sor.work().join("doc.md")).unwrap(),
+        b"example:\n=======\nend\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"doc.md"), Some(EntryKind::File));
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}
+
+#[test]
+fn text_conflict_edit_then_take_restores_selected_side_and_preserves_unrelated_edits() {
+    let sor = Sor::new("resolve-edit-take");
+    init_repo(&sor);
+    write_work(&sor, "doc.txt", b"before\n");
+    write_work(&sor, "other.txt", b"initial\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x73; 16], || {
+        write_work(&sor, "doc.txt", b"after\n");
+    });
+
+    write_work(&sor, "doc.txt", b"current\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    // User starts editing `doc.txt`, also edits unrelated `other.txt`, then abandons
+    // the manual edit in favor of `--take before`.
+    write_work(&sor, "doc.txt", b"abandoned manual edit\n");
+    write_work(&sor, "other.txt", b"keep this unrelated edit\n");
+
+    let take = sor.run(["resolve", "--take", "before", "doc.txt"]);
+    assert_eq!(take.status.code(), Some(0), "{}", text(&take.stderr));
+    assert_eq!(fs::read(sor.work().join("doc.txt")).unwrap(), b"before\n");
+    assert_eq!(
+        fs::read(sor.work().join("other.txt")).unwrap(),
+        b"keep this unrelated edit\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"doc.txt"), Some(EntryKind::File));
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}
+
+#[test]
+fn resolve_non_conflicted_path_with_dirty_wc_fails_without_recording_snapshot() {
+    let sor = Sor::new("resolve-invalid-dirty");
+    init_repo(&sor);
+    write_work(&sor, "a.txt", b"before\n");
+    write_work(&sor, "clean.txt", b"initial\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x74; 16], || {
+        write_work(&sor, "a.txt", b"after\n");
+    });
+
+    write_work(&sor, "a.txt", b"current\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    // Dirty both the conflicted file and the non-conflicted file.
+    write_work(&sor, "a.txt", b"edited conflict\n");
+    write_work(&sor, "clean.txt", b"dirty clean\n");
+    let ops_before = op_count(&sor);
+    let tree_before = working_tree_id(&sor);
+
+    for args in [
+        &["resolve", "--mark-resolved", "clean.txt"][..],
+        &["resolve", "--take", "current", "clean.txt"][..],
+    ] {
+        let bad = sor.run(args.iter().copied());
+        assert_eq!(bad.status.code(), Some(1));
+        let stderr = text(&bad.stderr);
+        assert!(stderr.contains("clean.txt is not conflicted"), "{stderr}");
+        assert!(stderr.contains("a.txt"), "{stderr}");
+        assert!(!stderr.contains("recorded operation"), "{stderr}");
+        assert!(!stderr.contains("ord undo"), "{stderr}");
+        assert_eq!(op_count(&sor), ops_before);
+        assert_eq!(working_tree_id(&sor), tree_before);
+    }
+}
+
+#[test]
+fn resolve_list_flags_only_edited_conflicts_and_remains_read_only() {
+    let sor = Sor::new("resolve-list-modified");
+    init_repo(&sor);
+    write_work(&sor, "first.txt", b"before1\n");
+    write_work(&sor, "second.txt", b"before2\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x75; 16], || {
+        write_work(&sor, "first.txt", b"after1\n");
+        write_work(&sor, "second.txt", b"after2\n");
+    });
+
+    write_work(&sor, "first.txt", b"current1\n");
+    write_work(&sor, "second.txt", b"current2\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    // Edit only `first.txt` on disk.
+    write_work(&sor, "first.txt", b"edited on disk\n");
+    let ops_before = op_count(&sor);
+    let tree_before = working_tree_id(&sor);
+
+    let list = sor.run(["resolve", "--list"]);
+    assert_eq!(list.status.code(), Some(0), "{}", text(&list.stderr));
+    let out = text(&list.stdout);
+    assert!(out.contains("first.txt [text] (modified on disk)"), "{out}");
+    assert!(out.contains("second.txt [text]\n"), "{out}");
+    assert!(
+        !out.contains("second.txt [text] (modified on disk)"),
+        "{out}"
+    );
+    assert_eq!(op_count(&sor), ops_before);
+    assert_eq!(working_tree_id(&sor), tree_before);
+}
+
+#[test]
+fn binary_conflict_mark_resolved_skips_text_marker_guard() {
+    let sor = Sor::new("resolve-binary-markers");
+    init_repo(&sor);
+    write_work(&sor, "bin.dat", b"\x00before");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x76; 16], || {
+        write_work(&sor, "bin.dat", b"\x00after");
+    });
+
+    write_work(&sor, "bin.dat", b"\x00<<<<<<< current\n=======\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    let mark = sor.run(["resolve", "--mark-resolved", "bin.dat"]);
+    assert_eq!(mark.status.code(), Some(0), "{}", text(&mark.stderr));
+    assert_eq!(
+        fs::read(sor.work().join("bin.dat")).unwrap(),
+        b"\x00<<<<<<< current\n=======\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"bin.dat"), Some(EntryKind::File));
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}
+
+#[test]
+fn text_conflict_edit_then_save_auto_resolution_still_works() {
+    let sor = Sor::new("resolve-edit-save");
+    init_repo(&sor);
+    write_work(&sor, "auto.txt", b"before\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let run_hex = record_agent_run(&sor, [0x77; 16], || {
+        write_work(&sor, "auto.txt", b"after\n");
+    });
+
+    write_work(&sor, "auto.txt", b"current\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    // Edit conflict file and run `ord save` directly (Requirement 8.10).
+    write_work(&sor, "auto.txt", b"resolved via save\n");
+    let save = sor.run(["save", "-m", "resolve conflict via save"]);
+    assert_eq!(save.status.code(), Some(0), "{}", text(&save.stderr));
+    assert_eq!(root_entry_kind(&sor, b"auto.txt"), Some(EntryKind::File));
+
+    let list = sor.run(["resolve", "--list"]);
+    assert_eq!(list.status.code(), Some(0), "{}", text(&list.stderr));
+    assert_eq!(text(&list.stdout), "no conflicts\n");
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}

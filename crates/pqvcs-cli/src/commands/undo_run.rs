@@ -668,10 +668,12 @@ fn render_done(prepared: &Prepared, target: &Target, report: &checkout::Checkout
     {
         if target.has_non_text_conflict {
             out.push_str(
-                "conflicts recorded; inspect with 'ord resolve --list' and resolve with 'ord resolve --take <side> <path>', then run 'ord save'\n",
+                "conflicts recorded; inspect with 'ord resolve --list' and resolve with 'ord resolve --take <side> <path>' or 'ord resolve --mark-resolved <path>', then run 'ord save'\n",
             );
         } else {
-            out.push_str("conflict files written; edit them, then run 'ord save'\n");
+            out.push_str(
+                "conflict files written; edit them and run 'ord resolve --mark-resolved <path>' (or 'ord save'), or choose a side with 'ord resolve --take <side> <path>'\n",
+            );
         }
     }
     for rescue in &report.rescues {

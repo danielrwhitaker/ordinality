@@ -30,6 +30,25 @@ pub const OTHER_MARKER: &[u8] = b"=======\n";
 /// The line that ends the conflict.
 pub const END_MARKER: &[u8] = b">>>>>>> before agent run\n";
 
+/// Whether `bytes` is a text file (valid UTF-8 without NUL bytes) that
+/// contains any Ordinality conflict marker line.
+pub fn contains_markers(bytes: &[u8]) -> bool {
+    if bytes.contains(&0) {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    const MARKERS: [&[u8]; 4] = [CURRENT_MARKER, BASE_MARKER, OTHER_MARKER, END_MARKER];
+    text.lines().any(|line| {
+        let line_bytes = line.as_bytes();
+        MARKERS.iter().any(|marker| {
+            let trimmed = marker.strip_suffix(b"\n").unwrap_or(marker);
+            line_bytes == trimmed
+        })
+    })
+}
+
 /// One side's content as far as a conflict file cares.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Side {
@@ -390,5 +409,27 @@ mod tests {
         assert_eq!(dir_sum.current.render_detailed(), "directory (1 entry)");
         assert_eq!(dir_sum.after.render_detailed(), "absent");
         assert_eq!(dir_sum.before.render_detailed(), "file (1 byte)");
+    }
+
+    #[test]
+    fn contains_markers_detects_text_markers_and_skips_binary() {
+        let rendered = render_sides(&bytes(b"mine\n"), &bytes(b"agent\n"), &bytes(b"old\n"))
+            .expect("text conflict renders");
+        assert!(contains_markers(&rendered));
+
+        // Individual leftover markers (including CRLF and EOF without trailing newline).
+        assert!(contains_markers(b"hello\n<<<<<<< current\nworld\n"));
+        assert!(contains_markers(b"hello\r\n||||||| after agent run\r\n"));
+        assert!(contains_markers(b"hello\n=======\nworld\n"));
+        assert!(contains_markers(b"hello\n>>>>>>> before agent run"));
+
+        // Clean text and near-miss lines do not trigger.
+        assert!(!contains_markers(b"resolved content\n"));
+        assert!(!contains_markers(b"========\nheading\n"));
+        assert!(!contains_markers(b"<<<<<<< current extra\n"));
+
+        // Binary files (NUL byte or invalid UTF-8) are never inspected as text.
+        assert!(!contains_markers(b"\x00<<<<<<< current\n=======\n"));
+        assert!(!contains_markers(b"\xff\n<<<<<<< current\n"));
     }
 }
