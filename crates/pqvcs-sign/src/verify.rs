@@ -6,7 +6,6 @@
 //! shown through [`escape`] (Requirement 10.3).
 
 use std::ffi::OsString;
-use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
@@ -24,6 +23,7 @@ use crate::error::ToolError;
 use crate::json::{self, Json};
 use crate::keys::{profile_name, ProfileArg};
 use crate::output::{self, BatchOut, OutputMode};
+use crate::regular_file::open_regular_file;
 use crate::sign::{name_bytes, SIGNATURE_SUFFIX};
 
 /// Maximum size of a `--key-file`, in bytes (64 KiB).
@@ -132,11 +132,7 @@ fn parse_key_file_bytes(path: &Path, bytes: &[u8]) -> Result<Vec<KeyId>, ToolErr
 
 /// Loads pinned Key_IDs from a regular `--key-file`, capped at 64 KiB.
 fn load_key_file(path: &Path) -> Result<Vec<KeyId>, ToolError> {
-    let meta = fs::metadata(path).map_err(|source| io_error(path, source))?;
-    if !meta.is_file() {
-        return Err(ToolError::NotRegularFile(path.to_path_buf()));
-    }
-    let mut file = File::open(path).map_err(|source| io_error(path, source))?;
+    let mut file = open_regular_file(path)?;
     let mut bytes = Vec::new();
     Read::take(&mut file, KEY_FILE_READ_CAP)
         .read_to_end(&mut bytes)
@@ -182,7 +178,7 @@ fn io_error(path: &Path, source: std::io::Error) -> ToolError {
 
 /// Reads a Signature_File, at most 64 KiB and one byte (Requirement 7.4).
 fn read_sig(path: &Path) -> Result<Vec<u8>, ToolError> {
-    let mut file = File::open(path).map_err(|source| io_error(path, source))?;
+    let mut file = open_regular_file(path)?;
     read_signature_file(&mut file).map_err(|e| match e {
         ArtifactError::Io(source) => io_error(path, source),
         other => other.into(),
@@ -215,10 +211,7 @@ fn verify_one(
 ) -> Result<(PathBuf, VerifiedArtifact), ToolError> {
     let sig_path = resolve_sig_path(input, args)?;
     let sig = read_sig(&sig_path)?;
-    let meta = fs::metadata(input).map_err(|source| io_error(input, source))?;
-    if !meta.is_file() {
-        return Err(ToolError::NotRegularFile(input.to_path_buf()));
-    }
+    let file = open_regular_file(input)?;
     let expected_name = match &args.name {
         Some(n) => n.as_bytes().to_vec(),
         None => input.file_name().map(name_bytes).unwrap_or_default(),
@@ -233,7 +226,6 @@ fn verify_one(
         expected_tag: args.tag.as_deref().map(str::as_bytes),
         expected_run: args.run.as_deref().map(str::as_bytes),
     };
-    let file = File::open(input).map_err(|source| io_error(input, source))?;
     let v = verify_artifact(&sig, &mut BufReader::new(file), &opts).map_err(|e| match e {
         ArtifactError::Io(source) => io_error(input, source),
         other => other.into(),
@@ -488,6 +480,8 @@ fn write_claims_batch(out: &mut BatchOut, c: &Claims) {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

@@ -22,7 +22,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, ValueEnum};
@@ -41,6 +41,7 @@ use crate::keys::{
     create_temp, profile_name, select_key_with_env_and_mode, sync_dir, ProfileArg, SelectedKey,
 };
 use crate::output::{self, BatchOut, OutputMode};
+use crate::regular_file::open_regular_file;
 
 /// The Signature_File suffix (Requirement 7.3).
 pub const SIGNATURE_SUFFIX: &str = ".pqsig";
@@ -152,9 +153,17 @@ pub fn sign_with_env_and_mode(
     )?;
     let key = &selected.pair;
     for input in &args.files {
-        let meta = fs::metadata(input).map_err(|source| io_error(input, source))?;
-        if !meta.is_file() {
-            return Err(ToolError::NotRegularFile(input.clone()));
+        match open_regular_file(input) {
+            Ok(_) => {}
+            Err(ToolError::Io { source, .. })
+                if source.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                let meta = fs::metadata(input).map_err(|source| io_error(input, source))?;
+                if !meta.is_file() {
+                    return Err(ToolError::NotRegularFile(input.clone()));
+                }
+            }
+            Err(e) => return Err(e),
         }
     }
     let plans = plan(args)?;
@@ -326,9 +335,9 @@ pub fn name_bytes(file_name: &OsStr) -> Vec<u8> {
 
 /// Signs one input; returns its rendered Artifact_Digest.
 fn sign_one(p: &Plan<'_>, key: &KeyPair, args: &SignArgs) -> Result<String, ToolError> {
-    let open = || File::open(p.input).map_err(|source| io_error(p.input, source));
+    let mut input_file = open_regular_file(p.input)?;
     let (digest, length) =
-        ArtifactDigest::of_reader(args.hash.into(), &mut BufReader::new(open()?))
+        ArtifactDigest::of_reader(args.hash.into(), &mut BufReader::new(&mut input_file))
             .map_err(|source| io_error(p.input, source))?;
     let rendered = digest.render();
 
@@ -354,7 +363,7 @@ fn sign_one(p: &Plan<'_>, key: &KeyPair, args: &SignArgs) -> Result<String, Tool
     });
     // Only a file this call created is ever removed below.
     let file = file.map_err(|source| io_error(&tmp, source))?;
-    let result = write_and_place(p, key, args, &bytes, &tmp, file, &open);
+    let result = write_and_place(p, key, args, &bytes, &tmp, file, &mut input_file);
     // Gone after a hard link or a rename; removes what a failure left.
     let _ = fs::remove_file(&tmp);
     result.map(|()| rendered)
@@ -369,7 +378,7 @@ fn write_and_place(
     bytes: &[u8],
     tmp: &Path,
     mut file: File,
-    open: &dyn Fn() -> Result<File, ToolError>,
+    input: &mut File,
 ) -> Result<(), ToolError> {
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
@@ -377,8 +386,7 @@ fn write_and_place(
     drop(file);
 
     // Verify the bytes as written to disk (Requirement 8.6).
-    let written =
-        read_signature_file(&mut File::open(tmp).map_err(|source| io_error(tmp, source))?)?;
+    let written = read_signature_file(&mut open_regular_file(tmp)?)?;
     let pins = [key.key_id()];
     fn non_empty(v: &Option<String>) -> Option<&[u8]> {
         v.as_deref().map(str::as_bytes).filter(|b| !b.is_empty())
@@ -393,7 +401,8 @@ fn write_and_place(
         expected_tag: non_empty(&args.tag),
         expected_run: non_empty(&args.run),
     };
-    verify_artifact(&written, &mut BufReader::new(open()?), &opts)?;
+    input.rewind().map_err(|source| io_error(p.input, source))?;
+    verify_artifact(&written, &mut BufReader::new(input), &opts)?;
 
     if args.force {
         fs::rename(tmp, &p.out).map_err(|source| io_error(&p.out, source))?;
@@ -601,9 +610,9 @@ mod backend_tests {
         };
         let (key, _) = KeyPair::generate_exportable(Profile::Strict).unwrap();
         let args = args(false);
-        let open = || File::open(p.input).map_err(|source| io_error(p.input, source));
+        let mut input_file = open_regular_file(p.input).unwrap();
         let (digest, length) =
-            ArtifactDigest::of_reader(args.hash.into(), &mut BufReader::new(open().unwrap()))
+            ArtifactDigest::of_reader(args.hash.into(), &mut BufReader::new(&mut input_file))
                 .unwrap();
         let bytes = SignatureFile::sign(
             &key,
@@ -624,7 +633,8 @@ mod backend_tests {
             .create_new(true)
             .open(&tmp)
             .unwrap();
-        let err = write_and_place(&p, &key, &args, &bytes, &tmp, file, &open).unwrap_err();
+        let err =
+            write_and_place(&p, &key, &args, &bytes, &tmp, file, &mut input_file).unwrap_err();
         assert!(
             matches!(err, ToolError::NoHardLinks(ref o) if o == &out),
             "{err:?}"

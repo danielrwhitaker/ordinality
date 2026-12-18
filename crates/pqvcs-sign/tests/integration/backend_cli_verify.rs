@@ -326,6 +326,130 @@ fn inspect_reports_a_malformed_file() {
     assert!(stderr(&out).contains("missing.pqsig"));
 }
 
+#[cfg(unix)]
+fn make_fifo(path: &std::path::Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "mkfifo failed for {}", path.display());
+}
+
+#[cfg(unix)]
+fn run_with_timeout(mut cmd: std::process::Command, timeout: std::time::Duration) -> Output {
+    use std::process::Stdio;
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            return child.wait_with_output().unwrap();
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("command timed out after {timeout:?} (blocked on FIFO?)");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_and_directory_inputs_are_rejected_without_blocking() {
+    let s = signed(Profile::Strict, "a", b"a", &[]);
+    let sig_fifo = s.tool.dir().join("sig.fifo");
+    let artifact_fifo = s.tool.dir().join("artifact.fifo");
+    make_fifo(&sig_fifo);
+    make_fifo(&artifact_fifo);
+    std::fs::copy(
+        s.tool.dir().join("a.pqsig"),
+        s.tool.dir().join("artifact.fifo.pqsig"),
+    )
+    .unwrap();
+    std::fs::create_dir(s.tool.dir().join("sigdir")).unwrap();
+
+    let timeout = std::time::Duration::from_secs(3);
+
+    // `inspect` on a FIFO must fail fast with status 1.
+    let out = run_with_timeout(s.tool.command(["inspect", "sig.fifo"]), timeout);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("not a regular file"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = run_with_timeout(s.tool.command(["--json", "inspect", "sig.fifo"]), timeout);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(out.stdout.is_empty(), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("\"kind\":\"not_regular_file\""),
+        "{}",
+        stderr(&out)
+    );
+
+    // `inspect` on a directory must also fail with not_regular_file.
+    let out = run_with_timeout(s.tool.command(["inspect", "sigdir"]), timeout);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("not a regular file"),
+        "{}",
+        stderr(&out)
+    );
+
+    // `verify --sig <fifo>` must fail fast without hanging.
+    let out = run_with_timeout(
+        s.tool
+            .command(["verify", "a", "--key", &s.key_id, "--sig", "sig.fifo"]),
+        timeout,
+    );
+    assert_not_verified(&out, "not a regular file");
+
+    let out = run_with_timeout(
+        s.tool.command([
+            "--json", "verify", "a", "--key", &s.key_id, "--sig", "sig.fifo",
+        ]),
+        timeout,
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(out.stdout.is_empty(), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("\"kind\":\"not_regular_file\""),
+        "{}",
+        stderr(&out)
+    );
+
+    // `verify --key-file <fifo>` must fail fast without hanging.
+    let out = run_with_timeout(
+        s.tool.command(["verify", "a", "--key-file", "sig.fifo"]),
+        timeout,
+    );
+    assert_not_verified(&out, "not a regular file");
+
+    // `verify <fifo>` must fail fast without hanging.
+    let out = run_with_timeout(
+        s.tool
+            .command(["verify", "artifact.fifo", "--key", &s.key_id]),
+        timeout,
+    );
+    assert_not_verified(&out, "not a regular file");
+
+    let out = run_with_timeout(
+        s.tool
+            .command(["--json", "verify", "artifact.fifo", "--key", &s.key_id]),
+        timeout,
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(out.stdout.is_empty(), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("\"kind\":\"not_regular_file\""),
+        "{}",
+        stderr(&out)
+    );
+}
+
 #[test]
 fn repo_revision_and_run_claims_must_match_when_given() {
     let repo = "https://github.com/org/repo";

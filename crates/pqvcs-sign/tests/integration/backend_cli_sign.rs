@@ -283,6 +283,70 @@ fn inputs_must_be_regular_files() {
 
 #[cfg(unix)]
 #[test]
+fn fifo_input_is_rejected_without_blocking() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let run_timed = |mut cmd: Command| -> Output {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                return child.wait_with_output().unwrap();
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("pqvcs-sign sign timed out (blocked on FIFO?)");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let tool = Tool::new("sign-fifo");
+    let (_, key) = new_key(Profile::Strict);
+    write(&tool, "a", b"a");
+    let fifo = tool.dir().join("pipe.fifo");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success(), "mkfifo failed");
+    std::os::unix::fs::symlink(&fifo, tool.dir().join("fifo-link")).unwrap();
+
+    let mut cmd = tool.command(["sign", "a", "pipe.fifo"]);
+    cmd.env("PQVCS_SIGNING_KEY", &key);
+    let out = run_timed(cmd);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("pipe.fifo is not a regular file"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!tool.dir().join("a.pqsig").exists());
+
+    let mut cmd = tool.command(["--json", "sign", "pipe.fifo"]);
+    cmd.env("PQVCS_SIGNING_KEY", &key);
+    let out = run_timed(cmd);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(out.stdout.is_empty(), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("\"kind\":\"not_regular_file\""),
+        "{}",
+        stderr(&out)
+    );
+
+    let mut cmd = tool.command(["sign", "fifo-link"]);
+    cmd.env("PQVCS_SIGNING_KEY", &key);
+    let out = run_timed(cmd);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("fifo-link is not a regular file"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_symlink_to_a_file_is_signed_under_its_own_name() {
     let tool = Tool::new("sign-symlink");
     let (id, key) = new_key(Profile::Strict);

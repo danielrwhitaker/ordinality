@@ -1,8 +1,33 @@
-//! Safe regular-file open helpers that refuse symlinks, reparse points, and non-regular files.
+//! Safe regular-file open helpers that avoid blocking on Unix FIFOs and
+//! optionally refuse symlinks, reparse points, and non-regular files.
 
 use std::fs::File;
 use std::io;
 use std::path::Path;
+
+/// Opens `path` read-only without blocking on Unix FIFOs, following symlinks.
+///
+/// Callers must check `file.metadata()?.is_file()` on the returned descriptor
+/// before reading if non-regular files must be rejected.
+#[cfg(unix)]
+pub fn open_read_only_nonblock(path: &Path) -> io::Result<File> {
+    use rustix::fs::{open, Mode, OFlags};
+
+    Ok(File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?))
+}
+
+/// Opens `path` read-only without blocking on Unix FIFOs, following symlinks.
+///
+/// Callers must check `file.metadata()?.is_file()` on the returned handle
+/// before reading if non-regular files must be rejected.
+#[cfg(not(unix))]
+pub fn open_read_only_nonblock(path: &Path) -> io::Result<File> {
+    std::fs::OpenOptions::new().read(true).open(path)
+}
 
 /// Opens an existing regular file for reading without following symlinks or
 /// blocking on non-regular files such as FIFOs.

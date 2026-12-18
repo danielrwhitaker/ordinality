@@ -26,6 +26,7 @@ pub mod display;
 pub mod error;
 pub mod json;
 pub mod keys;
+mod regular_file;
 pub mod setup_ci;
 pub mod sign;
 pub mod verify;
