@@ -201,3 +201,66 @@ fn human_proof_create_rejects_an_agent_warrant_before_mutation() {
     );
     assert_eq!(snapshot(&sor.work()), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn proof_show_rejects_fifo_and_symlink_without_hanging_and_accepts_regular_file() {
+    use std::os::unix::fs::symlink;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let dir = TestDir::new_on_disk("proof-show-regular-file");
+    let regular = dir.path().join("positive.ocp");
+    fs::write(&regular, POSITIVE_BUNDLE).unwrap();
+
+    let ok = Command::new(binary())
+        .args(["proof", "show"])
+        .arg(&regular)
+        .arg("--json")
+        .output()
+        .expect("run ord proof show on regular file");
+    assert!(
+        ok.status.success(),
+        "ord proof show failed on regular file: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert!(String::from_utf8_lossy(&ok.stdout).contains("\"diagnosticOnly\":true"));
+
+    let run_show_with_timeout = |path: &Path| {
+        let mut child = Command::new(binary())
+            .args(["proof", "show"])
+            .arg(path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn ord proof show");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                return child.wait_with_output().unwrap();
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("ord proof show hung on {}", path.display());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    let fifo = dir.path().join("proof.fifo");
+    let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(mkfifo.success(), "mkfifo failed");
+    let fifo_out = run_show_with_timeout(&fifo);
+    assert_eq!(fifo_out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&fifo_out.stderr).contains("expected a regular file"),
+        "stderr: {}",
+        String::from_utf8_lossy(&fifo_out.stderr)
+    );
+
+    let link = dir.path().join("proof-link.ocp");
+    symlink(&regular, &link).unwrap();
+    let link_out = run_show_with_timeout(&link);
+    assert_eq!(link_out.status.code(), Some(1));
+}

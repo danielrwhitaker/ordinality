@@ -1281,3 +1281,80 @@ fn hosted_accepts_uppercase_hex_and_lists_valid_choices_on_parse_errors() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn hosted_policy_import_and_status_reject_fifos_and_symlinks_without_hanging() {
+    use std::os::unix::fs::symlink;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let sor = init();
+    let key = KeyPair::generate(Profile::Default).unwrap();
+    enroll_for_publisher(&sor, &key);
+    let repository = repository_id(&sor);
+    let _p0 = write_release(&sor, &key, repository, 0, 10, None, "policy-p0.bin");
+    let pin_path = sor.work().join(".sor/hosted-enrollment");
+    let pin_before = fs::read(&pin_path).unwrap();
+
+    let fifo = sor.work().join("policy.fifo");
+    let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(mkfifo.success(), "mkfifo failed");
+
+    let run_with_timeout = |args: &[&str]| {
+        let mut child = sor
+            .command(args.iter().copied())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                return child.wait_with_output().unwrap();
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("ord {:?} hung on special file", args);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+
+    let fifo_out = run_with_timeout(&["hosted", "policy-import", fifo.to_str().unwrap()]);
+    assert_eq!(fifo_out.status.code(), Some(1));
+    assert!(
+        text(&fifo_out.stderr).contains("expected a regular file"),
+        "stderr: {}",
+        text(&fifo_out.stderr)
+    );
+    assert_eq!(fs::read(&pin_path).unwrap(), pin_before);
+
+    let link = sor.work().join("policy-link.bin");
+    symlink(sor.work().join("policy-p0.bin"), &link).unwrap();
+    let link_out = run_with_timeout(&["hosted", "policy-import", link.to_str().unwrap()]);
+    assert_eq!(link_out.status.code(), Some(1));
+    assert_eq!(fs::read(&pin_path).unwrap(), pin_before);
+
+    let ok_out = import_release(&sor, "policy-p0.bin");
+    assert_eq!(ok_out.status.code(), Some(0), "{}", text(&ok_out.stderr));
+
+    // Also verify read_pin rejects a FIFO and a symlink at .sor/hosted-enrollment.
+    let saved_pin = sor.dir().join("saved-pin");
+    fs::rename(&pin_path, &saved_pin).unwrap();
+    let mkfifo_pin = Command::new("mkfifo").arg(&pin_path).status().unwrap();
+    assert!(mkfifo_pin.success(), "mkfifo for pin failed");
+    let status_fifo = run_with_timeout(&["hosted", "status"]);
+    assert_eq!(status_fifo.status.code(), Some(1));
+    assert!(
+        text(&status_fifo.stderr).contains("expected a regular file"),
+        "stderr: {}",
+        text(&status_fifo.stderr)
+    );
+
+    fs::remove_file(&pin_path).unwrap();
+    symlink(&saved_pin, &pin_path).unwrap();
+    let status_link = run_with_timeout(&["hosted", "status"]);
+    assert_eq!(status_link.status.code(), Some(1));
+}

@@ -1,10 +1,10 @@
 //! `ord proof show PATH`: print an explicitly diagnostic view of a proof.
 
-use std::fs::{self, File};
 use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
+use pqvcs_kernel::regular_file;
 use pqvcs_server_core::change_proof::{
     self, ProofEnvelope, ProofRecord, RecordKind, PCC_MAX_BYTES,
 };
@@ -43,7 +43,11 @@ pub fn proof(command: &ProofCommand) -> Result<(), CliError> {
 }
 
 fn show(args: &ShowArgs) -> Result<(), CliError> {
-    let metadata = fs::metadata(&args.path).map_err(|source| CliError::Io {
+    let file = regular_file::open_read_only(&args.path).map_err(|source| CliError::Io {
+        path: args.path.clone(),
+        source,
+    })?;
+    let metadata = file.metadata().map_err(|source| CliError::Io {
         path: args.path.clone(),
         source,
     })?;
@@ -52,10 +56,6 @@ fn show(args: &ShowArgs) -> Result<(), CliError> {
             "proof bundle exceeds the canonical byte limit".to_owned(),
         ));
     }
-    let file = File::open(&args.path).map_err(|source| CliError::Io {
-        path: args.path.clone(),
-        source,
-    })?;
     let mut bytes = Vec::new();
     file.take(PCC_MAX_BYTES.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
