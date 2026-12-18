@@ -6,9 +6,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::git::ObjectFormat;
+use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
 
 use super::binary::Git;
 use super::config::{self, GitConfig};
+use super::MAX_BRIDGE_CONFIG_BYTES;
 use crate::repo::{flush_dir, Repo};
 use crate::CliError;
 
@@ -34,9 +36,13 @@ pub fn is_colocated(repo: &Repo) -> bool {
 /// Reads `.sor/git/config`, or `None` when the Repository isn't colocated.
 pub fn read_config(repo: &Repo) -> Result<Option<BridgeConfig>, CliError> {
     let path = config_path(repo);
-    match fs::read(&path) {
-        Ok(bytes) => parse_config(&bytes).map(Some),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+    match read_bounded(&path, MAX_BRIDGE_CONFIG_BYTES) {
+        Ok(BoundedFile::Bytes(bytes)) => parse_config(&bytes).map(Some),
+        Ok(BoundedFile::NotFound) => Ok(None),
+        Ok(BoundedFile::NotRegular) => {
+            Err(CliError::GitData(".sor/git/config is not a regular file"))
+        }
+        Ok(BoundedFile::TooLarge) => Err(CliError::GitData(".sor/git/config exceeds size limit")),
         Err(source) => Err(io_err(&path, source)),
     }
 }
@@ -586,5 +592,37 @@ mod tests {
         assert!(is_colocated(&repo));
         assert!(matches!(read_config(&repo), Err(CliError::GitData(_))));
         assert!(matches!(colocate(&repo), Err(CliError::GitData(_))));
+    }
+
+    #[test]
+    fn read_config_rejects_oversized_and_non_regular_files() {
+        let (dir, _env) = isolated("colocate-bounded");
+        let repo = sor_repo(&dir.path().join("repo"));
+        fs::create_dir_all(repo.dir().join("git")).unwrap();
+        let path = config_path(&repo);
+
+        // Oversized .sor/git/config fails closed.
+        File::create(&path)
+            .unwrap()
+            .set_len(MAX_BRIDGE_CONFIG_BYTES + 1)
+            .unwrap();
+        assert!(matches!(read_config(&repo), Err(CliError::GitData(_))));
+        fs::remove_file(&path).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            // FIFO does not block and fails closed.
+            mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+            assert!(matches!(read_config(&repo), Err(CliError::GitData(_))));
+            fs::remove_file(&path).unwrap();
+
+            // Symlink to /dev/null fails closed.
+            symlink("/dev/null", &path).unwrap();
+            assert!(matches!(read_config(&repo), Err(CliError::GitData(_))));
+            fs::remove_file(&path).unwrap();
+        }
     }
 }

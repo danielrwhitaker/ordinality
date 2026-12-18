@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use pqvcs_kernel::git::ObjectFormat;
+use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
 
 use super::binary::Git;
+use super::MAX_GIT_CONFIG_BYTES;
 use crate::display::escape;
 use crate::repo::Repo;
 use crate::CliError;
@@ -85,6 +87,9 @@ pub fn read(git: &Git, repo: &Repo) -> Result<GitConfig, CliError> {
         }
     }
 
+    // Refuse non-regular or oversized `.git/config` before invoking Git, which
+    // would otherwise block indefinitely on a FIFO or read unbounded config.
+    check_repo_config_regular(git.git_dir())?;
     // A fresh reading first lets Git discover the repository itself, so its
     // ownership check can refuse a repository owned by someone else.
     git.check_discovery()?;
@@ -170,6 +175,7 @@ fn cache_key_matches(cache: &Cache, binary: &FileKey) -> bool {
 /// refuse a repository owned by someone else before any repository-controlled
 /// configuration is processed.
 pub fn read_uncached(git: &Git) -> Result<GitConfig, CliError> {
+    check_repo_config_regular(git.git_dir())?;
     git.check_discovery()?;
     let output = git.run(
         &[
@@ -556,8 +562,21 @@ fn path_from_bytes(bytes: &[u8]) -> Result<PathBuf, CliError> {
 
 /// Reads and parses a cache file, returning `None` for any unreadable or
 /// malformed cache because the cache is rebuildable.
+fn check_repo_config_regular(git_dir: &Path) -> Result<(), CliError> {
+    let path = git_dir.join("config");
+    match read_bounded(&path, MAX_GIT_CONFIG_BYTES) {
+        Ok(BoundedFile::Bytes(_) | BoundedFile::NotFound) => Ok(()),
+        Ok(BoundedFile::NotRegular) => Err(CliError::GitData(".git/config is not a regular file")),
+        Ok(BoundedFile::TooLarge) => Err(CliError::GitData(".git/config exceeds size limit")),
+        Err(source) => Err(io_err(&path, source)),
+    }
+}
+
 fn read_cache(path: &Path) -> Option<Cache> {
-    parse_cache(&fs::read(path).ok()?)
+    let BoundedFile::Bytes(bytes) = read_bounded(path, MAX_GIT_CONFIG_BYTES).ok()? else {
+        return None;
+    };
+    parse_cache(&bytes)
 }
 
 /// Writes the cache deterministically as `key = value` lines.
@@ -1405,5 +1424,45 @@ mod tests {
             other => panic!("expected ownership discovery failure, got {other:?}"),
         }
         assert!(!probe.exists(), "git config ran despite ownership refusal");
+    }
+
+    #[test]
+    fn check_repo_config_regular_rejects_oversized_and_non_regular_files() {
+        let dir = TestDir::new("config-bounded");
+        let git_dir = dir.path().join(".git");
+        fs::create_dir_all(&git_dir).unwrap();
+        let cfg = git_dir.join("config");
+
+        check_repo_config_regular(&git_dir).unwrap();
+
+        File::create(&cfg)
+            .unwrap()
+            .set_len(MAX_GIT_CONFIG_BYTES + 1)
+            .unwrap();
+        assert!(matches!(
+            check_repo_config_regular(&git_dir),
+            Err(CliError::GitData(_))
+        ));
+        fs::remove_file(&cfg).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            mkfifoat(CWD, &cfg, Mode::RUSR | Mode::WUSR).unwrap();
+            assert!(matches!(
+                check_repo_config_regular(&git_dir),
+                Err(CliError::GitData(_))
+            ));
+            fs::remove_file(&cfg).unwrap();
+
+            symlink("/dev/null", &cfg).unwrap();
+            assert!(matches!(
+                check_repo_config_regular(&git_dir),
+                Err(CliError::GitData(_))
+            ));
+            fs::remove_file(&cfg).unwrap();
+        }
     }
 }

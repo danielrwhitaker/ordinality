@@ -15,16 +15,17 @@ use pqvcs_kernel::encoding::{Canonical, DomainTag, Encoder};
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{check_entry_name, Change, EntryKind, Tree, View};
 use pqvcs_kernel::record::op_type;
+use pqvcs_kernel::regular_file::{read_bounded, read_bounded_following_symlinks, BoundedFile};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::display::escape;
 use crate::error::CliError;
-use crate::git::{binary::Git, colocate, config, index};
+use crate::git::{binary::Git, colocate, config, index, MAX_EXCLUDE_FILE_BYTES};
 use crate::keys::Signer;
 use crate::ops::{record, OpIndex};
 use crate::repo::Repo;
-use crate::wc::ignore::{git_excludes, IgnoreRules};
+use crate::wc::ignore::{git_excludes, ExcludeSource, IgnoreRules};
 use crate::wc::portable::{fold_key, is_hfs_repository_alias, portability_warnings, Problem};
 use crate::wc::state::{mtime_ns, reason, Entry, PathState, WcRecord, WcState};
 use crate::wc::tree::{build_tree, flatten, join, validate, EmptyDirs};
@@ -627,9 +628,31 @@ impl Scan<'_> {
             return true;
         };
         for (source, path) in &files {
-            match fs::read(path) {
-                Ok(contents) => self.rules.add_exclude_file(*source, &contents),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            let read = match source {
+                ExcludeSource::InfoExclude => read_bounded(path, MAX_EXCLUDE_FILE_BYTES),
+                ExcludeSource::ExcludesFile => {
+                    read_bounded_following_symlinks(path, MAX_EXCLUDE_FILE_BYTES)
+                }
+            };
+            match read {
+                Ok(BoundedFile::Bytes(contents)) => self.rules.add_exclude_file(*source, &contents),
+                Ok(BoundedFile::NotFound) => {}
+                Ok(BoundedFile::NotRegular) => {
+                    self.kept.push(Vec::new());
+                    self.warn(Warning::Unreadable {
+                        path: shown_path(root, path),
+                        error: "expected a regular file".to_string(),
+                    });
+                    return false;
+                }
+                Ok(BoundedFile::TooLarge) => {
+                    self.kept.push(Vec::new());
+                    self.warn(Warning::Unreadable {
+                        path: shown_path(root, path),
+                        error: format!("exceeds maximum size of {MAX_EXCLUDE_FILE_BYTES} bytes"),
+                    });
+                    return false;
+                }
                 Err(e) => {
                     self.kept.push(Vec::new());
                     self.warn(Warning::Unreadable {
@@ -2557,6 +2580,83 @@ mod tests {
                 PathState::Unmaterialized { ref entry, .. } => assert_eq!(*entry, second),
                 ref other => panic!("{other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn add_excludes_rejects_oversized_and_non_regular_files_and_allows_symlinked_excludes_file() {
+        let home = GitTestDir::new("scan-bounded-home");
+        let mut env = EnvGuard::new();
+        isolate_git_env(&mut env, home.path());
+        let mut f = setup();
+        init_git_repo(&f);
+        write(&f, ".sor/git/config", b"format = 1\nobject_format = sha1\n");
+
+        // Oversized .git/info/exclude fails closed with Warning::Unreadable.
+        let info_exclude = root(&f).join(".git/info/exclude");
+        fs::create_dir_all(info_exclude.parent().unwrap()).unwrap();
+        fs::File::create(&info_exclude)
+            .unwrap()
+            .set_len(MAX_EXCLUDE_FILE_BYTES + 1)
+            .unwrap();
+        let report = snap(&mut f);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, Warning::Unreadable { .. })),
+            "expected Unreadable warning for oversized .git/info/exclude: {:?}",
+            report.warnings
+        );
+        fs::remove_file(&info_exclude).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            // FIFO .git/info/exclude does not hang and warns Unreadable.
+            mkfifoat(CWD, &info_exclude, Mode::RUSR | Mode::WUSR).unwrap();
+            let report = snap(&mut f);
+            assert!(report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, Warning::Unreadable { .. })));
+            fs::remove_file(&info_exclude).unwrap();
+
+            // Symlink to /dev/null at .git/info/exclude does not hang and warns Unreadable.
+            symlink("/dev/null", &info_exclude).unwrap();
+            let report = snap(&mut f);
+            assert!(report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, Warning::Unreadable { .. })));
+            fs::remove_file(&info_exclude).unwrap();
+
+            // User-configured core.excludesFile symlinked to a regular file still works.
+            let real_excludes = home.path().join("real-excludes");
+            fs::write(&real_excludes, b"*.ignored\n").unwrap();
+            let xdg_ignore = home.path().join("xdg/git/ignore");
+            fs::create_dir_all(xdg_ignore.parent().unwrap()).unwrap();
+            symlink(&real_excludes, &xdg_ignore).unwrap();
+            env.set("XDG_CONFIG_HOME", home.path().join("xdg"));
+            write(&f, "skip.ignored", b"x");
+            write(&f, "keep.txt", b"k");
+            let report = snap(&mut f);
+            assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+            assert!(!tree(&f).contains_key("skip.ignored"));
+            assert!(tree(&f).contains_key("keep.txt"));
+
+            // core.excludesFile symlinked to a FIFO does not hang and warns Unreadable.
+            let fifo_excl = home.path().join("fifo-excludes");
+            mkfifoat(CWD, &fifo_excl, Mode::RUSR | Mode::WUSR).unwrap();
+            fs::remove_file(&xdg_ignore).unwrap();
+            symlink(&fifo_excl, &xdg_ignore).unwrap();
+            let report = snap(&mut f);
+            assert!(report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, Warning::Unreadable { .. })));
         }
     }
 }

@@ -2,18 +2,19 @@
 
 use std::borrow::Cow;
 use std::collections::{hash_map::Entry, HashMap};
-use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use pqvcs_kernel::chunk::read_file;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{EntryKind, Tree};
+use pqvcs_kernel::regular_file::{read_bounded, read_bounded_following_symlinks, BoundedFile};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use super::config::{Eol, GitConfig};
+use super::MAX_ATTRIBUTES_FILE_BYTES;
 use crate::repo::Repo;
 use crate::wc::ignore::IgnoreRules;
 use crate::wc::tree::{join, validate_ord_tree_budget, TreeBudget};
@@ -98,7 +99,7 @@ impl Attributes {
         validate_ord_tree_budget(repo.store(), tree, b"")?;
         let mut attrs = Self::new(cfg.ignorecase);
         if let Some(file) = &cfg.attributes_file {
-            attrs.add_file(b"", &read_optional(&repo.root().join(file))?);
+            attrs.add_file(b"", &read_optional(&repo.root().join(file), true)?);
         }
         let mut pending = vec![(Vec::new(), tree.clone())];
         let mut budget = TreeBudget::default();
@@ -120,7 +121,7 @@ impl Attributes {
             }
         }
         attrs.info = attrs.parse(
-            &read_optional(&repo.root().join(".git/info/attributes"))?,
+            &read_optional(&repo.root().join(".git/info/attributes"), false)?,
             true,
         );
         Ok(attrs)
@@ -225,10 +226,26 @@ impl Attributes {
     }
 }
 
-fn read_optional(path: &Path) -> Result<Vec<u8>, CliError> {
-    match fs::read(path) {
-        Ok(bytes) => Ok(bytes),
-        Err(source) if source.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+fn read_optional(path: &Path, follow_symlinks: bool) -> Result<Vec<u8>, CliError> {
+    let read = if follow_symlinks {
+        read_bounded_following_symlinks(path, MAX_ATTRIBUTES_FILE_BYTES)
+    } else {
+        read_bounded(path, MAX_ATTRIBUTES_FILE_BYTES)
+    };
+    match read {
+        Ok(BoundedFile::Bytes(bytes)) => Ok(bytes),
+        Ok(BoundedFile::NotFound) => Ok(Vec::new()),
+        Ok(BoundedFile::NotRegular) => Err(CliError::Io {
+            path: path.to_owned(),
+            source: io::Error::new(ErrorKind::InvalidData, "expected a regular file"),
+        }),
+        Ok(BoundedFile::TooLarge) => Err(CliError::Io {
+            path: path.to_owned(),
+            source: io::Error::new(
+                ErrorKind::InvalidData,
+                "Git attributes file exceeds size limit",
+            ),
+        }),
         Err(source) => Err(CliError::Io {
             path: path.to_owned(),
             source,
@@ -400,6 +417,8 @@ fn path_attrs(values: &Values<'_>) -> PathAttrs {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::fs;
+
     use pqvcs_kernel::chunk::{store_file, ChunkerParams};
     use pqvcs_kernel::crypto::Profile;
     use pqvcs_kernel::git::ObjectFormat;
@@ -561,6 +580,71 @@ pub(super) mod tests {
         for path in [b"disabled".as_slice(), b"reset", b"valued"] {
             let result = attrs.for_path(path).unwrap();
             assert!(matches!(result.text, Text::Unspecified) && !result.ident);
+        }
+    }
+
+    #[test]
+    fn read_optional_rejects_oversized_and_non_regular_files() {
+        let dir = TestDir::new();
+        let path = dir.0.join("attributes");
+
+        // Missing file returns empty.
+        assert!(read_optional(&path, false).unwrap().is_empty());
+        assert!(read_optional(&path, true).unwrap().is_empty());
+
+        // Oversized file returns CliError::Io.
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_ATTRIBUTES_FILE_BYTES + 1)
+            .unwrap();
+        assert!(matches!(
+            read_optional(&path, false),
+            Err(CliError::Io { .. })
+        ));
+        assert!(matches!(
+            read_optional(&path, true),
+            Err(CliError::Io { .. })
+        ));
+        fs::remove_file(&path).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            // FIFO returns CliError::Io without blocking.
+            mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+            assert!(matches!(
+                read_optional(&path, false),
+                Err(CliError::Io { .. })
+            ));
+            assert!(matches!(
+                read_optional(&path, true),
+                Err(CliError::Io { .. })
+            ));
+            fs::remove_file(&path).unwrap();
+
+            // Symlink to /dev/null returns CliError::Io without blocking.
+            symlink("/dev/null", &path).unwrap();
+            assert!(matches!(
+                read_optional(&path, false),
+                Err(CliError::Io { .. })
+            ));
+            assert!(matches!(
+                read_optional(&path, true),
+                Err(CliError::Io { .. })
+            ));
+            fs::remove_file(&path).unwrap();
+
+            // Symlink to regular file: refused when follow_symlinks=false, allowed when true.
+            let target = dir.0.join("target-attrs");
+            fs::write(&target, b"*.txt text\n").unwrap();
+            symlink(&target, &path).unwrap();
+            assert!(matches!(
+                read_optional(&path, false),
+                Err(CliError::Io { .. })
+            ));
+            assert_eq!(read_optional(&path, true).unwrap(), b"*.txt text\n");
         }
     }
 }

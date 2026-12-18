@@ -17,6 +17,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use pqvcs_kernel::regular_file::{read_bounded, read_bounded_following_symlinks, BoundedFile};
+
+use crate::git::MAX_GIT_CONFIG_BYTES;
+
 /// Inline segment buffer capacity for multi-segment `**` patterns before
 /// spilling to a heap `Vec`.
 const INLINE_SEGS: usize = 32;
@@ -420,8 +424,13 @@ fn user_excludes_file(root: &Path) -> Option<PathBuf> {
 fn configured_excludes_file(root: &Path) -> Option<ExcludesSetting> {
     let mut value = None;
     let files = config_files(root);
-    for file in &files {
-        let Ok(contents) = std::fs::read(file) else {
+    for (file, follow_symlinks) in &files {
+        let read = if *follow_symlinks {
+            read_bounded_following_symlinks(file, MAX_GIT_CONFIG_BYTES)
+        } else {
+            read_bounded(file, MAX_GIT_CONFIG_BYTES)
+        };
+        let Ok(BoundedFile::Bytes(contents)) = read else {
             continue;
         };
         if let Some(setting) = excludes_value(&contents) {
@@ -434,28 +443,32 @@ fn configured_excludes_file(root: &Path) -> Option<ExcludesSetting> {
 /// Git's configuration files in the order it reads them, so that a value in a
 /// later file overrides an earlier one. A file that is missing, as most of
 /// them are, contributes nothing.
-fn config_files(root: &Path) -> Vec<PathBuf> {
+///
+/// The boolean indicates whether symlinks are followed: system and user-level
+/// global config files may be symlinks (for example, managed dotfiles), while
+/// the repository-local `.git/config` is untrusted and must not follow symlinks.
+fn config_files(root: &Path) -> Vec<(PathBuf, bool)> {
     let mut files = Vec::new();
     if crate::env::var_os("GIT_CONFIG_NOSYSTEM").is_none() {
         match crate::env::var_os("GIT_CONFIG_SYSTEM") {
-            Some(path) if !path.is_empty() => files.push(PathBuf::from(path)),
+            Some(path) if !path.is_empty() => files.push((PathBuf::from(path), true)),
             Some(_) => {}
-            None => files.extend(system_config_file()),
+            None => files.extend(system_config_file().map(|path| (path, true))),
         }
     }
     match crate::env::var_os("GIT_CONFIG_GLOBAL") {
-        Some(path) if !path.is_empty() => files.push(PathBuf::from(path)),
+        Some(path) if !path.is_empty() => files.push((PathBuf::from(path), true)),
         Some(_) => {}
         None => {
             if let Some(dir) = xdg_config_dir() {
-                files.push(dir.join("git").join("config"));
+                files.push((dir.join("git").join("config"), true));
             }
             if let Some(home) = home_dir() {
-                files.push(home.join(".gitconfig"));
+                files.push((home.join(".gitconfig"), true));
             }
         }
     }
-    files.push(root.join(".git").join("config"));
+    files.push((root.join(".git").join("config"), false));
     files
 }
 
@@ -1287,5 +1300,64 @@ mod tests {
         let deep = "**/a/".repeat(30) + "z";
         let r = rules(&[("", deep.as_str())]);
         assert!(!ignored(&r, &"a/".repeat(500)));
+    }
+
+    #[test]
+    fn configured_excludes_file_handles_oversized_non_regular_and_global_symlinks() {
+        let home = TestDir::new("ignore-bounded-home");
+        let repo = TestDir::new("ignore-bounded-repo");
+        fs::create_dir_all(repo.path().join(".git")).unwrap();
+        let mut env = EnvGuard::new();
+        isolate_git_env(&mut env, home.path());
+
+        let repo_cfg = repo.path().join(".git").join("config");
+        fs::File::create(&repo_cfg)
+            .unwrap()
+            .set_len(MAX_GIT_CONFIG_BYTES + 1)
+            .unwrap();
+        assert_eq!(configured_excludes_file(repo.path()), None);
+        fs::remove_file(&repo_cfg).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            // Symlinked global config to a regular file still works.
+            let target_global = home.path().join("real-gitconfig");
+            let custom_excl = home.path().join("custom.ignore");
+            fs::write(
+                &target_global,
+                format!("[core]\n\texcludesFile = {}\n", custom_excl.display()),
+            )
+            .unwrap();
+            let global_link = home.path().join(".gitconfig");
+            symlink(&target_global, &global_link).unwrap();
+            assert_eq!(
+                configured_excludes_file(repo.path()),
+                Some(ExcludesSetting::File(custom_excl.clone()))
+            );
+
+            // FIFO and symlink to /dev/null at repo .git/config do not hang and are skipped.
+            mkfifoat(CWD, &repo_cfg, Mode::RUSR | Mode::WUSR).unwrap();
+            assert_eq!(
+                configured_excludes_file(repo.path()),
+                Some(ExcludesSetting::File(custom_excl.clone()))
+            );
+            fs::remove_file(&repo_cfg).unwrap();
+            symlink("/dev/null", &repo_cfg).unwrap();
+            assert_eq!(
+                configured_excludes_file(repo.path()),
+                Some(ExcludesSetting::File(custom_excl))
+            );
+            fs::remove_file(&repo_cfg).unwrap();
+
+            // Symlinked global config pointing to a FIFO or /dev/null does not hang and is skipped.
+            let fifo_global = home.path().join("fifo-global");
+            mkfifoat(CWD, &fifo_global, Mode::RUSR | Mode::WUSR).unwrap();
+            fs::remove_file(&global_link).unwrap();
+            symlink(&fifo_global, &global_link).unwrap();
+            assert_eq!(configured_excludes_file(repo.path()), None);
+        }
     }
 }

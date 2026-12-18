@@ -22,6 +22,7 @@ use pqvcs_kernel::git::{
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{check_entry_name, Change, ChangeId, EntryKind, Tree, TreeEntry, View};
 use pqvcs_kernel::record::{op_type, LocalOperationRecord};
+use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
@@ -35,6 +36,7 @@ use super::index::{self, CaptureOutcome, MarkOutcome, PendingReset, ResetOutcome
 use super::mapping::Mapping;
 use super::objects::{parse_tree, CatFile};
 use super::refs::{self, GitState, HeadUpdate, RefError, RefUpdate};
+use super::MAX_EXPORT_MARKER_BYTES;
 use crate::display::escape;
 use crate::keys::Signer;
 use crate::ops::{record, OpIndex};
@@ -545,7 +547,23 @@ fn parse_head(format: pqvcs_kernel::git::ObjectFormat, value: &str) -> Result<He
 
 fn parse_marker(repo: &Repo, format: pqvcs_kernel::git::ObjectFormat) -> Result<Marker, CliError> {
     let path = marker_path(repo);
-    let bytes = fs::read(&path).map_err(|e| io_err(&path, e))?;
+    let bytes = match read_bounded(&path, MAX_EXPORT_MARKER_BYTES) {
+        Ok(BoundedFile::Bytes(bytes)) => bytes,
+        Ok(BoundedFile::NotFound) => {
+            return Err(io_err(&path, io::Error::from(io::ErrorKind::NotFound)));
+        }
+        Ok(BoundedFile::NotRegular) => {
+            return Err(CliError::GitData(
+                ".sor/git/export-pending is not a regular file",
+            ));
+        }
+        Ok(BoundedFile::TooLarge) => {
+            return Err(CliError::GitData(
+                ".sor/git/export-pending exceeds size limit",
+            ));
+        }
+        Err(e) => return Err(io_err(&path, e)),
+    };
     let text =
         std::str::from_utf8(&bytes).map_err(|_| CliError::GitData("export marker is not UTF-8"))?;
     let mut sync = None;
@@ -4950,5 +4968,45 @@ mod tests {
             "{git_dir:?} was not flushed for HEAD before marker removal: {flushed:?}"
         );
         assert!(!marker_path(&scratch.fixture.repo).exists());
+    }
+
+    #[test]
+    fn parse_marker_rejects_oversized_and_non_regular_files() {
+        let f = crate::ops::test_support::fixture();
+        fs::create_dir_all(f.repo.dir().join("git")).unwrap();
+        let path = marker_path(&f.repo);
+
+        // Oversized export-pending marker fails closed.
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_EXPORT_MARKER_BYTES + 1)
+            .unwrap();
+        assert!(matches!(
+            parse_marker(&f.repo, pqvcs_kernel::git::ObjectFormat::Sha1),
+            Err(CliError::GitData(_))
+        ));
+        fs::remove_file(&path).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            // FIFO does not block and fails closed.
+            mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+            assert!(matches!(
+                parse_marker(&f.repo, pqvcs_kernel::git::ObjectFormat::Sha1),
+                Err(CliError::GitData(_))
+            ));
+            fs::remove_file(&path).unwrap();
+
+            // Symlink to /dev/null fails closed.
+            symlink("/dev/null", &path).unwrap();
+            assert!(matches!(
+                parse_marker(&f.repo, pqvcs_kernel::git::ObjectFormat::Sha1),
+                Err(CliError::GitData(_))
+            ));
+            fs::remove_file(&path).unwrap();
+        }
     }
 }

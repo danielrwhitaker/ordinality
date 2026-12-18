@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+use std::fs::{self, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::git::{GitId, HeadState, ObjectFormat};
+use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
 
 use super::binary::Git;
 use super::config::{GitConfig, RefStorage};
@@ -244,98 +245,6 @@ impl LooseRefBudget {
     }
 }
 
-#[derive(Debug)]
-enum OpenRegular {
-    File(File, fs::Metadata),
-    NotFound,
-    NotRegular,
-}
-
-#[derive(Debug)]
-enum BoundedFile {
-    Bytes(Vec<u8>),
-    NotFound,
-    NotRegular,
-    TooLarge,
-}
-
-#[cfg(unix)]
-fn open_regular_nofollow(path: &Path) -> io::Result<OpenRegular> {
-    use rustix::fs::{open, Mode, OFlags};
-    use rustix::io::Errno;
-
-    let fd = match open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(fd) => fd,
-        Err(Errno::NOENT) => return Ok(OpenRegular::NotFound),
-        Err(Errno::LOOP) => return Ok(OpenRegular::NotRegular),
-        Err(err) => return Err(io::Error::from(err)),
-    };
-    let file = File::from(fd);
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Ok(OpenRegular::NotRegular);
-    }
-    Ok(OpenRegular::File(file, metadata))
-}
-
-#[cfg(windows)]
-fn open_regular_nofollow(path: &Path) -> io::Result<OpenRegular> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(OpenRegular::NotFound),
-        Err(err) => return Err(err),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Ok(OpenRegular::NotRegular);
-    }
-    Ok(OpenRegular::File(file, metadata))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn open_regular_nofollow(path: &Path) -> io::Result<OpenRegular> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(OpenRegular::NotFound),
-        Err(err) => return Err(err),
-    };
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Ok(OpenRegular::NotRegular);
-    }
-    Ok(OpenRegular::File(file, metadata))
-}
-
-fn read_regular_file_bounded(path: &Path, max_bytes: u64) -> io::Result<BoundedFile> {
-    let (file, metadata) = match open_regular_nofollow(path)? {
-        OpenRegular::File(file, metadata) => (file, metadata),
-        OpenRegular::NotFound => return Ok(BoundedFile::NotFound),
-        OpenRegular::NotRegular => return Ok(BoundedFile::NotRegular),
-    };
-    if metadata.len() > max_bytes {
-        return Ok(BoundedFile::TooLarge);
-    }
-    let mut data = Vec::new();
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut data)?;
-    if u64::try_from(data.len()).map_or(true, |len| len > max_bytes) {
-        return Ok(BoundedFile::TooLarge);
-    }
-    Ok(BoundedFile::Bytes(data))
-}
-
 fn scan_loose_dir(
     dir: &Path,
     prefix: &[u8],
@@ -401,7 +310,7 @@ fn scan_loose_dir(
                 if !valid_ref_name(&ref_name) {
                     return Ok(true);
                 }
-                let data = match read_regular_file_bounded(&path, MAX_REF_FILE_BYTES) {
+                let data = match read_bounded(&path, MAX_REF_FILE_BYTES) {
                     Ok(BoundedFile::Bytes(data)) => data,
                     Ok(BoundedFile::NotFound) => return Ok(true),
                     Ok(BoundedFile::NotRegular) => {
@@ -488,7 +397,7 @@ fn read_files_state_with_limits(
     budget: &mut LooseRefBudget,
 ) -> Result<FastRead, CliError> {
     let packed_path = git_dir.join("packed-refs");
-    let mut refs = match read_regular_file_bounded(&packed_path, max_packed_refs_bytes) {
+    let mut refs = match read_bounded(&packed_path, max_packed_refs_bytes) {
         Ok(BoundedFile::Bytes(data)) => match packed_refs(&data, format) {
             Ok(refs) => refs,
             Err(()) => return Ok(FastRead::Fallback),
@@ -504,7 +413,7 @@ fn read_files_state_with_limits(
         return Ok(FastRead::Fallback);
     }
     let head_path = git_dir.join("HEAD");
-    let head_data = match read_regular_file_bounded(&head_path, MAX_REF_FILE_BYTES) {
+    let head_data = match read_bounded(&head_path, MAX_REF_FILE_BYTES) {
         Ok(BoundedFile::Bytes(data)) => data,
         Ok(BoundedFile::NotFound) => {
             return Err(CliError::GitData("missing Git HEAD"));
@@ -630,7 +539,7 @@ fn parse_head_file(data: &[u8]) -> Result<HeadLink, CliError> {
 
 fn read_files_head_link(git_dir: &Path) -> Result<HeadLink, CliError> {
     let path = git_dir.join("HEAD");
-    let data = match read_regular_file_bounded(&path, MAX_REF_FILE_BYTES) {
+    let data = match read_bounded(&path, MAX_REF_FILE_BYTES) {
         Ok(BoundedFile::Bytes(data)) => data,
         Ok(BoundedFile::NotFound) => {
             return Err(CliError::GitData("missing Git HEAD"));

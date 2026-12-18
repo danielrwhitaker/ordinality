@@ -15,6 +15,7 @@ use pqvcs_kernel::history::{
     check_entry_name, fold, Change, ChangeId, EntryKind, Tree, TreeEntry, View,
 };
 use pqvcs_kernel::record::op_type;
+use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
@@ -29,6 +30,7 @@ use super::drift::{
 use super::mapping::Mapping;
 use super::objects::{parse_tree, CatFile};
 use super::refs::{self, GitState};
+use super::{MAX_GIT_CONFIG_BYTES, MAX_SHALLOW_FILE_BYTES};
 use crate::display::escape;
 use crate::keys::Signer;
 use crate::ops::{record, OpIndex};
@@ -49,7 +51,11 @@ fn fast_files_state(repo: &Repo, format: pqvcs_kernel::git::ObjectFormat) -> Opt
     if !git_dir.is_dir() {
         return None;
     }
-    let config = std::fs::read(git_dir.join("config")).ok()?;
+    let BoundedFile::Bytes(config) =
+        read_bounded(&git_dir.join("config"), MAX_GIT_CONFIG_BYTES).ok()?
+    else {
+        return None;
+    };
     let lower = config.to_ascii_lowercase();
     if lower
         .windows(b"refstorage".len())
@@ -196,9 +202,15 @@ fn available_commit_tree(reader: &mut CatFile, commit: &GitId) -> Result<Option<
 /// them as roots although their bodies still name the omitted parents.
 fn shallow_commits(git: &Git, format: ObjectFormat) -> Result<HashSet<GitId>, CliError> {
     let path = git.git_dir().join("shallow");
-    let text = match std::fs::read(&path) {
-        Ok(text) => text,
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+    let text = match read_bounded(&path, MAX_SHALLOW_FILE_BYTES) {
+        Ok(BoundedFile::Bytes(text)) => text,
+        Ok(BoundedFile::NotFound) => return Ok(HashSet::new()),
+        Ok(BoundedFile::NotRegular) => {
+            return Err(CliError::GitData("Git shallow file is not a regular file"));
+        }
+        Ok(BoundedFile::TooLarge) => {
+            return Err(CliError::GitData("Git shallow file exceeds size limit"));
+        }
         Err(source) => return Err(CliError::Io { path, source }),
     };
     text.split(|&byte| byte == b'\n')
@@ -3737,5 +3749,66 @@ mod tests {
             )))
         ));
         assert_eq!(take_tree_budget_reads(), 0);
+    }
+
+    #[test]
+    fn fast_files_state_and_shallow_commits_reject_oversized_and_non_regular_files() {
+        let f = fixture();
+        let mut env = EnvGuard::new();
+        isolate_git_env(&mut env, &root(&f));
+        init_git(&f);
+        let git_bin = Git::find(&root(&f)).unwrap();
+
+        // Oversized .git/config -> fast_files_state falls back to None.
+        let cfg_path = root(&f).join(".git/config");
+        let saved_cfg = fs::read(&cfg_path).unwrap();
+        fs::File::create(&cfg_path)
+            .unwrap()
+            .set_len(MAX_GIT_CONFIG_BYTES + 1)
+            .unwrap();
+        assert!(fast_files_state(&f.repo, ObjectFormat::Sha1).is_none());
+        fs::write(&cfg_path, &saved_cfg).unwrap();
+
+        // Oversized .git/shallow -> shallow_commits fails closed.
+        let shallow_path = root(&f).join(".git/shallow");
+        fs::File::create(&shallow_path)
+            .unwrap()
+            .set_len(MAX_SHALLOW_FILE_BYTES + 1)
+            .unwrap();
+        assert!(matches!(
+            shallow_commits(&git_bin, ObjectFormat::Sha1),
+            Err(CliError::GitData(_))
+        ));
+        fs::remove_file(&shallow_path).unwrap();
+
+        #[cfg(unix)]
+        {
+            use rustix::fs::{mkfifoat, Mode, CWD};
+            use std::os::unix::fs::symlink;
+
+            // FIFO .git/config and symlink to /dev/null -> fall back to None without blocking.
+            fs::remove_file(&cfg_path).unwrap();
+            mkfifoat(CWD, &cfg_path, Mode::RUSR | Mode::WUSR).unwrap();
+            assert!(fast_files_state(&f.repo, ObjectFormat::Sha1).is_none());
+            fs::remove_file(&cfg_path).unwrap();
+            symlink("/dev/null", &cfg_path).unwrap();
+            assert!(fast_files_state(&f.repo, ObjectFormat::Sha1).is_none());
+            fs::remove_file(&cfg_path).unwrap();
+            fs::write(&cfg_path, &saved_cfg).unwrap();
+
+            // FIFO .git/shallow and symlink to /dev/null -> fail closed without blocking.
+            mkfifoat(CWD, &shallow_path, Mode::RUSR | Mode::WUSR).unwrap();
+            assert!(matches!(
+                shallow_commits(&git_bin, ObjectFormat::Sha1),
+                Err(CliError::GitData(_))
+            ));
+            fs::remove_file(&shallow_path).unwrap();
+            symlink("/dev/null", &shallow_path).unwrap();
+            assert!(matches!(
+                shallow_commits(&git_bin, ObjectFormat::Sha1),
+                Err(CliError::GitData(_))
+            ));
+            fs::remove_file(&shallow_path).unwrap();
+        }
     }
 }
