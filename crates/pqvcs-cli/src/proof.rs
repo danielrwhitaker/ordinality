@@ -13,8 +13,10 @@
 //! full object closures.
 
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::rc::Rc;
 
 use pqvcs_kernel::crypto::Profile;
 use pqvcs_kernel::encoding::Canonical;
@@ -22,7 +24,7 @@ use pqvcs_kernel::git::{
     parse_commit_body, GitId, GitObjectType, GitSyncRecord, HeadState, ObjectFormat,
 };
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
-use pqvcs_kernel::history::{Change, EntryKind, Tree, View};
+use pqvcs_kernel::history::{Change, EntryKind, Tree, TreeEntry, View};
 use pqvcs_kernel::record::{ActionRecord, AgentChangeWarrant, SignedRecord, StoredRecord};
 use pqvcs_kernel::store::{MemoryStore, ObjectStore};
 use pqvcs_kernel::KernelError;
@@ -44,8 +46,7 @@ use crate::ops::OpIndex;
 use crate::repo::Repo;
 use crate::wc::portable::NameFolding;
 use crate::wc::scan::{scan_revision, RevisionScan};
-use crate::wc::state::Entry;
-use crate::wc::tree::{flatten, EmptyDirs};
+use crate::wc::tree::{join, TreeBudget};
 use crate::CliError;
 
 const DIGEST_LEN: usize = 48;
@@ -998,22 +999,218 @@ fn decode_change(store: &dyn ObjectStore, id: &ObjectId) -> Result<Change, Proof
     Ok(Change::decode(&store.get(id)?).map_err(KernelError::from)?)
 }
 
-fn flatten_root(
-    store: &dyn ObjectStore,
-    id: &ObjectId,
-) -> Result<(Tree, BTreeMap<Vec<u8>, Entry>), ProofSnapshotError> {
-    let tree = decode_tree(store, id)?;
-    let mut flat = BTreeMap::new();
-    flatten(store, &tree, &mut flat, None, EmptyDirs::Keep)?;
-    Ok((tree, flat))
+struct ChangedTargets {
+    old: Option<ObjectId>,
+    new: Option<ObjectId>,
 }
 
-fn insert_object(
-    store: &dyn ObjectStore,
+enum EntryClass {
+    ExpandedDir(Rc<Tree>),
+    Leaf,
+}
+
+struct DiffContext<'a> {
+    store: &'a dyn ObjectStore,
+    budget: TreeBudget,
+    tree_cache: HashMap<ObjectId, Rc<Tree>>,
+    changed: BTreeMap<Vec<u8>, ChangedTargets>,
+}
+
+impl<'a> DiffContext<'a> {
+    fn new(store: &'a dyn ObjectStore) -> Self {
+        Self {
+            store,
+            budget: TreeBudget::default(),
+            tree_cache: HashMap::new(),
+            changed: BTreeMap::new(),
+        }
+    }
+
+    fn try_decode_tree(&mut self, id: &ObjectId) -> Result<Option<Rc<Tree>>, ProofSnapshotError> {
+        if let Some(tree) = self.tree_cache.get(id) {
+            return Ok(Some(Rc::clone(tree)));
+        }
+        let bytes = self.store.get(id)?;
+        match Tree::decode(&bytes) {
+            Ok(tree) => {
+                let tree = Rc::new(tree);
+                self.tree_cache.insert(id.clone(), Rc::clone(&tree));
+                Ok(Some(tree))
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn classify_entry(&mut self, entry: &TreeEntry) -> Result<EntryClass, ProofSnapshotError> {
+        if entry.kind != EntryKind::Directory {
+            return Ok(EntryClass::Leaf);
+        }
+        if let Some(sub) = self.try_decode_tree(&entry.target)? {
+            if !sub.entries().is_empty() {
+                return Ok(EntryClass::ExpandedDir(sub));
+            }
+        }
+        Ok(EntryClass::Leaf)
+    }
+
+    fn record_change(
+        &mut self,
+        path: Vec<u8>,
+        targets: ChangedTargets,
+    ) -> Result<(), ProofSnapshotError> {
+        if self.changed.len() >= PCC_MAX_PATHS && !self.changed.contains_key(&path) {
+            return Err(ProofSnapshotError::TooManyPaths);
+        }
+        self.changed.insert(path, targets);
+        Ok(())
+    }
+
+    fn collect_tree_leaves(
+        &mut self,
+        tree: &Tree,
+        prefix: &[u8],
+        depth: usize,
+        is_new: bool,
+    ) -> Result<(), ProofSnapshotError> {
+        self.budget.check_depth(depth)?;
+        let child_depth = depth.saturating_add(1);
+        for entry in tree.entries() {
+            let path = join(prefix, &entry.name);
+            match self.classify_entry(entry)? {
+                EntryClass::ExpandedDir(sub) => {
+                    self.collect_tree_leaves(&sub, &path, child_depth, is_new)?;
+                }
+                EntryClass::Leaf => {
+                    let targets = if is_new {
+                        ChangedTargets {
+                            old: None,
+                            new: Some(entry.target.clone()),
+                        }
+                    } else {
+                        ChangedTargets {
+                            old: Some(entry.target.clone()),
+                            new: None,
+                        }
+                    };
+                    self.record_change(path, targets)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_entry_leaves(
+        &mut self,
+        entry: &TreeEntry,
+        prefix: &[u8],
+        depth: usize,
+        is_new: bool,
+    ) -> Result<(), ProofSnapshotError> {
+        let path = join(prefix, &entry.name);
+        match self.classify_entry(entry)? {
+            EntryClass::ExpandedDir(sub) => {
+                self.collect_tree_leaves(&sub, &path, depth.saturating_add(1), is_new)
+            }
+            EntryClass::Leaf => {
+                let targets = if is_new {
+                    ChangedTargets {
+                        old: None,
+                        new: Some(entry.target.clone()),
+                    }
+                } else {
+                    ChangedTargets {
+                        old: Some(entry.target.clone()),
+                        new: None,
+                    }
+                };
+                self.record_change(path, targets)
+            }
+        }
+    }
+
+    fn diff_trees(
+        &mut self,
+        old: &Tree,
+        new: &Tree,
+        prefix: &[u8],
+        depth: usize,
+    ) -> Result<(), ProofSnapshotError> {
+        self.budget.check_depth(depth)?;
+        let child_depth = depth.saturating_add(1);
+        let mut old_entries = old.entries().iter().peekable();
+        let mut new_entries = new.entries().iter().peekable();
+
+        while let (Some(&old_entry), Some(&new_entry)) = (old_entries.peek(), new_entries.peek()) {
+            match old_entry.name.cmp(&new_entry.name) {
+                Ordering::Less => {
+                    old_entries.next();
+                    self.collect_entry_leaves(old_entry, prefix, depth, false)?;
+                }
+                Ordering::Greater => {
+                    new_entries.next();
+                    self.collect_entry_leaves(new_entry, prefix, depth, true)?;
+                }
+                Ordering::Equal => {
+                    old_entries.next();
+                    new_entries.next();
+                    if old_entry.kind == new_entry.kind && old_entry.target == new_entry.target {
+                        continue;
+                    }
+                    let path = join(prefix, &old_entry.name);
+                    match (
+                        self.classify_entry(old_entry)?,
+                        self.classify_entry(new_entry)?,
+                    ) {
+                        (EntryClass::ExpandedDir(old_sub), EntryClass::ExpandedDir(new_sub)) => {
+                            self.diff_trees(&old_sub, &new_sub, &path, child_depth)?;
+                        }
+                        (EntryClass::ExpandedDir(old_sub), EntryClass::Leaf) => {
+                            self.record_change(
+                                path.clone(),
+                                ChangedTargets {
+                                    old: None,
+                                    new: Some(new_entry.target.clone()),
+                                },
+                            )?;
+                            self.collect_tree_leaves(&old_sub, &path, child_depth, false)?;
+                        }
+                        (EntryClass::Leaf, EntryClass::ExpandedDir(new_sub)) => {
+                            self.record_change(
+                                path.clone(),
+                                ChangedTargets {
+                                    old: Some(old_entry.target.clone()),
+                                    new: None,
+                                },
+                            )?;
+                            self.collect_tree_leaves(&new_sub, &path, child_depth, true)?;
+                        }
+                        (EntryClass::Leaf, EntryClass::Leaf) => {
+                            self.record_change(
+                                path,
+                                ChangedTargets {
+                                    old: Some(old_entry.target.clone()),
+                                    new: Some(new_entry.target.clone()),
+                                },
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+        for old_entry in old_entries {
+            self.collect_entry_leaves(old_entry, prefix, depth, false)?;
+        }
+        for new_entry in new_entries {
+            self.collect_entry_leaves(new_entry, prefix, depth, true)?;
+        }
+        Ok(())
+    }
+}
+
+fn insert_verified_object(
     set: &mut BTreeSet<[u8; DIGEST_LEN]>,
     id: &ObjectId,
 ) -> Result<(), ProofSnapshotError> {
-    let _ = store.get(id)?;
     set.insert(object48(id)?);
     if set.len() > PCC_MAX_OBJECTS {
         return Err(ProofSnapshotError::TooManyObjects);
@@ -1021,66 +1218,103 @@ fn insert_object(
     Ok(())
 }
 
-fn at_or_under(path: &[u8], prefix: &[u8]) -> bool {
-    path == prefix
-        || (path.len() > prefix.len()
-            && path.starts_with(prefix)
-            && path.get(prefix.len()) == Some(&b'/'))
+fn insert_object(
+    store: &dyn ObjectStore,
+    set: &mut BTreeSet<[u8; DIGEST_LEN]>,
+    id: &ObjectId,
+) -> Result<(), ProofSnapshotError> {
+    let digest = object48(id)?;
+    if set.contains(&digest) {
+        return Ok(());
+    }
+    let _ = store.get(id)?;
+    set.insert(digest);
+    if set.len() > PCC_MAX_OBJECTS {
+        return Err(ProofSnapshotError::TooManyObjects);
+    }
+    Ok(())
+}
+
+fn has_path_at_or_under(paths: &[Vec<u8>], prefix: &mut Vec<u8>) -> bool {
+    if paths
+        .binary_search_by(|path| path.as_slice().cmp(prefix.as_slice()))
+        .is_ok()
+    {
+        return true;
+    }
+    prefix.push(b'/');
+    let idx = paths.partition_point(|path| path.as_slice() < prefix.as_slice());
+    let matched = paths
+        .get(idx)
+        .is_some_and(|path| path.starts_with(prefix.as_slice()));
+    prefix.pop();
+    matched
 }
 
 fn collect_tree_objects_at(
     store: &dyn ObjectStore,
     tree_id: &ObjectId,
+    tree: &Tree,
     prefix: &[u8],
     paths: &[Vec<u8>],
+    tree_cache: &HashMap<ObjectId, Rc<Tree>>,
     out: &mut BTreeSet<[u8; DIGEST_LEN]>,
 ) -> Result<(), ProofSnapshotError> {
-    insert_object(store, out, tree_id)?;
-    let tree = decode_tree(store, tree_id)?;
+    insert_verified_object(out, tree_id)?;
+    if paths.is_empty() {
+        return Ok(());
+    }
     for entry in tree.entries() {
         if entry.kind != EntryKind::Directory {
             continue;
         }
-        let mut child = prefix.to_vec();
-        if !child.is_empty() {
-            child.push(b'/');
+        let mut child = join(prefix, &entry.name);
+        if !has_path_at_or_under(paths, &mut child) {
+            continue;
         }
-        child.extend_from_slice(&entry.name);
-        if paths.iter().any(|path| at_or_under(path, &child)) {
-            collect_tree_objects_at(store, &entry.target, &child, paths, out)?;
+        if let Some(sub) = tree_cache.get(&entry.target) {
+            collect_tree_objects_at(store, &entry.target, sub, &child, paths, tree_cache, out)?;
+        } else {
+            let bytes = store.get(&entry.target)?;
+            insert_verified_object(out, &entry.target)?;
+            if let Ok(sub) = Tree::decode(&bytes) {
+                collect_tree_objects_at(
+                    store,
+                    &entry.target,
+                    &sub,
+                    &child,
+                    paths,
+                    tree_cache,
+                    out,
+                )?;
+            }
         }
     }
     Ok(())
 }
 
-fn object_set(
+fn object_set<'a>(
     store: &dyn ObjectStore,
-    root: &ObjectId,
-    flat: &BTreeMap<Vec<u8>, Entry>,
+    root_id: &ObjectId,
+    root_tree: &Tree,
+    targets: impl IntoIterator<Item = &'a ObjectId>,
     paths: &[Vec<u8>],
-    fixed: &[ObjectId],
+    fixed_verified: &[ObjectId],
+    tree_cache: &HashMap<ObjectId, Rc<Tree>>,
 ) -> Result<Vec<[u8; DIGEST_LEN]>, ProofSnapshotError> {
     let mut set = BTreeSet::new();
-    for id in fixed {
-        insert_object(store, &mut set, id)?;
+    for id in fixed_verified {
+        insert_verified_object(&mut set, id)?;
     }
-    for path in paths {
-        if let Some(entry) = flat.get(path) {
-            insert_object(store, &mut set, &entry.target)?;
+    for target in targets {
+        if tree_cache.contains_key(target) {
+            insert_verified_object(&mut set, target)?;
+        } else {
+            insert_object(store, &mut set, target)?;
         }
     }
-    collect_tree_objects_at(store, root, b"", paths, &mut set)?;
+    collect_tree_objects_at(store, root_id, root_tree, b"", paths, tree_cache, &mut set)?;
     Ok(set.into_iter().collect())
-}
-
-fn changed_paths(old: &BTreeMap<Vec<u8>, Entry>, new: &BTreeMap<Vec<u8>, Entry>) -> Vec<Vec<u8>> {
-    old.keys()
-        .chain(new.keys())
-        .filter(|path| old.get(*path) != new.get(*path))
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }
 
 fn changed_path_shape_error(path: &[u8]) -> Option<&'static str> {
@@ -1120,30 +1354,30 @@ fn folded_path_key(path: &[u8], folding: NameFolding) -> Vec<u8> {
 /// producer-side repository-relative shape. This deliberately does not rewrite
 /// separators or other bytes: signed and POSIX byte names remain literal.
 fn canonical_changed_paths(
-    old: &BTreeMap<Vec<u8>, Entry>,
-    new: &BTreeMap<Vec<u8>, Entry>,
+    changed: &BTreeMap<Vec<u8>, ChangedTargets>,
     folding: NameFolding,
 ) -> Result<Vec<Vec<u8>>, ProofSnapshotError> {
-    let paths = changed_paths(old, new);
+    let mut paths = Vec::with_capacity(changed.len());
     let mut folded = BTreeMap::new();
-    for path in &paths {
+    for (path, targets) in changed {
         if let Some(reason) = changed_path_shape_error(path) {
             return Err(ProofSnapshotError::NonCanonicalChangedPath(reason));
         }
         if folding.any() {
             let key = folded_path_key(path, folding);
-            folded.entry(key).or_insert_with(Vec::new).push(path);
+            folded.entry(key).or_insert_with(Vec::new).push(targets);
         }
+        paths.push(path.clone());
     }
     for group in folded.values() {
         if group.len() > 1 {
             let rename_pair = group.len() == 2
                 && group
                     .iter()
-                    .any(|path| old.contains_key(*path) && !new.contains_key(*path))
+                    .any(|targets| targets.old.is_some() && targets.new.is_none())
                 && group
                     .iter()
-                    .any(|path| !old.contains_key(*path) && new.contains_key(*path));
+                    .any(|targets| targets.old.is_none() && targets.new.is_some());
             if !rename_pair {
                 return Err(ProofSnapshotError::NormalizationCollision);
             }
@@ -1151,7 +1385,6 @@ fn canonical_changed_paths(
     }
     Ok(paths)
 }
-
 fn canonical_object_list(ids: &[ObjectId]) -> Result<Vec<[u8; DIGEST_LEN]>, ProofSnapshotError> {
     let mut set = BTreeSet::new();
     for id in ids {
@@ -1276,33 +1509,45 @@ pub fn capture_scan_with_store(
     if store.get(&new_view_id)? != new_view_bytes {
         return Err(ProofSnapshotError::InconsistentScan);
     }
-    let (_old_tree, old_flat) = flatten_root(store, &previous_tree)?;
-    let (_new_tree, new_flat) = flatten_root(store, &new_change.tree)?;
-    let paths = canonical_changed_paths(&old_flat, &new_flat, repo.config().name_folding())?;
-    if paths.len() > PCC_MAX_PATHS {
-        return Err(ProofSnapshotError::TooManyPaths);
-    }
+    let old_root = Rc::new(decode_tree(store, &previous_tree)?);
+    let mut diff = DiffContext::new(store);
+    diff.tree_cache
+        .insert(previous_tree.clone(), Rc::clone(&old_root));
+    let new_root = if new_change.tree == previous_tree {
+        Rc::clone(&old_root)
+    } else {
+        let tree = Rc::new(decode_tree(store, &new_change.tree)?);
+        diff.tree_cache
+            .insert(new_change.tree.clone(), Rc::clone(&tree));
+        diff.diff_trees(&old_root, &tree, b"", 0)?;
+        tree
+    };
+    let paths = canonical_changed_paths(&diff.changed, repo.config().name_folding())?;
     let input_objects = object_set(
         store,
         &previous_tree,
-        &old_flat,
+        &old_root,
+        diff.changed.values().filter_map(|t| t.old.as_ref()),
         &paths,
         &[
             view_id.clone(),
             previous_revision.clone(),
             previous_tree.clone(),
         ],
+        &diff.tree_cache,
     )?;
     let output_objects = object_set(
         store,
         &new_change.tree,
-        &new_flat,
+        &new_root,
+        diff.changed.values().filter_map(|t| t.new.as_ref()),
         &paths,
         &[
             new_view_id.clone(),
             new_revision_id.clone(),
             new_change.tree.clone(),
         ],
+        &diff.tree_cache,
     )?;
 
     let intent = array48(&HashAlgorithm::Sha384.digest(input.intent))?;
@@ -1500,27 +1745,38 @@ mod tests {
         }
     }
 
-    fn path_entries(paths: &[&[u8]]) -> BTreeMap<Vec<u8>, Entry> {
-        paths
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                (
-                    path.to_vec(),
-                    Entry {
-                        kind: EntryKind::File,
-                        target: ObjectId::of_encoded(HashAlgorithm::Sha384, &[index as u8]),
-                    },
-                )
-            })
-            .collect()
+    fn changed_targets(
+        old_paths: &[&[u8]],
+        new_paths: &[&[u8]],
+    ) -> BTreeMap<Vec<u8>, ChangedTargets> {
+        let mut changed: BTreeMap<Vec<u8>, ChangedTargets> = BTreeMap::new();
+        for (index, path) in old_paths.iter().enumerate() {
+            let target = ObjectId::of_encoded(HashAlgorithm::Sha384, &[index as u8]);
+            changed
+                .entry(path.to_vec())
+                .or_insert(ChangedTargets {
+                    old: None,
+                    new: None,
+                })
+                .old = Some(target);
+        }
+        for (index, path) in new_paths.iter().enumerate() {
+            let target = ObjectId::of_encoded(HashAlgorithm::Sha384, &[index as u8 + 128]);
+            changed
+                .entry(path.to_vec())
+                .or_insert(ChangedTargets {
+                    old: None,
+                    new: None,
+                })
+                .new = Some(target);
+        }
+        changed
     }
 
     #[test]
     fn m7_proposal_paths_nested_and_spaced_bytes_remain_canonical() {
-        let old = BTreeMap::new();
-        let new = path_entries(&[b"nested/child.txt", b"nested/spaced name.txt"]);
-        let paths = canonical_changed_paths(&old, &new, NameFolding::default()).unwrap();
+        let changed = changed_targets(&[], &[b"nested/child.txt", b"nested/spaced name.txt"]);
+        let paths = canonical_changed_paths(&changed, NameFolding::default()).unwrap();
         assert_eq!(
             paths,
             vec![
@@ -1588,9 +1844,8 @@ mod tests {
     fn m7_proposal_paths_preserve_literal_posix_backslash_bytes() {
         let literal = b"literal\\posix-name.txt".as_slice();
         assert_eq!(changed_path_shape_error(literal), None);
-        let old = BTreeMap::new();
-        let new = path_entries(&[literal]);
-        let paths = canonical_changed_paths(&old, &new, NameFolding::default()).unwrap();
+        let changed = changed_targets(&[], &[literal]);
+        let paths = canonical_changed_paths(&changed, NameFolding::default()).unwrap();
         assert_eq!(paths, vec![literal.to_vec()]);
     }
 
@@ -1604,10 +1859,9 @@ mod tests {
             (b"Src/File.txt".as_slice(), b"src/file.txt".as_slice()),
             ("caf\u{e9}.txt".as_bytes(), "cafe\u{301}.txt".as_bytes()),
         ] {
-            let old = BTreeMap::new();
-            let new = path_entries(&[pair.0, pair.1]);
+            let changed = changed_targets(&[], &[pair.0, pair.1]);
             assert!(matches!(
-                canonical_changed_paths(&old, &new, folding),
+                canonical_changed_paths(&changed, folding),
                 Err(ProofSnapshotError::NormalizationCollision)
             ));
         }
@@ -1619,9 +1873,8 @@ mod tests {
             case: true,
             normalization: crate::wc::portable::Normalization::None,
         };
-        let old = path_entries(&[b"README.txt"]);
-        let new = path_entries(&[b"readme.txt"]);
-        let paths = canonical_changed_paths(&old, &new, folding).unwrap();
+        let changed = changed_targets(&[b"README.txt"], &[b"readme.txt"]);
+        let paths = canonical_changed_paths(&changed, folding).unwrap();
         assert_eq!(paths, vec![b"README.txt".to_vec(), b"readme.txt".to_vec()]);
     }
 
@@ -2278,5 +2531,696 @@ mod tests {
                 .unwrap_err();
         assert_eq!(err.code, RefusalCode::AcwPolicyMismatch);
         assert_eq!(err.field, "warrant.policy");
+    }
+
+    struct CountingStore<'a> {
+        inner: &'a dyn ObjectStore,
+        gets: RefCell<HashMap<ObjectId, usize>>,
+    }
+
+    impl<'a> CountingStore<'a> {
+        fn new(inner: &'a dyn ObjectStore) -> Self {
+            Self {
+                inner,
+                gets: RefCell::new(HashMap::new()),
+            }
+        }
+
+        fn total_gets(&self) -> usize {
+            self.gets.borrow().values().sum()
+        }
+
+        fn get_count(&self, id: &ObjectId) -> usize {
+            self.gets.borrow().get(id).copied().unwrap_or(0)
+        }
+    }
+
+    impl ObjectStore for CountingStore<'_> {
+        fn put(&self, encoded: &[u8]) -> Result<ObjectId, KernelError> {
+            self.inner.put(encoded)
+        }
+
+        fn get(&self, id: &ObjectId) -> Result<Vec<u8>, KernelError> {
+            *self.gets.borrow_mut().entry(id.clone()).or_insert(0) += 1;
+            self.inner.get(id)
+        }
+
+        fn contains(&self, id: &ObjectId) -> Result<bool, KernelError> {
+            self.inner.contains(id)
+        }
+    }
+
+    fn put_blob(store: &dyn ObjectStore, data: &[u8]) -> ObjectId {
+        pqvcs_kernel::chunk::store_file(
+            store,
+            HashAlgorithm::Sha384,
+            data,
+            &pqvcs_kernel::chunk::ChunkerParams::default(),
+        )
+        .unwrap()
+    }
+
+    fn put_tree(store: &dyn ObjectStore, entries: Vec<TreeEntry>) -> ObjectId {
+        let tree = Tree::new(entries).unwrap();
+        store.put(&tree.encode().unwrap()).unwrap()
+    }
+
+    struct ReferenceProposalFields {
+        paths: Vec<Vec<u8>>,
+        input_object_ids: Vec<[u8; DIGEST_LEN]>,
+        output_object_ids: Vec<[u8; DIGEST_LEN]>,
+    }
+
+    /// Reference implementation matching the original `flatten_root` + `changed_paths` +
+    /// `object_set` algorithm for byte-identical parity checks.
+    fn reference_proposal_fields(
+        store: &dyn ObjectStore,
+        old_view_id: &ObjectId,
+        old_rev_id: &ObjectId,
+        old_tree_id: &ObjectId,
+        new_view_id: &ObjectId,
+        new_rev_id: &ObjectId,
+        new_tree_id: &ObjectId,
+    ) -> ReferenceProposalFields {
+        use crate::wc::state::Entry;
+        use crate::wc::tree::{flatten, EmptyDirs};
+
+        fn ref_flatten(store: &dyn ObjectStore, id: &ObjectId) -> BTreeMap<Vec<u8>, Entry> {
+            let tree = Tree::decode(&store.get(id).unwrap()).unwrap();
+            let mut flat = BTreeMap::new();
+            flatten(store, &tree, &mut flat, None, EmptyDirs::Keep).unwrap();
+            flat
+        }
+
+        fn ref_at_or_under(path: &[u8], prefix: &[u8]) -> bool {
+            path == prefix
+                || (path.len() > prefix.len()
+                    && path.starts_with(prefix)
+                    && path.get(prefix.len()) == Some(&b'/'))
+        }
+
+        fn ref_collect(
+            store: &dyn ObjectStore,
+            tree_id: &ObjectId,
+            prefix: &[u8],
+            paths: &[Vec<u8>],
+            out: &mut BTreeSet<[u8; DIGEST_LEN]>,
+        ) {
+            out.insert(object48(tree_id).unwrap());
+            let tree = Tree::decode(&store.get(tree_id).unwrap()).unwrap();
+            for entry in tree.entries() {
+                if entry.kind != EntryKind::Directory {
+                    continue;
+                }
+                let child = join(prefix, &entry.name);
+                if paths.iter().any(|p| ref_at_or_under(p, &child)) {
+                    ref_collect(store, &entry.target, &child, paths, out);
+                }
+            }
+        }
+
+        let old_flat = ref_flatten(store, old_tree_id);
+        let new_flat = ref_flatten(store, new_tree_id);
+        let paths: Vec<Vec<u8>> = old_flat
+            .keys()
+            .chain(new_flat.keys())
+            .filter(|p| old_flat.get(*p) != new_flat.get(*p))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+
+        let mut input_set = BTreeSet::new();
+        for id in [old_view_id, old_rev_id, old_tree_id] {
+            input_set.insert(object48(id).unwrap());
+        }
+        for path in &paths {
+            if let Some(entry) = old_flat.get(path) {
+                input_set.insert(object48(&entry.target).unwrap());
+            }
+        }
+        ref_collect(store, old_tree_id, b"", &paths, &mut input_set);
+
+        let mut output_set = BTreeSet::new();
+        for id in [new_view_id, new_rev_id, new_tree_id] {
+            output_set.insert(object48(id).unwrap());
+        }
+        for path in &paths {
+            if let Some(entry) = new_flat.get(path) {
+                output_set.insert(object48(&entry.target).unwrap());
+            }
+        }
+        ref_collect(store, new_tree_id, b"", &paths, &mut output_set);
+
+        ReferenceProposalFields {
+            paths,
+            input_object_ids: input_set.into_iter().collect(),
+            output_object_ids: output_set.into_iter().collect(),
+        }
+    }
+
+    fn setup_synthetic_scan(
+        f: &mut Fixture,
+        old_tree_id: ObjectId,
+        new_tree_id: ObjectId,
+    ) -> (ObjectId, ObjectId, RevisionScan, ObjectId, ObjectId) {
+        let now = <pqvcs_kernel::clock::SystemClock as pqvcs_kernel::clock::Clock>::now(
+            &pqvcs_kernel::clock::SystemClock,
+        );
+        let old_change = Change {
+            id: pqvcs_kernel::history::ChangeId::random().unwrap(),
+            parents: Vec::new(),
+            predecessors: Vec::new(),
+            tree: old_tree_id,
+            description: b"old".to_vec(),
+            time: now,
+        };
+        let old_rev_id = f.repo.store().put(&old_change.encode().unwrap()).unwrap();
+        let old_view = View::new(old_rev_id.clone(), Vec::new()).unwrap();
+        let old_view_id = f.repo.store().put(&old_view.encode().unwrap()).unwrap();
+        record(
+            &f.repo,
+            &mut f.idx,
+            &f.device,
+            op_type::SNAPSHOT,
+            &old_view,
+            std::slice::from_ref(&old_rev_id),
+            None,
+        )
+        .unwrap();
+
+        let new_change = Change {
+            id: old_change.id,
+            parents: Vec::new(),
+            predecessors: vec![old_rev_id.clone()],
+            tree: new_tree_id,
+            description: b"new".to_vec(),
+            time: now,
+        };
+        let new_rev_id = f.repo.store().put(&new_change.encode().unwrap()).unwrap();
+        let new_view = View::new(new_rev_id.clone(), Vec::new()).unwrap();
+        let new_view_id = f.repo.store().put(&new_view.encode().unwrap()).unwrap();
+        let scan = RevisionScan {
+            changed: Some((new_view, new_rev_id.clone())),
+            state: crate::wc::state::WcState::default(),
+            report: crate::wc::scan::SnapshotReport::default(),
+        };
+        (old_view_id, old_rev_id, scan, new_view_id, new_rev_id)
+    }
+
+    fn measure_single_file_edit_reads(dir_count: usize) -> usize {
+        let mut f = fixture();
+        init(&mut f);
+        let store = f.repo.store();
+        let mut old_entries = Vec::with_capacity(dir_count);
+        let mut new_entries = Vec::with_capacity(dir_count);
+        let mut unchanged_subtree_ids = Vec::new();
+
+        for i in 0..dir_count {
+            let dir_name = format!("dir_{i:04}").into_bytes();
+            if i == 0 {
+                let old_blob = put_blob(store, b"before");
+                let new_blob = put_blob(store, b"after");
+                let old_deep = put_tree(
+                    store,
+                    vec![TreeEntry {
+                        name: b"file.txt".to_vec(),
+                        kind: EntryKind::File,
+                        target: old_blob,
+                    }],
+                );
+                let new_deep = put_tree(
+                    store,
+                    vec![TreeEntry {
+                        name: b"file.txt".to_vec(),
+                        kind: EntryKind::File,
+                        target: new_blob,
+                    }],
+                );
+                let old_dir = put_tree(
+                    store,
+                    vec![TreeEntry {
+                        name: b"nested".to_vec(),
+                        kind: EntryKind::Directory,
+                        target: old_deep,
+                    }],
+                );
+                let new_dir = put_tree(
+                    store,
+                    vec![TreeEntry {
+                        name: b"nested".to_vec(),
+                        kind: EntryKind::Directory,
+                        target: new_deep,
+                    }],
+                );
+                old_entries.push(TreeEntry {
+                    name: dir_name.clone(),
+                    kind: EntryKind::Directory,
+                    target: old_dir,
+                });
+                new_entries.push(TreeEntry {
+                    name: dir_name,
+                    kind: EntryKind::Directory,
+                    target: new_dir,
+                });
+            } else {
+                let blob = put_blob(store, format!("unchanged-{i}").as_bytes());
+                let deep = put_tree(
+                    store,
+                    vec![TreeEntry {
+                        name: b"keep.txt".to_vec(),
+                        kind: EntryKind::File,
+                        target: blob,
+                    }],
+                );
+                let dir = put_tree(
+                    store,
+                    vec![TreeEntry {
+                        name: b"nested".to_vec(),
+                        kind: EntryKind::Directory,
+                        target: deep.clone(),
+                    }],
+                );
+                unchanged_subtree_ids.push(deep);
+                unchanged_subtree_ids.push(dir.clone());
+                old_entries.push(TreeEntry {
+                    name: dir_name.clone(),
+                    kind: EntryKind::Directory,
+                    target: dir.clone(),
+                });
+                new_entries.push(TreeEntry {
+                    name: dir_name,
+                    kind: EntryKind::Directory,
+                    target: dir,
+                });
+            }
+        }
+
+        let old_root = put_tree(store, old_entries);
+        let new_root = put_tree(store, new_entries);
+        let (old_view_id, old_rev_id, scan, new_view_id, new_rev_id) =
+            setup_synthetic_scan(&mut f, old_root.clone(), new_root.clone());
+
+        let counting = CountingStore::new(f.repo.store());
+        let snap =
+            capture_scan_with_store(&f.repo, &f.idx, &scan, input(&f.device), &counting).unwrap();
+
+        for id in &unchanged_subtree_ids {
+            assert_eq!(
+                counting.get_count(id),
+                0,
+                "unchanged subtree {id:?} must not be read"
+            );
+        }
+
+        for (id, &count) in counting.gets.borrow().iter() {
+            assert_eq!(
+                count, 1,
+                "object {id:?} should be read at most once, got {count}"
+            );
+        }
+
+        let expected = reference_proposal_fields(
+            f.repo.store(),
+            &old_view_id,
+            &old_rev_id,
+            &old_root,
+            &new_view_id,
+            &new_rev_id,
+            &new_root,
+        );
+        assert_eq!(snap.proposal.paths, expected.paths);
+        assert_eq!(snap.proposal.input_object_ids, expected.input_object_ids);
+        assert_eq!(snap.proposal.output_object_ids, expected.output_object_ids);
+
+        counting.total_gets()
+    }
+
+    #[test]
+    fn single_file_edit_does_not_read_unchanged_subtrees_and_scales_constantly() {
+        let reads_5 = measure_single_file_edit_reads(5);
+        let reads_25 = measure_single_file_edit_reads(25);
+        let reads_100 = measure_single_file_edit_reads(100);
+        assert_eq!(reads_5, 12);
+        assert_eq!(reads_5, reads_25);
+        assert_eq!(reads_25, reads_100);
+    }
+
+    #[test]
+    fn structural_diff_preserves_empty_dirs_and_type_transitions() {
+        let mut f = fixture();
+        init(&mut f);
+        let store = f.repo.store();
+
+        let empty_tree = put_tree(store, Vec::new());
+        let blob_a = put_blob(store, b"a");
+        let blob_b = put_blob(store, b"b");
+        let blob_c = put_blob(store, b"c");
+        let non_empty_old = put_tree(
+            store,
+            vec![
+                TreeEntry {
+                    name: b"one.txt".to_vec(),
+                    kind: EntryKind::File,
+                    target: blob_a.clone(),
+                },
+                TreeEntry {
+                    name: b"two.txt".to_vec(),
+                    kind: EntryKind::File,
+                    target: blob_b.clone(),
+                },
+            ],
+        );
+        let non_empty_new = put_tree(
+            store,
+            vec![TreeEntry {
+                name: b"nested.txt".to_vec(),
+                kind: EntryKind::File,
+                target: blob_c.clone(),
+            }],
+        );
+
+        let old_root = put_tree(
+            store,
+            vec![
+                // Unchanged empty dir
+                TreeEntry {
+                    name: b"empty_keep".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: empty_tree.clone(),
+                },
+                // Removed empty dir
+                TreeEntry {
+                    name: b"empty_removed".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: empty_tree.clone(),
+                },
+                // Empty dir -> non-empty dir
+                TreeEntry {
+                    name: b"empty_to_full".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: empty_tree.clone(),
+                },
+                // File -> non-empty dir
+                TreeEntry {
+                    name: b"file_to_dir".to_vec(),
+                    kind: EntryKind::File,
+                    target: blob_a.clone(),
+                },
+                // Non-empty dir -> file
+                TreeEntry {
+                    name: b"dir_to_file".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: non_empty_old,
+                },
+            ],
+        );
+        let new_root = put_tree(
+            store,
+            vec![
+                TreeEntry {
+                    name: b"empty_added".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: empty_tree.clone(),
+                },
+                TreeEntry {
+                    name: b"empty_keep".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: empty_tree,
+                },
+                TreeEntry {
+                    name: b"empty_to_full".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: non_empty_new.clone(),
+                },
+                TreeEntry {
+                    name: b"file_to_dir".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: non_empty_new,
+                },
+                TreeEntry {
+                    name: b"dir_to_file".to_vec(),
+                    kind: EntryKind::File,
+                    target: blob_b,
+                },
+            ],
+        );
+
+        let (old_view_id, old_rev_id, scan, new_view_id, new_rev_id) =
+            setup_synthetic_scan(&mut f, old_root.clone(), new_root.clone());
+        let snap = capture_scan(&f.repo, &f.idx, &scan, input(&f.device)).unwrap();
+        let expected = reference_proposal_fields(
+            f.repo.store(),
+            &old_view_id,
+            &old_rev_id,
+            &old_root,
+            &new_view_id,
+            &new_rev_id,
+            &new_root,
+        );
+
+        assert_eq!(snap.proposal.paths, expected.paths);
+        assert_eq!(snap.proposal.input_object_ids, expected.input_object_ids);
+        assert_eq!(snap.proposal.output_object_ids, expected.output_object_ids);
+        assert!(snap.proposal.paths.contains(&b"empty_added".to_vec()));
+        assert!(snap.proposal.paths.contains(&b"empty_removed".to_vec()));
+        assert!(!snap.proposal.paths.contains(&b"empty_keep".to_vec()));
+        assert!(snap.proposal.paths.contains(&b"file_to_dir".to_vec()));
+        assert!(snap
+            .proposal
+            .paths
+            .contains(&b"file_to_dir/nested.txt".to_vec()));
+        assert!(snap.proposal.paths.contains(&b"dir_to_file".to_vec()));
+        assert!(snap
+            .proposal
+            .paths
+            .contains(&b"dir_to_file/one.txt".to_vec()));
+        assert!(snap
+            .proposal
+            .paths
+            .contains(&b"dir_to_file/two.txt".to_vec()));
+    }
+
+    #[test]
+    fn structural_diff_handles_opaque_directory_targets_as_leaves() {
+        let mut f = fixture();
+        init(&mut f);
+        let store = f.repo.store();
+        let opaque_old = put_blob(store, b"opaque-old");
+        let opaque_new = put_blob(store, b"opaque-new");
+
+        let old_root = put_tree(
+            store,
+            vec![TreeEntry {
+                name: b"opaque".to_vec(),
+                kind: EntryKind::Directory,
+                target: opaque_old.clone(),
+            }],
+        );
+        let new_root = put_tree(
+            store,
+            vec![TreeEntry {
+                name: b"opaque".to_vec(),
+                kind: EntryKind::Directory,
+                target: opaque_new.clone(),
+            }],
+        );
+
+        let (_old_view_id, _old_rev_id, scan, _new_view_id, _new_rev_id) =
+            setup_synthetic_scan(&mut f, old_root, new_root);
+        let snap = capture_scan(&f.repo, &f.idx, &scan, input(&f.device)).unwrap();
+        assert_eq!(snap.proposal.paths, vec![b"opaque".to_vec()]);
+        assert!(snap
+            .proposal
+            .input_object_ids
+            .contains(&object48(&opaque_old).unwrap()));
+        assert!(snap
+            .proposal
+            .output_object_ids
+            .contains(&object48(&opaque_new).unwrap()));
+    }
+
+    #[test]
+    fn sibling_names_with_dash_and_dot_do_not_mask_subtrees() {
+        let mut f = fixture();
+        init(&mut f);
+        let store = f.repo.store();
+        let b1 = put_blob(store, b"v1");
+        let b2 = put_blob(store, b"v2");
+        let b3 = put_blob(store, b"v3");
+        let b4 = put_blob(store, b"v4");
+
+        let dir_a_old = put_tree(
+            store,
+            vec![TreeEntry {
+                name: b"c".to_vec(),
+                kind: EntryKind::File,
+                target: b1.clone(),
+            }],
+        );
+        let dir_a_new = put_tree(
+            store,
+            vec![TreeEntry {
+                name: b"c".to_vec(),
+                kind: EntryKind::File,
+                target: b2.clone(),
+            }],
+        );
+
+        // Case 1: both `a-b`, `a.c`, and `a/c` change; verify sorting and object sets.
+        let old_root = put_tree(
+            store,
+            vec![
+                TreeEntry {
+                    name: b"a".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: dir_a_old.clone(),
+                },
+                TreeEntry {
+                    name: b"a-b".to_vec(),
+                    kind: EntryKind::File,
+                    target: b3.clone(),
+                },
+                TreeEntry {
+                    name: b"a.c".to_vec(),
+                    kind: EntryKind::File,
+                    target: b3.clone(),
+                },
+            ],
+        );
+        let new_root = put_tree(
+            store,
+            vec![
+                TreeEntry {
+                    name: b"a".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: dir_a_new.clone(),
+                },
+                TreeEntry {
+                    name: b"a-b".to_vec(),
+                    kind: EntryKind::File,
+                    target: b4.clone(),
+                },
+                TreeEntry {
+                    name: b"a.c".to_vec(),
+                    kind: EntryKind::File,
+                    target: b4.clone(),
+                },
+            ],
+        );
+
+        let (old_view_id, old_rev_id, scan, new_view_id, new_rev_id) =
+            setup_synthetic_scan(&mut f, old_root.clone(), new_root.clone());
+        let snap = capture_scan(&f.repo, &f.idx, &scan, input(&f.device)).unwrap();
+        let expected = reference_proposal_fields(
+            f.repo.store(),
+            &old_view_id,
+            &old_rev_id,
+            &old_root,
+            &new_view_id,
+            &new_rev_id,
+            &new_root,
+        );
+        assert_eq!(
+            snap.proposal.paths,
+            vec![b"a-b".to_vec(), b"a.c".to_vec(), b"a/c".to_vec()]
+        );
+        assert_eq!(snap.proposal.paths, expected.paths);
+        assert_eq!(snap.proposal.input_object_ids, expected.input_object_ids);
+        assert_eq!(snap.proposal.output_object_ids, expected.output_object_ids);
+        assert!(snap
+            .proposal
+            .input_object_ids
+            .contains(&object48(&dir_a_old).unwrap()));
+        assert!(snap
+            .proposal
+            .output_object_ids
+            .contains(&object48(&dir_a_new).unwrap()));
+
+        // Case 2: only `a-b` and `a.c` change; directory `a` is unchanged and must not be read.
+        let new_root_siblings_only = put_tree(
+            f.repo.store(),
+            vec![
+                TreeEntry {
+                    name: b"a".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: dir_a_old.clone(),
+                },
+                TreeEntry {
+                    name: b"a-b".to_vec(),
+                    kind: EntryKind::File,
+                    target: b4.clone(),
+                },
+                TreeEntry {
+                    name: b"a.c".to_vec(),
+                    kind: EntryKind::File,
+                    target: b4,
+                },
+            ],
+        );
+        let (_ov, _or, scan2, _nv, _nr) =
+            setup_synthetic_scan(&mut f, old_root, new_root_siblings_only);
+        let counting = CountingStore::new(f.repo.store());
+        let snap2 =
+            capture_scan_with_store(&f.repo, &f.idx, &scan2, input(&f.device), &counting).unwrap();
+        assert_eq!(snap2.proposal.paths, vec![b"a-b".to_vec(), b"a.c".to_vec()]);
+        assert_eq!(counting.get_count(&dir_a_old), 0);
+    }
+
+    #[test]
+    fn structural_diff_refuses_changes_exceeding_pcc_max_paths() {
+        let mut f = fixture();
+        init(&mut f);
+        let store = f.repo.store();
+        let blob = put_blob(store, b"payload");
+        let old_root = put_tree(store, Vec::new());
+        let entries: Vec<TreeEntry> = (0..=PCC_MAX_PATHS)
+            .map(|i| TreeEntry {
+                name: format!("file_{i:05}.txt").into_bytes(),
+                kind: EntryKind::File,
+                target: blob.clone(),
+            })
+            .collect();
+        let new_root = put_tree(store, entries);
+        let (_ov, _or, scan, _nv, _nr) = setup_synthetic_scan(&mut f, old_root, new_root);
+        let err = capture_scan(&f.repo, &f.idx, &scan, input(&f.device)).unwrap_err();
+        assert!(matches!(err, ProofSnapshotError::TooManyPaths));
+    }
+
+    #[test]
+    fn structural_diff_enforces_tree_budget_depth_limit() {
+        let mut f = fixture();
+        init(&mut f);
+        let store = f.repo.store();
+        let old_root = put_tree(store, Vec::new());
+        let mut current = put_tree(
+            store,
+            vec![TreeEntry {
+                name: b"leaf.txt".to_vec(),
+                kind: EntryKind::File,
+                target: put_blob(store, b"deep"),
+            }],
+        );
+        // 256 nested directory levels exceeds TreeBudget MAX_DEPTH (256).
+        for _ in 0..256 {
+            current = put_tree(
+                store,
+                vec![TreeEntry {
+                    name: b"d".to_vec(),
+                    kind: EntryKind::Directory,
+                    target: current,
+                }],
+            );
+        }
+        let (_ov, _or, scan, _nv, _nr) = setup_synthetic_scan(&mut f, old_root, current);
+        let err = capture_scan(&f.repo, &f.idx, &scan, input(&f.device)).unwrap_err();
+        assert!(matches!(
+            err,
+            ProofSnapshotError::Cli(CliError::Kernel(KernelError::Decode(
+                pqvcs_kernel::DecodeError::InvalidValue {
+                    field: "working-copy tree depth limit",
+                }
+            )))
+        ));
     }
 }
