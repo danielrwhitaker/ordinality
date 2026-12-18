@@ -30,6 +30,7 @@ mod policy;
 #[cfg(feature = "provenance")]
 pub mod provenance;
 mod qualification;
+pub mod regular_file;
 mod repro;
 mod toml_input;
 

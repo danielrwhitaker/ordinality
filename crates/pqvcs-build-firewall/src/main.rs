@@ -1,12 +1,12 @@
 //! Executable workspace build firewall.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[cfg(feature = "provenance")]
 use pqvcs_build_firewall::attest_locked_graph;
-use pqvcs_build_firewall::{check_workspace, compare_builds, BuildRecord, Violation};
+use pqvcs_build_firewall::{check_workspace, compare_builds, regular_file, BuildRecord, Violation};
 
 fn print_usage(program: &str) {
     eprintln!("usage: {program} [--sources <dir>] [workspace-root]");
@@ -18,7 +18,7 @@ fn compare_builds_command(paths: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let load = |path: &String| {
-        std::fs::read_to_string(path)
+        regular_file::read_to_string_bounded(Path::new(path), regular_file::MAX_BUILD_RECORD_BYTES)
             .map_err(|error| format!("{path}: {error}"))
             .and_then(|text| BuildRecord::parse(&text).map_err(|error| format!("{path}: {error}")))
     };

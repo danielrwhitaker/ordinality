@@ -22,6 +22,7 @@ use aws_lc_rs::digest;
 
 use crate::lockfile::parse_cargo_lock;
 use crate::policy::{is_sha256_hex, parse_approved_policy, PackageKind};
+use crate::regular_file;
 use crate::LockedGraphPermit;
 
 /// One registry package in the qualified locked closure.
@@ -543,9 +544,11 @@ pub fn attest_locked_graph(
 }
 
 fn read_input(path: &Path, input: &'static str) -> Result<String, ProvenanceRefusal> {
-    fs::read_to_string(path).map_err(|error| ProvenanceRefusal::Input {
-        input,
-        detail: format!("{}: {error}", path.display()),
+    regular_file::read_to_string_bounded(path, regular_file::MAX_MANIFEST_BYTES).map_err(|error| {
+        ProvenanceRefusal::Input {
+            input,
+            detail: format!("{}: {error}", path.display()),
+        }
     })
 }
 
@@ -656,21 +659,14 @@ impl SourceReader for DirectorySourceReader {
             ));
         }
         let path = self.path(name, version);
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
+        let file = match regular_file::open_no_follow(&path) {
+            Ok(regular_file::OpenOutcome::File(file)) => file,
+            Ok(regular_file::OpenOutcome::Symlink) => return Ok(Some(SourceArchive::Symlink)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        if metadata.file_type().is_symlink() {
-            return Ok(Some(SourceArchive::Symlink));
-        }
-        if !metadata.file_type().is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "archive path is not a regular file",
-            ));
-        }
-        fs::read(path).map(|bytes| Some(SourceArchive::Bytes(bytes)))
+        regular_file::read_file_bounded(file, regular_file::MAX_ARCHIVE_BYTES)
+            .map(|bytes| Some(SourceArchive::Bytes(bytes)))
     }
 
     fn count_unused_archives(

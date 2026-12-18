@@ -9,6 +9,7 @@ use std::process::Command;
 use crate::metadata::{
     parse_metadata, Metadata, NodeDep, Package, PackageDep, KIND_BUILD, KIND_NORMAL,
 };
+use crate::regular_file;
 use crate::toml_input::{
     inline_value, strip_comment as strip_toml_comment, unquote_key, unquote_string,
 };
@@ -260,10 +261,13 @@ fn check_workspace_with_options(
         source,
     })?;
     let manifest_path = root.join("Cargo.toml");
-    let workspace_toml = read_string(&manifest_path)?;
-    let cargo_lock = read_string(&root.join("Cargo.lock"))?;
-    let approved_policy = read_string(&root.join("supply-chain").join("approved-graph.toml"))?;
-    let cargo_deny = read_string(&root.join("deny.toml"))?;
+    let workspace_toml = read_string(&manifest_path, regular_file::MAX_MANIFEST_BYTES)?;
+    let cargo_lock = read_string(&root.join("Cargo.lock"), regular_file::MAX_MANIFEST_BYTES)?;
+    let approved_policy = read_string(
+        &root.join("supply-chain").join("approved-graph.toml"),
+        regular_file::MAX_MANIFEST_BYTES,
+    )?;
+    let cargo_deny = read_string(&root.join("deny.toml"), regular_file::MAX_MANIFEST_BYTES)?;
     // `--all-features` is the conservative feature universe: Cargo feature
     // activation is additive, so a graph qualified there qualifies every
     // smaller feature selection checked by the scripts. It also matches the
@@ -278,8 +282,8 @@ fn check_workspace_with_options(
     Ok(report)
 }
 
-fn read_string(path: &Path) -> Result<String, FirewallError> {
-    fs::read_to_string(path).map_err(|source| FirewallError::Io {
+fn read_string(path: &Path, max_bytes: u64) -> Result<String, FirewallError> {
+    regular_file::read_to_string_bounded(path, max_bytes).map_err(|source| FirewallError::Io {
         path: path.display().to_string(),
         source,
     })
@@ -292,7 +296,7 @@ fn load_sources(root: &Path) -> Result<Vec<SourceFile>, FirewallError> {
     let mut sources = Vec::new();
     for path in files {
         sources.push(SourceFile {
-            text: read_string(&path)?,
+            text: read_string(&path, regular_file::MAX_SOURCE_BYTES)?,
             path,
         });
     }
