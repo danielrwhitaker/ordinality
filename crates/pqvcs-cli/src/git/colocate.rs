@@ -1,8 +1,8 @@
 //! Setting up a Git repository beside ord at the same working-copy root.
 
 use std::ffi::OsStr;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::git::ObjectFormat;
@@ -16,6 +16,8 @@ use crate::CliError;
 const FORMAT: &str = "1";
 /// The line that hides the Repo_Dir from Git.
 const EXCLUDE_LINE: &[u8] = b"/.sor/";
+/// Maximum bytes read from `.git/info/exclude` before refusing as oversized.
+const MAX_EXCLUDE_BYTES: usize = 1 << 20;
 
 /// The contents of `.sor/git/config`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,14 +160,21 @@ fn config_path(repo: &Repo) -> PathBuf {
 
 /// Appends `/.sor/` to `.git/info/exclude` unless a line already equals it.
 fn add_exclude(dot_git: &Path) -> Result<(), CliError> {
-    let info = dot_git.join("info");
-    fs::create_dir_all(&info).map_err(|source| io_err(&info, source))?;
-    let path = info.join("exclude");
-    let existing = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(source) => return Err(io_err(&path, source)),
-    };
+    let path = dot_git.join("info").join("exclude");
+    let mut file = open_exclude_file(dot_git, &path)?;
+    let mut existing = Vec::new();
+    Read::take(&mut file, (MAX_EXCLUDE_BYTES as u64).saturating_add(1))
+        .read_to_end(&mut existing)
+        .map_err(|source| io_err(&path, source))?;
+    if existing.len() > MAX_EXCLUDE_BYTES {
+        return Err(io_err(
+            &path,
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "exclude file exceeds maximum size",
+            ),
+        ));
+    }
     let present = existing
         .split(|&byte| byte == b'\n')
         .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == EXCLUDE_LINE);
@@ -178,14 +187,138 @@ fn add_exclude(dot_git: &Path) -> Result<(), CliError> {
     }
     addition.extend_from_slice(EXCLUDE_LINE);
     addition.push(b'\n');
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|source| io_err(&path, source))?;
     file.write_all(&addition)
         .and_then(|()| file.sync_all())
         .map_err(|source| io_err(&path, source))
+}
+
+/// Validates `.git/info` without following symlinks and opens `.git/info/exclude`
+/// once for both reading and appending, refusing symlinks, reparse points, and
+/// non-regular files.
+#[cfg(unix)]
+fn open_exclude_file(dot_git: &Path, exclude_path: &Path) -> Result<File, CliError> {
+    use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
+    use rustix::io::Errno;
+
+    let info = dot_git.join("info");
+    let dot_git_fd = open(
+        dot_git,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|source| io_err(dot_git, io::Error::from(source)))?;
+    match mkdirat(&dot_git_fd, "info", Mode::RWXU | Mode::RWXG | Mode::RWXO) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(source) => return Err(io_err(&info, io::Error::from(source))),
+    }
+    let info_fd = openat(
+        &dot_git_fd,
+        "info",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|source| io_err(&info, io::Error::from(source)))?;
+    let exclude_fd = openat(
+        &info_fd,
+        "exclude",
+        OFlags::RDWR
+            | OFlags::CREATE
+            | OFlags::APPEND
+            | OFlags::NOFOLLOW
+            | OFlags::NONBLOCK
+            | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH,
+    )
+    .map_err(|source| io_err(exclude_path, io::Error::from(source)))?;
+    let file = File::from(exclude_fd);
+    let metadata = file
+        .metadata()
+        .map_err(|source| io_err(exclude_path, source))?;
+    if !metadata.is_file() {
+        return Err(io_err(
+            exclude_path,
+            io::Error::new(io::ErrorKind::InvalidData, "expected a regular file"),
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_exclude_file(dot_git: &Path, exclude_path: &Path) -> Result<File, CliError> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+
+    let info = dot_git.join("info");
+    match fs::symlink_metadata(&info) {
+        Ok(meta) => {
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io_err(
+                    &info,
+                    io::Error::new(io::ErrorKind::InvalidData, "expected a directory"),
+                ));
+            }
+        }
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(&info).map_err(|source| io_err(&info, source))?;
+        }
+        Err(source) => return Err(io_err(&info, source)),
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(exclude_path)
+        .map_err(|source| io_err(exclude_path, source))?;
+    let metadata = file
+        .metadata()
+        .map_err(|source| io_err(exclude_path, source))?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io_err(
+            exclude_path,
+            io::Error::new(io::ErrorKind::InvalidData, "expected a regular file"),
+        ));
+    }
+    Ok(file)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_exclude_file(dot_git: &Path, exclude_path: &Path) -> Result<File, CliError> {
+    use std::fs::OpenOptions;
+
+    let info = dot_git.join("info");
+    match fs::symlink_metadata(&info) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(io_err(
+                &info,
+                io::Error::new(io::ErrorKind::InvalidData, "expected a directory"),
+            ));
+        }
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(&info).map_err(|source| io_err(&info, source))?;
+        }
+        Err(source) => return Err(io_err(&info, source)),
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(exclude_path)
+        .map_err(|source| io_err(exclude_path, source))?;
+    let metadata = file
+        .metadata()
+        .map_err(|source| io_err(exclude_path, source))?;
+    if !metadata.is_file() {
+        return Err(io_err(
+            exclude_path,
+            io::Error::new(io::ErrorKind::InvalidData, "expected a regular file"),
+        ));
+    }
+    Ok(file)
 }
 
 /// Writes `.sor/git/config` through a flushed temporary file and a rename.
@@ -586,5 +719,104 @@ mod tests {
         assert!(is_colocated(&repo));
         assert!(matches!(read_config(&repo), Err(CliError::GitData(_))));
         assert!(matches!(colocate(&repo), Err(CliError::GitData(_))));
+    }
+
+    #[test]
+    fn colocate_creates_missing_info_dir_and_exclude_file() {
+        let (dir, _env) = isolated("colocate-missing-info");
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "--quiet"]);
+        let info = root.join(".git").join("info");
+        if info.exists() {
+            fs::remove_dir_all(&info).unwrap();
+        }
+        let repo = sor_repo(&root);
+
+        colocate(&repo).unwrap();
+        assert_set_up(&repo, "sha1");
+        assert_eq!(fs::read(info.join("exclude")).unwrap(), b"/.sor/\n");
+    }
+
+    #[test]
+    fn colocate_refuses_oversized_exclude_file() {
+        let (dir, _env) = isolated("colocate-oversized-exclude");
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "--quiet"]);
+        let exclude = root.join(".git").join("info").join("exclude");
+        let oversized = vec![b'a'; MAX_EXCLUDE_BYTES + 1];
+        fs::write(&exclude, &oversized).unwrap();
+        let repo = sor_repo(&root);
+
+        let err = colocate(&repo).unwrap_err();
+        assert!(matches!(err, CliError::Io { .. }), "{err}");
+        assert!(!is_colocated(&repo));
+        assert_eq!(fs::read(&exclude).unwrap(), oversized);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn colocate_refuses_symlinked_exclude_file() {
+        use std::os::unix::fs::symlink;
+
+        let (dir, _env) = isolated("colocate-symlink-exclude");
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "--quiet"]);
+        let outside = dir.path().join("outside-marker");
+        fs::write(&outside, b"initial\n").unwrap();
+        let exclude = root.join(".git").join("info").join("exclude");
+        let _ = fs::remove_file(&exclude);
+        symlink(&outside, &exclude).unwrap();
+        let repo = sor_repo(&root);
+
+        let err = colocate(&repo).unwrap_err();
+        assert!(matches!(err, CliError::Io { .. }), "{err}");
+        assert!(!is_colocated(&repo));
+        assert_eq!(fs::read(&outside).unwrap(), b"initial\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn colocate_refuses_symlinked_info_dir() {
+        use std::os::unix::fs::symlink;
+
+        let (dir, _env) = isolated("colocate-symlink-info");
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "--quiet"]);
+        let outside_info = dir.path().join("outside-info");
+        fs::create_dir_all(&outside_info).unwrap();
+        let info = root.join(".git").join("info");
+        if info.exists() {
+            fs::remove_dir_all(&info).unwrap();
+        }
+        symlink(&outside_info, &info).unwrap();
+        let repo = sor_repo(&root);
+
+        let err = colocate(&repo).unwrap_err();
+        assert!(matches!(err, CliError::Io { .. }), "{err}");
+        assert!(!is_colocated(&repo));
+        assert!(!outside_info.join("exclude").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn colocate_refuses_fifo_exclude_file() {
+        use rustix::fs::{mkfifoat, Mode, CWD};
+
+        let (dir, _env) = isolated("colocate-fifo-exclude");
+        let root = dir.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "--quiet"]);
+        let exclude = root.join(".git").join("info").join("exclude");
+        let _ = fs::remove_file(&exclude);
+        mkfifoat(CWD, &exclude, Mode::RUSR | Mode::WUSR).unwrap();
+        let repo = sor_repo(&root);
+
+        let err = colocate(&repo).unwrap_err();
+        assert!(matches!(err, CliError::Io { .. }), "{err}");
+        assert!(!is_colocated(&repo));
     }
 }
