@@ -482,7 +482,7 @@ pub struct HostedScopeService {
     reviews: BTreeMap<(HostedScope, [u8; 16]), ScopedReviewSubject>,
     exports: BTreeMap<(HostedScope, [u8; 16]), HostedExportJob>,
     retention: BTreeMap<HostedScope, (u64, RetentionTerms)>,
-    audit: Vec<HostedAuditEvent>,
+    audit: BTreeMap<HostedScope, Vec<HostedAuditEvent>>,
     mutation_counts: BTreeMap<HostedScope, u64>,
     transfer_events: u64,
 }
@@ -965,13 +965,7 @@ impl HostedScopeService {
         if !self.authorized(caller, scope, HostedOperation::ReadAudit) {
             return HostOutcome::DenyScope;
         }
-        HostOutcome::Accepted(
-            self.audit
-                .iter()
-                .filter(|event| event.scope == *scope)
-                .cloned()
-                .collect(),
-        )
+        HostOutcome::Accepted(self.audit.get(scope).cloned().unwrap_or_default())
     }
 
     /// Number of first-effect mutations in a scope. Exact retries do not increase it.
@@ -1133,14 +1127,17 @@ impl HostedScopeService {
         operation: HostedOperation,
         receipt: &MutationReceipt,
     ) {
-        self.audit.push(HostedAuditEvent {
-            scope: scope.clone(),
-            actor: caller.principal_id,
-            operation,
-            object_digest: receipt.object_digest,
-            revision: receipt.revision,
-            result: "host-accepted",
-        });
+        self.audit
+            .entry(scope.clone())
+            .or_default()
+            .push(HostedAuditEvent {
+                scope: scope.clone(),
+                actor: caller.principal_id,
+                operation,
+                object_digest: receipt.object_digest,
+                revision: receipt.revision,
+                result: "host-accepted",
+            });
     }
 
     fn record_transfer(&mut self, scope: &HostedScope) {
@@ -1527,5 +1524,279 @@ mod tests {
         assert_eq!(outcome, HostOutcome::Conflict);
         assert_eq!(service.active_policy_pin(&alpha), Some(active_pin));
         assert_eq!(service.policy_activation_count(&alpha), 0);
+    }
+
+    #[test]
+    fn hosted_scope_read_audit_empty_for_enrolled_scope() {
+        let (service, alpha, admin, _client) = enroll_alpha();
+        assert_eq!(
+            service.read_audit(admin, &alpha),
+            HostOutcome::Accepted(Vec::new())
+        );
+    }
+
+    #[test]
+    fn hosted_scope_read_audit_isolates_tenants_and_preserves_order() {
+        let (mut service, alpha, admin_a, client_a) = enroll_alpha();
+        let alpha_repo2 = scope(1, 3);
+        let beta = scope(2, 2);
+
+        let alpha_repo2_grants = preview(&alpha_repo2).requested_grants.clone();
+        assert!(matches!(
+            service
+                .enroll(
+                    &HostedRequestId::new(b"enroll-alpha-repo2".to_vec()).unwrap(),
+                    preview(&alpha_repo2),
+                    vec![
+                        (admin_a.principal_id, alpha_repo2_grants.clone()),
+                        (client_a.principal_id, alpha_repo2_grants),
+                    ],
+                )
+                .unwrap(),
+            HostOutcome::Accepted(_)
+        ));
+
+        let admin_b = HostedCaller::enrolled(beta.team_id, [20; 16]);
+        let client_b = HostedCaller::enrolled(beta.team_id, [21; 16]);
+        let beta_grants = preview(&beta).requested_grants.clone();
+        assert!(matches!(
+            service
+                .enroll(
+                    &HostedRequestId::new(b"enroll-beta".to_vec()).unwrap(),
+                    preview(&beta),
+                    vec![
+                        (admin_b.principal_id, beta_grants.clone()),
+                        (client_b.principal_id, beta_grants),
+                    ],
+                )
+                .unwrap(),
+            HostOutcome::Accepted(_)
+        ));
+
+        let write = |svc: &mut HostedScopeService,
+                     caller: HostedCaller,
+                     sc: &HostedScope,
+                     req: &[u8],
+                     label: &[u8],
+                     body: &[u8]| {
+            let outcome = svc
+                .write_evidence(
+                    caller,
+                    sc,
+                    &HostedRequestId::new(req.to_vec()).unwrap(),
+                    ScopedEvidence {
+                        scope: sc.clone(),
+                        class: EvidenceClass::AcceptedProofBytes,
+                        label: label.to_vec(),
+                        digest: sha384(body),
+                        bytes: body.to_vec(),
+                    },
+                )
+                .unwrap();
+            let HostOutcome::Accepted(receipt) = outcome else {
+                panic!("expected accepted write");
+            };
+            receipt
+        };
+
+        let a1 = write(&mut service, client_a, &alpha, b"a-w1", b"p1", b"alpha-1");
+        let b1 = write(&mut service, client_b, &beta, b"b-w1", b"p1", b"beta-1");
+        let a2_repo2 = write(
+            &mut service,
+            client_a,
+            &alpha_repo2,
+            b"a2-w1",
+            b"p1",
+            b"alpha-repo2-1",
+        );
+        let HostOutcome::Accepted(a_export) = service
+            .create_export(
+                client_a,
+                &alpha,
+                &HostedRequestId::new(b"a-exp1".to_vec()).unwrap(),
+                ExportSelection {
+                    scope: alpha.clone(),
+                    labels: BTreeSet::from([b"p1".to_vec()]),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected accepted export");
+        };
+        let b2 = write(&mut service, client_b, &beta, b"b-w2", b"p2", b"beta-2");
+        let HostOutcome::Accepted(a_retention) = service
+            .change_retention(
+                admin_a,
+                &alpha,
+                &HostedRequestId::new(b"a-ret1".to_vec()).unwrap(),
+                1,
+                RetentionTerms {
+                    retention_ms: 200,
+                    cancellation_export_ms: 40,
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected accepted retention change");
+        };
+
+        let HostOutcome::Accepted(alpha_events) = service.read_audit(admin_a, &alpha) else {
+            panic!("alpha admin must read alpha audit");
+        };
+        assert_eq!(
+            alpha_events,
+            vec![
+                HostedAuditEvent {
+                    scope: alpha.clone(),
+                    actor: client_a.principal_id,
+                    operation: HostedOperation::WriteEvidence,
+                    object_digest: a1.object_digest,
+                    revision: a1.revision,
+                    result: "host-accepted",
+                },
+                HostedAuditEvent {
+                    scope: alpha.clone(),
+                    actor: client_a.principal_id,
+                    operation: HostedOperation::ExportEvidence,
+                    object_digest: a_export.object_digest,
+                    revision: a_export.revision,
+                    result: "host-accepted",
+                },
+                HostedAuditEvent {
+                    scope: alpha.clone(),
+                    actor: admin_a.principal_id,
+                    operation: HostedOperation::ChangeRetention,
+                    object_digest: a_retention.object_digest,
+                    revision: a_retention.revision,
+                    result: "host-accepted",
+                },
+            ]
+        );
+
+        let HostOutcome::Accepted(alpha_repo2_events) = service.read_audit(admin_a, &alpha_repo2)
+        else {
+            panic!("alpha admin must read alpha_repo2 audit");
+        };
+        assert_eq!(
+            alpha_repo2_events,
+            vec![HostedAuditEvent {
+                scope: alpha_repo2.clone(),
+                actor: client_a.principal_id,
+                operation: HostedOperation::WriteEvidence,
+                object_digest: a2_repo2.object_digest,
+                revision: a2_repo2.revision,
+                result: "host-accepted",
+            }]
+        );
+
+        let HostOutcome::Accepted(beta_events) = service.read_audit(admin_b, &beta) else {
+            panic!("beta admin must read beta audit");
+        };
+        assert_eq!(
+            beta_events,
+            vec![
+                HostedAuditEvent {
+                    scope: beta.clone(),
+                    actor: client_b.principal_id,
+                    operation: HostedOperation::WriteEvidence,
+                    object_digest: b1.object_digest,
+                    revision: b1.revision,
+                    result: "host-accepted",
+                },
+                HostedAuditEvent {
+                    scope: beta.clone(),
+                    actor: client_b.principal_id,
+                    operation: HostedOperation::WriteEvidence,
+                    object_digest: b2.object_digest,
+                    revision: b2.revision,
+                    result: "host-accepted",
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn hosted_scope_read_audit_denies_cross_team_unauthorized_and_unenrolled() {
+        let (mut service, alpha, admin, client) = enroll_alpha();
+        let beta_caller = HostedCaller::enrolled([2; 16], [20; 16]);
+        let unenrolled_scope = scope(9, 9);
+
+        assert_eq!(
+            service.read_audit(beta_caller, &alpha),
+            HostOutcome::DenyScope
+        );
+        assert_eq!(
+            service.read_audit(admin, &unenrolled_scope),
+            HostOutcome::DenyScope
+        );
+
+        assert!(matches!(
+            service
+                .revoke_grant(
+                    admin,
+                    &alpha,
+                    &HostedRequestId::new(b"revoke-audit-reader".to_vec()).unwrap(),
+                    client.principal_id,
+                    HostedGrant::AuditReader,
+                )
+                .unwrap(),
+            HostOutcome::Accepted(_)
+        ));
+        assert_eq!(service.read_audit(client, &alpha), HostOutcome::DenyScope);
+    }
+
+    #[test]
+    fn hosted_scope_audit_ignores_retry_conflict_and_denied_calls() {
+        let (mut service, alpha, admin, client) = enroll_alpha();
+        let beta_caller = HostedCaller::enrolled([2; 16], [20; 16]);
+        let req = HostedRequestId::new(b"write-1".to_vec()).unwrap();
+        let item = ScopedEvidence {
+            scope: alpha.clone(),
+            class: EvidenceClass::AcceptedProofBytes,
+            label: b"proof".to_vec(),
+            digest: sha384(b"proof-v1"),
+            bytes: b"proof-v1".to_vec(),
+        };
+
+        assert!(matches!(
+            service
+                .write_evidence(client, &alpha, &req, item.clone())
+                .unwrap(),
+            HostOutcome::Accepted(_)
+        ));
+        assert!(matches!(
+            service.write_evidence(client, &alpha, &req, item).unwrap(),
+            HostOutcome::InertRetry(_)
+        ));
+        let conflicting_item = ScopedEvidence {
+            scope: alpha.clone(),
+            class: EvidenceClass::AcceptedProofBytes,
+            label: b"proof".to_vec(),
+            digest: sha384(b"proof-v2"),
+            bytes: b"proof-v2".to_vec(),
+        };
+        assert_eq!(
+            service
+                .write_evidence(client, &alpha, &req, conflicting_item.clone())
+                .unwrap(),
+            HostOutcome::Conflict
+        );
+        assert_eq!(
+            service
+                .write_evidence(
+                    beta_caller,
+                    &alpha,
+                    &HostedRequestId::new(b"denied-write".to_vec()).unwrap(),
+                    conflicting_item,
+                )
+                .unwrap(),
+            HostOutcome::DenyScope
+        );
+
+        let HostOutcome::Accepted(events) = service.read_audit(admin, &alpha) else {
+            panic!("admin must read alpha audit");
+        };
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].operation, HostedOperation::WriteEvidence);
     }
 }
