@@ -36,6 +36,7 @@ pub mod git;
 pub mod hash;
 pub mod history;
 pub mod identity;
+pub mod json;
 pub mod log;
 pub mod merkle;
 pub mod object;
