@@ -270,6 +270,17 @@ pub(crate) fn scan_revision_with_store(
     include: &[Vec<u8>],
     scan_store: &dyn ObjectStore,
 ) -> Result<RevisionScan, CliError> {
+    scan_revision_with_store_at(repo, idx, include, scan_store, None)
+}
+
+/// [`scan_revision_with_store`] with an optional explicit revision timestamp.
+pub(crate) fn scan_revision_with_store_at(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
+    change_time: Option<u64>,
+) -> Result<RevisionScan, CliError> {
     let started = SystemClock.now();
     let store = repo.store();
     let view_id = idx
@@ -346,7 +357,7 @@ pub(crate) fn scan_revision_with_store(
             predecessors: vec![view.working_copy.clone()],
             tree: root,
             description: old_rev.description.clone(),
-            time: SystemClock.now(),
+            time: change_time.unwrap_or_else(|| SystemClock.now()),
         };
         let rev = scan_store.put(&change.encode()?)?;
         let new_view = View::new(rev.clone(), view.branches().to_vec())?;

@@ -46,6 +46,7 @@ const ALLOWED_PATH: &str = "demo/allowed.txt";
 const OUT_OF_SCOPE_PATH: &str = "demo/out-of-scope.txt";
 
 const AGENT_HELPER: &str = r#"import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -69,8 +70,24 @@ def main():
     root = Path.cwd()
 
     write_change(root, "demo/allowed.txt", "accepted Ordinality M6 pilot change\n")
+    issued_warrant = Path(positive_capture).parent / "issued-positive.acw"
+    human_env = dict(os.environ)
+    run_id = human_env.pop("ORD_AGENT_RUN")
+    human_env.pop("ORD_AGENT_KEY", None)
+    issue = subprocess.run(
+        [ord_bin, "proof", "warrant", "--run", run_id, "--output", str(issued_warrant)],
+        cwd=root,
+        env=human_env,
+        capture_output=True,
+    )
+    if issue.returncode != 0:
+        write_capture(positive_capture, issue)
+        sys.stdout.buffer.write(issue.stdout)
+        sys.stderr.buffer.write(issue.stderr)
+        return issue.returncode
+
     positive = subprocess.run(
-        [ord_bin, "proof", "create", "--json"],
+        [ord_bin, "proof", "create", "--json", "--warrant", str(issued_warrant)],
         cwd=root,
         capture_output=True,
     )

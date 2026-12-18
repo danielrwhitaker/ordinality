@@ -17,14 +17,15 @@ use pqvcs_cli::ops::{record, IndexedOp, OpIndex};
 use pqvcs_cli::repo::{LockMode, Repo};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::{
-    default_composite_algorithm, Profile, SecretKey, SECRET_KEY_TEXT_PREFIX,
+    default_composite_algorithm, KeyPair, Profile, SecretKey, Signature, SECRET_KEY_TEXT_PREFIX,
 };
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{Change, ChangeId, Tree, View};
 use pqvcs_kernel::log::OpLogFile;
 use pqvcs_kernel::record::{
-    op_type, ActionType, DelegationRecord, LocalOperationRecord, StoredRecord,
+    compute_use_key, op_type, sign_warrant, ActionType, AgentChangeWarrant, DelegationRecord,
+    LocalOperationRecord, StoredRecord,
 };
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::{device_entry_name, KeyStore};
@@ -355,14 +356,34 @@ fn json_string_field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// Positive then negative proof creation inside one live agent run. The
-/// negative attempt reuses the positive warrant as the demo contract's scope
-/// oracle and must leave every durable and Git publication byte untouched.
+/// human delegator explicitly issues a warrant for the allowed path before the
+/// positive attempt; the negative attempt reuses that warrant as the demo
+/// contract's scope oracle and must leave every durable and Git publication
+/// byte untouched.
 fn proof_scope_child(work: &Path) {
     let demo = work.join("demo");
     fs::create_dir_all(&demo).unwrap();
     fs::write(demo.join("allowed.txt"), b"accepted proof scope change\n").unwrap();
+    let fault_dir = PathBuf::from(std::env::var("ORD_AGENT_CHILD_SCAN").unwrap());
+    let run_hex = std::env::var(AGENT_RUN_VAR).unwrap();
+    let issued_warrant = fault_dir.join("issued-positive.acw");
+    let issue = Command::new(binary())
+        .args(["proof", "warrant", "--run", &run_hex, "--output"])
+        .arg(&issued_warrant)
+        .current_dir(work)
+        .env_remove(AGENT_RUN_VAR)
+        .env_remove(AGENT_KEY_VAR)
+        .output()
+        .unwrap();
+    assert!(
+        issue.status.success(),
+        "human warrant issuance failed: {}{}",
+        String::from_utf8_lossy(&issue.stdout),
+        String::from_utf8_lossy(&issue.stderr)
+    );
     let positive = Command::new(binary())
-        .args(["proof", "create", "--json"])
+        .args(["proof", "create", "--json", "--warrant"])
+        .arg(&issued_warrant)
         .current_dir(work)
         .output()
         .unwrap();
@@ -395,7 +416,6 @@ fn proof_scope_child(work: &Path) {
     let before = mutation_oracle(work);
     fs::write(demo.join("out-of-scope.txt"), b"first refused path\n").unwrap();
     fs::write(demo.join("zz-scope.txt"), b"second refused path\n").unwrap();
-    let fault_dir = PathBuf::from(std::env::var("ORD_AGENT_CHILD_SCAN").unwrap());
     let negative = Command::new(binary())
         .args(["proof", "create", "--json", "--warrant", &warrant])
         .current_dir(work)
@@ -438,6 +458,174 @@ fn proof_scope_child(work: &Path) {
     assert!(!fault_dir.join("index-done.reached").exists());
 }
 
+fn proof_missing_warrant_child(work: &Path) {
+    let scan_dir = PathBuf::from(std::env::var("ORD_AGENT_CHILD_SCAN").unwrap());
+    let empty_key_dir = scan_dir.join("empty-key-dir");
+    fs::create_dir_all(&empty_key_dir).unwrap();
+    set_mode(&empty_key_dir, 0o700);
+    let proof_out = scan_dir.join("should-not-exist.ocp");
+    let before = mutation_oracle(work);
+
+    fs::write(work.join("marker.txt"), b"agent-change\n").unwrap();
+    let out = Command::new(binary())
+        .args(["proof", "create", "--json", "--output"])
+        .arg(&proof_out)
+        .current_dir(work)
+        .env("PQVCS_KEY_DIR", &empty_key_dir)
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(work.join("marker.txt"));
+
+    assert!(
+        !out.status.success(),
+        "agent proof create without --warrant unexpectedly succeeded: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !combined.contains("Created device key"),
+        "must not mint a substitute device key: {combined}"
+    );
+    assert!(
+        combined.contains("--warrant"),
+        "error should direct caller to supply --warrant: {combined}"
+    );
+    assert_eq!(fs::read_dir(&empty_key_dir).unwrap().count(), 0);
+    assert!(!proof_out.exists());
+    assert!(!work.join(".sor/proofs").exists());
+    assert_eq!(mutation_oracle(work), before);
+}
+
+fn proof_wrong_delegator_child(work: &Path) {
+    let scan_dir = PathBuf::from(std::env::var("ORD_AGENT_CHILD_SCAN").unwrap());
+    let run_hex = std::env::var(AGENT_RUN_VAR).unwrap();
+    let run = hex::decode(&run_hex).unwrap();
+    let (delegation, delegation_id) = read_delegation(work, &run_hex);
+    let before = mutation_oracle(work);
+
+    fs::write(work.join("forged.txt"), b"forged delegator change\n").unwrap();
+    let substitute = KeyPair::generate(Profile::Default).unwrap();
+    let nonce = ChangeId::random().unwrap().0.to_vec();
+    let warrant_id = HashAlgorithm::Sha384.digest(&nonce);
+    let now = SystemClock.now();
+    let repo_id = {
+        let repo = Repo::open(work, LockMode::Read).unwrap();
+        repo.config().repository.to_vec()
+    };
+    let dummy_id = ObjectId::from_digest(HashAlgorithm::Sha384, &[1u8; 48]).unwrap();
+    let record = AgentChangeWarrant {
+        warrant_id: warrant_id.clone(),
+        nonce,
+        repository: repo_id.clone(),
+        branch_or_target: b"local".to_vec(),
+        run,
+        delegation: delegation_id,
+        agent_key: delegation.agent_public_key.key_id(),
+        delegator_key: substitute.key_id(),
+        action: ActionType::Land,
+        paths: vec![b"forged.txt".to_vec()],
+        previous_revision: dummy_id.clone(),
+        previous_tree: dummy_id.clone(),
+        proposal: dummy_id.clone(),
+        policy_digest: dummy_id.clone(),
+        policy_epoch: 0,
+        not_before: now,
+        expiry: delegation.expiry.min(now.saturating_add(300_000)),
+        maximum_one_use_window: 300_000,
+        use_key: compute_use_key(HashAlgorithm::Sha384, &repo_id, &warrant_id, &dummy_id).unwrap(),
+    };
+    let signed = sign_warrant(&record, &substitute, Profile::Default).unwrap();
+    let forged_path = scan_dir.join("forged-delegator.acw");
+    fs::write(
+        &forged_path,
+        StoredRecord::from_signed(&signed).encode().unwrap(),
+    )
+    .unwrap();
+
+    let out = Command::new(binary())
+        .args(["proof", "create", "--json", "--warrant"])
+        .arg(&forged_path)
+        .current_dir(work)
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(work.join("forged.txt"));
+
+    assert!(
+        !out.status.success(),
+        "warrant signed by substitute delegator unexpectedly succeeded"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ERR_ACW_KEY_MISMATCH") || stderr.contains("delegatorKeyId"),
+        "expected key mismatch error, got: {stderr}"
+    );
+    assert!(!work.join(".sor/proofs").exists());
+    assert_eq!(mutation_oracle(work), before);
+}
+
+fn proof_tampered_signature_child(work: &Path) {
+    let scan_dir = PathBuf::from(std::env::var("ORD_AGENT_CHILD_SCAN").unwrap());
+    let run_hex = std::env::var(AGENT_RUN_VAR).unwrap();
+    let before = mutation_oracle(work);
+
+    fs::write(work.join("tampered.txt"), b"tampered signature change\n").unwrap();
+    let valid_path = scan_dir.join("valid-before-tamper.acw");
+    let issue = Command::new(binary())
+        .args(["proof", "warrant", "--run", &run_hex, "--output"])
+        .arg(&valid_path)
+        .current_dir(work)
+        .env_remove(AGENT_RUN_VAR)
+        .env_remove(AGENT_KEY_VAR)
+        .output()
+        .unwrap();
+    assert!(
+        issue.status.success(),
+        "human warrant issuance failed: {}{}",
+        String::from_utf8_lossy(&issue.stdout),
+        String::from_utf8_lossy(&issue.stderr)
+    );
+
+    let bytes = fs::read(&valid_path).unwrap();
+    let mut signed = StoredRecord::decode(&bytes)
+        .unwrap()
+        .to_signed::<AgentChangeWarrant>()
+        .unwrap();
+    let mut sig_bytes = signed.signature.bytes().to_vec();
+    sig_bytes[0] ^= 0xff;
+    signed.signature = Signature::new(signed.signature.alg(), sig_bytes);
+    let tampered_path = scan_dir.join("tampered.acw");
+    fs::write(
+        &tampered_path,
+        StoredRecord::from_signed(&signed).encode().unwrap(),
+    )
+    .unwrap();
+
+    let out = Command::new(binary())
+        .args(["proof", "create", "--json", "--warrant"])
+        .arg(&tampered_path)
+        .current_dir(work)
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(work.join("tampered.txt"));
+
+    assert!(
+        !out.status.success(),
+        "warrant with tampered signature unexpectedly succeeded"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ERR_ACW_SIGNATURE_INVALID") || stderr.contains("warrant.signature"),
+        "expected signature invalid error, got: {stderr}"
+    );
+    assert!(!work.join(".sor/proofs").exists());
+    assert_eq!(mutation_oracle(work), before);
+}
+
 /// The agent command's child. It is ignored in the outer run; `ord agent`
 /// invokes it through this test binary with `--ignored`.
 #[test]
@@ -456,6 +644,18 @@ fn child_helper() {
         "proof-scope" => {
             let work = PathBuf::from(std::env::var("ORD_AGENT_CHILD_WORK").unwrap());
             proof_scope_child(&work);
+        }
+        "proof-missing-warrant" => {
+            let work = PathBuf::from(std::env::var("ORD_AGENT_CHILD_WORK").unwrap());
+            proof_missing_warrant_child(&work);
+        }
+        "proof-wrong-delegator" => {
+            let work = PathBuf::from(std::env::var("ORD_AGENT_CHILD_WORK").unwrap());
+            proof_wrong_delegator_child(&work);
+        }
+        "proof-tampered-signature" => {
+            let work = PathBuf::from(std::env::var("ORD_AGENT_CHILD_WORK").unwrap());
+            proof_tampered_signature_child(&work);
         }
         other => panic!("unknown child mode {other}"),
     }
@@ -651,6 +851,90 @@ stderr: {}",
         .collect();
     assert_eq!(types.last(), Some(&op_type::RUN_END));
     assert!(types.contains(&op_type::SAVE));
+}
+
+#[test]
+fn agent_proof_create_without_warrant_refuses_before_mutation_and_creates_no_device_key() {
+    let sor = sor_with_private_key_dir("agent-proof-missing-warrant");
+    git_test::init_git(&sor, "false");
+    let init = git_test::sor_command(&sor, &["init"]).output().unwrap();
+    assert!(
+        init.status.success(),
+        "ord init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let mut command = agent_command(&sor, "proof-missing-warrant");
+    git_test::isolate_git(&mut command, &sor);
+    let out = command.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let types: Vec<u64> = indexed_ops(&sor.work())
+        .iter()
+        .map(|op| op.op_type)
+        .collect();
+    assert_eq!(types.last(), Some(&op_type::RUN_END));
+    assert!(!types.contains(&op_type::SAVE));
+}
+
+#[test]
+fn agent_proof_create_rejects_mismatched_delegator_warrant_before_mutation() {
+    let sor = sor_with_private_key_dir("agent-proof-wrong-delegator");
+    git_test::init_git(&sor, "false");
+    let init = git_test::sor_command(&sor, &["init"]).output().unwrap();
+    assert!(
+        init.status.success(),
+        "ord init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let mut command = agent_command(&sor, "proof-wrong-delegator");
+    git_test::isolate_git(&mut command, &sor);
+    let out = command.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let types: Vec<u64> = indexed_ops(&sor.work())
+        .iter()
+        .map(|op| op.op_type)
+        .collect();
+    assert_eq!(types.last(), Some(&op_type::RUN_END));
+    assert!(!types.contains(&op_type::SAVE));
+}
+
+#[test]
+fn agent_proof_create_rejects_tampered_warrant_signature_before_mutation() {
+    let sor = sor_with_private_key_dir("agent-proof-tampered-sig");
+    git_test::init_git(&sor, "false");
+    let init = git_test::sor_command(&sor, &["init"]).output().unwrap();
+    assert!(
+        init.status.success(),
+        "ord init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let mut command = agent_command(&sor, "proof-tampered-signature");
+    git_test::isolate_git(&mut command, &sor);
+    let out = command.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let types: Vec<u64> = indexed_ops(&sor.work())
+        .iter()
+        .map(|op| op.op_type)
+        .collect();
+    assert_eq!(types.last(), Some(&op_type::RUN_END));
+    assert!(!types.contains(&op_type::SAVE));
 }
 
 #[test]

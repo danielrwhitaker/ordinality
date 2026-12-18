@@ -66,6 +66,7 @@ EXPECTED_NEXT_ACTION = (
 
 AGENT_HELPER = r'''
 import json
+import os
 import subprocess
 import sys
 import time
@@ -94,7 +95,28 @@ def main():
     root = Path.cwd()
 
     write_change(root, "demo/allowed.txt", "accepted Ordinality Proof demo change\n")
-    positive = subprocess.run([ord_bin, "proof", "create", "--json"], cwd=root, text=True, capture_output=True)
+    issued_warrant = Path(positive_capture).parent / "issued-positive.acw"
+    human_env = dict(os.environ)
+    run_id = human_env.pop("ORD_AGENT_RUN")
+    human_env.pop("ORD_AGENT_KEY", None)
+    issue = subprocess.run(
+        [ord_bin, "proof", "warrant", "--run", run_id, "--output", str(issued_warrant)],
+        cwd=root,
+        env=human_env,
+        text=True,
+        capture_output=True,
+    )
+    if issue.returncode != 0:
+        write_capture(positive_capture, issue)
+        sys.stdout.write(issue.stdout)
+        sys.stderr.write(issue.stderr)
+        return issue.returncode
+    positive = subprocess.run(
+        [ord_bin, "proof", "create", "--json", "--warrant", str(issued_warrant)],
+        cwd=root,
+        text=True,
+        capture_output=True,
+    )
     write_capture(positive_capture, positive)
     sys.stdout.write(positive.stdout)
     sys.stderr.write(positive.stderr)

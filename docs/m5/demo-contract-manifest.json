@@ -60,7 +60,7 @@
       "id": 3,
       "name": "proof-producing save/sync flow",
       "required": true,
-      "commandInsideAgent": "ord proof create --json",
+      "commandInsideAgent": "ord proof create --json --warrant <issued warrant_path>",
       "outputSchema": "pqvcs/proof-create-result/v1",
       "requiredOutputFields": [
         "accepted",

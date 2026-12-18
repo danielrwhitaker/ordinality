@@ -202,15 +202,20 @@ The existing commands keep their behavior. M5 adds a command family with small,
 scriptable surfaces:
 
 ```text
+ord proof warrant --run RUN_ID --output PATH [--json]
 ord proof create [--output PATH] [--warrant PATH]
 ord proof verify PATH [--repo PATH] [--json]
 ord proof show PATH [--json]
 ```
 
-`proof create` runs the normal preparation/snapshot path, computes the exact
-proposal and policy decision, obtains or loads the ACW, performs integration,
-records durable acceptance, writes the kind-2 capsule through the local
-offline-bundle lifecycle, and then publishes the requested local/Git target.
+`proof warrant` runs outside an active agent run using the existing delegating
+device key to sign an exact ACW for the agent's current proposal. `proof create`
+runs the normal preparation/snapshot path, computes the exact proposal and
+policy decision, requires an explicitly pre-issued `--warrant` in agent mode
+(verifying the delegator key and device signature before mutation), performs
+integration, records durable acceptance, writes the kind-2 capsule through the
+local offline-bundle lifecycle, and then publishes the requested local/Git
+target.
 It prints the proof path and digest. `proof verify` has read-only locks when a
 repository is supplied and no lock when the bundle is self-contained.
 `proof show` is a diagnostic projection and never claims acceptance by itself.

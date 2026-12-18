@@ -105,6 +105,7 @@ fn json_command(command: &Command) -> Option<&'static str> {
         Command::Version(args) if args.json => Some("version"),
         Command::Verify(args) if args.json => Some("verify"),
         Command::Proof(ProofCommand::Create(args)) if args.json => Some("proof create"),
+        Command::Proof(ProofCommand::Warrant(args)) if args.json => Some("proof warrant"),
         Command::Proof(ProofCommand::Verify(args)) if args.json => Some("proof verify"),
         Command::Proof(ProofCommand::Show(args)) if args.json => Some("proof show"),
         Command::Hosted(command) => match &**command {

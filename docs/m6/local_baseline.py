@@ -84,7 +84,8 @@ M5_SUMMARY_FILE = "m5-demo-summary.json"
 M5_TRANSCRIPT_FILE = "m5-demo-transcript.txt"
 M5_DIGESTS_FILE = "m5-demo-digests.json"
 
-AGENT_HELPER = r'''import pathlib
+AGENT_HELPER = r'''import os
+import pathlib
 import subprocess
 import sys
 
@@ -92,7 +93,25 @@ ord_bin, capture, relative = sys.argv[1:4]
 target = pathlib.Path(relative)
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text("M6-0.1 local baseline change: " + relative + "\n", encoding="utf-8", newline="\n")
-created = subprocess.run([ord_bin, "proof", "create", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+issued_warrant = pathlib.Path(capture).parent / "issued-baseline.acw"
+human_env = dict(os.environ)
+run_id = human_env.pop("ORD_AGENT_RUN")
+human_env.pop("ORD_AGENT_KEY", None)
+issue = subprocess.run(
+    [ord_bin, "proof", "warrant", "--run", run_id, "--output", str(issued_warrant)],
+    env=human_env,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
+if issue.returncode != 0:
+    pathlib.Path(capture).write_bytes(issue.stdout)
+    sys.stderr.buffer.write(issue.stderr)
+    sys.exit(issue.returncode)
+created = subprocess.run(
+    [ord_bin, "proof", "create", "--json", "--warrant", str(issued_warrant)],
+    stdout=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
 pathlib.Path(capture).write_bytes(created.stdout)
 sys.stderr.buffer.write(created.stderr)
 sys.exit(created.returncode)

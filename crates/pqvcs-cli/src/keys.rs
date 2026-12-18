@@ -278,7 +278,7 @@ pub fn delegation_path(repo: &Repo, run: &[u8; 16]) -> PathBuf {
 }
 
 /// Reads the run's Delegation. [`CliError::UnknownRun`] if it has none.
-fn read_delegation(
+pub(crate) fn read_delegation(
     repo: &Repo,
     run: &[u8; 16],
 ) -> Result<SignedRecord<DelegationRecord>, CliError> {
@@ -296,7 +296,7 @@ fn read_delegation(
 
 /// Reads a signer's public key file, or `None` if it has none. A file that
 /// doesn't decode, or holds a key with another Key_ID, is corrupt.
-fn read_signer(repo: &Repo, id: &KeyId) -> Result<Option<PublicKey>, CliError> {
+pub(crate) fn read_signer(repo: &Repo, id: &KeyId) -> Result<Option<PublicKey>, CliError> {
     let path = signer_path(repo, id);
     let bytes = match read_bounded(&path, MAX_SIGNER_FILE_LEN) {
         Ok(bytes) => bytes,

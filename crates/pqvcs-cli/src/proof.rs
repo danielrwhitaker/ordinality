@@ -16,14 +16,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
-use pqvcs_kernel::crypto::Profile;
+use pqvcs_kernel::crypto::{KeyId, Profile, PublicKey};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::{
     parse_commit_body, GitId, GitObjectType, GitSyncRecord, HeadState, ObjectFormat,
 };
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{Change, EntryKind, Tree, View};
-use pqvcs_kernel::record::{ActionRecord, AgentChangeWarrant, SignedRecord, StoredRecord};
+use pqvcs_kernel::record::{
+    verify_warrant_device_signature, ActionRecord, AgentChangeWarrant, SignedRecord, StoredRecord,
+};
 use pqvcs_kernel::store::{MemoryStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 use pqvcs_server_core::change_proof::{
@@ -484,6 +486,33 @@ pub fn capture_human_warrant() -> Result<WarrantSnapshot, ProofSnapshotError> {
     let snapshot = WarrantSnapshot { fields };
     let _ = snapshot.record()?;
     Ok(snapshot)
+}
+
+/// Verifies that `signed_warrant` matches the delegation's delegator and agent
+/// keys and carries a valid cryptographic signature under `delegator_key` for
+/// `profile`.
+pub fn verify_warrant_authority(
+    signed_warrant: &SignedRecord<AgentChangeWarrant>,
+    warrant: &WarrantSnapshot,
+    delegator_key: &PublicKey,
+    agent_key_id: &KeyId,
+    profile: Profile,
+) -> Result<(), PccRefusal> {
+    if warrant.fields.delegator_key_id != delegator_key.key_id().as_bytes() {
+        return Err(PccRefusal::new(
+            RefusalCode::AcwKeyMismatch,
+            "warrant.delegatorKeyId",
+        ));
+    }
+    if warrant.fields.agent_key_id != agent_key_id.as_bytes() {
+        return Err(PccRefusal::new(
+            RefusalCode::AcwKeyMismatch,
+            "warrant.agentKeyId",
+        ));
+    }
+    verify_warrant_device_signature(signed_warrant, profile, delegator_key)
+        .map_err(|_| PccRefusal::new(RefusalCode::AcwSignatureInvalid, "warrant.signature"))?;
+    Ok(())
 }
 
 /// Checks exact pre-mutation warrant bindings and returns the first stable refusal.
@@ -1252,6 +1281,35 @@ pub fn capture_scan_with_store(
     input: CaptureInput<'_>,
     store: &dyn ObjectStore,
 ) -> Result<ProofSnapshot, ProofSnapshotError> {
+    let (agent_run_id, delegation_id) = match input.signer {
+        Signer::Device(_) => (None, None),
+        Signer::Agent {
+            run, delegation_id, ..
+        } => (Some(*run), Some(array48(delegation_id)?)),
+    };
+    capture_scan_with_store_actor(
+        repo,
+        idx,
+        scan,
+        input.authority,
+        input.intent,
+        agent_run_id,
+        delegation_id,
+        store,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_scan_with_store_actor(
+    repo: &Repo,
+    idx: &OpIndex,
+    scan: &RevisionScan,
+    authority: AuthorityScope,
+    intent_bytes: &[u8],
+    agent_run_id: Option<[u8; 16]>,
+    delegation_id: Option<[u8; DIGEST_LEN]>,
+    store: &dyn ObjectStore,
+) -> Result<ProofSnapshot, ProofSnapshotError> {
     if repo.config().hash != HashAlgorithm::Sha384 {
         return Err(ProofSnapshotError::UnsupportedHash);
     }
@@ -1305,13 +1363,7 @@ pub fn capture_scan_with_store(
         ],
     )?;
 
-    let intent = array48(&HashAlgorithm::Sha384.digest(input.intent))?;
-    let (agent_run_id, delegation_id) = match input.signer {
-        Signer::Device(_) => (None, None),
-        Signer::Agent {
-            run, delegation_id, ..
-        } => (Some(*run), Some(array48(delegation_id)?)),
-    };
+    let intent = array48(&HashAlgorithm::Sha384.digest(intent_bytes))?;
 
     let mut proposal = ProposalSnapshot {
         change_id: object48(new_revision_id)?,
@@ -1341,7 +1393,7 @@ pub fn capture_scan_with_store(
         git: observe_git(repo, idx)?,
     };
     let snapshot = ProofSnapshot {
-        authority: input.authority,
+        authority,
         repository,
         proposal,
     };
@@ -1437,10 +1489,52 @@ pub fn capture_working_copy_ephemeral<'a>(
     input: CaptureInput<'_>,
     backing: &'a dyn ObjectStore,
 ) -> Result<(CapturedSnapshot, ScanOverlayStore<'a>), ProofSnapshotError> {
+    capture_working_copy_ephemeral_at(repo, idx, include, input, backing, None)
+}
+
+/// [`capture_working_copy_ephemeral`] with an optional deterministic revision timestamp.
+pub fn capture_working_copy_ephemeral_at<'a>(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    input: CaptureInput<'_>,
+    backing: &'a dyn ObjectStore,
+    change_time: Option<u64>,
+) -> Result<(CapturedSnapshot, ScanOverlayStore<'a>), ProofSnapshotError> {
     let overlay = ScanOverlayStore::new(backing, repo.config().hash);
-    let scan = crate::wc::scan::scan_revision_with_store(repo, idx, include, &overlay)?;
+    let scan =
+        crate::wc::scan::scan_revision_with_store_at(repo, idx, include, &overlay, change_time)?;
     let snapshot = capture_scan_with_store(repo, idx, &scan, input, &overlay)?;
     Ok((CapturedSnapshot { scan, snapshot }, overlay))
+}
+
+/// Captures an ephemeral proof snapshot for an existing agent run without
+/// requiring the agent's secret key (used by human-side warrant issuance).
+#[allow(clippy::too_many_arguments)]
+pub fn capture_working_copy_ephemeral_for_run(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    authority: AuthorityScope,
+    intent: &[u8],
+    run: [u8; 16],
+    delegation_id: &[u8],
+    backing: &dyn ObjectStore,
+    change_time: Option<u64>,
+) -> Result<ProofSnapshot, ProofSnapshotError> {
+    let overlay = ScanOverlayStore::new(backing, repo.config().hash);
+    let scan =
+        crate::wc::scan::scan_revision_with_store_at(repo, idx, include, &overlay, change_time)?;
+    capture_scan_with_store_actor(
+        repo,
+        idx,
+        &scan,
+        authority,
+        intent,
+        Some(run),
+        Some(array48(delegation_id)?),
+        &overlay,
+    )
 }
 
 #[cfg(test)]
@@ -2278,5 +2372,70 @@ mod tests {
                 .unwrap_err();
         assert_eq!(err.code, RefusalCode::AcwPolicyMismatch);
         assert_eq!(err.field, "warrant.policy");
+    }
+
+    #[test]
+    fn verify_warrant_authority_rejects_mismatched_delegator_agent_or_signature() {
+        let mut f = fixture();
+        let agent = agent(&f, [9; 16]);
+        let snap = snapshot(&mut f, &agent);
+        let policy = policy();
+        let record = warrant_for(&snap, &policy, &f, &agent);
+        let signed = sign_warrant(&record, f.device.key(), Profile::Default).unwrap();
+        let warrant = capture_warrant(&signed).unwrap();
+
+        verify_warrant_authority(
+            &signed,
+            &warrant,
+            f.device.key().public(),
+            &agent.key().key_id(),
+            Profile::Default,
+        )
+        .unwrap();
+
+        let substitute = pqvcs_kernel::crypto::KeyPair::generate(Profile::Default).unwrap();
+        let mut forged_record = record.clone();
+        forged_record.delegator_key = substitute.key_id();
+        let forged_signed = sign_warrant(&forged_record, &substitute, Profile::Default).unwrap();
+        let forged_warrant = capture_warrant(&forged_signed).unwrap();
+        let err = verify_warrant_authority(
+            &forged_signed,
+            &forged_warrant,
+            f.device.key().public(),
+            &agent.key().key_id(),
+            Profile::Default,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwKeyMismatch);
+        assert_eq!(err.field, "warrant.delegatorKeyId");
+
+        let other_agent = pqvcs_kernel::crypto::KeyPair::generate(Profile::Default).unwrap();
+        let err = verify_warrant_authority(
+            &signed,
+            &warrant,
+            f.device.key().public(),
+            &other_agent.key_id(),
+            Profile::Default,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwKeyMismatch);
+        assert_eq!(err.field, "warrant.agentKeyId");
+
+        let mut tampered_signed = signed.clone();
+        let mut sig_bytes = tampered_signed.signature.bytes().to_vec();
+        sig_bytes[0] ^= 0xff;
+        tampered_signed.signature =
+            pqvcs_kernel::crypto::Signature::new(tampered_signed.signature.alg(), sig_bytes);
+        let tampered_warrant = capture_warrant(&tampered_signed).unwrap();
+        let err = verify_warrant_authority(
+            &tampered_signed,
+            &tampered_warrant,
+            f.device.key().public(),
+            &agent.key().key_id(),
+            Profile::Default,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwSignatureInvalid);
+        assert_eq!(err.field, "warrant.signature");
     }
 }
