@@ -153,11 +153,23 @@ pub fn snapshot_with(
     signer: &Signer,
     include: &[Vec<u8>],
 ) -> Result<SnapshotReport, CliError> {
+    let scan = scan_revision(repo, idx, include)?;
+    record_scan(repo, idx, signer, scan)
+}
+
+/// Commits a [`RevisionScan`]: records `op_type::SNAPSHOT` when the working
+/// copy changed, saves `WC_State`, and returns the resulting [`SnapshotReport`].
+pub fn record_scan(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &Signer,
+    scan: RevisionScan,
+) -> Result<SnapshotReport, CliError> {
     let RevisionScan {
         changed,
         state,
         mut report,
-    } = scan_revision(repo, idx, include)?;
+    } = scan;
     if let Some((view, rev)) = changed {
         report.op = Some(record(
             repo,

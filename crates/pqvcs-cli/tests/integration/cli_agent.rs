@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use pqvcs_cli::keys::{current_signer, Signer, AGENT_KEY_VAR, AGENT_RUN_VAR};
 use pqvcs_cli::ops::{record, IndexedOp, OpIndex};
 use pqvcs_cli::repo::{LockMode, Repo};
+use pqvcs_cli::wc::state::WcState;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::{
     default_composite_algorithm, Profile, SecretKey, SECRET_KEY_TEXT_PREFIX,
@@ -457,6 +458,10 @@ fn child_helper() {
             let work = PathBuf::from(std::env::var("ORD_AGENT_CHILD_WORK").unwrap());
             proof_scope_child(&work);
         }
+        "save-reuse" => {
+            let work = PathBuf::from(std::env::var("ORD_AGENT_CHILD_WORK").unwrap());
+            save_reuse_child(&work);
+        }
         other => panic!("unknown child mode {other}"),
     }
     if let Ok(code) = std::env::var("ORD_AGENT_CHILD_EXIT") {
@@ -706,4 +711,193 @@ fn hours_zero_and_over_one_week_are_refused_before_anything_is_written() {
         );
     }
     assert_eq!(fs::read_dir(sor.key_dir()).unwrap().count(), 0);
+}
+
+fn save_reuse_child(work: &Path) {
+    // 1. Make a colocated Git commit before running `ord save`, without any
+    //    intervening `ord` command. `prepare_before_snapshot` must import it
+    //    before `capture_working_copy` runs.
+    fs::write(work.join("git-before-agent.txt"), b"from git\n").unwrap();
+    let add = Command::new("git")
+        .args(["add", "git-before-agent.txt"])
+        .current_dir(work)
+        .output()
+        .unwrap();
+    assert!(
+        add.status.success(),
+        "git add failed: {}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let commit = Command::new("git")
+        .args(["commit", "-m", "commit before agent save"])
+        .current_dir(work)
+        .output()
+        .unwrap();
+    assert!(
+        commit.status.success(),
+        "git commit failed: {}",
+        String::from_utf8_lossy(&commit.stderr)
+    );
+
+    fs::create_dir_all(work.join("nested")).unwrap();
+    fs::write(work.join("nested/tracked.txt"), b"tracked in nested\n").unwrap();
+    fs::write(work.join("agent-imported.txt"), b"agent after git\n").unwrap();
+    let save1 = Command::new(binary())
+        .args(["save", "-m", "after git import"])
+        .current_dir(work)
+        .output()
+        .unwrap();
+    assert!(
+        save1.status.success(),
+        "first agent save failed: {}",
+        String::from_utf8_lossy(&save1.stderr)
+    );
+    let save1_stdout = String::from_utf8_lossy(&save1.stdout);
+    assert!(save1_stdout.contains("saved "), "stdout: {save1_stdout}");
+    assert!(save1_stdout.contains("\nproof "), "stdout: {save1_stdout}");
+
+    // Verify WcState was persisted by record_scan with both the imported Git
+    // file and the agent's new file.
+    {
+        let repo = Repo::open(work, LockMode::Read).unwrap();
+        let wc_state = WcState::load(&repo).unwrap();
+        assert!(
+            wc_state
+                .records
+                .contains_key(b"git-before-agent.txt".as_slice()),
+            "WcState missing imported git file"
+        );
+        assert!(
+            wc_state
+                .records
+                .contains_key(b"agent-imported.txt".as_slice()),
+            "WcState missing agent saved file"
+        );
+    }
+
+    // Verify GIT_IMPORT precedes SNAPSHOT and SAVE in the operation log.
+    let ops_after_save1 = operation_records(work);
+    let import_pos = ops_after_save1
+        .iter()
+        .rposition(|r| r.operation_type == op_type::GIT_IMPORT)
+        .expect("expected GIT_IMPORT before agent save");
+    let snap_pos = ops_after_save1
+        .iter()
+        .rposition(|r| r.operation_type == op_type::SNAPSHOT)
+        .expect("expected SNAPSHOT for agent save");
+    let save_pos = ops_after_save1
+        .iter()
+        .rposition(|r| r.operation_type == op_type::SAVE)
+        .expect("expected SAVE for agent save");
+    assert!(
+        import_pos < snap_pos && snap_pos < save_pos,
+        "expected GIT_IMPORT ({import_pos}) < SNAPSHOT ({snap_pos}) < SAVE ({save_pos})"
+    );
+
+    // 2. Test `--include` and snapshot warning reporting through the reused scan.
+    let big = vec![b'x'; 2 * 1024 * 1024];
+    fs::write(work.join("big.bin"), &big).unwrap();
+    fs::create_dir_all(work.join("nested/.git")).unwrap();
+    let save2 = Command::new(binary())
+        .args(["save", "--include", "big.bin", "-m", "include big"])
+        .current_dir(work)
+        .output()
+        .unwrap();
+    assert!(
+        save2.status.success(),
+        "agent save --include failed: {}",
+        String::from_utf8_lossy(&save2.stderr)
+    );
+    let save2_stderr = String::from_utf8_lossy(&save2.stderr);
+    assert!(
+        save2_stderr.contains("ord: warning:") && save2_stderr.contains("nested"),
+        "expected snapshot warning on stderr, got: {save2_stderr}"
+    );
+    {
+        let repo = Repo::open(work, LockMode::Read).unwrap();
+        let wc_state = WcState::load(&repo).unwrap();
+        assert!(
+            wc_state.records.contains_key(b"big.bin".as_slice()),
+            "WcState missing --include file"
+        );
+    }
+    fs::remove_dir_all(work.join("nested/.git")).unwrap();
+
+    // 3. Proof failure (UnchangedScan) must leave WcState and oplog untouched.
+    let wc_state_path = work.join(".sor/wc-state");
+    let wc_before_unchanged = fs::read(&wc_state_path).unwrap();
+    let ops_before_unchanged = operation_records(work).len();
+    let save_unchanged = Command::new(binary())
+        .args(["save", "-m", "unchanged"])
+        .current_dir(work)
+        .output()
+        .unwrap();
+    assert!(
+        !save_unchanged.status.success(),
+        "unchanged agent save unexpectedly succeeded"
+    );
+    assert_eq!(fs::read(&wc_state_path).unwrap(), wc_before_unchanged);
+    assert_eq!(operation_records(work).len(), ops_before_unchanged);
+
+    // 4. Proof creation failure after a changed scan must also leave WcState
+    //    and oplog untouched (preserving the RevisionScan safety contract).
+    let scan_dir = PathBuf::from(std::env::var("ORD_AGENT_CHILD_SCAN").unwrap());
+    let bad_key_dir = scan_dir.join("not-a-key-dir");
+    fs::write(&bad_key_dir, b"file-not-dir").unwrap();
+    fs::write(work.join("uncommitted-fail.txt"), b"should not persist\n").unwrap();
+    let wc_before_fail = fs::read(&wc_state_path).unwrap();
+    let ops_before_fail = operation_records(work).len();
+    let save_proof_fail = Command::new(binary())
+        .args(["save", "-m", "proof failure"])
+        .current_dir(work)
+        .env("PQVCS_KEY_DIR", &bad_key_dir)
+        .output()
+        .unwrap();
+    assert!(
+        !save_proof_fail.status.success(),
+        "agent save with invalid PQVCS_KEY_DIR unexpectedly succeeded"
+    );
+    assert_eq!(fs::read(&wc_state_path).unwrap(), wc_before_fail);
+    assert_eq!(operation_records(work).len(), ops_before_fail);
+    {
+        let repo = Repo::open(work, LockMode::Read).unwrap();
+        let wc_state = WcState::load(&repo).unwrap();
+        assert!(
+            !wc_state
+                .records
+                .contains_key(b"uncommitted-fail.txt".as_slice()),
+            "WcState must not record a file from a failed proof save"
+        );
+    }
+    fs::remove_file(work.join("uncommitted-fail.txt")).unwrap();
+}
+
+#[test]
+fn agent_save_reuses_proof_scan_and_preserves_invariants() {
+    let sor = sor_with_private_key_dir("agent-save-reuse");
+    git_test::init_git(&sor, "false");
+    let init = git_test::sor_command(&sor, &["init"]).output().unwrap();
+    assert!(
+        init.status.success(),
+        "ord init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let mut command = agent_command(&sor, "save-reuse");
+    git_test::isolate_git(&mut command, &sor);
+    let out = command.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let types: Vec<u64> = indexed_ops(&sor.work())
+        .iter()
+        .map(|op| op.op_type)
+        .collect();
+    assert_eq!(types.last(), Some(&op_type::RUN_END));
+    assert!(types.contains(&op_type::GIT_IMPORT));
+    assert!(types.contains(&op_type::SNAPSHOT));
+    assert!(types.contains(&op_type::SAVE));
 }

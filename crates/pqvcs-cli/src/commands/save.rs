@@ -54,8 +54,9 @@ pub fn save(args: &SaveArgs) -> Result<(), CliError> {
     let key_store = KeyStore::device_default()?;
     let signer = current_signer(&repo, &key_store, SystemClock.now())?;
     let include = paths_for_repo(&repo, &cwd, &args.include)?;
-    let proof_path = match &signer {
+    let (proof_path, report) = match &signer {
         crate::keys::Signer::Agent { .. } => {
+            super::prepare_before_snapshot(&repo, &mut idx, &signer, &key_store)?;
             let intent = args.message.as_deref().unwrap_or("").as_bytes();
             let captured = proof::capture_working_copy(
                 &repo,
@@ -75,16 +76,15 @@ pub fn save(args: &SaveArgs) -> Result<(), CliError> {
                 proof::ProofSnapshotError::Cli(error) => error,
                 error => CliError::Proof(error.to_string()),
             })?;
-            Some(create_agent_proof(
-                &repo,
-                &signer,
-                &key_store,
-                &captured.snapshot,
-            )?)
+            let proof_path = create_agent_proof(&repo, &signer, &key_store, &captured.snapshot)?;
+            let report = crate::wc::scan::record_scan(&repo, &mut idx, &signer, captured.scan)?;
+            (Some(proof_path), report)
         }
-        crate::keys::Signer::Device(_) => None,
+        crate::keys::Signer::Device(_) => {
+            let report = super::prepare(&repo, &mut idx, &signer, &key_store, &include)?;
+            (None, report)
+        }
     };
-    let report = super::prepare(&repo, &mut idx, &signer, &key_store, &include)?;
     print_snapshot_warnings(&report);
 
     let view_id = idx

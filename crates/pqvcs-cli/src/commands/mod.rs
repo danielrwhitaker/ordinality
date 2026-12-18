@@ -38,6 +38,31 @@ use crate::repo::Repo;
 use crate::wc;
 use crate::wc::scan::SnapshotReport;
 
+/// Pre-snapshot recovery and colocated Git import run before scanning the
+/// working copy (M3 design.md, "Architecture"): verify the key store is
+/// outside the repository, retry Pending_Paths, resume a pending Checkout,
+/// resume a colocated Git export, close dead Agent_Runs (signed by the
+/// Device_Key from `key_store`), and import from colocated Git.
+pub fn prepare_before_snapshot(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &Signer,
+    key_store: &KeyStore,
+) -> Result<(), CliError> {
+    crate::keys::ensure_key_store_outside_repo(repo.root(), key_store)?;
+    wc::checkout::retry_pending(repo, idx, signer)?;
+    wc::checkout::resume(repo, idx, signer)?;
+    let colocated = has_colocated_git(repo);
+    if colocated {
+        crate::git::sync::resume_export(repo, idx, signer)?;
+    }
+    agent::close_dead_runs(repo, idx, key_store, signer)?;
+    if colocated {
+        crate::git::sync::import_before_snapshot(repo, idx, signer)?;
+    }
+    Ok(())
+}
+
 /// What every writing command does before its own work, in this order
 /// (M3 design.md, "Architecture"): retry Pending_Paths, resume a pending
 /// Checkout, resume a colocated Git export, close dead Agent_Runs (signed by
@@ -51,17 +76,7 @@ pub fn prepare(
     key_store: &KeyStore,
     include: &[Vec<u8>],
 ) -> Result<SnapshotReport, CliError> {
-    crate::keys::ensure_key_store_outside_repo(repo.root(), key_store)?;
-    wc::checkout::retry_pending(repo, idx, signer)?;
-    wc::checkout::resume(repo, idx, signer)?;
-    let colocated = has_colocated_git(repo);
-    if colocated {
-        crate::git::sync::resume_export(repo, idx, signer)?;
-    }
-    agent::close_dead_runs(repo, idx, key_store, signer)?;
-    if colocated {
-        crate::git::sync::import_before_snapshot(repo, idx, signer)?;
-    }
+    prepare_before_snapshot(repo, idx, signer, key_store)?;
     wc::scan::snapshot_with(repo, idx, signer, include)
 }
 
