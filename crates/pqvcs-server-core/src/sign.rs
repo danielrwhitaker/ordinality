@@ -449,16 +449,152 @@ pub trait RootSignerBackend {
     ) -> Result<VerifiedPackage, SignFailure>;
 }
 
+trait SignOperation: Copy + Ord {
+    fn purpose(self) -> SignPurpose;
+    fn digest48(self) -> Digest48;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct RootSignOperation {
     purpose: SignPurpose,
     digest48: Digest48,
 }
 
+impl SignOperation for RootSignOperation {
+    fn purpose(self) -> SignPurpose {
+        self.purpose
+    }
+
+    fn digest48(self) -> Digest48 {
+        self.digest48
+    }
+}
+
 #[derive(Debug, Clone)]
-struct RootRequestRecord {
-    operation: RootSignOperation,
+struct RequestRecord<Op> {
+    operation: Op,
     outcome: Result<VerifiedPackage, SignFailure>,
+}
+
+#[derive(Debug)]
+struct IdempotentSignJournal<Op> {
+    capacity: usize,
+    requests: BTreeMap<SignRequestId, RequestRecord<Op>>,
+    uncertain_operations: BTreeSet<Op>,
+    in_flight: bool,
+}
+
+impl<Op> IdempotentSignJournal<Op> {
+    fn new(capacity: usize) -> Result<Self, DomainError> {
+        if capacity == 0 {
+            return Err(DomainError::refused(RefusalReason::BoundExceeded));
+        }
+        Ok(Self {
+            capacity,
+            requests: BTreeMap::new(),
+            uncertain_operations: BTreeSet::new(),
+            in_flight: false,
+        })
+    }
+
+    fn with_default_capacity() -> Self {
+        Self {
+            capacity: DEFAULT_SIGN_JOURNAL_CAPACITY,
+            requests: BTreeMap::new(),
+            uncertain_operations: BTreeSet::new(),
+            in_flight: false,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.requests.len()
+    }
+
+    fn request_ids(&self) -> Vec<SignRequestId> {
+        self.requests.keys().copied().collect()
+    }
+}
+
+impl<Op: SignOperation> IdempotentSignJournal<Op> {
+    fn entry(
+        &self,
+        request_id: SignRequestId,
+    ) -> Option<(Op, Result<VerifiedPackage, SignFailure>)> {
+        self.requests
+            .get(&request_id)
+            .map(|record| (record.operation, record.outcome.clone()))
+    }
+
+    fn retire_entry(&mut self, request_id: SignRequestId, operation: Op) -> bool {
+        let matches = self
+            .requests
+            .get(&request_id)
+            .is_some_and(|record| record.operation == operation);
+        if matches {
+            self.requests.remove(&request_id);
+        }
+        matches
+    }
+
+    fn execute<B>(
+        &mut self,
+        backend: &mut B,
+        request_id: SignRequestId,
+        operation: Op,
+        key_type: impl FnOnce(&B) -> RootKeyType,
+        dispatch: impl FnOnce(&mut B, SignRequestId) -> Result<VerifiedPackage, SignFailure>,
+    ) -> Result<VerifiedPackage, SignFailure> {
+        if let Some(record) = self.requests.get(&request_id) {
+            if record.operation != operation {
+                return Err(SignFailure::PolicyDenied(
+                    RefusalReason::ConflictingRequestId,
+                ));
+            }
+            return record.outcome.clone();
+        }
+        if self.uncertain_operations.contains(&operation) {
+            return Err(SignFailure::PolicyDenied(
+                RefusalReason::UnknownOutcomeRetry,
+            ));
+        }
+        if self.in_flight {
+            return Err(SignFailure::PolicyDenied(RefusalReason::InFlightConflict));
+        }
+        if self.requests.len() >= self.capacity {
+            return Err(SignFailure::PolicyDenied(RefusalReason::BoundExceeded));
+        }
+
+        self.in_flight = true;
+        let backend_result = dispatch(backend, request_id);
+        self.in_flight = false;
+
+        let outcome = match backend_result {
+            Ok(package)
+                if !package.matches_request(
+                    request_id,
+                    operation.purpose(),
+                    operation.digest48(),
+                ) || package.key_type() != key_type(backend) =>
+            {
+                Err(SignFailure::BackendError(BackendError::new(
+                    BackendErrorKind::ProtocolViolation,
+                )))
+            }
+            Ok(package) => Ok(package),
+            Err(failure) => Err(failure),
+        };
+        if outcome == Err(SignFailure::UnknownOutcome) {
+            self.uncertain_operations.insert(operation);
+        }
+        self.requests.insert(
+            request_id,
+            RequestRecord {
+                operation,
+                outcome: outcome.clone(),
+            },
+        );
+        outcome
+    }
 }
 
 /// Idempotency and uncertainty wrapper implementing [`RootSignerV2`] over one
@@ -466,24 +602,15 @@ struct RootRequestRecord {
 #[derive(Debug)]
 pub struct IdempotentRootSigner<B> {
     backend: B,
-    journal_capacity: usize,
-    requests: BTreeMap<SignRequestId, RootRequestRecord>,
-    uncertain_operations: BTreeSet<RootSignOperation>,
-    in_flight: bool,
+    journal: IdempotentSignJournal<RootSignOperation>,
 }
 
 impl<B> IdempotentRootSigner<B> {
     /// Wraps a backend with a bounded idempotency journal.
     pub fn new(backend: B, journal_capacity: usize) -> Result<Self, DomainError> {
-        if journal_capacity == 0 {
-            return Err(DomainError::refused(RefusalReason::BoundExceeded));
-        }
         Ok(Self {
             backend,
-            journal_capacity,
-            requests: BTreeMap::new(),
-            uncertain_operations: BTreeSet::new(),
-            in_flight: false,
+            journal: IdempotentSignJournal::new(journal_capacity)?,
         })
     }
 
@@ -491,16 +618,13 @@ impl<B> IdempotentRootSigner<B> {
     pub fn with_default_capacity(backend: B) -> Self {
         Self {
             backend,
-            journal_capacity: DEFAULT_SIGN_JOURNAL_CAPACITY,
-            requests: BTreeMap::new(),
-            uncertain_operations: BTreeSet::new(),
-            in_flight: false,
+            journal: IdempotentSignJournal::with_default_capacity(),
         }
     }
 
     /// Number of remembered request outcomes.
     pub fn journal_len(&self) -> usize {
-        self.requests.len()
+        self.journal.len()
     }
 
     /// Borrows the backend.
@@ -514,20 +638,16 @@ impl<B> IdempotentRootSigner<B> {
     }
 
     pub(crate) fn journal_request_ids(&self) -> Vec<SignRequestId> {
-        self.requests.keys().copied().collect()
+        self.journal.request_ids()
     }
 
     pub(crate) fn journal_entry(
         &self,
         request_id: SignRequestId,
     ) -> Option<(SignPurpose, Digest48, Result<VerifiedPackage, SignFailure>)> {
-        self.requests.get(&request_id).map(|record| {
-            (
-                record.operation.purpose,
-                record.operation.digest48,
-                record.outcome.clone(),
-            )
-        })
+        self.journal
+            .entry(request_id)
+            .map(|(operation, outcome)| (operation.purpose, operation.digest48, outcome))
     }
 
     pub(crate) fn retire_journal_entry(
@@ -536,15 +656,8 @@ impl<B> IdempotentRootSigner<B> {
         purpose: SignPurpose,
         digest48: Digest48,
     ) -> bool {
-        let operation = RootSignOperation { purpose, digest48 };
-        let matches = self
-            .requests
-            .get(&request_id)
-            .is_some_and(|record| record.operation == operation);
-        if matches {
-            self.requests.remove(&request_id);
-        }
-        matches
+        self.journal
+            .retire_entry(request_id, RootSignOperation { purpose, digest48 })
     }
 }
 
@@ -572,54 +685,13 @@ impl<B: RootSignerBackend> RootSignerV2 for IdempotentRootSigner<B> {
                 RefusalReason::SignArbitraryPayload,
             ));
         }
-        let operation = RootSignOperation { purpose, digest48 };
-        if let Some(record) = self.requests.get(&request_id) {
-            if record.operation != operation {
-                return Err(SignFailure::PolicyDenied(
-                    RefusalReason::ConflictingRequestId,
-                ));
-            }
-            return record.outcome.clone();
-        }
-        if self.uncertain_operations.contains(&operation) {
-            return Err(SignFailure::PolicyDenied(
-                RefusalReason::UnknownOutcomeRetry,
-            ));
-        }
-        if self.in_flight {
-            return Err(SignFailure::PolicyDenied(RefusalReason::InFlightConflict));
-        }
-        if self.requests.len() >= self.journal_capacity {
-            return Err(SignFailure::PolicyDenied(RefusalReason::BoundExceeded));
-        }
-
-        self.in_flight = true;
-        let backend_result = self.backend.dispatch_sign(request_id, purpose, digest48);
-        self.in_flight = false;
-
-        let outcome = match backend_result {
-            Ok(package)
-                if !package.matches_request(request_id, purpose, digest48)
-                    || package.key_type() != self.backend.key_type() =>
-            {
-                Err(SignFailure::BackendError(BackendError::new(
-                    BackendErrorKind::ProtocolViolation,
-                )))
-            }
-            Ok(package) => Ok(package),
-            Err(failure) => Err(failure),
-        };
-        if outcome == Err(SignFailure::UnknownOutcome) {
-            self.uncertain_operations.insert(operation);
-        }
-        self.requests.insert(
+        self.journal.execute(
+            &mut self.backend,
             request_id,
-            RootRequestRecord {
-                operation,
-                outcome: outcome.clone(),
-            },
-        );
-        outcome
+            RootSignOperation { purpose, digest48 },
+            RootSignerBackend::key_type,
+            |backend, request_id| backend.dispatch_sign(request_id, purpose, digest48),
+        )
     }
 }
 
@@ -818,43 +890,35 @@ enum LogSignOperation {
     LandReceipt(LandReceipt),
 }
 
-impl LogSignOperation {
+impl SignOperation for LogSignOperation {
     fn purpose(self) -> SignPurpose {
         match self {
             Self::Checkpoint(_) => SignPurpose::Checkpoint,
             Self::LandReceipt(_) => SignPurpose::LandReceipt,
         }
     }
-}
 
-#[derive(Debug, Clone)]
-struct LogRequestRecord {
-    operation: LogSignOperation,
-    outcome: Result<VerifiedPackage, SignFailure>,
+    fn digest48(self) -> Digest48 {
+        match self {
+            Self::Checkpoint(checkpoint) => checkpoint.root_hash(),
+            Self::LandReceipt(receipt) => receipt.envelope_hash(),
+        }
+    }
 }
 
 /// Idempotency and uncertainty wrapper implementing [`LogSigner`].
 #[derive(Debug)]
 pub struct IdempotentLogSigner<B> {
     backend: B,
-    journal_capacity: usize,
-    requests: BTreeMap<SignRequestId, LogRequestRecord>,
-    uncertain_operations: BTreeSet<LogSignOperation>,
-    in_flight: bool,
+    journal: IdempotentSignJournal<LogSignOperation>,
 }
 
 impl<B: LogSignerBackend> IdempotentLogSigner<B> {
     /// Wraps a backend with a bounded idempotency journal.
     pub fn new(backend: B, journal_capacity: usize) -> Result<Self, DomainError> {
-        if journal_capacity == 0 {
-            return Err(DomainError::refused(RefusalReason::BoundExceeded));
-        }
         Ok(Self {
             backend,
-            journal_capacity,
-            requests: BTreeMap::new(),
-            uncertain_operations: BTreeSet::new(),
-            in_flight: false,
+            journal: IdempotentSignJournal::new(journal_capacity)?,
         })
     }
 
@@ -862,16 +926,13 @@ impl<B: LogSignerBackend> IdempotentLogSigner<B> {
     pub fn with_default_capacity(backend: B) -> Self {
         Self {
             backend,
-            journal_capacity: DEFAULT_SIGN_JOURNAL_CAPACITY,
-            requests: BTreeMap::new(),
-            uncertain_operations: BTreeSet::new(),
-            in_flight: false,
+            journal: IdempotentSignJournal::with_default_capacity(),
         }
     }
 
     /// Number of remembered request outcomes.
     pub fn journal_len(&self) -> usize {
-        self.requests.len()
+        self.journal.len()
     }
 
     /// Borrows the backend.
@@ -888,56 +949,15 @@ impl<B: LogSignerBackend> IdempotentLogSigner<B> {
         &mut self,
         request_id: SignRequestId,
         operation: LogSignOperation,
-        digest48: Digest48,
         dispatch: impl FnOnce(&mut B, SignRequestId) -> Result<VerifiedPackage, SignFailure>,
     ) -> Result<VerifiedPackage, SignFailure> {
-        if let Some(record) = self.requests.get(&request_id) {
-            if record.operation != operation {
-                return Err(SignFailure::PolicyDenied(
-                    RefusalReason::ConflictingRequestId,
-                ));
-            }
-            return record.outcome.clone();
-        }
-        if self.uncertain_operations.contains(&operation) {
-            return Err(SignFailure::PolicyDenied(
-                RefusalReason::UnknownOutcomeRetry,
-            ));
-        }
-        if self.in_flight {
-            return Err(SignFailure::PolicyDenied(RefusalReason::InFlightConflict));
-        }
-        if self.requests.len() >= self.journal_capacity {
-            return Err(SignFailure::PolicyDenied(RefusalReason::BoundExceeded));
-        }
-
-        self.in_flight = true;
-        let backend_result = dispatch(&mut self.backend, request_id);
-        self.in_flight = false;
-
-        let outcome = match backend_result {
-            Ok(package)
-                if !package.matches_request(request_id, operation.purpose(), digest48)
-                    || package.key_type() != self.backend.key_type() =>
-            {
-                Err(SignFailure::BackendError(BackendError::new(
-                    BackendErrorKind::ProtocolViolation,
-                )))
-            }
-            Ok(package) => Ok(package),
-            Err(failure) => Err(failure),
-        };
-        if outcome == Err(SignFailure::UnknownOutcome) {
-            self.uncertain_operations.insert(operation);
-        }
-        self.requests.insert(
+        self.journal.execute(
+            &mut self.backend,
             request_id,
-            LogRequestRecord {
-                operation,
-                outcome: outcome.clone(),
-            },
-        );
-        outcome
+            operation,
+            LogSignerBackend::key_type,
+            dispatch,
+        )
     }
 }
 
@@ -951,11 +971,9 @@ impl<B: LogSignerBackend> LogSigner for IdempotentLogSigner<B> {
         request_id: SignRequestId,
         checkpoint: CheckpointStatement,
     ) -> Result<VerifiedPackage, SignFailure> {
-        let digest48 = checkpoint.root_hash();
         self.sign_operation(
             request_id,
             LogSignOperation::Checkpoint(checkpoint),
-            digest48,
             |backend, request_id| backend.dispatch_checkpoint(request_id, checkpoint),
         )
     }
@@ -965,12 +983,502 @@ impl<B: LogSignerBackend> LogSigner for IdempotentLogSigner<B> {
         request_id: SignRequestId,
         receipt: LandReceipt,
     ) -> Result<VerifiedPackage, SignFailure> {
-        let digest48 = receipt.envelope_hash();
         self.sign_operation(
             request_id,
             LogSignOperation::LandReceipt(receipt),
-            digest48,
             |backend, request_id| backend.dispatch_land_receipt(request_id, receipt),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    fn req(id: u8) -> SignRequestId {
+        SignRequestId::from_array([id; SignRequestId::LEN])
+    }
+
+    fn digest(byte: u8) -> Digest48 {
+        Digest48::from_array([byte; Digest48::LEN])
+    }
+
+    fn checkpoint(root_byte: u8, tree_size: u64) -> CheckpointStatement {
+        CheckpointStatement::new(
+            LogId::from_array([1u8; LogId::LEN]),
+            tree_size,
+            digest(root_byte),
+            AuthorityEra::GENESIS,
+            None,
+        )
+    }
+
+    fn land_receipt(env_byte: u8, entry_index: u64) -> LandReceipt {
+        LandReceipt::new(
+            RepoLogId::from_array([2u8; RepoLogId::LEN]),
+            LogId::from_array([1u8; LogId::LEN]),
+            entry_index,
+            digest(0xaa),
+            digest(env_byte),
+            AuthorityEra::GENESIS,
+        )
+    }
+
+    fn package(
+        request_id: SignRequestId,
+        purpose: SignPurpose,
+        digest48: Digest48,
+        key_type: RootKeyType,
+    ) -> VerifiedPackage {
+        let one_time_index = match key_type {
+            RootKeyType::Composite => None,
+            RootKeyType::HssL1 => Some(7),
+        };
+        VerifiedPackage::new(VerifiedPackageParts {
+            request_id,
+            purpose,
+            digest48,
+            key_type,
+            signature: vec![0x11; 32],
+            verification_key: vec![0x22; 32],
+            one_time_index,
+            remaining: Remaining::Unlimited,
+        })
+        .expect("valid test package")
+    }
+
+    #[derive(Debug)]
+    struct MockRootBackend {
+        key_type: RootKeyType,
+        dispatches: usize,
+        scripted: VecDeque<Result<VerifiedPackage, SignFailure>>,
+    }
+
+    impl MockRootBackend {
+        fn new(key_type: RootKeyType) -> Self {
+            Self {
+                key_type,
+                dispatches: 0,
+                scripted: VecDeque::new(),
+            }
+        }
+
+        fn push_outcome(&mut self, outcome: Result<VerifiedPackage, SignFailure>) {
+            self.scripted.push_back(outcome);
+        }
+    }
+
+    impl RootSignerBackend for MockRootBackend {
+        fn key_type(&self) -> RootKeyType {
+            self.key_type
+        }
+
+        fn remaining(&self) -> Remaining {
+            Remaining::Unlimited
+        }
+
+        fn dispatch_sign(
+            &mut self,
+            request_id: SignRequestId,
+            purpose: SignPurpose,
+            digest48: Digest48,
+        ) -> Result<VerifiedPackage, SignFailure> {
+            self.dispatches += 1;
+            self.scripted
+                .pop_front()
+                .unwrap_or_else(|| Ok(package(request_id, purpose, digest48, self.key_type)))
+        }
+    }
+
+    #[derive(Debug)]
+    struct MockLogBackend {
+        key_type: RootKeyType,
+        dispatches: usize,
+        scripted: VecDeque<Result<VerifiedPackage, SignFailure>>,
+    }
+
+    impl MockLogBackend {
+        fn new(key_type: RootKeyType) -> Self {
+            Self {
+                key_type,
+                dispatches: 0,
+                scripted: VecDeque::new(),
+            }
+        }
+
+        fn push_outcome(&mut self, outcome: Result<VerifiedPackage, SignFailure>) {
+            self.scripted.push_back(outcome);
+        }
+    }
+
+    impl LogSignerBackend for MockLogBackend {
+        fn dispatch_checkpoint(
+            &mut self,
+            request_id: SignRequestId,
+            checkpoint: CheckpointStatement,
+        ) -> Result<VerifiedPackage, SignFailure> {
+            self.dispatches += 1;
+            self.scripted.pop_front().unwrap_or_else(|| {
+                Ok(package(
+                    request_id,
+                    SignPurpose::Checkpoint,
+                    checkpoint.root_hash(),
+                    self.key_type,
+                ))
+            })
+        }
+
+        fn dispatch_land_receipt(
+            &mut self,
+            request_id: SignRequestId,
+            receipt: LandReceipt,
+        ) -> Result<VerifiedPackage, SignFailure> {
+            self.dispatches += 1;
+            self.scripted.pop_front().unwrap_or_else(|| {
+                Ok(package(
+                    request_id,
+                    SignPurpose::LandReceipt,
+                    receipt.envelope_hash(),
+                    self.key_type,
+                ))
+            })
+        }
+
+        fn remaining(&self) -> Remaining {
+            Remaining::Unlimited
+        }
+
+        fn key_type(&self) -> RootKeyType {
+            self.key_type
+        }
+    }
+
+    #[test]
+    fn zero_capacity_is_refused_for_both_signers() {
+        let root_err = IdempotentRootSigner::new(MockRootBackend::new(RootKeyType::Composite), 0)
+            .expect_err("zero capacity must be refused");
+        assert_eq!(root_err, DomainError::refused(RefusalReason::BoundExceeded));
+
+        let log_err = IdempotentLogSigner::new(MockLogBackend::new(RootKeyType::Composite), 0)
+            .expect_err("zero capacity must be refused");
+        assert_eq!(log_err, DomainError::refused(RefusalReason::BoundExceeded));
+    }
+
+    #[test]
+    fn root_signer_replays_and_rejects_conflicting_request_id() {
+        let mut signer = IdempotentRootSigner::with_default_capacity(MockRootBackend::new(
+            RootKeyType::Composite,
+        ));
+        let first = signer
+            .sign(req(1), SignPurpose::LogKeyCertificate, digest(0x10))
+            .expect("first sign succeeds");
+        let replay = signer
+            .sign(req(1), SignPurpose::LogKeyCertificate, digest(0x10))
+            .expect("replay succeeds");
+        assert_eq!(first, replay);
+        assert_eq!(signer.backend().dispatches, 1);
+        assert_eq!(signer.journal_len(), 1);
+
+        let conflict_digest = signer.sign(req(1), SignPurpose::LogKeyCertificate, digest(0x11));
+        assert_eq!(
+            conflict_digest,
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::ConflictingRequestId
+            ))
+        );
+        let conflict_purpose = signer.sign(req(1), SignPurpose::ReleaseManifest, digest(0x10));
+        assert_eq!(
+            conflict_purpose,
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::ConflictingRequestId
+            ))
+        );
+        assert_eq!(signer.backend().dispatches, 1);
+    }
+
+    #[test]
+    fn root_signer_enforces_purpose_policy_before_journal_checks() {
+        let mut signer = IdempotentRootSigner::new(MockRootBackend::new(RootKeyType::Composite), 1)
+            .expect("capacity 1");
+        signer
+            .sign(req(1), SignPurpose::LogKeyCertificate, digest(0x10))
+            .expect("fills journal");
+
+        // Even with a conflicting request ID and full journal, non-root purpose fails first.
+        let err = signer.sign(req(1), SignPurpose::Checkpoint, digest(0x99));
+        assert_eq!(
+            err,
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::SignArbitraryPayload
+            ))
+        );
+        assert_eq!(signer.backend().dispatches, 1);
+    }
+
+    #[test]
+    fn log_signer_replays_and_rejects_conflicting_request_id() {
+        let mut signer =
+            IdempotentLogSigner::with_default_capacity(MockLogBackend::new(RootKeyType::Composite));
+        let cp = checkpoint(0x20, 1);
+        let first = signer
+            .sign_checkpoint(req(1), cp)
+            .expect("checkpoint succeeds");
+        let replay = signer
+            .sign_checkpoint(req(1), cp)
+            .expect("checkpoint replay succeeds");
+        assert_eq!(first, replay);
+        assert_eq!(signer.backend().dispatches, 1);
+        assert_eq!(signer.journal_len(), 1);
+
+        // Same request ID with different checkpoint statement or land receipt is rejected.
+        assert_eq!(
+            signer.sign_checkpoint(req(1), checkpoint(0x21, 1)),
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::ConflictingRequestId
+            ))
+        );
+        assert_eq!(
+            signer.sign_land_receipt(req(1), land_receipt(0x20, 0)),
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::ConflictingRequestId
+            ))
+        );
+        assert_eq!(signer.backend().dispatches, 1);
+    }
+
+    #[test]
+    fn unknown_outcome_latches_and_refuses_new_request_id_for_both_signers() {
+        let mut root_backend = MockRootBackend::new(RootKeyType::HssL1);
+        root_backend.push_outcome(Err(SignFailure::UnknownOutcome));
+        let mut root_signer = IdempotentRootSigner::with_default_capacity(root_backend);
+
+        assert_eq!(
+            root_signer.sign(req(1), SignPurpose::RootRevocation, digest(0x30)),
+            Err(SignFailure::UnknownOutcome)
+        );
+        // Replaying the same request ID returns the recorded UnknownOutcome.
+        assert_eq!(
+            root_signer.sign(req(1), SignPurpose::RootRevocation, digest(0x30)),
+            Err(SignFailure::UnknownOutcome)
+        );
+        // A new request ID for the same operation is refused without dispatch.
+        assert_eq!(
+            root_signer.sign(req(2), SignPurpose::RootRevocation, digest(0x30)),
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::UnknownOutcomeRetry
+            ))
+        );
+        assert_eq!(root_signer.backend().dispatches, 1);
+
+        let mut log_backend = MockLogBackend::new(RootKeyType::Composite);
+        log_backend.push_outcome(Err(SignFailure::UnknownOutcome));
+        let mut log_signer = IdempotentLogSigner::with_default_capacity(log_backend);
+        let receipt = land_receipt(0x40, 5);
+
+        assert_eq!(
+            log_signer.sign_land_receipt(req(1), receipt),
+            Err(SignFailure::UnknownOutcome)
+        );
+        assert_eq!(
+            log_signer.sign_land_receipt(req(1), receipt),
+            Err(SignFailure::UnknownOutcome)
+        );
+        assert_eq!(
+            log_signer.sign_land_receipt(req(2), receipt),
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::UnknownOutcomeRetry
+            ))
+        );
+        assert_eq!(log_signer.backend().dispatches, 1);
+    }
+
+    #[test]
+    fn bound_exceeded_refuses_new_requests_but_allows_replay() {
+        let mut root_signer =
+            IdempotentRootSigner::new(MockRootBackend::new(RootKeyType::Composite), 1)
+                .expect("capacity 1");
+        let first = root_signer
+            .sign(req(1), SignPurpose::LogKeyCertificate, digest(0x50))
+            .expect("first entry fits");
+        assert_eq!(
+            root_signer.sign(req(2), SignPurpose::LogKeyCertificate, digest(0x51)),
+            Err(SignFailure::PolicyDenied(RefusalReason::BoundExceeded))
+        );
+        assert_eq!(
+            root_signer.sign(req(1), SignPurpose::LogKeyCertificate, digest(0x50)),
+            Ok(first)
+        );
+        assert_eq!(root_signer.backend().dispatches, 1);
+
+        let mut log_signer =
+            IdempotentLogSigner::new(MockLogBackend::new(RootKeyType::Composite), 1)
+                .expect("capacity 1");
+        let cp1 = checkpoint(0x50, 1);
+        let first_cp = log_signer
+            .sign_checkpoint(req(1), cp1)
+            .expect("first entry fits");
+        assert_eq!(
+            log_signer.sign_checkpoint(req(2), checkpoint(0x51, 2)),
+            Err(SignFailure::PolicyDenied(RefusalReason::BoundExceeded))
+        );
+        assert_eq!(log_signer.sign_checkpoint(req(1), cp1), Ok(first_cp));
+        assert_eq!(log_signer.backend().dispatches, 1);
+    }
+
+    #[test]
+    fn protocol_violation_on_mismatched_bindings_is_recorded() {
+        let protocol_violation = Err(SignFailure::BackendError(BackendError::new(
+            BackendErrorKind::ProtocolViolation,
+        )));
+
+        // Mismatched request_id, purpose, digest48, and key_type on IdempotentRootSigner.
+        let mut root_backend = MockRootBackend::new(RootKeyType::Composite);
+        root_backend.push_outcome(Ok(package(
+            req(99),
+            SignPurpose::LogKeyCertificate,
+            digest(0x60),
+            RootKeyType::Composite,
+        )));
+        root_backend.push_outcome(Ok(package(
+            req(2),
+            SignPurpose::ReleaseManifest,
+            digest(0x61),
+            RootKeyType::Composite,
+        )));
+        root_backend.push_outcome(Ok(package(
+            req(3),
+            SignPurpose::LogKeyCertificate,
+            digest(0xff),
+            RootKeyType::Composite,
+        )));
+        root_backend.push_outcome(Ok(package(
+            req(4),
+            SignPurpose::LogKeyCertificate,
+            digest(0x63),
+            RootKeyType::HssL1,
+        )));
+        let mut root_signer = IdempotentRootSigner::with_default_capacity(root_backend);
+
+        assert_eq!(
+            root_signer.sign(req(1), SignPurpose::LogKeyCertificate, digest(0x60)),
+            protocol_violation
+        );
+        assert_eq!(
+            root_signer.sign(req(2), SignPurpose::LogKeyCertificate, digest(0x61)),
+            protocol_violation
+        );
+        assert_eq!(
+            root_signer.sign(req(3), SignPurpose::LogKeyCertificate, digest(0x62)),
+            protocol_violation
+        );
+        assert_eq!(
+            root_signer.sign(req(4), SignPurpose::LogKeyCertificate, digest(0x63)),
+            protocol_violation
+        );
+        assert_eq!(root_signer.backend().dispatches, 4);
+        // Replay returns the recorded ProtocolViolation without re-dispatching.
+        assert_eq!(
+            root_signer.sign(req(4), SignPurpose::LogKeyCertificate, digest(0x63)),
+            protocol_violation
+        );
+        assert_eq!(root_signer.backend().dispatches, 4);
+
+        // Mismatched purpose on IdempotentLogSigner (backend returned LandReceipt for Checkpoint).
+        let mut log_backend = MockLogBackend::new(RootKeyType::Composite);
+        let cp = checkpoint(0x70, 3);
+        log_backend.push_outcome(Ok(package(
+            req(1),
+            SignPurpose::LandReceipt,
+            cp.root_hash(),
+            RootKeyType::Composite,
+        )));
+        let mut log_signer = IdempotentLogSigner::with_default_capacity(log_backend);
+        assert_eq!(log_signer.sign_checkpoint(req(1), cp), protocol_violation);
+        assert_eq!(log_signer.sign_checkpoint(req(1), cp), protocol_violation);
+        assert_eq!(log_signer.backend().dispatches, 1);
+    }
+
+    #[test]
+    fn retire_entry_removes_only_matching_requests_and_preserves_uncertain_operations() {
+        let mut backend = MockRootBackend::new(RootKeyType::Composite);
+        backend.push_outcome(Err(SignFailure::UnknownOutcome));
+        let mut signer = IdempotentRootSigner::new(backend, 2).expect("capacity 2");
+
+        // Entry 1: UnknownOutcome latches the operation.
+        assert_eq!(
+            signer.sign(req(1), SignPurpose::RootRevocation, digest(0x80)),
+            Err(SignFailure::UnknownOutcome)
+        );
+        // Entry 2: normal success.
+        let ok_pkg = signer
+            .sign(req(2), SignPurpose::LogKeyCertificate, digest(0x81))
+            .expect("second sign succeeds");
+        assert_eq!(signer.journal_request_ids(), vec![req(1), req(2)]);
+        assert_eq!(
+            signer.journal_entry(req(2)),
+            Some((SignPurpose::LogKeyCertificate, digest(0x81), Ok(ok_pkg)))
+        );
+
+        // Mismatched purpose or digest does not retire the entry.
+        assert!(!signer.retire_journal_entry(req(2), SignPurpose::ReleaseManifest, digest(0x81)));
+        assert!(!signer.retire_journal_entry(req(2), SignPurpose::LogKeyCertificate, digest(0x82)));
+        assert!(!signer.retire_journal_entry(req(9), SignPurpose::LogKeyCertificate, digest(0x81)));
+        assert_eq!(signer.journal_len(), 2);
+
+        // Retiring matching entry 2 frees capacity.
+        assert!(signer.retire_journal_entry(req(2), SignPurpose::LogKeyCertificate, digest(0x81)));
+        assert_eq!(signer.journal_len(), 1);
+        assert!(signer.journal_entry(req(2)).is_none());
+
+        // Even if entry 1 is retired from `requests`, `uncertain_operations` remains latched.
+        assert!(signer.retire_journal_entry(req(1), SignPurpose::RootRevocation, digest(0x80)));
+        assert_eq!(signer.journal_len(), 0);
+        assert_eq!(
+            signer.sign(req(3), SignPurpose::RootRevocation, digest(0x80)),
+            Err(SignFailure::PolicyDenied(
+                RefusalReason::UnknownOutcomeRetry
+            ))
+        );
+        assert_eq!(signer.backend().dispatches, 2);
+    }
+
+    #[test]
+    fn in_flight_conflict_precedes_bound_exceeded() {
+        let mut journal = IdempotentSignJournal::<RootSignOperation>::new(1).expect("capacity 1");
+        let mut backend = MockRootBackend::new(RootKeyType::Composite);
+        let op1 = RootSignOperation {
+            purpose: SignPurpose::LogKeyCertificate,
+            digest48: digest(0x90),
+        };
+        let op2 = RootSignOperation {
+            purpose: SignPurpose::LogKeyCertificate,
+            digest48: digest(0x91),
+        };
+
+        journal
+            .execute(
+                &mut backend,
+                req(1),
+                op1,
+                RootSignerBackend::key_type,
+                |b, id| b.dispatch_sign(id, op1.purpose, op1.digest48),
+            )
+            .expect("fills journal");
+
+        journal.in_flight = true;
+        let err = journal.execute(
+            &mut backend,
+            req(2),
+            op2,
+            RootSignerBackend::key_type,
+            |b, id| b.dispatch_sign(id, op2.purpose, op2.digest48),
+        );
+        assert_eq!(
+            err,
+            Err(SignFailure::PolicyDenied(RefusalReason::InFlightConflict))
+        );
+        assert_eq!(backend.dispatches, 1);
     }
 }
