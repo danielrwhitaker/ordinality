@@ -629,3 +629,257 @@ fn undo_dry_run_previews_latest_and_op_without_mutating_oplog_or_working_copy() 
     assert!(sor.work().join("added.txt").exists());
     assert!(!sor.work().join("remove_me.txt").exists());
 }
+
+fn collect_dir_bytes(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            collect_dir_bytes(root, &path, out);
+        } else {
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            out.insert(rel, fs::read(&path).unwrap());
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SorStoreSnapshot {
+    oplog: Vec<u8>,
+    wc_state: Option<Vec<u8>>,
+    objects: std::collections::BTreeMap<PathBuf, Vec<u8>>,
+}
+
+fn sor_store_snapshot(sor: &Sor) -> SorStoreSnapshot {
+    let sor_dir = sor.work().join(".sor");
+    let oplog = fs::read(sor_dir.join("oplog")).unwrap();
+    let wc_state = fs::read(sor_dir.join("wc-state")).ok();
+    let mut objects = std::collections::BTreeMap::new();
+    let objects_dir = sor_dir.join("objects");
+    collect_dir_bytes(&objects_dir, &objects_dir, &mut objects);
+    SorStoreSnapshot {
+        oplog,
+        wc_state,
+        objects,
+    }
+}
+
+#[test]
+fn undo_dry_run_simulates_unsaved_working_copy_edits_without_mutation() {
+    let sor = Sor::new("undo-dry-run-dirty");
+    init_repo(&sor);
+
+    write_work(&sor, "keep.txt", b"v1\n");
+    write_work(&sor, "modify.txt", b"v1\n");
+    write_work(&sor, "delete_me.txt", b"gone\n");
+    snapshot(&sor);
+
+    // Unsaved edits: modify one file, add one file, delete one file.
+    write_work(&sor, "modify.txt", b"unsaved\n");
+    write_work(&sor, "unsaved_new.txt", b"new\n");
+    fs::remove_file(sor.work().join("delete_me.txt")).unwrap();
+
+    let state_before = sor_store_snapshot(&sor);
+
+    for flag in ["--dry-run", "-n"] {
+        let dry = sor.run(["undo", flag]);
+        assert_eq!(
+            dry.status.code(),
+            Some(0),
+            "flag={flag}: {}",
+            String::from_utf8_lossy(&dry.stderr)
+        );
+        let stdout = String::from_utf8(dry.stdout).unwrap();
+        assert!(
+            stdout.contains("would undo unsaved working-copy changes (snapshot)\n"),
+            "flag={flag}: {stdout}"
+        );
+        assert!(
+            stdout.contains("revert modify.txt\n"),
+            "flag={flag}: {stdout}"
+        );
+        assert!(
+            stdout.contains("remove unsaved_new.txt\n"),
+            "flag={flag}: {stdout}"
+        );
+        assert!(
+            stdout.contains("restore delete_me.txt\n"),
+            "flag={flag}: {stdout}"
+        );
+        assert!(
+            stdout.contains("3 paths to change: 1 revert, 1 remove, 1 restore\n"),
+            "flag={flag}: {stdout}"
+        );
+        assert_eq!(sor_store_snapshot(&sor), state_before);
+        assert_eq!(read_work(&sor, "modify.txt"), b"unsaved\n");
+        assert!(sor.work().join("unsaved_new.txt").exists());
+        assert!(!sor.work().join("delete_me.txt").exists());
+    }
+
+    // Real `ord undo` performs the exact changes previewed above.
+    run_undo(&sor);
+    assert_eq!(read_work(&sor, "modify.txt"), b"v1\n");
+    assert!(!sor.work().join("unsaved_new.txt").exists());
+    assert_eq!(read_work(&sor, "delete_me.txt"), b"gone\n");
+}
+
+#[test]
+fn undo_op_dry_run_includes_unsaved_files_without_mutation() {
+    let sor = Sor::new("undo-op-dry-run-dirty");
+    init_repo(&sor);
+
+    write_work(&sor, "a.txt", b"v1\n");
+    snapshot(&sor);
+
+    write_work(&sor, "a.txt", b"v2\n");
+    let op2 = snapshot(&sor);
+
+    // Unsaved edits on top of op2.
+    write_work(&sor, "a.txt", b"v3\n");
+    write_work(&sor, "unsaved.txt", b"local\n");
+
+    let state_before = sor_store_snapshot(&sor);
+    let op2_prefix = &hex::encode(op2.op.digest())[..12];
+
+    let dry = sor.run(["undo", "--op", op2_prefix, "--dry-run"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let stdout = String::from_utf8(dry.stdout).unwrap();
+    assert!(stdout.contains(op2_prefix), "{stdout}");
+    assert!(stdout.contains("revert a.txt\n"), "{stdout}");
+    assert!(stdout.contains("remove unsaved.txt\n"), "{stdout}");
+    assert!(
+        stdout.contains("2 paths to change: 1 revert, 1 remove, 0 restore\n"),
+        "{stdout}"
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+
+    // Real `ord undo --op` overwrites a.txt and removes unsaved.txt.
+    let real = sor.run(["undo", "--op", op2_prefix]);
+    assert_eq!(
+        real.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&real.stderr)
+    );
+    assert_eq!(read_work(&sor, "a.txt"), b"v1\n");
+    assert!(!sor.work().join("unsaved.txt").exists());
+}
+
+#[test]
+fn undo_dry_run_refuses_active_git_operation_unless_forced() {
+    let sor = Sor::new("undo-dry-run-git-in-progress");
+    crate::common::git::init_git(&sor, "false");
+    let run_isolated = |args: &[&str]| {
+        let mut cmd = sor.command(args);
+        crate::common::git::isolate_git(&mut cmd, &sor);
+        cmd.output().unwrap()
+    };
+
+    let init = run_isolated(&["init", "--git"]);
+    assert!(init.status.success(), "{init:?}");
+
+    write_work(&sor, "a.txt", b"v1\n");
+    let save = run_isolated(&["save", "-m", "first"]);
+    assert!(save.status.success(), "{save:?}");
+
+    let op_prefix = inspect(&sor, |_, idx| {
+        let target = idx.undo_target().unwrap();
+        hex::encode(target.op_id.digest())[..12].to_owned()
+    });
+
+    // Simulate an active Git merge.
+    fs::write(
+        sor.work().join(".git/MERGE_HEAD"),
+        b"0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+    let state_before = sor_store_snapshot(&sor);
+
+    for args in [
+        &["undo", "--dry-run"][..],
+        &["undo", "--op", &op_prefix, "--dry-run"][..],
+    ] {
+        let out = run_isolated(args);
+        assert_eq!(out.status.code(), Some(1), "args={args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("Git merge is in progress"),
+            "args={args:?}, stderr: {stderr}"
+        );
+        assert_eq!(sor_store_snapshot(&sor), state_before);
+    }
+
+    // Passing --force bypasses the refusal and previews without mutating .sor/.
+    let forced = run_isolated(&["undo", "--dry-run", "--force"]);
+    assert_eq!(
+        forced.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&forced.stderr)
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+}
+
+#[test]
+fn undo_dry_run_warns_on_pending_markers_and_colocated_git_drift() {
+    let sor = Sor::new("undo-dry-run-preflight-warnings");
+    crate::common::git::init_git(&sor, "false");
+    let run_isolated = |args: &[&str]| {
+        let mut cmd = sor.command(args);
+        crate::common::git::isolate_git(&mut cmd, &sor);
+        cmd.output().unwrap()
+    };
+
+    let init = run_isolated(&["init", "--git"]);
+    assert!(init.status.success(), "{init:?}");
+
+    write_work(&sor, "a.txt", b"v1\n");
+    let save = run_isolated(&["save", "-m", "first"]);
+    assert!(save.status.success(), "{save:?}");
+
+    // Advance Git externally so colocated Git refs drift from the last sync point.
+    write_work(&sor, "git_only.txt", b"from git\n");
+    let add = crate::common::git::git(&sor, ["add", "git_only.txt"]);
+    assert!(add.status.success(), "{add:?}");
+    let commit = crate::common::git::git(&sor, ["commit", "-m", "external git commit"]);
+    assert!(commit.status.success(), "{commit:?}");
+
+    // Also plant pending checkout and export markers to verify read-only warnings.
+    fs::write(sor.work().join(".sor/checkout-pending"), b"pending\n").unwrap();
+    fs::write(sor.work().join(".sor/git/export-pending"), b"pending\n").unwrap();
+
+    let state_before = sor_store_snapshot(&sor);
+    let dry = run_isolated(&["undo", "--dry-run"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&dry.stderr);
+    assert!(
+        stderr.contains("interrupted checkout is pending"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("interrupted Git export is pending"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("colocated Git refs have changed since the last sync"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+}

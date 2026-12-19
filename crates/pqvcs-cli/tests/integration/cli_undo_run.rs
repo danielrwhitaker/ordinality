@@ -1009,3 +1009,145 @@ fn undo_run_dry_run_refuses_existing_conflict_without_mutation() {
     assert!(stderr.contains("conflict.txt"), "{stderr}");
     assert_eq!(fs::read(&oplog_path).unwrap(), oplog_before);
 }
+
+fn collect_dir_bytes(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            collect_dir_bytes(root, &path, out);
+        } else {
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            out.insert(rel, fs::read(&path).unwrap());
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SorStoreSnapshot {
+    oplog: Vec<u8>,
+    wc_state: Option<Vec<u8>>,
+    objects: std::collections::BTreeMap<std::path::PathBuf, Vec<u8>>,
+}
+
+fn sor_store_snapshot(sor: &Sor) -> SorStoreSnapshot {
+    let sor_dir = sor.work().join(".sor");
+    let oplog = fs::read(sor_dir.join("oplog")).unwrap();
+    let wc_state = fs::read(sor_dir.join("wc-state")).ok();
+    let mut objects = std::collections::BTreeMap::new();
+    let objects_dir = sor_dir.join("objects");
+    collect_dir_bytes(&objects_dir, &objects_dir, &mut objects);
+    SorStoreSnapshot {
+        oplog,
+        wc_state,
+        objects,
+    }
+}
+
+#[test]
+fn undo_run_dry_run_detects_unsaved_conflict_and_collision_without_mutation() {
+    let sor = Sor::new("undo-run-dry-run-dirty-conflict");
+    init_repo(&sor);
+    let info = standard_run(&sor, [0x51; 16]);
+
+    // Edit an agent-touched file without saving.
+    write_work(&sor, "revert.txt", b"unsaved human edit\n");
+    let state_before = sor_store_snapshot(&sor);
+
+    let dry = sor.run(["undo", "--run", &run_hex_prefix(&info), "--dry-run"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let stdout = String::from_utf8(dry.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        "remove added.txt\n\
+         conflict conflict.txt\n\
+         revert nested/revert.txt\n\
+         restore removed.txt\n\
+         conflict revert.txt\n\
+         5 paths to undo: 1 revert, 1 remove, 1 restore, 2 conflict\n",
+        "{stdout}"
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+
+    // Replace an agent-added file with a directory without saving (file/dir collision).
+    fs::remove_file(sor.work().join("added.txt")).unwrap();
+    write_work(&sor, "added.txt/child.txt", b"nested\n");
+
+    let dry_collision = sor.run(["undo", "--run", &run_hex_prefix(&info), "--dry-run"]);
+    assert_eq!(
+        dry_collision.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry_collision.stderr)
+    );
+    let stdout_collision = String::from_utf8(dry_collision.stdout).unwrap();
+    assert_eq!(
+        stdout_collision,
+        "conflict added.txt\n\
+         conflict conflict.txt\n\
+         revert nested/revert.txt\n\
+         restore removed.txt\n\
+         conflict revert.txt\n\
+         5 paths to undo: 1 revert, 0 remove, 1 restore, 3 conflict\n",
+        "{stdout_collision}"
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+}
+
+#[test]
+fn undo_run_dry_run_refuses_active_git_operation_unless_forced() {
+    let sor = Sor::new("undo-run-dry-run-git-in-progress");
+    crate::common::git::init_git(&sor, "false");
+    let run_isolated = |args: &[&str]| {
+        let mut cmd = sor.command(args);
+        crate::common::git::isolate_git(&mut cmd, &sor);
+        cmd.output().unwrap()
+    };
+
+    let init = run_isolated(&["init", "--git"]);
+    assert!(init.status.success(), "{init:?}");
+    let info = standard_run(&sor, [0x61; 16]);
+
+    fs::write(
+        sor.work().join(".git/MERGE_HEAD"),
+        b"0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+    let state_before = sor_store_snapshot(&sor);
+
+    let refused = run_isolated(&["undo", "--run", &run_hex_prefix(&info), "--dry-run"]);
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("Git merge is in progress"),
+        "stderr: {stderr}"
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+
+    let forced = run_isolated(&[
+        "undo",
+        "--run",
+        &run_hex_prefix(&info),
+        "--dry-run",
+        "--force",
+    ]);
+    assert_eq!(
+        forced.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&forced.stderr)
+    );
+    assert_eq!(sor_store_snapshot(&sor), state_before);
+}

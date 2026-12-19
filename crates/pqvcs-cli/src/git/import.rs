@@ -1903,6 +1903,49 @@ fn copy_state(state: &GitState) -> GitState {
     }
 }
 
+/// Reports whether colocated Git refs or `HEAD` have drifted from the last
+/// recorded sync point and would be imported by `commands::prepare`.
+///
+/// Strictly read-only: never invokes mutating Git commands or writes to `.sor/`.
+/// Returns `Ok(false)` if the repository is not colocated or if Git is
+/// unavailable or refuses ownership.
+pub(crate) fn has_pending_import(repo: &Repo, idx: &OpIndex) -> Result<bool, CliError> {
+    if !super::colocate::is_colocated(repo) {
+        return Ok(false);
+    }
+    let mapping = super::mapping::load(repo, idx)?;
+    let effective_sync = mapping.sync_point();
+    if let Some(sync) = effective_sync {
+        if let Some(bridge) = super::colocate::read_config(repo)? {
+            if let Some(state) = fast_files_state(repo, bridge.object_format) {
+                if same_state(&state, sync) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    let git = match Git::find(repo.root()) {
+        Ok(git) => git,
+        Err(_) => return Ok(false),
+    };
+    let cfg = match config::read(&git, repo) {
+        Ok(cfg) => cfg,
+        Err(CliError::GitOwnershipRefused(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let state = refs::read_state(git.git_dir(), &cfg, &git)?;
+    if effective_sync.is_some_and(|sync| same_state(&state, sync)) {
+        return Ok(false);
+    }
+    if effective_sync.is_none()
+        && state.refs.is_empty()
+        && matches!(state.head, HeadState::Unborn(_))
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 fn import_impl(
     repo: &Repo,
     idx: &mut OpIndex,

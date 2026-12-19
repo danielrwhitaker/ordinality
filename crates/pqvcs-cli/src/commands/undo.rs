@@ -23,6 +23,8 @@ use crate::keys::current_signer;
 use crate::ops::{record, IndexedOp, OpIndex};
 use crate::repo::{LockMode, Repo};
 use crate::wc::checkout;
+use crate::wc::overlay::ScanOverlayStore;
+use crate::wc::scan::scan_revision_with_store;
 use crate::wc::state::Entry;
 use crate::wc::tree::{flatten, EmptyDirs};
 
@@ -56,6 +58,35 @@ pub(crate) fn refuse_git_in_progress(repo: &Repo, force: bool) -> Result<(), Cli
     Ok(())
 }
 
+/// Emits read-only warnings on stderr when real `commands::prepare` would
+/// recover an interrupted checkout/export or import colocated Git ref drift
+/// before snapshotting.
+pub(crate) fn warn_dry_run_preflight(repo: &Repo, idx: &OpIndex) -> Result<(), CliError> {
+    if checkout::marker_path(repo).exists() {
+        eprintln!(
+            "ord: warning: an interrupted checkout is pending; real 'ord undo' will recover it before snapshotting"
+        );
+    }
+    if crate::git::colocate::is_colocated(repo) {
+        if repo
+            .dir()
+            .join("git")
+            .join(crate::git::sync::MARKER)
+            .exists()
+        {
+            eprintln!(
+                "ord: warning: an interrupted Git export is pending; real 'ord undo' will recover it before snapshotting"
+            );
+        }
+        if crate::git::import::has_pending_import(repo, idx)? {
+            eprintln!(
+                "ord: warning: colocated Git refs have changed since the last sync; real 'ord undo' will import them before snapshotting"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Undoes the latest Operation, or the one `--op` names.
 pub fn undo(args: &UndoArgs) -> Result<(), CliError> {
     if args.dry_run {
@@ -85,11 +116,11 @@ pub fn undo(args: &UndoArgs) -> Result<(), CliError> {
             None => idx.undo_target().cloned().ok_or(CliError::NothingToUndo)?,
         };
         let before = target.input_view.clone().ok_or(CliError::NothingToUndo)?;
-        let view = load_view(&repo, &before)?;
+        let view = load_view(repo.store(), &before)?;
         let current = idx.current_view().cloned().ok_or(CliError::NothingToUndo)?;
-        let current_view = load_view(&repo, &current)?;
-        let from = working_copy_tree(&repo, &current_view)?;
-        let to = working_copy_tree(&repo, &view)?;
+        let current_view = load_view(repo.store(), &current)?;
+        let from = working_copy_tree(repo.store(), &current_view)?;
+        let to = working_copy_tree(repo.store(), &view)?;
         checkout::begin(&repo, &from, &to)?;
         Ok((target, view, from, to))
     })()
@@ -113,28 +144,83 @@ pub fn undo(args: &UndoArgs) -> Result<(), CliError> {
 }
 
 /// Read-only preview of `ord undo [--op <prefix>] --dry-run`. Opens under the
-/// shared lock and never mutates `.sor/oplog` or checks out files.
+/// shared lock and never mutates `.sor/oplog`, `.sor/objects`, `.sor/wc-state`,
+/// or the working copy.
 fn undo_dry_run(args: &UndoArgs) -> Result<(), CliError> {
     let cwd = env::current_dir().map_err(|source| CliError::Io {
         path: PathBuf::from("<current directory>"),
         source,
     })?;
     let repo = Repo::open(&cwd, LockMode::Read)?;
+    refuse_git_in_progress(&repo, args.force)?;
     let idx = super::log::open_index(&repo)?;
+    warn_dry_run_preflight(&repo, &idx)?;
 
-    let target = match &args.op {
-        Some(prefix) => resolve_op(&idx, prefix)?,
-        None => idx.undo_target().cloned().ok_or(CliError::NothingToUndo)?,
+    let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
+    let simulated_view = if idx.current_view().is_some() {
+        let scan = scan_revision_with_store(&repo, &idx, &[], &overlay)?;
+        for warning in &scan.report.warnings {
+            eprintln!("ord: warning: {warning}");
+        }
+        scan.changed.map(|(view, _)| view)
+    } else {
+        None
     };
-    let before = target.input_view.clone().ok_or(CliError::NothingToUndo)?;
-    let view = load_view(&repo, &before)?;
-    let current = idx.current_view().cloned().ok_or(CliError::NothingToUndo)?;
-    let current_view = load_view(&repo, &current)?;
-    let from = working_copy_tree(&repo, &current_view)?;
-    let to = working_copy_tree(&repo, &view)?;
 
-    let from_flat = load_flat(&repo, &from)?;
-    let to_flat = load_flat(&repo, &to)?;
+    let (header, from_view, to_view) = match (&args.op, simulated_view) {
+        (None, Some(sim_view)) => {
+            let recorded_current = idx.current_view().cloned().ok_or(CliError::NothingToUndo)?;
+            let to_view = load_view(&overlay, &recorded_current)?;
+            (
+                "would undo unsaved working-copy changes (snapshot)".to_owned(),
+                sim_view,
+                to_view,
+            )
+        }
+        (Some(prefix), sim_view) => {
+            let target = resolve_op(&idx, prefix)?;
+            let before = target.input_view.clone().ok_or(CliError::NothingToUndo)?;
+            let to_view = load_view(&overlay, &before)?;
+            let from_view = match sim_view {
+                Some(view) => view,
+                None => {
+                    let current = idx.current_view().cloned().ok_or(CliError::NothingToUndo)?;
+                    load_view(&overlay, &current)?
+                }
+            };
+            (
+                format!(
+                    "would undo {} ({})",
+                    id_prefix(&target.op_id),
+                    super::log::type_name(target.op_type),
+                ),
+                from_view,
+                to_view,
+            )
+        }
+        (None, None) => {
+            let target = idx.undo_target().cloned().ok_or(CliError::NothingToUndo)?;
+            let before = target.input_view.clone().ok_or(CliError::NothingToUndo)?;
+            let to_view = load_view(&overlay, &before)?;
+            let current = idx.current_view().cloned().ok_or(CliError::NothingToUndo)?;
+            let from_view = load_view(&overlay, &current)?;
+            (
+                format!(
+                    "would undo {} ({})",
+                    id_prefix(&target.op_id),
+                    super::log::type_name(target.op_type),
+                ),
+                from_view,
+                to_view,
+            )
+        }
+    };
+
+    let from = working_copy_tree(&overlay, &from_view)?;
+    let to = working_copy_tree(&overlay, &to_view)?;
+
+    let from_flat = load_flat(&overlay, &from)?;
+    let to_flat = load_flat(&overlay, &to)?;
     let all_paths: BTreeSet<&[u8]> = from_flat
         .keys()
         .chain(to_flat.keys())
@@ -142,12 +228,7 @@ fn undo_dry_run(args: &UndoArgs) -> Result<(), CliError> {
         .collect();
 
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "would undo {} ({})",
-        id_prefix(&target.op_id),
-        super::log::type_name(target.op_type),
-    );
+    let _ = writeln!(out, "{header}");
 
     let mut reverts = 0usize;
     let mut removes = 0usize;
@@ -184,10 +265,13 @@ fn undo_dry_run(args: &UndoArgs) -> Result<(), CliError> {
     super::log::print(&out)
 }
 
-fn load_flat(repo: &Repo, tree: &ObjectId) -> Result<BTreeMap<Vec<u8>, Entry>, CliError> {
-    let root = Tree::decode(&repo.store().get(tree)?).map_err(KernelError::from)?;
+fn load_flat(
+    store: &dyn ObjectStore,
+    tree: &ObjectId,
+) -> Result<BTreeMap<Vec<u8>, Entry>, CliError> {
+    let root = Tree::decode(&store.get(tree)?).map_err(KernelError::from)?;
     let mut flat = BTreeMap::new();
-    flatten(repo.store(), &root, &mut flat, None, EmptyDirs::Keep)?;
+    flatten(store, &root, &mut flat, None, EmptyDirs::Keep)?;
     Ok(flat)
 }
 
@@ -228,15 +312,15 @@ fn resolve_op(idx: &OpIndex, prefix: &str) -> Result<IndexedOp, CliError> {
     }
 }
 
-fn load_view(repo: &Repo, id: &ObjectId) -> Result<View, CliError> {
-    let bytes = repo.store().get(id)?;
+fn load_view(store: &dyn ObjectStore, id: &ObjectId) -> Result<View, CliError> {
+    let bytes = store.get(id)?;
     View::decode(&bytes)
         .map_err(KernelError::from)
         .map_err(CliError::from)
 }
 
-fn working_copy_tree(repo: &Repo, view: &View) -> Result<ObjectId, CliError> {
-    let bytes = repo.store().get(&view.working_copy)?;
+fn working_copy_tree(store: &dyn ObjectStore, view: &View) -> Result<ObjectId, CliError> {
+    let bytes = store.get(&view.working_copy)?;
     let change = Change::decode(&bytes).map_err(KernelError::from)?;
     Ok(change.tree)
 }

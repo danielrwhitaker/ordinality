@@ -12,9 +12,7 @@
 //! proposed view, revision and tree. They are exact affected-object sets, not
 //! full object closures.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pqvcs_kernel::crypto::Profile;
 use pqvcs_kernel::encoding::Canonical;
@@ -25,7 +23,7 @@ use pqvcs_kernel::git::{
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{Change, EntryKind, Tree, View};
 use pqvcs_kernel::record::{ActionRecord, AgentChangeWarrant, SignedRecord, StoredRecord};
-use pqvcs_kernel::store::{MemoryStore, ObjectStore};
+use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use pqvcs_server_core::change_proof::{
     authorization_digest as canonical_authorization_digest,
@@ -1436,64 +1434,7 @@ pub fn capture_working_copy(
     Ok(CapturedSnapshot { scan, snapshot })
 }
 
-/// In-memory overlay used for pre-mutation proof scans. New scan objects are
-/// held only in memory until an authorized change is accepted; existing
-/// repository objects are read through the backing store.
-pub struct ScanOverlayStore<'a> {
-    backing: &'a dyn ObjectStore,
-    memory: MemoryStore,
-    written: RefCell<HashMap<ObjectId, Vec<u8>>>,
-}
-
-impl<'a> ScanOverlayStore<'a> {
-    /// Creates an empty overlay over the repository object store.
-    pub fn new(backing: &'a dyn ObjectStore, alg: HashAlgorithm) -> Self {
-        Self {
-            backing,
-            memory: MemoryStore::new(alg),
-            written: RefCell::new(HashMap::new()),
-        }
-    }
-
-    /// Writes every object captured in memory into the backing immutable store.
-    pub fn persist(&self) -> Result<(), KernelError> {
-        for bytes in self.written.borrow().values() {
-            self.backing.put(bytes)?;
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Debug for ScanOverlayStore<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ScanOverlayStore")
-            .field("memory", &self.memory)
-            .field("written", &self.written.borrow().len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl ObjectStore for ScanOverlayStore<'_> {
-    fn put(&self, encoded: &[u8]) -> Result<ObjectId, KernelError> {
-        let id = self.memory.put(encoded)?;
-        self.written
-            .borrow_mut()
-            .insert(id.clone(), encoded.to_vec());
-        Ok(id)
-    }
-
-    fn get(&self, id: &ObjectId) -> Result<Vec<u8>, KernelError> {
-        match self.memory.get(id) {
-            Ok(bytes) => Ok(bytes),
-            Err(KernelError::NotFound(_)) => self.backing.get(id),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn contains(&self, id: &ObjectId) -> Result<bool, KernelError> {
-        Ok(self.memory.contains(id)? || self.backing.contains(id)?)
-    }
-}
+pub use crate::wc::overlay::ScanOverlayStore;
 
 /// Scans and captures proof evidence without publishing newly scanned objects.
 ///

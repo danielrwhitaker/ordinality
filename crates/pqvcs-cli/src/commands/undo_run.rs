@@ -31,6 +31,8 @@ use crate::keys::current_signer;
 use crate::ops::{record, IndexedOp, OpIndex};
 use crate::repo::{LockMode, Repo};
 use crate::wc::checkout;
+use crate::wc::overlay::ScanOverlayStore;
+use crate::wc::scan::scan_revision_with_store;
 use crate::wc::state::Entry;
 use crate::wc::tree::{build_tree, flatten, EmptyDirs};
 
@@ -117,8 +119,8 @@ pub fn undo_run(args: &UndoArgs) -> Result<(), CliError> {
     print_snapshot_warnings(&report);
     let snapshot_op = report.op.clone();
 
-    let prepared =
-        prepare(&repo, &idx, args).map_err(|e| after_snapshot(snapshot_op.as_ref(), e))?;
+    let prepared = prepare(&repo, repo.store(), &idx, args, None)
+        .map_err(|e| after_snapshot(snapshot_op.as_ref(), e))?;
     if prepared.plans.is_empty() {
         let text = format!("nothing to undo for run {}\n", prepared.run_hex);
         return write_stdout(&text).map_err(|e| after_snapshot(snapshot_op.as_ref(), e));
@@ -181,15 +183,27 @@ pub fn undo_run(args: &UndoArgs) -> Result<(), CliError> {
 
 /// Read-only preview of `ord undo --run <prefix> --dry-run`. Opens under the
 /// shared lock and never calls `commands::prepare`, `confirm`, or mutates
-/// `.sor/oplog` or the working copy.
+/// `.sor/oplog`, `.sor/objects`, `.sor/wc-state`, or the working copy.
 fn undo_run_dry_run(args: &UndoArgs) -> Result<(), CliError> {
     let cwd = env::current_dir().map_err(|source| CliError::Io {
         path: PathBuf::from("<current directory>"),
         source,
     })?;
     let repo = Repo::open(&cwd, LockMode::Read)?;
+    crate::commands::undo::refuse_git_in_progress(&repo, args.force)?;
     let idx = super::log::open_index(&repo)?;
-    let prepared = prepare(&repo, &idx, args)?;
+    crate::commands::undo::warn_dry_run_preflight(&repo, &idx)?;
+
+    let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
+    let simulated_view = if idx.current_view().is_some() {
+        let scan = scan_revision_with_store(&repo, &idx, &[], &overlay)?;
+        print_snapshot_warnings(&scan.report);
+        scan.changed.map(|(view, _)| view)
+    } else {
+        None
+    };
+
+    let prepared = prepare(&repo, &overlay, &idx, args, simulated_view)?;
     if prepared.plans.is_empty() {
         let text = format!("nothing to undo for run {}\n", prepared.run_hex);
         return write_stdout(&text);
@@ -210,7 +224,13 @@ fn undo_run_dry_run(args: &UndoArgs) -> Result<(), CliError> {
 
 /// Resolves the run, computes its before and after Trees, and plans every
 /// path change. This function reads objects only; nothing is written.
-fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliError> {
+fn prepare(
+    repo: &Repo,
+    store: &dyn ObjectStore,
+    idx: &OpIndex,
+    args: &UndoArgs,
+    simulated_view: Option<View>,
+) -> Result<Prepared, CliError> {
     let prefix = args
         .run
         .as_deref()
@@ -225,16 +245,21 @@ fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliE
         .input_view
         .as_ref()
         .ok_or_else(|| corrupt(start.position))?;
-    let (before_tree, before) = flat_view_and_tree(repo, before_view)?;
-    let (after_tree, after) = flat_view_and_tree(repo, &end.output_view)?;
-    let current_view_id =
-        idx.current_view()
-            .ok_or(CliError::Kernel(KernelError::InvalidParams(
-                "undo --run needs the init operation first",
-            )))?;
-    let current_view = load_view(repo, current_view_id)?;
-    let current_change = load_change(repo, &current_view.working_copy)?;
-    let current_flat = load_flat(repo, &current_change.tree)?;
+    let (before_tree, before) = flat_view_and_tree(store, before_view)?;
+    let (after_tree, after) = flat_view_and_tree(store, &end.output_view)?;
+    let current_view = match simulated_view {
+        Some(view) => view,
+        None => {
+            let current_view_id =
+                idx.current_view()
+                    .ok_or(CliError::Kernel(KernelError::InvalidParams(
+                        "undo --run needs the init operation first",
+                    )))?;
+            load_view(store, current_view_id)?
+        }
+    };
+    let current_change = load_change(store, &current_view.working_copy)?;
+    let current_flat = load_flat(store, &current_change.tree)?;
 
     let mut plans = Vec::new();
     for path in &changed {
@@ -253,7 +278,7 @@ fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliE
             && has_descendant(&current_flat, path)
             && !has_descendant(&before, path)
         {
-            current_entry = entry_at(repo.store(), &current_change.tree, path)?;
+            current_entry = entry_at(store, &current_change.tree, path)?;
         }
         if current_entry == before_entry {
             continue;
@@ -289,7 +314,7 @@ fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliE
         .cloned()
         .collect();
     let mut plans = collapse_collisions(
-        repo,
+        store,
         plans,
         &before_tree,
         &after_tree,
@@ -327,10 +352,13 @@ fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliE
 }
 
 /// The root Tree Object_ID and flattened entries of a View.
-fn flat_view_and_tree(repo: &Repo, view_id: &ObjectId) -> Result<(ObjectId, FlatTree), CliError> {
-    let view = load_view(repo, view_id)?;
-    let change = load_change(repo, &view.working_copy)?;
-    let flat = load_flat(repo, &change.tree)?;
+fn flat_view_and_tree(
+    store: &dyn ObjectStore,
+    view_id: &ObjectId,
+) -> Result<(ObjectId, FlatTree), CliError> {
+    let view = load_view(store, view_id)?;
+    let change = load_change(store, &view.working_copy)?;
+    let flat = load_flat(store, &change.tree)?;
     Ok((change.tree, flat))
 }
 
@@ -434,7 +462,7 @@ fn shape_entry(plan: &Plan) -> Option<Entry> {
 /// below `x` (or the reverse) cannot coexist in one canonical Tree, and the
 /// whole undo would fail after confirmation.
 fn collapse_collisions(
-    repo: &Repo,
+    store: &dyn ObjectStore,
     mut plans: Vec<Plan>,
     before_tree: &ObjectId,
     after_tree: &ObjectId,
@@ -476,9 +504,9 @@ fn collapse_collisions(
         };
         plans.retain(|plan| plan.path != path && !is_descendant(&plan.path, &path));
         plans.push(Plan {
-            before: entry_at(repo.store(), before_tree, &path)?,
-            after: entry_at(repo.store(), after_tree, &path)?,
-            current: entry_at(repo.store(), current_tree, &path)?,
+            before: entry_at(store, before_tree, &path)?,
+            after: entry_at(store, after_tree, &path)?,
+            current: entry_at(store, current_tree, &path)?,
             path,
             action: Action::Conflict,
         });
@@ -486,18 +514,18 @@ fn collapse_collisions(
     }
 }
 
-fn load_view(repo: &Repo, id: &ObjectId) -> Result<View, CliError> {
-    Ok(View::decode(&repo.store().get(id)?).map_err(KernelError::from)?)
+fn load_view(store: &dyn ObjectStore, id: &ObjectId) -> Result<View, CliError> {
+    Ok(View::decode(&store.get(id)?).map_err(KernelError::from)?)
 }
 
-fn load_change(repo: &Repo, id: &ObjectId) -> Result<Change, CliError> {
-    Ok(Change::decode(&repo.store().get(id)?).map_err(KernelError::from)?)
+fn load_change(store: &dyn ObjectStore, id: &ObjectId) -> Result<Change, CliError> {
+    Ok(Change::decode(&store.get(id)?).map_err(KernelError::from)?)
 }
 
-fn load_flat(repo: &Repo, tree: &ObjectId) -> Result<FlatTree, CliError> {
-    let root = Tree::decode(&repo.store().get(tree)?).map_err(KernelError::from)?;
+fn load_flat(store: &dyn ObjectStore, tree: &ObjectId) -> Result<FlatTree, CliError> {
+    let root = Tree::decode(&store.get(tree)?).map_err(KernelError::from)?;
     let mut flat = BTreeMap::new();
-    flatten(repo.store(), &root, &mut flat, None, EmptyDirs::Keep)?;
+    flatten(store, &root, &mut flat, None, EmptyDirs::Keep)?;
     Ok(flat)
 }
 
