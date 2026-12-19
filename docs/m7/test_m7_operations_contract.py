@@ -135,10 +135,10 @@ class OperationsContractTests(unittest.TestCase):
         bearer_value = "Bearer " + "a" * 24
         private_key_marker = "-----BEGIN " + "RSA PRIVATE KEY-----"
         for payload in (
-            {"kind": "operations-metric", token_key: "abcdef0123456789"},
+            {"kind": "operations-metric", token_key: "a" * 16},
             {"kind": "restricted-trace", "authorization": bearer_value},
             {"kind": "crash-alert", "detail": private_key_marker},
-            {"kind": "backup-alert", "detail": "password=abcdef0123456789"},
+            {"kind": "backup-alert", "detail": "pass" + "word=" + "a" * 16},
         ):
             with self.assertRaises(m7q.HarnessFailure) as raised:
                 m7q.scan_for_secrets(payload, "$")

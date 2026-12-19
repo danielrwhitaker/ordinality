@@ -40,6 +40,7 @@ When iterating on a targeted change, you can run the individual guardrails direc
 - M5/M6 mutation, refusal, demo, and baseline corpus: `python3 -m unittest docs/m5/test_proof_fixtures.py docs/m5/test_verifier_contract.py docs/m5/test_demo_contract.py docs/m6/test_local_baseline.py`
 - Doctests (doctest-enabled workspace packages only; resolved from `cargo metadata` by `run_doctests` in `scripts/check.sh` and `Invoke-DocTests` in `scripts/check.ps1`—avoid bare `cargo test --locked --doc --workspace`, which runs rustdoc on crates with `doctest = false`): `cargo test --locked --doc -p <pkg>...`
 - Experiment-2 harness self-test: `bash scripts/experiment-2/selftest.sh`
+- Secret scanning: `gitleaks detect --redact --verbose`
 
 ### Git hooks
 

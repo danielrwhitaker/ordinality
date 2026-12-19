@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Allowlist historical synthetic test canaries in commit 78722bb"
+condition = "AND"
+commits = ["78722bb0348794bec062ef55e02685144e2b1f81"]
+paths = ['''^docs/m7/test_m7_operations_contract\.py$''']
+regexes = ['''abcdef0123456789''']
