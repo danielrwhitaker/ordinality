@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
+use crate::checkpoint_validation::{push_sha, valid_bounded_text, valid_object_id, valid_selector};
 use crate::evidence_gate::{FreezeTree, HostPlatform};
 use crate::evidence_operations_checkpoint::EvidenceCoordinateKind;
 use crate::measurement_checkpoint::MeasurementOutcome;
@@ -50,39 +51,11 @@ pub const MAX_CLOSURE_ROWS: usize = 64;
 /// Maximum bounded text length accepted in closure evidence.
 pub const MAX_TEXT_LEN: usize = 256;
 
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn valid_object_id(value: &str) -> bool {
-    value.len() == 40
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn valid_text(value: &str) -> bool {
-    !value.is_empty() && value.len() <= MAX_TEXT_LEN && !value.contains('\0')
-}
-
-fn valid_selector(value: &str) -> bool {
-    valid_text(value) && value.bytes().all(|byte| (33..=126).contains(&byte))
-}
-
 fn valid_identity(value: &str) -> bool {
-    valid_text(value)
+    valid_bounded_text(value, MAX_TEXT_LEN)
         && value.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':' | b'@' | b'/')
         })
-}
-
-fn push_sha(errors: &mut Vec<String>, field: String, value: &str) {
-    if !valid_sha256(value) {
-        errors.push(format!("{field}: invalid lowercase sha256 digest"));
-    }
 }
 
 /// Immutable archive coordinate and exact hash binding for one closure row.
@@ -1252,7 +1225,7 @@ fn validate_positive(
             spec.owning_task, positive.owning_task
         ));
     }
-    if !valid_selector(positive.selector) {
+    if !valid_selector(positive.selector, MAX_TEXT_LEN) {
         incomplete
             .invalid_text_fields
             .push(format!("{prefix}.selector: invalid exact selector"));
@@ -1338,9 +1311,9 @@ fn validate_mutants(
                 mutant.mutant_id
             ));
         }
-        if !valid_selector(mutant.selector)
-            || !valid_text(mutant.expected_error)
-            || !valid_text(mutant.actual_error)
+        if !valid_selector(mutant.selector, MAX_TEXT_LEN)
+            || !valid_bounded_text(mutant.expected_error, MAX_TEXT_LEN)
+            || !valid_bounded_text(mutant.actual_error, MAX_TEXT_LEN)
         {
             incomplete
                 .invalid_text_fields

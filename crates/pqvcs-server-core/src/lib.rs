@@ -43,6 +43,7 @@ pub mod certificate_lifecycle;
 pub mod change_proof;
 pub mod check_stmt;
 pub mod checkpoint_v2;
+mod checkpoint_validation;
 pub mod ci_coordinator;
 pub mod ci_retries;
 pub mod cli_parity;

@@ -15,9 +15,12 @@
 //! path, or a wrong finite-domain boundary is a qualification refusal rather
 //! than an absent or implicitly passing case.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::checkpoint_validation::{
+    collect_cases, fmt_incomplete, incomplete_any, push_invalid_fact, CheckpointCase,
+    IncompleteCheckpoint,
+};
 use crate::unpublished_work::{HARD_MAX_COLD_BUNDLE_BYTES, HARD_MAX_JOURNAL_EVENTS};
 
 /// Schema/version identifier required on runner execution evidence.
@@ -295,13 +298,45 @@ pub struct HistoryHorizonIncomplete {
     pub invalid_facts: Vec<String>,
 }
 
+impl CheckpointCase for HorizonCase {
+    fn id(self) -> &'static str {
+        HorizonCase::id(self)
+    }
+}
+
+impl IncompleteCheckpoint for HistoryHorizonIncomplete {
+    fn wrong_schema_version(&self) -> bool {
+        self.wrong_schema_version
+    }
+
+    fn missing_cases(&self) -> &[&'static str] {
+        &self.missing_cases
+    }
+
+    fn duplicate_cases(&self) -> &[&'static str] {
+        &self.duplicate_cases
+    }
+
+    fn mismatched_observations(&self) -> &[&'static str] {
+        &self.mismatched_observations
+    }
+
+    fn invalid_facts(&self) -> &[String] {
+        &self.invalid_facts
+    }
+
+    fn missing_cases_mut(&mut self) -> &mut Vec<&'static str> {
+        &mut self.missing_cases
+    }
+
+    fn duplicate_cases_mut(&mut self) -> &mut Vec<&'static str> {
+        &mut self.duplicate_cases
+    }
+}
+
 impl HistoryHorizonIncomplete {
     fn any(&self) -> bool {
-        self.wrong_schema_version
-            || !self.missing_cases.is_empty()
-            || !self.duplicate_cases.is_empty()
-            || !self.mismatched_observations.is_empty()
-            || !self.invalid_facts.is_empty()
+        incomplete_any(self)
     }
 }
 
@@ -324,16 +359,7 @@ impl HistoryHorizonError {
 impl fmt::Display for HistoryHorizonError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Incomplete(incomplete) => write!(
-                f,
-                "{} missing={} duplicates={} mismatched={} invalid={} wrong_schema={}",
-                self.code(),
-                incomplete.missing_cases.len(),
-                incomplete.duplicate_cases.len(),
-                incomplete.mismatched_observations.len(),
-                incomplete.invalid_facts.len(),
-                incomplete.wrong_schema_version,
-            ),
+            Self::Incomplete(incomplete) => fmt_incomplete(f, self.code(), incomplete.as_ref()),
         }
     }
 }
@@ -358,7 +384,7 @@ pub struct HorizonQualificationReport {
 }
 
 fn invalid(invalid_facts: &mut Vec<String>, case: HorizonCase, field: &'static str) {
-    invalid_facts.push(format!("{}:{field}", case.id()));
+    push_invalid_fact(invalid_facts, case, field);
 }
 
 fn nonzero_digest(digest: &[u8; 48]) -> bool {
@@ -825,24 +851,19 @@ pub fn qualify_history_horizon(
         wrong_schema_version: evidence.schema_version != HISTORY_HORIZON_EXECUTION_SCHEMA_VERSION,
         ..HistoryHorizonIncomplete::default()
     };
-    let mut seen = BTreeMap::new();
-    for fact in evidence.facts {
-        if seen.insert(fact.case, ()).is_some() {
-            incomplete.duplicate_cases.push(fact.case.id());
-        }
-        validate_fact(fact, &mut incomplete);
-    }
-    for case in HorizonCase::all() {
-        if !seen.contains_key(&case) {
-            incomplete.missing_cases.push(case.id());
-        }
-    }
+    let seen_cases = collect_cases(
+        evidence.facts,
+        HorizonCase::all(),
+        &mut incomplete,
+        |fact| fact.case,
+        validate_fact,
+    );
     if incomplete.any() {
         return Err(HistoryHorizonError::Incomplete(Box::new(incomplete)));
     }
 
     let mut report = HorizonQualificationReport {
-        cases: seen.len(),
+        cases: seen_cases,
         no_land_rounds: 0,
         monitor_ticket_limit: 0,
         backup_bytes: 0,

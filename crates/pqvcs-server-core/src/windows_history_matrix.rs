@@ -14,6 +14,7 @@ use std::fmt;
 
 use aws_lc_rs::digest as aws_digest;
 
+use crate::encoding::{push_len_prefixed_saturating, push_u64};
 use crate::envelope_v2::NativeHash;
 use crate::history_checker::{
     check_real_process_record, HistoryCheckOutcome, HistoryContradictionKind,
@@ -193,35 +194,25 @@ pub const fn windows_matrix_run_id(case: WindowsHistoryMatrixCase) -> [u8; 16] {
     ]
 }
 
-fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
-    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&len.to_be_bytes());
-    out.extend_from_slice(bytes);
-}
-
-fn push_u64(out: &mut Vec<u8>, value: u64) {
-    out.extend_from_slice(&value.to_be_bytes());
-}
-
 /// Canonical platform-neutral fixture manifest bytes.
 ///
 /// These bytes are the exact Linux fixture definition. A Windows adapter executes them
 /// unchanged; only the honestly labeled host platform in recorder metadata may differ.
 pub fn windows_matrix_fixture_bytes() -> Vec<u8> {
     let mut out = Vec::new();
-    push_len_prefixed(&mut out, b"pqvcs-m4-6.14-history-matrix-fixture/v1");
-    push_len_prefixed(&mut out, WINDOWS_MATRIX_RUN_SEED);
-    push_len_prefixed(&mut out, WINDOWS_MATRIX_SERVER_VERSION);
-    push_len_prefixed(&mut out, WINDOWS_MATRIX_CLIENT_VERSION);
-    push_len_prefixed(&mut out, WINDOWS_MATRIX_RECORDER_VERSION);
-    push_len_prefixed(
+    push_len_prefixed_saturating(&mut out, b"pqvcs-m4-6.14-history-matrix-fixture/v1");
+    push_len_prefixed_saturating(&mut out, WINDOWS_MATRIX_RUN_SEED);
+    push_len_prefixed_saturating(&mut out, WINDOWS_MATRIX_SERVER_VERSION);
+    push_len_prefixed_saturating(&mut out, WINDOWS_MATRIX_CLIENT_VERSION);
+    push_len_prefixed_saturating(&mut out, WINDOWS_MATRIX_RECORDER_VERSION);
+    push_len_prefixed_saturating(
         &mut out,
         crate::history_checker::HISTORY_CHECKER_SCHEMA.as_bytes(),
     );
     for case in WindowsHistoryMatrixCase::all() {
         push_u64(&mut out, u64::from(case.ordinal()));
-        push_len_prefixed(&mut out, case.as_str().as_bytes());
-        push_len_prefixed(&mut out, windows_matrix_run_id(case).as_slice());
+        push_len_prefixed_saturating(&mut out, case.as_str().as_bytes());
+        push_len_prefixed_saturating(&mut out, windows_matrix_run_id(case).as_slice());
     }
     out
 }

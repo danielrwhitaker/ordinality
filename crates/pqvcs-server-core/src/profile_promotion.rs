@@ -13,6 +13,7 @@
 //! production enablement is explicitly absent; a separate future authorization
 //! surface is required before production may be enabled.
 
+use crate::checkpoint_validation::valid_sha256;
 use crate::error::ErrorClass;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -495,13 +496,6 @@ impl<'a> ProfilePromotionPermit<'a> {
     pub fn production_enablement(&self) -> ProductionEnablement {
         ProductionEnablement::NotGrantedByTaskCompletion
     }
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn valid_component(component: &str) -> bool {

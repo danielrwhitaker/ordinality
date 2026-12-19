@@ -23,11 +23,13 @@ use std::fmt;
 
 use aws_lc_rs::digest;
 
+use crate::checkpoint_validation::{push_sha, valid_bounded_text, valid_sha256};
 use crate::contract_vector_checkpoint::{
     REQUIRED_CRYPTO_PROVIDER, REQUIRED_CRYPTO_PROVIDER_VERSION, REQUIRED_CRYPTO_SYS_VERSION,
     REQUIRED_GENERATOR_SCRIPT, REQUIRED_VECTOR_FAMILIES,
 };
 use crate::decoder_corpus::m4_decoder_corpus;
+use crate::encoding::push_len_prefixed_saturating;
 use crate::history_horizon::HISTORY_HORIZON_EXECUTION_SCHEMA_VERSION;
 use crate::profile_promotion::{
     evaluate_profile_promotion, CapabilityProducer, EvidenceKind, ProductionEnablement,
@@ -81,17 +83,6 @@ pub const REQUIRED_UNRESOLVED_ITEM_IDS: [&str; 4] = [
     "EV-M3-FREEZE-RERUN",
 ];
 
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn bounded_text(value: &str) -> bool {
-    !value.is_empty() && value.len() <= MAX_CHECKPOINT_TEXT_LEN && !value.contains('\0')
-}
-
 fn valid_error_code(value: &str) -> bool {
     value.starts_with("ERR_")
         && value.len() > 4
@@ -102,13 +93,11 @@ fn valid_error_code(value: &str) -> bool {
 }
 
 fn require_sha256(errors: &mut Vec<String>, field: &str, value: &str) {
-    if !valid_sha256(value) {
-        errors.push(format!("{field}: invalid lowercase sha256 digest"));
-    }
+    push_sha(errors, field, value);
 }
 
 fn require_text(errors: &mut Vec<String>, field: &str, value: &str) {
-    if !bounded_text(value) {
+    if !valid_bounded_text(value, MAX_CHECKPOINT_TEXT_LEN) {
         errors.push(format!("{field}: missing, overlong or NUL-containing text"));
     }
 }
@@ -1229,12 +1218,6 @@ fn validate_history_horizon(
     evidence.cases
 }
 
-fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
-    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
-    out.extend_from_slice(&len.to_be_bytes());
-    out.extend_from_slice(bytes);
-}
-
 /// Canonical SHA-256 hex digest of the unresolved-items rows accepted by this checkpoint.
 ///
 /// The encoding is deliberately small and deterministic: every field is length-prefixed,
@@ -1243,8 +1226,8 @@ fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) {
 /// dependency or invalidation rule therefore invalidates the pinned register hash.
 pub fn canonical_unresolved_items_sha256(items: &[UnresolvedItemCheckpointRow<'_>]) -> String {
     let mut out = Vec::new();
-    push_len_prefixed(&mut out, b"m4-unresolved-items-register-rows/v1");
-    push_len_prefixed(
+    push_len_prefixed_saturating(&mut out, b"m4-unresolved-items-register-rows/v1");
+    push_len_prefixed_saturating(
         &mut out,
         &u32::try_from(items.len()).unwrap_or(u32::MAX).to_be_bytes(),
     );
@@ -1259,7 +1242,7 @@ pub fn canonical_unresolved_items_sha256(items: &[UnresolvedItemCheckpointRow<'_
             item.invalidation_rule,
             item.coordinate_kind.id(),
         ] {
-            push_len_prefixed(&mut out, value.as_bytes());
+            push_len_prefixed_saturating(&mut out, value.as_bytes());
         }
         out.push(u8::from(item.replacement_reproducible));
         out.push(u8::from(item.explicit_status));
