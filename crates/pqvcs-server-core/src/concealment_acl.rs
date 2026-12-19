@@ -656,15 +656,6 @@ impl Default for ScopedExistenceCache {
 }
 
 impl ScopedExistenceCache {
-    /// Creates a cache bounded to `max_entries` positive entries. A zero bound
-    /// is clamped to one so the type never becomes an unbounded hidden cache.
-    pub fn with_max_entries(max_entries: usize) -> Self {
-        Self {
-            max_entries: max_entries.max(1),
-            ..Self::default()
-        }
-    }
-
     /// Configured positive-entry bound.
     pub const fn max_entries(&self) -> usize {
         self.max_entries

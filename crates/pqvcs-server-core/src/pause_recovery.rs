@@ -778,15 +778,6 @@ impl PauseRecoveryController {
         self.gate = AdmissionGate::ForkHalt;
     }
 
-    /// A verified exclusive fail-stop repair returns the domain to `Paused`.
-    /// The repair evidence is produced outside this controller; false input
-    /// leaves the gate unchanged.
-    pub fn complete_verified_fail_stop_repair(&mut self, verified_restore: bool) {
-        if verified_restore && matches!(self.gate, AdmissionGate::FailStop) {
-            self.gate = AdmissionGate::Paused;
-        }
-    }
-
     /// Evaluates one action class against the independent gate. This method is
     /// deliberately not a substitute for object-level authentication or ACLs.
     pub fn authorize_action(&self, action: PausedAction) -> Result<(), PauseRecoveryError> {
@@ -1025,27 +1016,6 @@ impl PauseRecoveryController {
         Ok(resolution)
     }
 
-    /// Durably abandons an uninstalled exact recovery reservation. This is for
-    /// verified post-write abort paths, never for merely losing a response.
-    pub fn abort_recovery_install<S: StorageFs>(
-        &mut self,
-        permit: &RecoveryPermit,
-        resolution_generation: u64,
-        consumed: HeadroomCharge,
-        ledger: &mut UnpublishedWorkLedger<S>,
-    ) -> Result<WorkResolution, PauseRecoveryError> {
-        let matches_permit = self.pending_recovery.as_ref().is_some_and(|pending| {
-            pending.installed_hwm.is_none() && pending.matches_permit(permit)
-        });
-        if !matches_permit {
-            return Err(PauseRecoveryError::RecoveryPermitMismatch);
-        }
-        let resolution = ledger.abort(permit.obligation_id(), resolution_generation, consumed)?;
-        self.pending_recovery = None;
-        self.gate = AdmissionGate::Paused;
-        Ok(resolution)
-    }
-
     /// Processes a newer durable deny floor. Before install the permit is
     /// preempted and its reservation aborted. After install the group remains
     /// immutable history; only admission returns to paused.
@@ -1077,19 +1047,6 @@ impl PauseRecoveryController {
         self.pending_recovery = None;
         self.gate = AdmissionGate::Paused;
         Ok(DenyPreemption::BeforeInstall)
-    }
-
-    /// Applies an external proof-expiry fact. Expiry closes the recovery-ready
-    /// gate; releasing the capacity reservation still requires the verified
-    /// abort path.
-    pub fn note_recovery_proof_expired(&mut self, now_ms: u64) -> bool {
-        let expired = self.pending_recovery.as_ref().is_some_and(|pending| {
-            pending.installed_hwm.is_none() && now_ms > pending.valid_until_ms
-        });
-        if expired {
-            self.gate = AdmissionGate::Paused;
-        }
-        expired
     }
 
     /// Retains a newer verified finality cursor monotonically. Equal-cut root

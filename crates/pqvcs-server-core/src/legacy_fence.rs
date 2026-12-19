@@ -22,7 +22,7 @@ use crate::authority_event::LegacyCut;
 use crate::bound_time::{Window, WindowRule};
 use crate::config::Profile;
 use crate::error::{DomainError, RefusalReason, StorageFailure};
-use crate::identity_replay::{ActionEvidence, NativeDigest, Prestate, ReplayFailure};
+use crate::identity_replay::{NativeDigest, ReplayFailure};
 use crate::rec_codec::{HashAlg, Reader, RecordError, RecordErrorKind, SignedHeader, TypedId};
 use crate::time::TimeIntervalMs;
 use crate::verify::{
@@ -1802,28 +1802,6 @@ pub fn validate_migration(
         );
     }
     Ok(())
-}
-
-/// Authorizes actor/delegator at the replayed v2 pre-state (task 2.2) and then
-/// applies the cutover migration fence. No wall-clock input is consulted.
-pub fn authorize_migrated_v2_write(
-    prestate: &Prestate,
-    actor: &[u8; 48],
-    evidence: &ActionEvidence,
-    facts: &MigrationFacts,
-) -> Result<(), LegacyFenceError> {
-    prestate
-        .authorize_action(actor, evidence)
-        .map_err(LegacyFenceError::from)?;
-    let acceptance = TimeIntervalMs::new(evidence.lower_ms, evidence.upper_ms).map_err(|_| {
-        LegacyFenceError::new(
-            LegacyFailureKind::InvalidMigrationWindow,
-            0,
-            evidence.upper_ms,
-            "acceptance.interval",
-        )
-    })?;
-    validate_migration(facts, acceptance)
 }
 
 #[cfg(test)]

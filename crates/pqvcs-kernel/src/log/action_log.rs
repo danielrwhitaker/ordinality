@@ -575,22 +575,6 @@ impl<S: LogStorage> ConcurrentActionLog<S> {
         }
     }
 
-    /// Wraps `log` with an explicit maximum number of entries per group-commit
-    /// batch. Returns [`KernelError::InvalidParams`] if `max_batch_size == 0`.
-    pub fn with_max_batch_size(
-        log: ActionLog<S>,
-        max_batch_size: usize,
-    ) -> Result<Self, KernelError> {
-        if max_batch_size == 0 {
-            return Err(KernelError::InvalidParams(
-                "max batch size must be at least 1",
-            ));
-        }
-        let mut wrapped = Self::new(log);
-        wrapped.max_batch_size = max_batch_size;
-        Ok(wrapped)
-    }
-
     /// Appends a signed entry and returns its durable [`ServerEnvelope`].
     ///
     /// Never returns `Ok` until the entry's batch has been durably persisted

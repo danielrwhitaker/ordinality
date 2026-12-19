@@ -301,11 +301,6 @@ impl<T> HostOutcome<T> {
             Self::RetentionExpired => "host-retention-expired",
         }
     }
-
-    /// Whether this is the uniform scope denial.
-    pub const fn is_deny_scope(&self) -> bool {
-        matches!(self, Self::DenyScope)
-    }
 }
 
 /// Receipt for one accepted mutation. It carries digests and revisions, not raw payload bytes.
@@ -955,46 +950,6 @@ impl HostedScopeService {
         self.reviews
             .insert((subject.scope.clone(), subject.subject_id), subject);
         Ok(())
-    }
-
-    /// Changes retention terms with an expected scoped revision.
-    pub fn change_retention(
-        &mut self,
-        caller: HostedCaller,
-        scope: &HostedScope,
-        request_id: &HostedRequestId,
-        expected_revision: u64,
-        terms: RetentionTerms,
-    ) -> Result<HostOutcome<MutationReceipt>, HostedScopeError> {
-        if !self.authorized(caller, scope, HostedOperation::ChangeRetention) {
-            return Ok(HostOutcome::DenyScope);
-        }
-        let mut payload = Vec::new();
-        put_u64(&mut payload, expected_revision);
-        put_u64(&mut payload, terms.retention_ms);
-        put_u64(&mut payload, terms.cancellation_export_ms);
-        let current = self.retention.get(scope).copied();
-        self.mutate(
-            scope,
-            HostedOperation::ChangeRetention,
-            request_id,
-            &payload,
-            MutationObject::new(sha384_parts(&[MUTATION_TAG, &payload]), None),
-            |service, receipt| {
-                let Some((revision, _)) = current else {
-                    return false;
-                };
-                if revision != expected_revision {
-                    return false;
-                }
-                let Some(next) = revision.checked_add(1) else {
-                    return false;
-                };
-                service.retention.insert(scope.clone(), (next, terms));
-                service.audit(caller, scope, HostedOperation::ChangeRetention, receipt);
-                true
-            },
-        )
     }
 
     /// Revokes one grant. Authorization is evaluated before lookup, and the removal is

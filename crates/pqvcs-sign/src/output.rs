@@ -49,16 +49,6 @@ impl OutputMode {
     pub fn is_json(self) -> bool {
         matches!(self, Self::Json)
     }
-
-    /// Whether the command is suppressing standard output on success.
-    pub fn is_quiet(self) -> bool {
-        matches!(self, Self::Quiet)
-    }
-
-    /// Whether the command is emitting default human-readable output.
-    pub fn is_human(self) -> bool {
-        matches!(self, Self::Human)
-    }
 }
 
 /// One line to standard output.

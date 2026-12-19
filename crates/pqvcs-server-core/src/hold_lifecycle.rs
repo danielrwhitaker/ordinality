@@ -491,12 +491,6 @@ impl HoldLifecycle {
         self.finish(TerminalOutcome::Superseded, Vec::new())
     }
 
-    /// Installs a hard-deny safety stop. It is independent of approval quorum
-    /// and cannot be vetoed, cancelled or released afterward.
-    pub fn safety_stop(&mut self) -> Result<HoldTransition, HoldError> {
-        self.finish(TerminalOutcome::SafetyDenied, Vec::new())
-    }
-
     /// Evaluates release authority and, only on success, queues the exact
     /// unchanged subject for a full fresh preparation. This method cannot emit
     /// acceptance: its successful effect is always [`TransitionEffect::ReenterPrepare`].

@@ -561,7 +561,6 @@ pub struct HostedArchiveService {
     deletion_markers: BTreeMap<(HostedScope, [u8; 48]), DeletionMarker>,
     inventory_revisions: BTreeMap<HostedScope, u64>,
     mutation_counts: BTreeMap<HostedScope, u64>,
-    audit: Vec<String>,
 }
 
 impl HostedArchiveService {
@@ -575,11 +574,6 @@ impl HostedArchiveService {
         self.mutation_counts.get(scope).copied().unwrap_or(0)
     }
 
-    /// Metadata-only audit operation names in deterministic order.
-    pub fn audit_operations(&self) -> &[String] {
-        &self.audit
-    }
-
     fn next_revision(&mut self, scope: &HostedScope) -> u64 {
         let next = self
             .inventory_revisions
@@ -591,12 +585,11 @@ impl HostedArchiveService {
         next
     }
 
-    fn record_mutation(&mut self, scope: &HostedScope, operation: &'static str) {
+    fn record_mutation(&mut self, scope: &HostedScope) {
         self.mutation_counts
             .entry(scope.clone())
             .and_modify(|count| *count = count.saturating_add(1))
             .or_insert(1);
-        self.audit.push(operation.to_owned());
     }
 
     fn cancellation_cutoff(&self, scope: &HostedScope, now_ms: u64) -> Option<u64> {
@@ -769,7 +762,7 @@ impl HostedArchiveService {
                         receipt: receipt.clone(),
                     },
                 );
-                self.record_mutation(scope, "archive-retain");
+                self.record_mutation(scope);
                 Ok(HostOutcome::Accepted(receipt))
             }
             Err(StorageFailure::AlreadyExists) => Ok(HostOutcome::Conflict),
@@ -856,7 +849,7 @@ impl HostedArchiveService {
                 }
             }
         }
-        self.record_mutation(scope, "archive-reconcile");
+        self.record_mutation(scope);
         Ok(HostOutcome::Accepted(receipt))
     }
 
@@ -977,7 +970,7 @@ impl HostedArchiveService {
                 artifact: artifact.clone(),
             },
         );
-        self.record_mutation(scope, "archive-export");
+        self.record_mutation(scope);
         Ok(HostOutcome::Accepted(artifact))
     }
 
@@ -1043,7 +1036,7 @@ impl HostedArchiveService {
             export_cutoff_ms: cutoff,
         };
         self.cancellations.insert(scope.clone(), state);
-        self.record_mutation(scope, "archive-cancel");
+        self.record_mutation(scope);
         Ok(HostOutcome::Accepted(CancellationReceipt {
             cancelled_at_ms: now_ms,
             export_cutoff_ms: cutoff,
@@ -1094,7 +1087,7 @@ impl HostedArchiveService {
         }
         let purged_exports = before_exports.saturating_sub(self.exports.len());
         if !purged.is_empty() {
-            self.record_mutation(scope, "archive-expiry-delete");
+            self.record_mutation(scope);
         }
         Ok(DeletionReport {
             purged_proof_ids: purged,

@@ -407,13 +407,6 @@ impl LineageStops {
         removed
     }
 
-    /// Marks an account frozen when a transition outside this module determines
-    /// that its last active lineage is gone. Recovery remains responsible for
-    /// clearing the latch.
-    pub fn latch_frozen(&mut self, account: [u8; 16]) {
-        self.frozen_accounts.insert(account);
-    }
-
     /// Removes one exactly identified edge as part of a validated kind-8
     /// recovery transition. The exact generation is checked again here so the
     /// caller cannot accidentally burn a newer claim while applying an older

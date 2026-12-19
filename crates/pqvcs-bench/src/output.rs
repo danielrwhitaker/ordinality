@@ -22,7 +22,7 @@ use std::path::Path;
 use pqvcs_kernel::crypto::default_backend;
 
 use crate::chunking::{ChunkingReport, DEFAULT_EDITS};
-use crate::runner::{Algorithm, BenchConfig, ConfigResult};
+use crate::runner::{BenchConfig, ConfigResult};
 use crate::stats::Summary;
 
 /// Metric names, as they appear in the CSV `metric` column.
@@ -491,18 +491,10 @@ pub fn write_results(
     Ok(())
 }
 
-/// The algorithms in `results`, in report order. Handy for checks that every
-/// algorithm appears.
-pub fn algorithms_in(results: &[ConfigResult]) -> Vec<Algorithm> {
-    Algorithm::ALL
-        .into_iter()
-        .filter(|a| results.iter().any(|r| r.algorithm == *a))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner::Algorithm;
     use std::path::PathBuf;
 
     fn summary(m: u64) -> Summary {
