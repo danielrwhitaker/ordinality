@@ -5,8 +5,9 @@
 //! sides. Checkout writes one file for it:
 //!
 //! - **Text,** when every present side is a file or symlink whose content is
-//!   valid UTF-8 without a zero byte: conflict markers holding the whole
-//!   current side, the base side and the other side.
+//!   valid UTF-8 without a zero byte: hunk-level diff3 conflict markers
+//!   wrapping only conflicting hunks (falling back to whole-file markers when
+//!   any side is absent or a recorded conflict has no overlapping line hunks).
 //! - **Binary,** otherwise: the current side's content, or no file at all
 //!   when the current side is absent.
 //!
@@ -20,6 +21,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
+use crate::wc::merge::{self, MergeOutcome};
 
 /// The line that opens the current side.
 pub const CURRENT_MARKER: &[u8] = b"<<<<<<< current\n";
@@ -59,7 +61,7 @@ impl Side {
     fn is_text(&self) -> bool {
         match self {
             Self::Absent => true,
-            Self::Bytes(b) => !b.contains(&0) && std::str::from_utf8(b).is_ok(),
+            Self::Bytes(b) => merge::is_utf8_text(b),
             Self::Opaque => false,
         }
     }
@@ -69,8 +71,14 @@ impl Side {
 /// is written (a binary conflict whose current side is absent or a
 /// directory).
 ///
-/// Each side's bytes are followed by a line feed when they don't already
-/// end in one, so every marker starts a line.
+/// When all three sides are present UTF-8 text without NUL bytes and have at
+/// least one overlapping conflicting hunk, diff3 markers are emitted only
+/// around the conflicting hunks while shared context lines appear once.
+/// When any side is absent or a recorded conflict has no overlapping text
+/// hunks (for example, a file-mode mismatch), whole-file markers are emitted.
+///
+/// Each side's bytes inside a marker block are followed by a line feed when
+/// they don't already end in one, so every marker starts a line.
 pub fn render_sides(current: &Side, base: &Side, other: &Side) -> Option<Vec<u8>> {
     if !(current.is_text() && base.is_text() && other.is_text()) {
         return match current {
@@ -78,6 +86,15 @@ pub fn render_sides(current: &Side, base: &Side, other: &Side) -> Option<Vec<u8>
             Side::Absent | Side::Opaque => None,
         };
     }
+    if let (Side::Bytes(cur), Side::Bytes(b), Side::Bytes(oth)) = (current, base, other) {
+        if let MergeOutcome::Conflict(rendered) = merge::merge_text(cur, b, oth) {
+            return Some(rendered);
+        }
+    }
+    render_whole_file(current, base, other)
+}
+
+fn render_whole_file(current: &Side, base: &Side, other: &Side) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for (marker, side) in [
         (CURRENT_MARKER, current),
@@ -276,6 +293,26 @@ mod tests {
         let got = render_sides(&bytes(b"mine\n"), &bytes(b"agent"), &bytes(b"old\n")).unwrap();
         let want = b"<<<<<<< current\nmine\n||||||| after agent run\nagent\n=======\nold\n>>>>>>> before agent run\n";
         assert_eq!(got, want.to_vec());
+    }
+
+    #[test]
+    fn overlapping_multiline_text_emits_hunk_markers_only() {
+        let cur = bytes(b"header\nline 2\nuser edit\nfooter\n");
+        let base = bytes(b"header\nline 2\nagent edit\nfooter\n");
+        let oth = bytes(b"header\nline 2\nbefore edit\nfooter\n");
+        let got = render_sides(&cur, &base, &oth).unwrap();
+        let want = b"header\nline 2\n\
+<<<<<<< current\n\
+user edit\n\
+||||||| after agent run\n\
+agent edit\n\
+=======\n\
+before edit\n\
+>>>>>>> before agent run\n\
+footer\n";
+        assert_eq!(got, want.to_vec());
+        // Deterministic across repeated calls.
+        assert_eq!(render_sides(&cur, &base, &oth).unwrap(), want.to_vec());
     }
 
     #[test]

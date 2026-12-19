@@ -11,6 +11,7 @@ use std::env;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
+use pqvcs_kernel::chunk::{read_file, store_file, ChunkerParams};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
@@ -31,6 +32,7 @@ use crate::keys::current_signer;
 use crate::ops::{record, IndexedOp, OpIndex};
 use crate::repo::{LockMode, Repo};
 use crate::wc::checkout;
+use crate::wc::merge::{self, MergeOutcome};
 use crate::wc::state::Entry;
 use crate::wc::tree::{build_tree, flatten, EmptyDirs};
 
@@ -46,6 +48,8 @@ enum Action {
     Remove,
     /// Restore a path the run removed.
     Restore,
+    /// Cleanly 3-way merge non-overlapping text edits from before and current.
+    Merge,
     /// Keep both sides in a Conflict object because later work touched the path.
     Conflict,
     /// Refuse the undo because the current entry is already a Conflict.
@@ -58,6 +62,7 @@ impl Action {
             Self::Revert => "revert",
             Self::Remove => "remove",
             Self::Restore => "restore",
+            Self::Merge => "merge",
             Self::Conflict => "conflict",
             Self::Refuse => "refusing",
         }
@@ -72,6 +77,9 @@ struct Plan {
     before: Option<Entry>,
     after: Option<Entry>,
     current: Option<Entry>,
+    /// Merged file bytes computed during `prepare` for `Action::Merge`.
+    /// Stored in the object store only in `build_target` after confirmation.
+    merged: Option<Vec<u8>>,
 }
 
 /// Everything computed before confirmation. Nothing in it owns a repository
@@ -258,19 +266,27 @@ fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliE
         if current_entry == before_entry {
             continue;
         }
-        let action = if current_entry
+        let (action, merged) = if current_entry
             .as_ref()
             .is_some_and(|entry| entry.kind == EntryKind::Conflict)
         {
-            Action::Refuse
+            (Action::Refuse, None)
         } else if current_entry == after_entry {
-            match (&before_entry, &after_entry) {
+            let act = match (&before_entry, &after_entry) {
                 (None, Some(_)) => Action::Remove,
                 (Some(_), None) => Action::Restore,
                 _ => Action::Revert,
-            }
+            };
+            (act, None)
+        } else if let Some(merged_bytes) = try_merge_text_entries(
+            repo.store(),
+            current_entry.as_ref(),
+            after_entry.as_ref(),
+            before_entry.as_ref(),
+        )? {
+            (Action::Merge, Some(merged_bytes))
         } else {
-            Action::Conflict
+            (Action::Conflict, None)
         };
         plans.push(Plan {
             path: path.clone(),
@@ -278,6 +294,7 @@ fn prepare(repo: &Repo, idx: &OpIndex, args: &UndoArgs) -> Result<Prepared, CliE
             before: before_entry,
             after: after_entry,
             current: current_entry,
+            merged,
         });
     }
 
@@ -416,6 +433,7 @@ fn apply_shape(flat: &mut FlatTree, path: &[u8], entry: Option<Entry>) {
 fn shape_entry(plan: &Plan) -> Option<Entry> {
     match plan.action {
         Action::Revert | Action::Remove | Action::Restore => plan.before.clone(),
+        Action::Merge => plan.current.clone(),
         Action::Conflict => plan
             .after
             .as_ref()
@@ -426,6 +444,39 @@ fn shape_entry(plan: &Plan) -> Option<Entry> {
                 target: entry.target.clone(),
             }),
         Action::Refuse => plan.current.clone(),
+    }
+}
+
+/// Attempts a pure-Rust line-level 3-way merge when `current`, `after` (base),
+/// and `before` (other) are all present text files (`File` or `Executable`)
+/// with identical `EntryKind`. Reads from `store` only; writes nothing.
+fn try_merge_text_entries(
+    store: &dyn ObjectStore,
+    current: Option<&Entry>,
+    after: Option<&Entry>,
+    before: Option<&Entry>,
+) -> Result<Option<Vec<u8>>, CliError> {
+    let (Some(cur), Some(aft), Some(bef)) = (current, after, before) else {
+        return Ok(None);
+    };
+    if cur.kind != aft.kind
+        || cur.kind != bef.kind
+        || !matches!(cur.kind, EntryKind::File | EntryKind::Executable)
+    {
+        return Ok(None);
+    }
+    let cur_bytes = read_file(store, &cur.target)?;
+    let aft_bytes = read_file(store, &aft.target)?;
+    let bef_bytes = read_file(store, &bef.target)?;
+    if !(merge::is_utf8_text(&cur_bytes)
+        && merge::is_utf8_text(&aft_bytes)
+        && merge::is_utf8_text(&bef_bytes))
+    {
+        return Ok(None);
+    }
+    match merge::merge_text(&cur_bytes, &aft_bytes, &bef_bytes) {
+        MergeOutcome::Clean(merged) => Ok(Some(merged)),
+        MergeOutcome::Conflict(_) => Ok(None),
     }
 }
 
@@ -481,6 +532,7 @@ fn collapse_collisions(
             current: entry_at(repo.store(), current_tree, &path)?,
             path,
             action: Action::Conflict,
+            merged: None,
         });
         plans.sort_by(|left, right| left.path.cmp(&right.path));
     }
@@ -525,14 +577,25 @@ fn render_preview(plans: &[Plan]) -> String {
     }
     let count = |action| plans.iter().filter(|plan| plan.action == action).count();
     let total = plans.len();
-    out.push_str(&format!(
-        "{total} {} to undo: {} revert, {} remove, {} restore, {} conflict\n",
-        if total == 1 { "path" } else { "paths" },
-        count(Action::Revert),
-        count(Action::Remove),
-        count(Action::Restore),
-        count(Action::Conflict),
-    ));
+    let merge_count = count(Action::Merge);
+    let path_word = if total == 1 { "path" } else { "paths" };
+    if merge_count == 0 {
+        out.push_str(&format!(
+            "{total} {path_word} to undo: {} revert, {} remove, {} restore, {} conflict\n",
+            count(Action::Revert),
+            count(Action::Remove),
+            count(Action::Restore),
+            count(Action::Conflict),
+        ));
+    } else {
+        out.push_str(&format!(
+            "{total} {path_word} to undo: {} revert, {} remove, {} restore, {merge_count} merge, {} conflict\n",
+            count(Action::Revert),
+            count(Action::Remove),
+            count(Action::Restore),
+            count(Action::Conflict),
+        ));
+    }
     out
 }
 
@@ -612,6 +675,30 @@ fn build_target(repo: &Repo, prepared: &Prepared) -> Result<Target, CliError> {
                         kind: EntryKind::Conflict,
                         target: id,
                     }),
+                );
+            }
+            Action::Merge => {
+                let bytes =
+                    plan.merged
+                        .as_deref()
+                        .ok_or(CliError::Kernel(KernelError::InvalidParams(
+                            "merge plan is missing merged content",
+                        )))?;
+                let kind = plan
+                    .current
+                    .as_ref()
+                    .map(|entry| entry.kind)
+                    .unwrap_or(EntryKind::File);
+                let id = store_file(
+                    repo.store(),
+                    repo.config().hash,
+                    bytes,
+                    &ChunkerParams::default(),
+                )?;
+                apply_shape(
+                    &mut target_flat,
+                    &plan.path,
+                    Some(Entry { kind, target: id }),
                 );
             }
             Action::Revert | Action::Remove | Action::Restore => {
@@ -777,6 +864,7 @@ mod tests {
                 before: None,
                 after: Some(entry.clone()),
                 current: Some(entry.clone()),
+                merged: None,
             },
             Plan {
                 path: b"bad\nname".to_vec(),
@@ -784,11 +872,34 @@ mod tests {
                 before: Some(entry.clone()),
                 after: Some(entry.clone()),
                 current: Some(entry),
+                merged: None,
             },
         ];
         let text = render_preview(&plans);
         assert!(text.contains("remove add\n"));
         assert!(text.contains("conflict bad\\x0aname\n"));
         assert!(text.contains("2 paths to undo: 0 revert, 1 remove, 0 restore, 1 conflict\n"));
+    }
+
+    #[test]
+    fn preview_includes_merge_action_and_count() {
+        let id = ObjectId::of_encoded(pqvcs_kernel::hash::HashAlgorithm::Sha384, b"x");
+        let entry = Entry {
+            kind: EntryKind::File,
+            target: id,
+        };
+        let plans = vec![Plan {
+            path: b"auto.txt".to_vec(),
+            action: Action::Merge,
+            before: Some(entry.clone()),
+            after: Some(entry.clone()),
+            current: Some(entry),
+            merged: Some(b"merged\n".to_vec()),
+        }];
+        let text = render_preview(&plans);
+        assert!(text.contains("merge auto.txt\n"));
+        assert!(
+            text.contains("1 path to undo: 0 revert, 0 remove, 0 restore, 1 merge, 0 conflict\n")
+        );
     }
 }

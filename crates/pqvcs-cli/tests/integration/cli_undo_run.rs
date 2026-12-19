@@ -1009,3 +1009,287 @@ fn undo_run_dry_run_refuses_existing_conflict_without_mutation() {
     assert!(stderr.contains("conflict.txt"), "{stderr}");
     assert_eq!(fs::read(&oplog_path).unwrap(), oplog_before);
 }
+
+#[test]
+fn non_overlapping_text_edit_previews_as_merge_and_completes_without_conflict() {
+    let sor = Sor::new("undo-run-3way-clean-merge");
+    init_repo(&sor);
+    let run = [0x81; 16];
+    let info = with_write_repo(&sor, |repo, idx, device| {
+        write_work(
+            &sor,
+            "notes.txt",
+            b"line 1\nline 2\nline 3\nline 4\nline 5 (before)\nline 6\n",
+        );
+        scan::snapshot(repo, idx, device).unwrap();
+
+        let agent = agent_signer(repo, device, run);
+        let start = start_run(repo, idx, &agent);
+        write_work(
+            &sor,
+            "notes.txt",
+            b"line 1\nline 2\nline 3\nline 4\nline 5 (agent)\nline 6\n",
+        );
+        scan::snapshot(repo, idx, &agent).unwrap();
+        end_run(repo, idx, &agent);
+
+        write_work(
+            &sor,
+            "notes.txt",
+            b"line 1 (user)\nline 2\nline 3\nline 4\nline 5 (agent)\nline 6\n",
+        );
+        scan::snapshot(repo, idx, device).unwrap();
+        RunInfo {
+            run,
+            hex: hex::encode(run),
+            start,
+        }
+    });
+
+    let objects_before: Vec<_> = {
+        let mut paths = Vec::new();
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        walk(&sor.work().join(".sor/objects"), &mut paths);
+        paths.sort();
+        paths
+    };
+    let oplog_before = fs::read(sor.work().join(".sor/oplog")).unwrap();
+
+    // Dry-run previews `merge` and writes zero objects.
+    let dry = sor.run(["undo", "--run", &run_hex_prefix(&info), "--dry-run"]);
+    assert_eq!(
+        dry.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let dry_out = String::from_utf8(dry.stdout).unwrap();
+    assert_eq!(
+        dry_out,
+        "merge notes.txt\n1 path to undo: 0 revert, 0 remove, 0 restore, 1 merge, 0 conflict\n"
+    );
+    assert_eq!(
+        fs::read(sor.work().join(".sor/oplog")).unwrap(),
+        oplog_before
+    );
+    let objects_after_dry: Vec<_> = {
+        let mut paths = Vec::new();
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        walk(&sor.work().join(".sor/objects"), &mut paths);
+        paths.sort();
+        paths
+    };
+    assert_eq!(objects_after_dry, objects_before);
+
+    // Real undo cleanly merges with zero conflict entries.
+    let out = undo_yes(&sor, &run_hex_prefix(&info));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("merge notes.txt\n"), "{stdout}");
+    assert!(stdout.contains("1 merge, 0 conflict\n"), "{stdout}");
+    assert!(!stdout.contains("conflict notes.txt"), "{stdout}");
+    assert!(!stdout.contains("conflict files written"), "{stdout}");
+    assert_eq!(
+        read_work(&sor, "notes.txt"),
+        b"line 1 (user)\nline 2\nline 3\nline 4\nline 5 (before)\nline 6\n"
+    );
+    let (kind, _) = root_entry(&sor, b"notes.txt").unwrap();
+    assert_eq!(kind, EntryKind::File);
+
+    let list = sor.run(["resolve", "--list"]);
+    assert_eq!(list.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&list.stdout), "no conflicts\n");
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(
+        verify.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
+}
+
+#[test]
+fn overlapping_multiline_edit_writes_hunk_markers_and_status_detects_untouched_conflict() {
+    let sor = Sor::new("undo-run-hunk-conflict");
+    init_repo(&sor);
+    let run = [0x82; 16];
+    let info = with_write_repo(&sor, |repo, idx, device| {
+        write_work(
+            &sor,
+            "notes.txt",
+            b"line 1\nline 2\nline 3\nline 4\nline 5 (before)\nline 6\n",
+        );
+        scan::snapshot(repo, idx, device).unwrap();
+
+        let agent = agent_signer(repo, device, run);
+        let start = start_run(repo, idx, &agent);
+        write_work(
+            &sor,
+            "notes.txt",
+            b"line 1\nline 2\nline 3\nline 4\nline 5 (agent)\nline 6\n",
+        );
+        scan::snapshot(repo, idx, &agent).unwrap();
+        end_run(repo, idx, &agent);
+
+        write_work(
+            &sor,
+            "notes.txt",
+            b"line 1\nline 2\nline 3\nline 4\nline 5 (user)\nline 6\n",
+        );
+        scan::snapshot(repo, idx, device).unwrap();
+        RunInfo {
+            run,
+            hex: hex::encode(run),
+            start,
+        }
+    });
+
+    let out = undo_yes(&sor, &run_hex_prefix(&info));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected = b"line 1\nline 2\nline 3\nline 4\n\
+<<<<<<< current\n\
+line 5 (user)\n\
+||||||| after agent run\n\
+line 5 (agent)\n\
+=======\n\
+line 5 (before)\n\
+>>>>>>> before agent run\n\
+line 6\n";
+    assert_eq!(read_work(&sor, "notes.txt"), expected);
+
+    // `ord status` still sees the untouched conflict via WC_State.
+    let status = sor.run(["status"]);
+    assert_eq!(
+        status.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let status_out = String::from_utf8_lossy(&status.stdout);
+    assert!(status_out.contains("conflicts:"), "{status_out}");
+    assert!(status_out.contains("notes.txt (text;"), "{status_out}");
+
+    // `ord save` keeps the untouched conflict entry as EntryKind::Conflict.
+    let save = sor.run(["save", "-m", "still conflicted"]);
+    assert_eq!(
+        save.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&save.stderr)
+    );
+    let (kind, _) = root_entry(&sor, b"notes.txt").unwrap();
+    assert_eq!(kind, EntryKind::Conflict);
+}
+
+#[cfg(unix)]
+#[test]
+fn mode_mismatch_with_non_overlapping_text_stays_conflict() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sor = Sor::new("undo-run-mode-mismatch");
+    init_repo(&sor);
+    let run = [0x83; 16];
+    let info = with_write_repo(&sor, |repo, idx, device| {
+        write_work(&sor, "run.sh", b"line 1\nline 2\nline 3\nline 4\nbefore\n");
+        fs::set_permissions(sor.work().join("run.sh"), fs::Permissions::from_mode(0o644)).unwrap();
+        scan::snapshot(repo, idx, device).unwrap();
+
+        let agent = agent_signer(repo, device, run);
+        let start = start_run(repo, idx, &agent);
+        write_work(&sor, "run.sh", b"line 1\nline 2\nline 3\nline 4\nagent\n");
+        fs::set_permissions(sor.work().join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        scan::snapshot(repo, idx, &agent).unwrap();
+        end_run(repo, idx, &agent);
+
+        write_work(&sor, "run.sh", b"USER 1\nline 2\nline 3\nline 4\nagent\n");
+        fs::set_permissions(sor.work().join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        scan::snapshot(repo, idx, device).unwrap();
+        RunInfo {
+            run,
+            hex: hex::encode(run),
+            start,
+        }
+    });
+
+    let out = undo_yes(&sor, &run_hex_prefix(&info));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("conflict run.sh\n"), "{stdout}");
+    assert!(!stdout.contains("merge run.sh\n"), "{stdout}");
+    let (kind, _) = root_entry(&sor, b"run.sh").unwrap();
+    assert_eq!(kind, EntryKind::Conflict);
+}
+
+#[test]
+fn binary_non_overlapping_bytes_stay_conflict() {
+    let sor = Sor::new("undo-run-binary-no-merge");
+    init_repo(&sor);
+    let run = [0x84; 16];
+    let info = with_write_repo(&sor, |repo, idx, device| {
+        write_work(&sor, "data.bin", b"line 1\n\x00\nline 3\n");
+        scan::snapshot(repo, idx, device).unwrap();
+
+        let agent = agent_signer(repo, device, run);
+        let start = start_run(repo, idx, &agent);
+        write_work(&sor, "data.bin", b"line 1\n\x00\nagent 3\n");
+        scan::snapshot(repo, idx, &agent).unwrap();
+        end_run(repo, idx, &agent);
+
+        write_work(&sor, "data.bin", b"user 1\n\x00\nagent 3\n");
+        scan::snapshot(repo, idx, device).unwrap();
+        RunInfo {
+            run,
+            hex: hex::encode(run),
+            start,
+        }
+    });
+
+    let out = undo_yes(&sor, &run_hex_prefix(&info));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("conflict data.bin\n"), "{stdout}");
+    let (kind, _) = root_entry(&sor, b"data.bin").unwrap();
+    assert_eq!(kind, EntryKind::Conflict);
+    assert_eq!(read_work(&sor, "data.bin"), b"user 1\n\x00\nagent 3\n");
+}

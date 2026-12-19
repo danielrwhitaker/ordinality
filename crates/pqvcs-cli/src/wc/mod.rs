@@ -4,6 +4,7 @@
 pub mod checkout;
 pub mod conflict;
 pub mod ignore;
+pub mod merge;
 pub mod portable;
 pub mod scan;
 pub mod state;

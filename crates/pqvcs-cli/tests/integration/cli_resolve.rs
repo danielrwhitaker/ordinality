@@ -896,3 +896,265 @@ fn resolve_extract_symlink_side_rejects_symlink_ancestor_but_replaces_leaf_symli
     );
     assert!(outside.path().exists());
 }
+
+fn create_two_text_conflicts(sor: &Sor) {
+    init_repo(sor);
+    write_work(sor, "a.txt", b"top\nbefore a\nbottom\n");
+    write_work(sor, "b.txt", b"top\nbefore b\nbottom\n");
+    with_write_repo(sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+    let run_hex = record_agent_run(sor, [0x91; 16], || {
+        write_work(sor, "a.txt", b"top\nafter a\nbottom\n");
+        write_work(sor, "b.txt", b"top\nafter b\nbottom\n");
+    });
+    write_work(sor, "a.txt", b"top\ncurrent a\nbottom\n");
+    write_work(sor, "b.txt", b"top\ncurrent b\nbottom\n");
+    with_write_repo(sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+    assert_eq!(root_entry_kind(sor, b"a.txt"), Some(EntryKind::Conflict));
+    assert_eq!(root_entry_kind(sor, b"b.txt"), Some(EntryKind::Conflict));
+}
+
+#[test]
+fn resolve_all_takes_side_and_marks_resolved_and_rejects_explicit_paths() {
+    let sor = Sor::new("resolve-all-batch");
+    create_two_text_conflicts(&sor);
+
+    // Combining --all with an explicit path must be rejected.
+    let bad = sor.run(["resolve", "--take", "current", "--all", "a.txt"]);
+    assert_ne!(bad.status.code(), Some(0));
+
+    // `--take before --all` resolves both conflicted paths in one command.
+    let take_all = sor.run(["resolve", "--take", "before", "--all"]);
+    assert_eq!(
+        take_all.status.code(),
+        Some(0),
+        "{}",
+        text(&take_all.stderr)
+    );
+    assert_eq!(
+        fs::read(sor.work().join("a.txt")).unwrap(),
+        b"top\nbefore a\nbottom\n"
+    );
+    assert_eq!(
+        fs::read(sor.work().join("b.txt")).unwrap(),
+        b"top\nbefore b\nbottom\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"a.txt"), Some(EntryKind::File));
+    assert_eq!(root_entry_kind(&sor, b"b.txt"), Some(EntryKind::File));
+
+    // `--all` when no conflicts remain returns an error.
+    let empty_all = sor.run(["resolve", "--take", "current", "--all"]);
+    assert_eq!(empty_all.status.code(), Some(1));
+    assert!(
+        text(&empty_all.stderr).contains("no conflicted paths"),
+        "{}",
+        text(&empty_all.stderr)
+    );
+
+    // Undo restores both conflicts, then `--mark-resolved --all` resolves both from disk.
+    let undo_res = sor.run(["undo"]);
+    assert_eq!(
+        undo_res.status.code(),
+        Some(0),
+        "{}",
+        text(&undo_res.stderr)
+    );
+    write_work(&sor, "a.txt", b"manual a\n");
+    write_work(&sor, "b.txt", b"manual b\n");
+    let mark_all = sor.run(["resolve", "--mark-resolved", "--all"]);
+    assert_eq!(
+        mark_all.status.code(),
+        Some(0),
+        "{}",
+        text(&mark_all.stderr)
+    );
+    assert_eq!(fs::read(sor.work().join("a.txt")).unwrap(), b"manual a\n");
+    assert_eq!(fs::read(sor.work().join("b.txt")).unwrap(), b"manual b\n");
+    assert_eq!(root_entry_kind(&sor, b"a.txt"), Some(EntryKind::File));
+    assert_eq!(root_entry_kind(&sor, b"b.txt"), Some(EntryKind::File));
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_tool_launches_custom_mergetool_records_result_and_cleans_up() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sor = Sor::new("resolve-tool-success");
+    create_two_text_conflicts(&sor);
+
+    let tool_dir = TestDir::new("resolve-tool-script");
+    let record_file = tool_dir.path().join("seen_tmpdir.txt");
+    let script = tool_dir.path().join("fake-merge.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nset -e\nbase=\"$1\"\ncurrent=\"$2\"\nother=\"$3\"\noutput=\"$4\"\n\
+             test -f \"$base\" && test -f \"$current\" && test -f \"$other\" && test -f \"$output\"\n\
+             dirname \"$output\" > '{}'\n\
+             printf 'merged-by-tool\\n' > \"$output\"\n",
+            record_file.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let template = format!("{} $BASE $LOCAL $REMOTE $MERGED", script.display());
+    let out = sor
+        .command(["resolve", "--tool", "custom", "a.txt"])
+        .env("ORD_MERGETOOL", &template)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        fs::read(sor.work().join("a.txt")).unwrap(),
+        b"merged-by-tool\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"a.txt"), Some(EntryKind::File));
+    assert_eq!(root_entry_kind(&sor, b"b.txt"), Some(EntryKind::Conflict));
+
+    // Verify temporary merge directory was cleaned up.
+    let tmp_dir = fs::read_to_string(&record_file).unwrap();
+    assert!(
+        !std::path::Path::new(tmp_dir.trim()).exists(),
+        "temp dir still exists: {tmp_dir}"
+    );
+
+    // `--tool custom --all` resolves remaining conflict `b.txt`.
+    let out_all = sor
+        .command(["resolve", "--tool", "custom", "--all"])
+        .env("ORD_MERGETOOL", &template)
+        .output()
+        .unwrap();
+    assert_eq!(out_all.status.code(), Some(0), "{}", text(&out_all.stderr));
+    assert_eq!(
+        fs::read(sor.work().join("b.txt")).unwrap(),
+        b"merged-by-tool\n"
+    );
+    assert_eq!(root_entry_kind(&sor, b"b.txt"), Some(EntryKind::File));
+
+    let verify = sor.run(["verify"]);
+    assert_eq!(verify.status.code(), Some(0), "{}", text(&verify.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_tool_aborts_on_nonzero_exit_or_remaining_markers_and_cleans_up() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sor = Sor::new("resolve-tool-failure");
+    create_two_text_conflicts(&sor);
+    let orig_a = fs::read(sor.work().join("a.txt")).unwrap();
+
+    let tool_dir = TestDir::new("resolve-tool-fail-scripts");
+    let record_fail = tool_dir.path().join("fail_tmpdir.txt");
+    let fail_script = tool_dir.path().join("fail-merge.sh");
+    fs::write(
+        &fail_script,
+        format!(
+            "#!/bin/sh\ndirname \"$4\" > '{}'\nprintf 'partial\\n' > \"$4\"\nexit 1\n",
+            record_fail.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fail_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Non-zero exit must leave conflict intact and clean up temp dir.
+    let fail_tpl = format!("{} $BASE $LOCAL $REMOTE $MERGED", fail_script.display());
+    let out_fail = sor
+        .command(["resolve", "--tool", "custom", "a.txt"])
+        .env("ORD_MERGETOOL", &fail_tpl)
+        .output()
+        .unwrap();
+    assert_eq!(out_fail.status.code(), Some(1));
+    assert!(
+        text(&out_fail.stderr).contains("exit status 1"),
+        "{}",
+        text(&out_fail.stderr)
+    );
+    assert_eq!(root_entry_kind(&sor, b"a.txt"), Some(EntryKind::Conflict));
+    assert_eq!(fs::read(sor.work().join("a.txt")).unwrap(), orig_a);
+    let tmp_dir = fs::read_to_string(&record_fail).unwrap();
+    assert!(
+        !std::path::Path::new(tmp_dir.trim()).exists(),
+        "temp dir not cleaned up on failure: {tmp_dir}"
+    );
+
+    // Exit 0 without removing conflict markers must abort and clean up temp dir.
+    let record_markers = tool_dir.path().join("markers_tmpdir.txt");
+    let noop_script = tool_dir.path().join("noop-merge.sh");
+    fs::write(
+        &noop_script,
+        format!(
+            "#!/bin/sh\ndirname \"$4\" > '{}'\nexit 0\n",
+            record_markers.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&noop_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let noop_tpl = format!("{} $BASE $LOCAL $REMOTE $MERGED", noop_script.display());
+    let out_markers = sor
+        .command(["resolve", "--tool", "custom", "a.txt"])
+        .env("ORD_MERGETOOL", &noop_tpl)
+        .output()
+        .unwrap();
+    assert_eq!(out_markers.status.code(), Some(1));
+    assert!(
+        text(&out_markers.stderr).contains("unresolved conflict markers"),
+        "{}",
+        text(&out_markers.stderr)
+    );
+    assert_eq!(root_entry_kind(&sor, b"a.txt"), Some(EntryKind::Conflict));
+    let tmp_dir2 = fs::read_to_string(&record_markers).unwrap();
+    assert!(
+        !std::path::Path::new(tmp_dir2.trim()).exists(),
+        "temp dir not cleaned up on remaining markers: {tmp_dir2}"
+    );
+}
+
+#[test]
+fn resolve_tool_rejects_non_text_conflicts_with_actionable_error() {
+    let sor = Sor::new("resolve-tool-nontext");
+    init_repo(&sor);
+    write_work(&sor, "blob.bin", b"\x00before");
+    write_work(&sor, "gone.bin", b"\x00v1");
+    write_work(&sor, "item", b"before file\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+    let run_hex = record_agent_run(&sor, [0x92; 16], || {
+        write_work(&sor, "blob.bin", b"\x00after");
+        write_work(&sor, "gone.bin", b"\x00v2");
+        fs::remove_file(sor.work().join("item")).unwrap();
+        write_work(&sor, "item/a.txt", b"agent dir\n");
+    });
+    write_work(&sor, "blob.bin", b"\x00current");
+    fs::remove_file(sor.work().join("gone.bin")).unwrap();
+    write_work(&sor, "item/a.txt", b"device dir\n");
+    with_write_repo(&sor, |repo, idx, device| {
+        scan::snapshot(repo, idx, device).unwrap();
+    });
+    let undo = sor.run(["undo", "--run", &run_hex, "--yes"]);
+    assert_eq!(undo.status.code(), Some(0), "{}", text(&undo.stderr));
+
+    for (path, expected_kind) in [
+        ("blob.bin", "binary"),
+        ("gone.bin", "absent"),
+        ("item", "directory"),
+    ] {
+        let out = sor.run(["resolve", "--tool", "vimdiff", path]);
+        assert_eq!(out.status.code(), Some(1), "path={path}");
+        let err = text(&out.stderr);
+        assert!(err.contains(expected_kind), "path={path}: {err}");
+        assert!(err.contains("--take"), "path={path}: {err}");
+        assert!(err.contains("--extract"), "path={path}: {err}");
+    }
+}
