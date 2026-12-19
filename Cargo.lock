@@ -875,6 +875,7 @@ dependencies = [
  "pqvcs-kernel",
  "pqvcs-keystore",
  "pqvcs-server-core",
+ "pqvcs-wire",
  "proptest",
  "rustix",
  "thiserror",
@@ -978,6 +979,7 @@ dependencies = [
  "pqvcs-kernel",
  "pqvcs-server-error",
  "pqvcs-server-qualification",
+ "pqvcs-wire",
  "serde_json",
  "zeroize",
 ]
@@ -1016,6 +1018,15 @@ dependencies = [
  "proptest",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "pqvcs-wire"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "pqvcs-server-error",
+ "serde_json",
 ]
 
 [[package]]

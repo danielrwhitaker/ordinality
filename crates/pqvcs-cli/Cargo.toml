@@ -61,7 +61,7 @@ hosted-client = ["dep:pqvcs-hosted-net"]
 pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
 # Device_Key files (M2 Requirement 1.1), with features passed on as above.
 pqvcs-keystore = { path = "../pqvcs-keystore", default-features = false }
-pqvcs-server-core.workspace = true
+pqvcs-wire.workspace = true
 pqvcs-hosted-net = { workspace = true, optional = true }
 clap.workspace = true
 fs-mac-unicode = "=0.2.1"
@@ -81,6 +81,7 @@ proptest.workspace = true
 pqvcs-hosted-net.workspace = true
 pqvcs-hosted-service = { path = "../pqvcs-hosted-service", default-features = false }
 pqvcs-hosted-store = { path = "../pqvcs-hosted-store" }
+pqvcs-server-core.workspace = true
 aws-lc-rs.workspace = true
 # Activates `test-utils` only for test builds without turning the default
 # signature backend back on in `--no-default-features` runs.

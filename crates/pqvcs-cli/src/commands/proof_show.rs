@@ -5,9 +5,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use pqvcs_server_core::change_proof::{
-    self, ProofEnvelope, ProofRecord, RecordKind, PCC_MAX_BYTES,
-};
+use pqvcs_wire::change_proof::{self, ProofEnvelope, ProofRecord, RecordKind, PCC_MAX_BYTES};
 
 use crate::json::{self, Json};
 use crate::CliError;
@@ -212,7 +210,7 @@ fn render(envelope: &ProofEnvelope) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pqvcs_server_core::change_proof::{PccField, PccValue};
+    use pqvcs_wire::change_proof::{PccField, PccValue};
 
     fn record(kind: RecordKind, fields: &[(u64, PccValue)]) -> ProofRecord {
         ProofRecord {
@@ -229,7 +227,7 @@ mod tests {
 
     fn sample() -> ProofEnvelope {
         ProofEnvelope {
-            version: pqvcs_server_core::change_proof::ProofVersion::V1,
+            version: pqvcs_wire::change_proof::ProofVersion::V1,
             records: vec![
                 record(
                     RecordKind::Header,

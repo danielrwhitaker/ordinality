@@ -198,7 +198,7 @@ fn create_agent_proof(
     let warrant_id = HashAlgorithm::Sha384.digest(&nonce);
     let id = |digest: &[u8]| ObjectId::from_digest(HashAlgorithm::Sha384, digest);
     let policy_bytes = b"pqvcs/local-agent-policy/v1\nallow=Land\n";
-    let policy_digest = pqvcs_server_core::change_proof::canonical_policy_digest(policy_bytes);
+    let policy_digest = pqvcs_wire::change_proof::canonical_policy_digest(policy_bytes);
     let target = if snapshot.repository.git.branch.is_empty() {
         b"local".to_vec()
     } else {

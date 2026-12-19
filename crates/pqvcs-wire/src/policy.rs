@@ -237,14 +237,21 @@ pub struct Policy {
 
 /// Offsets of the decisive bytes of a policy, derived from its canonical encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Layout {
+#[doc(hidden)]
+pub struct Layout {
     domain: usize,
-    pub(crate) repo: usize,
-    pub(crate) epoch_last: usize,
-    pub(crate) previous: usize,
-    pub(crate) proposer_account: usize,
-    pub(crate) threshold: usize,
-    pub(crate) voters: Vec<usize>,
+    #[doc(hidden)]
+    pub repo: usize,
+    #[doc(hidden)]
+    pub epoch_last: usize,
+    #[doc(hidden)]
+    pub previous: usize,
+    #[doc(hidden)]
+    pub proposer_account: usize,
+    #[doc(hidden)]
+    pub threshold: usize,
+    #[doc(hidden)]
+    pub voters: Vec<usize>,
     rules_count: usize,
     rules: Vec<usize>,
 }
@@ -274,7 +281,8 @@ fn pattern_ok(pattern: &[u8]) -> bool {
     pattern == b"**" || literal_ok(pattern) || pattern.strip_suffix(b"/**").is_some_and(literal_ok)
 }
 
-pub(crate) fn region_ok(region: &[u8]) -> bool {
+#[doc(hidden)]
+pub fn region_ok(region: &[u8]) -> bool {
     (2..=32).contains(&region.len())
         && region
             .iter()
@@ -509,7 +517,8 @@ impl Policy {
         })
     }
 
-    pub(crate) fn build(&self) -> Result<(Vec<u8>, Layout), RecordError> {
+    #[doc(hidden)]
+    pub fn build(&self) -> Result<(Vec<u8>, Layout), RecordError> {
         let mut out = Vec::from(TAG);
         put_b(&mut out, &self.domain)?;
         let domain = out.len().saturating_sub(16);

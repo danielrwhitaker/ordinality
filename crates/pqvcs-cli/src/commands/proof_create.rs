@@ -17,13 +17,13 @@ use pqvcs_kernel::record::{
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::KeyStore;
-use pqvcs_server_core::capsule;
-use pqvcs_server_core::change_proof::{
+use pqvcs_wire::capsule;
+use pqvcs_wire::change_proof::{
     self, integration_digest, integration_record, DurabilityRecordFields, IntegrationRecordFields,
     PccRefusal, ProofEnvelope, ProofRecord, RecordKind, RefusalCode,
 };
-use pqvcs_server_core::merge::{MERGE_ENGINE_ID, MERGE_ENGINE_VERSION};
-use pqvcs_server_core::rec_codec::{put_b, put_id, put_id_list, put_n, put_u64, HashAlg, TypedId};
+use pqvcs_wire::merge::{MERGE_ENGINE_ID, MERGE_ENGINE_VERSION};
+use pqvcs_wire::rec_codec::{put_b, put_id, put_id_list, put_n, put_u64, HashAlg, TypedId};
 
 use crate::error::CliError;
 use crate::json::Json;

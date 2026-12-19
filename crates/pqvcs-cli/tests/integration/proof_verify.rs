@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pqvcs_server_core::change_proof::{self, RecordKind};
+use pqvcs_wire::change_proof::{self, RecordKind};
 
 use crate::common::{binary, TestDir};
 

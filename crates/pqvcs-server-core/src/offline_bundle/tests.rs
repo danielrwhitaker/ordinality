@@ -1,8 +1,8 @@
 use super::*;
-use crate::capsule;
+use crate::capsule::{self, SubjectKind, TAG};
 use crate::config::Profile;
 use crate::storage::FenceToken;
-use crate::wire::testenc as e;
+use crate::wire::{testenc as e, WireError, WireErrorKind};
 
 fn id(alg: &[u8], fill: u8) -> Vec<u8> {
     let mut out = e::b(alg);

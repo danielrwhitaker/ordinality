@@ -1148,6 +1148,7 @@ fn check_server_core(metadata: &Metadata, sources: &[SourceFile]) -> Vec<Violati
         "pqvcs-server-core",
         "pqvcs-server-error",
         "pqvcs-server-qualification",
+        "pqvcs-wire",
     ] {
         let Some(core) = workspace_package(metadata, crate_name) else {
             continue;
@@ -1785,7 +1786,11 @@ mod tests {
             },
         );
 
-        for crate_name in ["pqvcs-server-error", "pqvcs-server-qualification"] {
+        for crate_name in [
+            "pqvcs-server-error",
+            "pqvcs-server-qualification",
+            "pqvcs-wire",
+        ] {
             let safe_root = SourceFile {
                 path: PathBuf::from(format!("/workspace/crates/{crate_name}/src/lib.rs")),
                 text: "#![forbid(unsafe_code)]\n".to_owned(),

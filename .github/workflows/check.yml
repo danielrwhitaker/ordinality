@@ -268,7 +268,7 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cargo-deny@0.22.3
-      - name: Run Linux static checks and doctests
+      - name: Run Linux static checks
         run: scripts/check.sh --ci-static
       - name: Prune stale target artifacts
         if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'
@@ -951,7 +951,7 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cargo-deny@0.22.3
-      - name: Run Windows static checks and doctests
+      - name: Run Windows static checks
         shell: pwsh
         run: ./scripts/check.ps1 -CiStatic
       - name: Prune stale target artifacts

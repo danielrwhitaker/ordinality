@@ -5,10 +5,10 @@ use std::fs;
 use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
-use pqvcs_server_core::change_proof::canonical_policy_digest;
-use pqvcs_server_core::hosted_enrollment::{HostedPolicyPin, LocalEnrollmentPin, SyncHealth};
-use pqvcs_server_core::policy::{Policy, Rule, Voter};
-use pqvcs_server_core::rec_codec::put_b;
+use pqvcs_wire::change_proof::canonical_policy_digest;
+use pqvcs_wire::hosted_enrollment::{HostedPolicyPin, LocalEnrollmentPin, SyncHealth};
+use pqvcs_wire::policy::{Policy, Rule, Voter};
+use pqvcs_wire::rec_codec::put_b;
 
 use crate::common::Sor;
 
@@ -693,10 +693,9 @@ fn hosted_preview_out_and_enroll_from_preview_match_inline_pin_and_reject_misuse
     );
     assert!(preview_file.is_file());
     let digest = preview_digest(&text(&preview_out.stdout));
-    let decoded = pqvcs_server_core::hosted_enrollment::EnrollmentPreview::decode(
-        &fs::read(&preview_file).unwrap(),
-    )
-    .unwrap();
+    let decoded =
+        pqvcs_wire::hosted_enrollment::EnrollmentPreview::decode(&fs::read(&preview_file).unwrap())
+            .unwrap();
     assert_eq!(hex::encode(decoded.digest().unwrap()), digest);
 
     let wrong = sor.run([

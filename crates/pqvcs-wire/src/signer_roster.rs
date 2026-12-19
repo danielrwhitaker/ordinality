@@ -20,10 +20,31 @@
 use std::collections::BTreeSet;
 
 use crate::config::{Profile, ProfileSet};
-use crate::epoch_zero_policy::components;
 use crate::rec_codec::{
     check_record_size, put_b, put_n, put_u64, Reader, RecordError, RecordErrorKind, Span,
 };
+use crate::wire::ALG_STRICT;
+
+const MLDSA_PUBLIC_LEN: usize = 2_592;
+
+/// Public-key components of a typed key: one for strict, two for composite.
+pub fn typed_pk_components(typed_pk: &[u8], at: usize) -> Result<Vec<Vec<u8>>, RecordError> {
+    let bad = || RecordError::new(RecordErrorKind::InvalidValue, at);
+    let mut r = Reader::new(typed_pk);
+    let alg = r.b().map_err(|_| bad())?;
+    let public = r.b().map_err(|_| bad())?;
+    r.finish().map_err(|_| bad())?;
+    if alg.bytes == ALG_STRICT {
+        return Ok(vec![public.bytes.to_vec()]);
+    }
+    let (pq, trad) = public
+        .bytes
+        .split_at_checked(MLDSA_PUBLIC_LEN)
+        .ok_or_else(bad)?;
+    Ok(vec![pq.to_vec(), trad.to_vec()])
+}
+
+use typed_pk_components as components;
 
 /// Largest origin in bytes.
 pub const MAX_ORIGIN_BYTES: usize = 1024;

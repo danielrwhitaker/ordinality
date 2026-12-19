@@ -13,8 +13,8 @@
 #                 Windows CI shards (or the FaultTests archive when combined
 #                 with -CiLane FaultTests).
 #   -CiStatic     run the Windows CI static checks (fmt, build firewall, all
-#                 three Clippy passes, standalone format conformance, doctests,
-#                 and cargo-deny).
+#                 three Clippy passes, standalone format conformance, and
+#                 cargo-deny).
 #   -CiLane       run a single Windows CI secondary test suite (FaultTests,
 #                 NoDefaultTests, or E5). FaultTests may also be combined with
 #                 -CiBuild and -ArchiveFile to build a shared fault archive, or
@@ -382,8 +382,8 @@ try {
     }
 
     # Single-owner Windows CI step assignments:
-    # - windows_static (-CiStatic) runs static checks and doctests.
-    # - windows_secondary (-CiLane <lane>) runs NoDefaultTests and E5.
+    # - windows_static (-CiStatic) runs static checks.
+    # - windows_secondary (-CiLane <lane>) runs NoDefaultTests and E5 (including doctests).
     # - windows_fault_build (-CiBuild -CiLane FaultTests -ArchiveFile <path>) builds the FaultTests archive.
     # - windows_fault (-CiLane FaultTests -CiShard <1-N> -CiShardCount <N> -ArchiveFile <path>) runs sharded FaultTests from the archive.
     # - windows_shard (-CiShard <1-N> -CiShardCount <N> -ArchiveFile <path>) runs archive partitions (and EvidenceGate on shard 1).
@@ -395,7 +395,7 @@ try {
         ClippyNoDefault = "static"
         StandaloneFormat = "static"
         M5Corpus = "static"
-        DocTests = "static"
+        DocTests = "lane:E5"
         CargoDeny = "static"
         FaultTests = "lane:FaultTests"
         NoDefaultTests = "lane:NoDefaultTests"
@@ -640,14 +640,15 @@ try {
             Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --locked @cargoWrapperArgs --workspace --exclude pqvcs-server-core @featureArgs }
         }
     } elseif ($CiStatic) {
-        if (Test-StepEnabled "DocTests") {
-            Step "cargo test --doc" { Invoke-DocTests }
-        }
+        # Static checks have already run above; doctests run in the E5 lane.
     } elseif ($CiLane -ne "") {
         if (Test-StepEnabled "E5") {
             $e5AdapterArgs = @()
             $e5AdapterArgs += $nextestProfileArgs
             Step "E5 qualified-test execution comparison" { cargo run @cargoWrapperArgs -q --locked -p pqvcs-e5-test-adapter -- @e5AdapterArgs @cargoWrapperArgs @featureArgs }
+        }
+        if (Test-StepEnabled "DocTests") {
+            Step "cargo test --doc" { Invoke-DocTests }
         }
         if (Test-StepEnabled "NoDefaultTests") {
             Step-TestRun "cargo nextest run (no default features, backend_ tests)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @interim --lib --test integration --test backend_integration -E 'test(backend_)' }

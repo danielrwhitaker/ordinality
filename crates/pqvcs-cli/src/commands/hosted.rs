@@ -18,15 +18,15 @@ use pqvcs_kernel::crypto::keys::{KeyId, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::history::ChangeId;
 use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, StoredRecord};
-use pqvcs_server_core::hosted_enrollment::{
+use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity, HostedScope,
     LocalEnrollmentPin, RetentionTerms, TransferChoices, TransferKind,
 };
-use pqvcs_server_core::hosted_policy::{
+use pqvcs_wire::hosted_policy::{
     evaluate_canonical_policy_activation, policy_rule_delta_preview, AuthenticatedPolicyRelease,
     HostedPolicyReleaseFacts, PolicyActivationDecision, PolicyActivationPins,
 };
-use pqvcs_server_core::wire::{PROFILE_DEFAULT_ID, PROFILE_STRICT_ID};
+use pqvcs_wire::wire::{PROFILE_DEFAULT_ID, PROFILE_STRICT_ID};
 
 use crate::error::CliError;
 use crate::json::{self, Json};
@@ -715,7 +715,7 @@ fn staged_policy_bytes(repo: &Repo, digest: [u8; 48]) -> Result<Option<Vec<u8>>,
     let record = signed
         .decode_record()
         .map_err(|error| hosted_error(&format!("invalid staged policy release: {error}")))?;
-    if pqvcs_server_core::change_proof::canonical_policy_digest(&record.policy_bytes) != digest {
+    if pqvcs_wire::change_proof::canonical_policy_digest(&record.policy_bytes) != digest {
         return Err(hosted_error(
             "staged policy release does not match the active policy digest",
         ));
@@ -748,7 +748,7 @@ fn stage_policy_release(repo: &Repo, digest: [u8; 48], bytes: &[u8]) -> Result<P
 }
 
 fn policy_import_json(
-    policy: pqvcs_server_core::hosted_enrollment::HostedPolicyPin,
+    policy: pqvcs_wire::hosted_enrollment::HostedPolicyPin,
     activated: bool,
     dry_run: bool,
     rule_preview: &str,
@@ -1130,7 +1130,7 @@ mod tests {
     use pqvcs_kernel::crypto::keys::KeyPair;
     use pqvcs_kernel::hash::HashAlgorithm;
     use pqvcs_kernel::record::SignedRecord;
-    use pqvcs_server_core::change_proof::canonical_policy_digest;
+    use pqvcs_wire::change_proof::canonical_policy_digest;
 
     struct TempDir(PathBuf);
 

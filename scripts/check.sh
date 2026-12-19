@@ -12,7 +12,7 @@
 #   features        extra Cargo features for pqvcs-kernel (for example "mldsa-context")
 #   --worker        local static checks plus targeted tests, not full CI
 #   --ci-build      build the full workspace nextest archive at --archive-file and the qualification adapter
-#   --ci-static     run Linux CI static checks, doctests, experiment-2 selftest, signing action tests, and cargo-deny
+#   --ci-static     run Linux CI static checks, experiment-2 selftest, signing action tests, and cargo-deny
 #   --ci-lane       run a single Linux CI secondary lane (NoDefaultBackend, FaultInjection, or E5)
 #   --ci-shard      run a Linux CI shard (1-4) of DefaultWorkspace (plus ProductionRefusals and optional EvidenceGate on shard 1)
 #   --archive-file  path to the nextest .tar.zst archive for --ci-build or --ci-shard
@@ -345,7 +345,6 @@ if [[ -n "$ci_static" ]]; then
     step "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --all-targets --no-default-features -- -D warnings
     step "standalone format publication conformance" "$python" -m unittest discover -s docs/m4 -p 'test_standalone_format.py'
     step "M5/M6 mutation, refusal, demo, and baseline corpus" "$python" -m unittest docs/m5/test_proof_fixtures.py docs/m5/test_verifier_contract.py docs/m5/test_demo_contract.py docs/m6/test_local_baseline.py docs/m7/test_m7_offline.py
-    step "cargo test --doc" run_doctests
     step "experiment-2 harness self-test" bash scripts/experiment-2/selftest.sh
     run_onramp_action_tests
     step "cargo deny check" run_cargo_deny
@@ -367,6 +366,7 @@ if [[ -n "$ci_lane" ]]; then
             e5_adapter_args+=(--e5-only)
         fi
         step "E5 qualified-test execution comparison" cargo run -q --locked -p pqvcs-e5-test-adapter -- ${e5_adapter_args[@]+"${e5_adapter_args[@]}"} ${feature_args[@]+"${feature_args[@]}"}
+        step "cargo test --doc" run_doctests
     else
         target_evidence_dir="${evidence_dir:-${PQVCS_FEATURE_QUALIFICATION_EVIDENCE_DIR:-}}"
         if [[ -z "$target_evidence_dir" ]]; then

@@ -33,14 +33,15 @@ use std::fmt;
 use aws_lc_rs::digest;
 
 use crate::config::ProfileSet;
-use crate::endorsement::MAX_SIG_ALG_BYTES;
 use crate::hosted_witness::WitnessRosterPin;
 use crate::rec_codec::{
     put_b, put_id, put_u64, Ctx, Reader, RecordError, RecordErrorKind, SignedHeader, Span, TypedId,
     MAX_RECORD_BYTES,
 };
-use crate::sign::MAX_SIGNATURE_BYTES;
 use crate::signer_roster::{Roster, MAX_NOTE_KEY_BYTES, MAX_ORIGIN_BYTES};
+
+const MAX_SIG_ALG_BYTES: usize = 64;
+const MAX_SIGNATURE_BYTES: usize = 65_536;
 
 /// Exact candidate transition tag, including its terminal NUL.
 pub const TAG: &[u8] = b"pqvcs/rostertransition/v1\0";

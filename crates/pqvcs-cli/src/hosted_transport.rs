@@ -7,7 +7,7 @@ use pqvcs_hosted_net::{
     AuthenticatedClient, CancellationToken, Deadline, HostedRequest, HostedResponse,
     HostedTransport, PeerCredential, TransportError,
 };
-use pqvcs_server_core::hosted_enrollment::{LocalEnrollmentPin, TransferKind};
+use pqvcs_wire::hosted_enrollment::{LocalEnrollmentPin, TransferKind};
 
 /// A configured hosted client used only by commands that explicitly opt into
 /// the `hosted-client` feature.
@@ -60,7 +60,7 @@ impl HostedClient {
 mod tests {
     use super::*;
     use pqvcs_hosted_net::HostedScope;
-    use pqvcs_server_core::hosted_enrollment::{
+    use pqvcs_wire::hosted_enrollment::{
         EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity,
         HostedScope as EnrollmentScope, RetentionTerms, TransferChoices,
     };

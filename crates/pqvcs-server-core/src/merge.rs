@@ -30,10 +30,7 @@ use crate::error::{DomainError, RefusalReason};
 use crate::merge_conflict::{ConflictMode, ConflictSide, ConflictTerm};
 use crate::policy::{Policy, Rule};
 
-/// Stable identifier of the deterministic exact merge engine family.
-pub const MERGE_ENGINE_ID: &[u8] = b"pqvcs-exact-merge";
-/// The only merge engine version implemented by this module.
-pub const MERGE_ENGINE_VERSION: u32 = 1;
+pub use pqvcs_wire::merge::{MERGE_ENGINE_ID, MERGE_ENGINE_VERSION};
 /// Largest raw repository-relative path accepted by the merge input model.
 pub const MAX_MERGE_PATH_BYTES: usize = crate::path::MAX_PATH_BYTES;
 /// Largest raw path segment accepted by the merge input model.

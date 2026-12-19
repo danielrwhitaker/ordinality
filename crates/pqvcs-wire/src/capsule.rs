@@ -117,7 +117,8 @@ const STAGE_BINDING_SECTIONS: [u64; 3] = [3, 4, 8];
 /// wire format: it is a domain-separated digest input shared by the sans-I/O
 /// stage verifiers so evidence verified for one capsule cannot be paired with
 /// another capsule's section 11.
-pub(crate) fn stage_binding_preimage(capsule: &Capsule<'_>) -> Result<Vec<u8>, RecordError> {
+#[doc(hidden)]
+pub fn stage_binding_preimage(capsule: &Capsule<'_>) -> Result<Vec<u8>, RecordError> {
     let mut out = Vec::new();
     out.extend_from_slice(STAGE_BINDING_TAG);
     put_u64(&mut out, KIND_PROVENANCE_RECEIPT);
@@ -187,7 +188,8 @@ fn manifest_id_list(
     Ok(out)
 }
 
-pub(crate) fn decode_manifest(bytes: &[u8], base: usize) -> Result<Manifest, WireError> {
+#[doc(hidden)]
+pub fn decode_manifest(bytes: &[u8], base: usize) -> Result<Manifest, WireError> {
     let mut r = Reader::nested(bytes, base);
     let subject_kind = match r.u("subjectKind")? {
         1 => SubjectKind::Land,
