@@ -207,8 +207,8 @@ def rehearsal_cases(lane: str, runner: str, archive_root: Path, ord_path: Path |
                 (
                     cargo_step(
                         "m7-protected-service-journey",
-                        "pqvcs-cli",
-                        "backend_integration",
+                        "pqvcs-hosted-service",
+                        "m7_protected_journey",
                         "protected_agent_journey_across_two_roster_rotation_cuts",
                     ),
                     cargo_step(
@@ -275,7 +275,13 @@ def rehearsal_cases(lane: str, runner: str, archive_root: Path, ord_path: Path |
                 "native protected service journey lifecycle and exit rehearsals pass on the host platform",
                 ("protected-journey", "lifecycle-recovery", "exit-drills", "local-synthetic-boundary"),
                 (
-                    cargo_step("m7-protected-journey", "pqvcs-cli", "backend_integration", "m7_protected_journey", 900),
+                    cargo_step(
+                        "m7-protected-journey",
+                        "pqvcs-hosted-service",
+                        "m7_protected_journey",
+                        "protected_agent_journey_across_two_roster_rotation_cuts",
+                        900,
+                    ),
                     cargo_step("hosted-lifecycle", "pqvcs-hosted-service", "lifecycle", None, 900),
                     cargo_step("hosted-exit", "pqvcs-hosted-service", "exit_drill", None, 900),
                 ),

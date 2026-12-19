@@ -870,8 +870,6 @@ dependencies = [
  "hex",
  "pqvcs-cli",
  "pqvcs-hosted-net",
- "pqvcs-hosted-service",
- "pqvcs-hosted-store",
  "pqvcs-kernel",
  "pqvcs-keystore",
  "pqvcs-server-core",
@@ -923,6 +921,7 @@ name = "pqvcs-hosted-service"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "hex",
  "pqvcs-hosted-net",
  "pqvcs-hosted-store",
  "pqvcs-kernel",

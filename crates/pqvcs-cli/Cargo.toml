@@ -78,9 +78,6 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-pqvcs-hosted-net.workspace = true
-pqvcs-hosted-service = { path = "../pqvcs-hosted-service", default-features = false }
-pqvcs-hosted-store = { path = "../pqvcs-hosted-store" }
 aws-lc-rs.workspace = true
 # Activates `test-utils` only for test builds without turning the default
 # signature backend back on in `--no-default-features` runs.

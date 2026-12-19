@@ -47,7 +47,10 @@ use pqvcs_server_core::protected_proof::{EvidenceKind, WitnessEvidenceDescriptor
 use pqvcs_server_core::rec_codec::{put_b, Reader};
 use pqvcs_server_core::storage::FenceToken;
 
-use crate::common::{binary, git as git_test, Sor};
+#[path = "support/ord_harness.rs"]
+mod ord_harness;
+
+use ord_harness::{binary, git as git_test, Sor};
 
 fn sha384(bytes: &[u8]) -> [u8; 48] {
     let digest = digest::digest(&digest::SHA384, bytes);
@@ -749,12 +752,7 @@ fn agent_command(sor: &Sor, phase: &str, artifacts: &Path) -> Command {
     .map(OsString::from)
     .collect();
     args.push(helper.into_os_string());
-    for arg in [
-        "m7_protected_journey::child_helper",
-        "--exact",
-        "--ignored",
-        "--nocapture",
-    ] {
+    for arg in ["child_helper", "--exact", "--ignored", "--nocapture"] {
         args.push(OsString::from(arg));
     }
     let mut command = sor.command(args);
