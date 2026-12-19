@@ -4,6 +4,9 @@ use std::fmt;
 use std::io::Read;
 use std::path::Path;
 
+use pqvcs_server_qualification::contract_vector_checkpoint::{
+    IndependentProducer, VectorFamilyCoverage,
+};
 use pqvcs_server_qualification::evidence_gate::{FreezeTree, HostPlatform};
 use serde_json::Value;
 
@@ -101,6 +104,68 @@ pub(crate) fn parse_host_platform(value: &Value, path: &str) -> Result<HostPlatf
         "windows" => Ok(HostPlatform::Windows),
         other => Err(shape(path, format!("unsupported platform {other}"))),
     }
+}
+
+pub(crate) fn parse_producer<'a>(
+    value: &'a Value,
+    path: &str,
+) -> Result<IndependentProducer<'a>, AdapterError> {
+    require_keys(
+        value,
+        path,
+        &[
+            "identity",
+            "version",
+            "implementation_sha256",
+            "input_manifest_sha256",
+            "independence_verified",
+            "no_production_parser_reuse_verified",
+            "no_production_encoder_reuse_verified",
+        ],
+    )?;
+    Ok(IndependentProducer {
+        identity: text(value, path, "identity")?,
+        version: text(value, path, "version")?,
+        implementation_sha256: text(value, path, "implementation_sha256")?,
+        input_manifest_sha256: text(value, path, "input_manifest_sha256")?,
+        independence_verified: boolean(value, path, "independence_verified")?,
+        no_production_parser_reuse_verified: boolean(
+            value,
+            path,
+            "no_production_parser_reuse_verified",
+        )?,
+        no_production_encoder_reuse_verified: boolean(
+            value,
+            path,
+            "no_production_encoder_reuse_verified",
+        )?,
+    })
+}
+
+pub(crate) fn parse_vector_family<'a>(
+    value: &'a Value,
+    path: &str,
+) -> Result<VectorFamilyCoverage<'a>, AdapterError> {
+    require_keys(
+        value,
+        path,
+        &[
+            "family",
+            "positive_cases",
+            "negative_cases",
+            "single_field_mutations",
+            "valid_prefix_truncations",
+            "artifact_sha256",
+        ],
+    )?;
+    Ok(VectorFamilyCoverage {
+        family: text(value, path, "family")?,
+        positive_cases: count(value, path, "positive_cases")?,
+        negative_cases: count(value, path, "negative_cases")?,
+        single_field_mutations: count(value, path, "single_field_mutations")?,
+        valid_prefix_truncations: count(value, path, "valid_prefix_truncations")?,
+        artifact_sha256: text(value, path, "artifact_sha256")?,
+    })
 }
 
 pub(crate) fn read_json_file(path: &Path) -> Result<Value, AdapterError> {
@@ -234,6 +299,151 @@ mod tests {
         assert_eq!(
             missing.to_string(),
             "platform: missing string field platform"
+        );
+    }
+
+    #[test]
+    fn parse_producer_validates_fields_types_and_closed_keys() {
+        let valid = json!({
+            "identity": "independent-gen",
+            "version": "1.0.0",
+            "implementation_sha256": "aaaa",
+            "input_manifest_sha256": "bbbb",
+            "independence_verified": true,
+            "no_production_parser_reuse_verified": true,
+            "no_production_encoder_reuse_verified": false
+        });
+        let producer = parse_producer(&valid, "corpus.generator").unwrap();
+        assert_eq!(producer.identity, "independent-gen");
+        assert_eq!(producer.version, "1.0.0");
+        assert_eq!(producer.implementation_sha256, "aaaa");
+        assert_eq!(producer.input_manifest_sha256, "bbbb");
+        assert!(producer.independence_verified);
+        assert!(producer.no_production_parser_reuse_verified);
+        assert!(!producer.no_production_encoder_reuse_verified);
+
+        let missing = parse_producer(
+            &json!({
+                "identity": "independent-gen",
+                "version": "1.0.0",
+                "implementation_sha256": "aaaa",
+                "independence_verified": true,
+                "no_production_parser_reuse_verified": true,
+                "no_production_encoder_reuse_verified": true
+            }),
+            "corpus.generator",
+        )
+        .unwrap_err();
+        assert_eq!(
+            missing.to_string(),
+            "corpus.generator: missing string field input_manifest_sha256"
+        );
+
+        let wrong_type = parse_producer(
+            &json!({
+                "identity": "independent-gen",
+                "version": "1.0.0",
+                "implementation_sha256": "aaaa",
+                "input_manifest_sha256": "bbbb",
+                "independence_verified": "yes",
+                "no_production_parser_reuse_verified": true,
+                "no_production_encoder_reuse_verified": true
+            }),
+            "corpus.generator",
+        )
+        .unwrap_err();
+        assert_eq!(
+            wrong_type.to_string(),
+            "corpus.generator: missing boolean field independence_verified"
+        );
+
+        let unexpected = parse_producer(
+            &json!({
+                "identity": "independent-gen",
+                "version": "1.0.0",
+                "implementation_sha256": "aaaa",
+                "input_manifest_sha256": "bbbb",
+                "independence_verified": true,
+                "no_production_parser_reuse_verified": true,
+                "no_production_encoder_reuse_verified": true,
+                "extra": 1
+            }),
+            "corpus.generator",
+        )
+        .unwrap_err();
+        assert_eq!(
+            unexpected.to_string(),
+            "corpus.generator: unexpected field extra"
+        );
+    }
+
+    #[test]
+    fn parse_vector_family_validates_fields_types_and_closed_keys() {
+        let valid = json!({
+            "family": "envelope",
+            "positive_cases": 10,
+            "negative_cases": 5,
+            "single_field_mutations": 3,
+            "valid_prefix_truncations": 2,
+            "artifact_sha256": "cccc"
+        });
+        let family = parse_vector_family(&valid, "corpus.family_coverage[]").unwrap();
+        assert_eq!(family.family, "envelope");
+        assert_eq!(family.positive_cases, 10);
+        assert_eq!(family.negative_cases, 5);
+        assert_eq!(family.single_field_mutations, 3);
+        assert_eq!(family.valid_prefix_truncations, 2);
+        assert_eq!(family.artifact_sha256, "cccc");
+
+        let missing = parse_vector_family(
+            &json!({
+                "family": "envelope",
+                "positive_cases": 10,
+                "negative_cases": 5,
+                "single_field_mutations": 3,
+                "valid_prefix_truncations": 2
+            }),
+            "corpus.family_coverage[]",
+        )
+        .unwrap_err();
+        assert_eq!(
+            missing.to_string(),
+            "corpus.family_coverage[]: missing string field artifact_sha256"
+        );
+
+        let wrong_type = parse_vector_family(
+            &json!({
+                "family": "envelope",
+                "positive_cases": -1,
+                "negative_cases": 5,
+                "single_field_mutations": 3,
+                "valid_prefix_truncations": 2,
+                "artifact_sha256": "cccc"
+            }),
+            "corpus.family_coverage[]",
+        )
+        .unwrap_err();
+        assert_eq!(
+            wrong_type.to_string(),
+            "corpus.family_coverage[]: missing nonnegative integer field positive_cases"
+        );
+
+        let unexpected = parse_vector_family(
+            &json!({
+                "family": "envelope",
+                "positive_cases": 10,
+                "negative_cases": 5,
+                "single_field_mutations": 3,
+                "valid_prefix_truncations": 2,
+                "artifact_sha256": "cccc",
+                "unexpected": true
+            }),
+            "corpus.family_coverage[]",
+        )
+        .unwrap_err();
+        assert_eq!(
+            unexpected.to_string(),
+            "corpus.family_coverage[]: unexpected field unexpected"
         );
     }
 

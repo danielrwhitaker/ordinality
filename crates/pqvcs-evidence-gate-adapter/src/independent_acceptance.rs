@@ -6,9 +6,6 @@
 
 use std::path::Path;
 
-use pqvcs_server_qualification::contract_vector_checkpoint::{
-    IndependentProducer, VectorFamilyCoverage,
-};
 use pqvcs_server_qualification::evidence_gate::FreezeTree;
 use pqvcs_server_qualification::independent_acceptance::{
     evaluate_independent_acceptance, CorpusAcceptance, DesignChangeEvidence, GuidePublication,
@@ -19,8 +16,8 @@ use pqvcs_server_qualification::independent_acceptance::{
 use serde_json::Value;
 
 use crate::json_util::{
-    array, boolean, count, object, parse_freeze, parse_host_platform, read_json_file, require_keys,
-    shape, text,
+    array, boolean, count, object, parse_freeze, parse_host_platform, parse_producer,
+    parse_vector_family, read_json_file, require_keys, shape, text,
 };
 use crate::AdapterError;
 
@@ -60,42 +57,6 @@ fn parse_publisher<'a>(value: &'a Value, path: &str) -> Result<PublisherFacts<'a
         key_id_sha256: text(value, path, "key_id_sha256")?,
         human_verified: boolean(value, path, "human_verified")?,
         independence_verified: boolean(value, path, "independence_verified")?,
-    })
-}
-
-fn parse_producer<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<IndependentProducer<'a>, AdapterError> {
-    require_keys(
-        value,
-        path,
-        &[
-            "identity",
-            "version",
-            "implementation_sha256",
-            "input_manifest_sha256",
-            "independence_verified",
-            "no_production_parser_reuse_verified",
-            "no_production_encoder_reuse_verified",
-        ],
-    )?;
-    Ok(IndependentProducer {
-        identity: text(value, path, "identity")?,
-        version: text(value, path, "version")?,
-        implementation_sha256: text(value, path, "implementation_sha256")?,
-        input_manifest_sha256: text(value, path, "input_manifest_sha256")?,
-        independence_verified: boolean(value, path, "independence_verified")?,
-        no_production_parser_reuse_verified: boolean(
-            value,
-            path,
-            "no_production_parser_reuse_verified",
-        )?,
-        no_production_encoder_reuse_verified: boolean(
-            value,
-            path,
-            "no_production_encoder_reuse_verified",
-        )?,
     })
 }
 
@@ -209,32 +170,6 @@ fn parse_dossier<'a>(value: &'a Value, path: &str) -> Result<TestDossier<'a>, Ad
         immutable_artifact_verified: boolean(value, path, "immutable_artifact_verified")?,
         exact_scope_verified: boolean(value, path, "exact_scope_verified")?,
         requirements,
-    })
-}
-
-fn parse_vector_family<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<VectorFamilyCoverage<'a>, AdapterError> {
-    require_keys(
-        value,
-        path,
-        &[
-            "family",
-            "positive_cases",
-            "negative_cases",
-            "single_field_mutations",
-            "valid_prefix_truncations",
-            "artifact_sha256",
-        ],
-    )?;
-    Ok(VectorFamilyCoverage {
-        family: text(value, path, "family")?,
-        positive_cases: count(value, path, "positive_cases")?,
-        negative_cases: count(value, path, "negative_cases")?,
-        single_field_mutations: count(value, path, "single_field_mutations")?,
-        valid_prefix_truncations: count(value, path, "valid_prefix_truncations")?,
-        artifact_sha256: text(value, path, "artifact_sha256")?,
     })
 }
 

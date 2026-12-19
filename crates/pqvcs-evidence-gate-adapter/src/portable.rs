@@ -43,7 +43,7 @@ use pqvcs_server_core::offline_bundle::{
 use pqvcs_server_core::witness_intake_reconciliation::MAX_ORIGIN_BYTES;
 use serde_json::Value;
 
-use crate::json_util::shape;
+use crate::json_util::{count_u64, shape};
 use crate::strict_json::{exact_keys, lowercase_hex_field, reject_duplicate_keys};
 use crate::AdapterError;
 
@@ -265,13 +265,6 @@ fn nullable_hex(value: &Value, path: &str, key: &str) -> Result<Option<Vec<u8>>,
     }
 }
 
-fn uint_field(value: &Value, path: &str, key: &str) -> Result<u64, AdapterError> {
-    value
-        .get(key)
-        .and_then(Value::as_u64)
-        .ok_or_else(|| shape(path, format!("missing nonnegative integer field {key}")))
-}
-
 fn text_field(
     value: &Value,
     path: &str,
@@ -389,7 +382,7 @@ fn parse_scope(value: &Value, path: &str) -> Result<PortableScope, AdapterError>
             "teamIdHex",
         ],
     )?;
-    if uint_field(value, path, "repositoryFormat")? != 1 {
+    if count_u64(value, path, "repositoryFormat")? != 1 {
         return Err(shape(path, "unsupported repository format pin"));
     }
     if text_field(value, path, "hashAlgorithm", false)? != "sha384" {
@@ -442,8 +435,8 @@ fn parse_policy_pin(value: &Value, path: &str) -> Result<PortablePolicyPin, Adap
     exact_keys(value, path, &["digestHex", "epoch", "idHex", "version"])?;
     Ok(PortablePolicyPin {
         policy_id: digest48_field(value, path, "idHex")?,
-        epoch: uint_field(value, path, "epoch")?,
-        version: uint_field(value, path, "version")?,
+        epoch: count_u64(value, path, "epoch")?,
+        version: count_u64(value, path, "version")?,
         digest: digest48_field(value, path, "digestHex")?,
     })
 }
@@ -471,7 +464,7 @@ fn parse_roster_pin(value: &Value, path: &str) -> Result<PortableRosterPin, Adap
     exact_keys(value, path, &["digestHex", "epoch"])?;
     Ok(PortableRosterPin {
         digest: digest48_field(value, path, "digestHex")?,
-        epoch: uint_field(value, path, "epoch")?,
+        epoch: count_u64(value, path, "epoch")?,
     })
 }
 
@@ -507,7 +500,7 @@ fn parse_publication_pin(
     }
     Ok(PortablePublicationPin {
         head: digest48_field(value, path, "headHex")?,
-        tree_size: uint_field(value, path, "treeSize")?,
+        tree_size: count_u64(value, path, "treeSize")?,
         root: array32(root_bytes, &format!("{path}.rootHex"))?,
         origin,
     })
@@ -594,7 +587,7 @@ fn parse_object_descriptor(
     Ok(PortableObjectDescriptor {
         name,
         kind,
-        byte_length: uint_field(value, path, "byteLength")?,
+        byte_length: count_u64(value, path, "byteLength")?,
         sha384: digest48_field(value, path, "sha384Hex")?,
     })
 }
@@ -984,7 +977,7 @@ fn parse_proof_entry(value: &Value, path: &str) -> Result<PortableInventoryProof
     let pin = PortableProofPin {
         proof_id: digest48_field(value, path, "proofIdHex")?,
         proof_digest: digest48_field(value, path, "proofDigestHex")?,
-        byte_length: uint_field(value, path, "byteLength")?,
+        byte_length: count_u64(value, path, "byteLength")?,
     };
     let objects = parse_object_list(value, path, "objects", MAX_ARCHIVE_OBJECTS_PER_PROOF)?;
     let Some(proof_object) = objects.iter().find(|object| object.name == object_name) else {
@@ -1143,7 +1136,7 @@ pub fn parse_inventory_contract(
     if purpose != expected.purpose {
         return Err(shape("purpose", "inventory purpose pin mismatch"));
     }
-    let inventory_revision = uint_field(&value, "inventory contract", "inventoryRevision")?;
+    let inventory_revision = count_u64(&value, "inventory contract", "inventoryRevision")?;
     if inventory_revision != expected.inventory_revision {
         return Err(shape(
             "inventoryRevision",
@@ -1477,7 +1470,7 @@ fn parse_review_subject(value: &Value, path: &str) -> Result<PortableReviewSubje
             &format!("{path}.gitMapping"),
         )?,
         state,
-        review_revision: uint_field(value, path, "reviewRevision")?,
+        review_revision: count_u64(value, path, "reviewRevision")?,
         assignee: nullable_hex(value, path, "assigneeHex")?,
         first_exception,
     })
@@ -1549,8 +1542,8 @@ fn parse_review_event(value: &Value, path: &str) -> Result<PortableReviewEvent, 
         action,
         actor,
         assignee: nullable_hex(value, path, "assigneeHex")?,
-        revision: uint_field(value, path, "revision")?,
-        service_time_ms: uint_field(value, path, "serviceTimeMs")?,
+        revision: count_u64(value, path, "revision")?,
+        service_time_ms: count_u64(value, path, "serviceTimeMs")?,
     })
 }
 

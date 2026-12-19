@@ -16,8 +16,8 @@ use pqvcs_server_qualification::evidence_gate::FreezeTree;
 use serde_json::Value;
 
 use crate::json_util::{
-    array, boolean, count, object, parse_freeze, parse_host_platform, read_json_file, require_keys,
-    shape, text,
+    array, boolean, count, object, parse_freeze, parse_host_platform, parse_producer,
+    parse_vector_family, read_json_file, require_keys, shape, text,
 };
 use crate::AdapterError;
 
@@ -35,41 +35,6 @@ fn optional_count_u64(value: &Value, path: &str, key: &str) -> Result<Option<u64
             format!("missing nonnegative integer or null field {key}"),
         )),
     }
-}
-fn parse_producer<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<IndependentProducer<'a>, AdapterError> {
-    require_keys(
-        value,
-        path,
-        &[
-            "identity",
-            "version",
-            "implementation_sha256",
-            "input_manifest_sha256",
-            "independence_verified",
-            "no_production_parser_reuse_verified",
-            "no_production_encoder_reuse_verified",
-        ],
-    )?;
-    Ok(IndependentProducer {
-        identity: text(value, path, "identity")?,
-        version: text(value, path, "version")?,
-        implementation_sha256: text(value, path, "implementation_sha256")?,
-        input_manifest_sha256: text(value, path, "input_manifest_sha256")?,
-        independence_verified: boolean(value, path, "independence_verified")?,
-        no_production_parser_reuse_verified: boolean(
-            value,
-            path,
-            "no_production_parser_reuse_verified",
-        )?,
-        no_production_encoder_reuse_verified: boolean(
-            value,
-            path,
-            "no_production_encoder_reuse_verified",
-        )?,
-    })
 }
 fn parse_conformance<'a>(
     value: &'a Value,
@@ -126,31 +91,6 @@ fn parse_record_coverage<'a>(
     )?;
     Ok(RecordCoverage {
         record_type: text(value, path, "record_type")?,
-        positive_cases: count(value, path, "positive_cases")?,
-        negative_cases: count(value, path, "negative_cases")?,
-        single_field_mutations: count(value, path, "single_field_mutations")?,
-        valid_prefix_truncations: count(value, path, "valid_prefix_truncations")?,
-        artifact_sha256: text(value, path, "artifact_sha256")?,
-    })
-}
-fn parse_family_coverage<'a>(
-    value: &'a Value,
-    path: &str,
-) -> Result<VectorFamilyCoverage<'a>, AdapterError> {
-    require_keys(
-        value,
-        path,
-        &[
-            "family",
-            "positive_cases",
-            "negative_cases",
-            "single_field_mutations",
-            "valid_prefix_truncations",
-            "artifact_sha256",
-        ],
-    )?;
-    Ok(VectorFamilyCoverage {
-        family: text(value, path, "family")?,
         positive_cases: count(value, path, "positive_cases")?,
         negative_cases: count(value, path, "negative_cases")?,
         single_field_mutations: count(value, path, "single_field_mutations")?,
@@ -484,7 +424,7 @@ fn parse_parts(value: &Value) -> Result<CheckpointParts<'_>, AdapterError> {
     }
     let mut family_coverage = Vec::new();
     for row in array(corpus, "corpus", "family_coverage")? {
-        family_coverage.push(parse_family_coverage(row, "corpus.family_coverage[]")?);
+        family_coverage.push(parse_vector_family(row, "corpus.family_coverage[]")?);
     }
     let supply_value = object(value, "packet", "supply_chain")?;
     let repro_value = object(value, "packet", "windows_repro")?;
