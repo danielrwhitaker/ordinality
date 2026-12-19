@@ -22,7 +22,7 @@ use pqvcs_kernel::store::ObjectStore;
 use proptest::prelude::*;
 
 use crate::cli_verify::fixture::copy_dir;
-use crate::common::Sor;
+use crate::common::{checked, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 use crate::reference::drift_model::{
     self, branch_for_ref, Commit, CommitGraph, Head, Input, State,
@@ -145,17 +145,6 @@ fn case_input() -> impl Strategy<Value = CaseInput> {
                 injected_parent_parked,
             },
         )
-}
-
-fn checked(output: Output, program: &str, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
 }
 
 fn git_ok(sor: &Sor, args: &[&str]) -> Vec<u8> {

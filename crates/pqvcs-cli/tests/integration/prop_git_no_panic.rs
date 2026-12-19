@@ -1,7 +1,7 @@
 // Feature: m3-colocated-git, Property 15: No panic on arbitrary Git data
 
 //! Arbitrary and malformed Git bytes never panic the bridge parsers, mapping
-//! replay or importer. Case `n` is generated from `Rng::new(n)`; a failure
+//! replay or importer. Case `n` is generated from `Rng::from_raw_seed(n)`; a failure
 //! prints that seed, the target and the exact input bytes. Cases rotate over
 //! parser inputs, malformed ref/config/attribute/export-marker files, corrupt
 //! bridge objects, corrupt loose objects and full importer runs.
@@ -34,40 +34,10 @@ use pqvcs_kernel::record::{op_type, LocalOperationRecord, Payload, SignedHeader,
 use pqvcs_kernel::store::ObjectStore;
 
 use crate::cli_verify::fixture;
-use crate::common::Sor;
+use crate::common::{checked_args, Rng, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 
 const FORMAT: ObjectFormat = ObjectFormat::Sha1;
-
-/// SplitMix64, the deterministic generator used by the repository's property
-/// tests. Case `n` is replayed exactly with `Rng::new(n)`.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        if n == 0 {
-            0
-        } else {
-            (self.next() % n as u64) as usize
-        }
-    }
-
-    fn byte(&mut self) -> u8 {
-        self.next() as u8
-    }
-}
 
 fn random_bytes(rng: &mut Rng, max: usize) -> Vec<u8> {
     let len = rng.below(max.saturating_add(1));
@@ -104,7 +74,7 @@ fn structured_bytes(rng: &mut Rng) -> Vec<u8> {
 /// The case input: exact valid data, random bytes, structured text and the
 /// truncation/bit-flip/splice mutations used by the M2 no-panic properties.
 fn input_for(seed: u64, valid: &[u8]) -> Vec<u8> {
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::from_raw_seed(seed);
     match seed % 8 {
         0 => random_bytes(&mut rng, 1024),
         1 => {
@@ -265,19 +235,8 @@ fn check_git_data_only(seed: u64, target: &'static str, input: &[u8], result: Cl
     );
 }
 
-fn checked(output: Output, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{args:?} failed: {:?}\nstdout: {}\nstderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
-}
-
 fn git_ok(sor: &Sor, args: &[&str]) -> Vec<u8> {
-    checked(git(sor, args), args)
+    checked_args(git(sor, args), args)
 }
 
 fn git_stdin(sor: &Sor, args: &[&str], input: &[u8]) -> Vec<u8> {
@@ -288,7 +247,7 @@ fn git_stdin(sor: &Sor, args: &[&str], input: &[u8]) -> Vec<u8> {
     let mut child = command.spawn().unwrap();
     child.stdin.take().unwrap().write_all(input).unwrap();
     let output = child.wait_with_output().unwrap();
-    checked(output, args)
+    checked_args(output, args)
 }
 
 fn sor_output(sor: &Sor, args: &[&str]) -> Output {
@@ -562,7 +521,7 @@ fn target_config_output(seed: u64, template: &Template, helper: &Path) {
 
 fn target_cat_file_output(seed: u64, template: &Template, helper: &Path) {
     let sor = instantiate(template, seed);
-    let mut rng = Rng::new(seed.wrapping_add(0xca7));
+    let mut rng = Rng::from_raw_seed(seed.wrapping_add(0xca7));
     let raw_id: Vec<u8> = (0..FORMAT.digest_len()).map(|_| rng.byte()).collect();
     let id_hex = hex_id(&raw_id);
     write_loose_ref(&sor, &id_hex);

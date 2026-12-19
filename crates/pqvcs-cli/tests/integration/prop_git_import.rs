@@ -26,38 +26,10 @@ use pqvcs_kernel::store::ObjectStore;
 use proptest::prelude::*;
 
 use crate::cli_git_colocate::{ok, GitProbe};
-use crate::common::{self, Sor};
+use crate::common::{self, checked, Rng, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 
 const FORMAT: ObjectFormat = ObjectFormat::Sha1;
-
-#[derive(Clone, Copy)]
-struct SplitMix(u64);
-
-impl SplitMix {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, bound: u64) -> u64 {
-        self.next() % bound
-    }
-}
-
-fn checked(output: Output, program: &str, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
-}
 
 fn git_ok(sor: &Sor, args: &[&str]) -> Vec<u8> {
     checked(git(sor, args), "git", args)
@@ -106,7 +78,7 @@ fn current_branch(sor: &Sor) -> Option<String> {
 }
 
 struct History {
-    rng: SplitMix,
+    rng: Rng,
     branches: BTreeSet<String>,
     commits: Vec<String>,
     counter: usize,
@@ -115,7 +87,7 @@ struct History {
 impl History {
     fn new(seed: u64, commits: Vec<String>) -> Self {
         Self {
-            rng: SplitMix(seed ^ 0x69d7_30f4_2d91_5e5b),
+            rng: Rng::from_raw_seed(seed ^ 0x69d7_30f4_2d91_5e5b),
             branches: BTreeSet::from(["main".to_owned()]),
             commits,
             counter: 0,
@@ -133,7 +105,7 @@ impl History {
         write_worktree(
             sor,
             &path,
-            format!("{label} {n} {:016x}\n", self.rng.next()).as_bytes(),
+            format!("{label} {n} {:016x}\n", self.rng.next_u64()).as_bytes(),
         );
         git_ok(sor, &["add", "--", &path]);
         git_ok(sor, &["commit", "-q", "-m", &format!("{label} {n}")]);
@@ -142,7 +114,7 @@ impl History {
     }
 
     fn amend(&mut self, sor: &Sor, label: &str) {
-        if self.rng.below(2) == 0 {
+        if self.rng.below_u64(2) == 0 {
             self.counter += 1;
             let n = self.counter;
             let path = format!("amend-{n}.txt");
@@ -218,18 +190,18 @@ impl History {
     }
 
     fn choose_target(&mut self) -> String {
-        if self.rng.below(2) == 0 && !self.branches.is_empty() {
-            let at = self.rng.below(self.branches.len() as u64) as usize;
+        if self.rng.below_u64(2) == 0 && !self.branches.is_empty() {
+            let at = self.rng.below_u64(self.branches.len() as u64) as usize;
             self.branches.iter().nth(at).unwrap().clone()
         } else {
-            let at = self.rng.below(self.commits.len() as u64) as usize;
+            let at = self.rng.below_u64(self.commits.len() as u64) as usize;
             self.commits[at].clone()
         }
     }
 
     fn move_branch(&mut self, sor: &Sor) {
         let names = ["topic", "side", "alt"];
-        let branch = names[self.rng.below(names.len() as u64) as usize].to_owned();
+        let branch = names[self.rng.below_u64(names.len() as u64) as usize].to_owned();
         let target = self.choose_target();
         if current_branch(sor).as_deref() == Some(branch.as_str()) {
             git_ok(sor, &["reset", "-q", "--hard", &target]);
@@ -250,7 +222,7 @@ impl History {
         if candidates.is_empty() {
             return;
         }
-        let victim = candidates[self.rng.below(candidates.len() as u64) as usize].clone();
+        let victim = candidates[self.rng.below_u64(candidates.len() as u64) as usize].clone();
         git_ok(sor, &["branch", "-q", "-D", &victim]);
         self.branches.remove(&victim);
     }
@@ -266,7 +238,7 @@ impl History {
     }
 
     fn merge(&mut self, sor: &Sor) {
-        let at = self.rng.below(self.branches.len() as u64) as usize;
+        let at = self.rng.below_u64(self.branches.len() as u64) as usize;
         let branch = self.branches.iter().nth(at).unwrap().clone();
         git_ok(
             sor,
@@ -293,21 +265,21 @@ fn generate_history(sor: &Sor, seed: u64, base: String, setup_tip: String) {
     let mut h = History::new(seed, commits);
     git_ok(sor, &["branch", "-f", "topic", "main"]);
     h.branches.insert("topic".to_owned());
-    if exported_setup && h.rng.below(10) < 7 {
+    if exported_setup && h.rng.below_u64(10) < 7 {
         git_ok(sor, &["reset", "-q", "--hard", &setup_tip]);
         h.amend(sor, "exported setup");
     }
 
     h.commit_file(sor, "main line");
-    if h.rng.below(10) < 8 {
+    if h.rng.below_u64(10) < 8 {
         git_ok(sor, &["checkout", "-q", "topic"]);
     }
     h.commit_file(sor, "branch line");
-    if h.rng.below(2) == 0 {
+    if h.rng.below_u64(2) == 0 {
         h.amend(sor, "branch line");
     }
-    if h.rng.below(10) < 7 {
-        if current_branch(sor).as_deref() == Some("topic") && h.rng.below(2) == 0 {
+    if h.rng.below_u64(10) < 7 {
+        if current_branch(sor).as_deref() == Some("topic") && h.rng.below_u64(2) == 0 {
             git_ok(sor, &["checkout", "-q", "main"]);
         }
         h.merge(sor);
@@ -315,16 +287,16 @@ fn generate_history(sor: &Sor, seed: u64, base: String, setup_tip: String) {
     h.move_branch(sor);
     h.reset(sor);
     h.checkout(sor);
-    match h.rng.below(100) {
+    match h.rng.below_u64(100) {
         0..=29 => h.commit_file(sor, "final"),
         30..=49 => h.amend(sor, "final"),
         50..=74 => h.commit_special(sor),
         _ => h.commit_file(sor, "final"),
     }
-    if h.rng.below(100) < 35 {
+    if h.rng.below_u64(100) < 35 {
         h.move_branch(sor);
     }
-    if h.rng.below(100) < 25 {
+    if h.rng.below_u64(100) < 25 {
         h.delete_branch(sor);
     }
 }

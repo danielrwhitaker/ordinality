@@ -16,7 +16,7 @@ use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 
-use crate::common::Sor;
+use crate::common::{inspect, Sor};
 
 fn init_repo(sor: &Sor) {
     let repo = Repo::init(&sor.work(), HashAlgorithm::Sha384, Profile::Default).unwrap();
@@ -80,12 +80,6 @@ fn stdout(out: &Output) -> String {
 
 fn save(sor: &Sor, message: &str) {
     ok(sor.run(["save", "-m", message]));
-}
-
-fn inspect<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, _) = OpIndex::open(&repo).unwrap();
-    f(&repo, &idx)
 }
 
 fn get<T: Canonical>(repo: &Repo, id: &ObjectId) -> T {

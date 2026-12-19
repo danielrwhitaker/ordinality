@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::common::TestDir;
+use crate::common::{join, TestDir};
 use pqvcs_cli::keys::Signer;
 use pqvcs_cli::ops::{record, OpIndex};
 use pqvcs_cli::repo::Repo;
@@ -113,16 +113,6 @@ fn entry(f: &Fixture, kind: EntryKind, bytes: &[u8]) -> Entry {
         kind,
         target: blob(f, bytes),
     }
-}
-
-fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut path = Vec::new();
-    if !prefix.is_empty() {
-        path.extend_from_slice(prefix);
-        path.push(b'/');
-    }
-    path.extend_from_slice(name);
-    path
 }
 
 fn flatten_tree(

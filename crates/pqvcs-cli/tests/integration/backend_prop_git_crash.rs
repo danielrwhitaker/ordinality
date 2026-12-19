@@ -15,10 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::process::Output;
 
 use crate::common::git::{git, isolate_git};
-use crate::common::{self, Sor};
+use crate::common::{self, checked_args, Sor};
 use pqvcs_cli::git::{colocate, mapping, sync};
 use pqvcs_cli::keys::device_signer;
 use pqvcs_cli::ops::OpIndex;
@@ -80,26 +79,15 @@ fn isolate_process_environment(sor: &Sor) -> EnvGuard {
     env
 }
 
-fn checked(output: Output, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{args:?} failed: {:?}\nstdout: {}\nstderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
-}
-
 fn git_ok(sor: &Sor, args: &[&str]) -> Vec<u8> {
-    checked(git(sor, args), args)
+    checked_args(git(sor, args), args)
 }
 
 fn sor_ok(sor: &Sor, args: &[&str]) {
     let mut command = sor.command(args);
     isolate_git(&mut command, sor);
     command.env_remove("ORD_GIT");
-    checked(command.output().unwrap(), args);
+    checked_args(command.output().unwrap(), args);
 }
 
 /// Runs a ord command while colocation is configured but Git is temporarily
@@ -109,7 +97,7 @@ fn sor_ok_without_git(sor: &Sor, args: &[&str]) {
     let mut command = sor.command(args);
     isolate_git(&mut command, sor);
     command.env("ORD_GIT", sor.dir().join("missing-git"));
-    checked(command.output().unwrap(), args);
+    checked_args(command.output().unwrap(), args);
 }
 
 fn flatten_tree(

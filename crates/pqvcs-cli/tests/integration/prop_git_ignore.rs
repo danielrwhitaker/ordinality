@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proptest::prelude::*;
 
-use crate::common::{self, Sor};
+use crate::common::{self, assert_checked_action, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 
 const CASES: u32 = 100;
@@ -330,15 +330,6 @@ fn holds_kept(path: &str, kept: &[String]) -> bool {
     })
 }
 
-fn checked(output: &Output, action: &str) {
-    assert!(
-        output.status.success(),
-        "{action}: status {:?}, stderr {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 /// Runs `ord` in the scratch repository's work tree, with Git's configuration
 /// isolated exactly as the Git commands below see it.
 fn run_sor(sor: &Sor, args: &[&str]) -> Output {
@@ -438,7 +429,7 @@ fn default_excludes(sor: &Sor) -> PathBuf {
 fn set_excludes(sor: &Sor, scope: &str, file: &Path) {
     let value = file.to_string_lossy().into_owned();
     let output = git(sor, ["config", scope, "core.excludesFile", value.as_str()]);
-    checked(&output, "set core.excludesFile");
+    assert_checked_action(&output, "set core.excludesFile");
 }
 
 /// Points `core.excludesFile` in `scope` at a file beside the work tree, so
@@ -469,7 +460,7 @@ fn write_ignore_files(sor: &Sor, case: &Case) {
         Excludes::Off(lines) => {
             write_patterns(&default_excludes(sor), lines, endings);
             let off = git(sor, ["config", "--local", "core.excludesFile", ""]);
-            checked(&off, "turn core.excludesFile off");
+            assert_checked_action(&off, "turn core.excludesFile off");
         }
     }
 }
@@ -493,10 +484,10 @@ fn run_case(
     // Pin case folding off, so that neither side's answer can depend on the
     // disk; every generated name is lower case, so this changes no name.
     let folding = git(&sor, ["config", "--local", "core.ignorecase", "false"]);
-    checked(&folding, "set core.ignorecase");
+    assert_checked_action(&folding, "set core.ignorecase");
 
     let init = run_sor(&sor, &["init"]);
-    checked(&init, "ord init");
+    assert_checked_action(&init, "ord init");
 
     let mark = sor.work().join(".sor").join("git");
     fs::create_dir_all(&mark).expect("create .sor/git");
@@ -515,7 +506,7 @@ fn run_case(
 
     let from_git = git_check_ignore(&sor, &case.paths);
     let status = run_sor(&sor, &["status"]);
-    checked(&status, "ord status");
+    assert_checked_action(&status, "ord status");
     let stdout = String::from_utf8_lossy(&status.stdout).into_owned();
     let from_cli = recorded_paths(&stdout);
 

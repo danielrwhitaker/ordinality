@@ -13,8 +13,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::LazyLock;
 
-use pqvcs_cli::ops::{IndexedOp, OpIndex};
-use pqvcs_cli::repo::{LockMode, Repo};
+use pqvcs_cli::ops::IndexedOp;
+use pqvcs_cli::repo::Repo;
 use pqvcs_kernel::chunk::read_file;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::{GitCommitRecord, GitSyncRecord};
@@ -25,45 +25,11 @@ use pqvcs_kernel::history::{
 use pqvcs_kernel::record::{op_type, LocalOperationRecord, Payload};
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::common::{binary, Sor};
+use crate::common::{binary, checked, inspect_read_only_clean, join, Rng, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 use crate::reference::undo_run_model::{
     Conflict as ModelConflict, FileState, OpKind, ResultTree, Side, UndoRunModel,
 };
-
-/// SplitMix64 state, using the milestone's seeded property-test convention:
-/// case `n` is replayed with `run_case(n)`, and a failure reports `n`.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
-    }
-
-    fn range(&mut self, lo: usize, hi: usize) -> usize {
-        lo + self.below(hi - lo + 1)
-    }
-
-    fn chance(&mut self, num: usize, den: usize) -> bool {
-        self.below(den) < num
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
 
 const SHARED: &str = "shared.txt";
 const REVERT: &str = "revert.txt";
@@ -314,17 +280,6 @@ fn decode_text(text: &str) -> String {
     String::from_utf8(decode_hex(text)).unwrap()
 }
 
-fn checked(output: Output, program: &str, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
-}
-
 fn run_child_git(work: &Path, args: &[&str]) -> Vec<u8> {
     let output = Command::new("git")
         .current_dir(work)
@@ -518,16 +473,6 @@ fn agent_command(sor: &Sor, plan: &Path) -> Command {
     command
 }
 
-fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if !prefix.is_empty() {
-        out.extend_from_slice(prefix);
-        out.push(b'/');
-    }
-    out.extend_from_slice(name);
-    out
-}
-
 fn disk_files(root: &Path) -> FileState {
     let mut out = FileState::new();
     collect_disk(root, b"", &mut out);
@@ -563,13 +508,6 @@ fn edit_work(sor: &Sor, before: &FileState, after: &FileState) {
             write_work(sor, std::str::from_utf8(path).unwrap(), bytes);
         }
     }
-}
-
-fn inspect<T>(sor: &Sor, inspect: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, report) = OpIndex::open_read_only(&repo).unwrap();
-    assert_eq!(report.unrecovered_tail_bytes, 0);
-    inspect(&repo, &idx)
 }
 
 fn load<T: Canonical>(repo: &Repo, id: &ObjectId) -> T {
@@ -639,7 +577,7 @@ fn read_side(repo: &Repo, side: &ConflictSide) -> Option<Side> {
 }
 
 fn indexed_ops(sor: &Sor) -> Vec<IndexedOp> {
-    inspect(sor, |_, idx| idx.ops().to_vec())
+    inspect_read_only_clean(sor, |_, idx| idx.ops().to_vec())
 }
 
 fn git_head_id(sor: &Sor) -> String {
@@ -664,7 +602,7 @@ fn git_head_id(sor: &Sor) -> String {
 }
 
 fn validate_agent_imports(sor: &Sor, base_head: &str, head_id: &str, expected_messages: &[String]) {
-    inspect(sor, |repo, idx| {
+    inspect_read_only_clean(sor, |repo, idx| {
         let start = idx
             .ops()
             .iter()
@@ -746,7 +684,7 @@ fn only_run_hex(sor: &Sor) -> String {
 }
 
 fn validate_undo(sor: &Sor, start: &IndexedOp, expected: &ResultTree) {
-    inspect(sor, |repo, idx| {
+    inspect_read_only_clean(sor, |repo, idx| {
         let undo: Vec<&IndexedOp> = idx
             .ops()
             .iter()
@@ -778,7 +716,7 @@ fn run_case(case: u64, template: &Template) {
         scenario.after,
         "working copy after agent run"
     );
-    inspect(&sor, |repo, idx| {
+    inspect_read_only_clean(&sor, |repo, idx| {
         assert_eq!(
             tree_in_view(repo, idx.current_view().unwrap()).files,
             scenario.after,

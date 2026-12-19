@@ -28,43 +28,10 @@ use pqvcs_kernel::record::{op_type, ActionType, DelegationRecord, DelegationScop
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 
-use crate::common::{self, Sor};
+use crate::common::{self, inspect_read_only, join, Rng, Sor};
 use crate::reference::undo_run_model::{
     Conflict as ModelConflict, FileState, OpKind, ResultTree, Side, UndoRunModel,
 };
-
-/// SplitMix64 state, with the same replay convention as Property 15.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut state = self.0;
-        state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        state ^ (state >> 31)
-    }
-
-    fn below(&mut self, limit: usize) -> usize {
-        (self.next_u64() % limit as u64) as usize
-    }
-
-    fn range(&mut self, lo: usize, hi: usize) -> usize {
-        lo + self.below(hi - lo + 1)
-    }
-
-    fn chance(&mut self, num: usize, den: usize) -> bool {
-        self.below(den) < num
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
 
 fn init_repo(sor: &Sor) {
     let repo = Repo::init(&sor.work(), HashAlgorithm::Sha384, Profile::Default).unwrap();
@@ -113,12 +80,6 @@ fn with_write_repo<T>(sor: &Sor, run: impl FnOnce(&Repo, &mut OpIndex, &Signer) 
     let key_store = key_store(sor);
     let signer = device_signer(&repo, &key_store, &mut Vec::new()).unwrap();
     run(&repo, &mut idx, &signer)
-}
-
-fn inspect<T>(sor: &Sor, run: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, _) = OpIndex::open_read_only(&repo).unwrap();
-    run(&repo, &idx)
 }
 
 fn load_view(repo: &Repo, id: &ObjectId) -> View {
@@ -206,16 +167,6 @@ fn edit_work(sor: &Sor, before: &FileState, after: &FileState) {
             write_work(sor, std::str::from_utf8(path).unwrap(), bytes);
         }
     }
-}
-
-fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if !prefix.is_empty() {
-        out.extend_from_slice(prefix);
-        out.push(b'/');
-    }
-    out.extend_from_slice(name);
-    out
 }
 
 fn disk_files(root: &Path) -> FileState {
@@ -318,7 +269,7 @@ fn collect_objects(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
 }
 
 fn sync_model(sor: &Sor, expected: &FileState, context: &str) -> Vec<IndexedOp> {
-    inspect(sor, |repo, idx| {
+    inspect_read_only(sor, |repo, idx| {
         assert_eq!(&disk_files(&sor.work()), expected, "disk after {context}");
         assert_files_in_view(repo, idx.current_view().unwrap(), expected, context);
         idx.ops().to_vec()
@@ -583,7 +534,7 @@ fn run_case(case: u64) {
     assert_op(start, op_type::RUN_START, agent_key, agent_run, None, 0);
     assert_eq!(baseline.output_view, start.output_view);
     assert_op(first, op_type::SNAPSHOT, agent_key, agent_run, None, 1);
-    inspect(&sor, |repo, _| {
+    inspect_read_only(&sor, |repo, _| {
         assert_files_in_view(repo, &baseline.output_view, &scenario.before, "run start");
     });
 
@@ -615,7 +566,7 @@ fn run_case(case: u64) {
     };
     assert_op(snapshot, op_type::SNAPSHOT, agent_key, agent_run, None, 1);
     assert_op(save, op_type::SAVE, agent_key, agent_run, None, 2);
-    let main = inspect(&sor, |repo, _| {
+    let main = inspect_read_only(&sor, |repo, _| {
         let view = load_view(repo, &save.output_view);
         assert_eq!(view.branch(b"main"), save.created.first());
         view.branches().to_vec()
@@ -673,7 +624,7 @@ fn run_case(case: u64) {
         "ord undo --run",
     );
     drop(live);
-    inspect(&sor, |repo, idx| {
+    inspect_read_only(&sor, |repo, idx| {
         let [snapshot, undo] = appended(&history, idx.ops()) else {
             panic!("expected the later device snapshot and one undo-by-run Operation");
         };

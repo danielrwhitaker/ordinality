@@ -28,41 +28,7 @@ use pqvcs_kernel::history::{Change, ChangeId, EntryKind, Tree, View};
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::common::{self, TestDir};
-
-/// SplitMix64 state, using the milestone's seeded property-test convention:
-/// case `n` is replayed with `Rng::new(n)`, and a failure reports `n`.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
-    }
-
-    fn range(&mut self, lo: usize, hi: usize) -> usize {
-        lo + self.below(hi - lo + 1)
-    }
-
-    fn chance(&mut self, num: usize, den: usize) -> bool {
-        self.below(den) < num
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
+use crate::common::{self, join, Rng, TestDir};
 
 struct Fixture<'a> {
     _dir: TestDir,
@@ -81,16 +47,6 @@ fn fixture(device: &Signer) -> Fixture<'_> {
         idx,
         device,
     }
-}
-
-fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if !prefix.is_empty() {
-        out.extend_from_slice(prefix);
-        out.push(b'/');
-    }
-    out.extend_from_slice(name);
-    out
 }
 
 fn is_below(path: &[u8], dir: &[u8]) -> bool {

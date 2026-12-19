@@ -16,7 +16,7 @@ use pqvcs_kernel::record::{op_type, ActionType, DelegationRecord, DelegationScop
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 
-use crate::common::{Sor, TestDir};
+use crate::common::{inspect, Sor, TestDir};
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -60,12 +60,6 @@ fn with_write_repo<T>(sor: &Sor, f: impl FnOnce(&Repo, &mut OpIndex, &Signer) ->
     let keys = key_store(sor);
     let signer = device_signer(&repo, &keys, &mut Vec::new()).unwrap();
     f(&repo, &mut idx, &signer)
-}
-
-fn inspect<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, _) = OpIndex::open(&repo).unwrap();
-    f(&repo, &idx)
 }
 
 fn current_tree(repo: &Repo, idx: &OpIndex) -> Tree {

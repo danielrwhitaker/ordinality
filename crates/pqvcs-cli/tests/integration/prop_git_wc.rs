@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
 use pqvcs_cli::git::{colocate, import};
 use pqvcs_cli::keys::{device_signer, Signer};
@@ -32,7 +32,7 @@ use pqvcs_keystore::KeyStore;
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 
-use crate::common::TestDir;
+use crate::common::{checked, TestDir};
 
 const CASES: u32 = 100;
 const KEEP_U: &[u8] = b"keep-u.txt";
@@ -97,17 +97,6 @@ fn isolate_git_env(env: &mut EnvGuard, home: &Path) {
     ] {
         env.remove(variable);
     }
-}
-
-fn checked(output: Output, program: &str, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
 }
 
 fn git(work: &Path, args: &[&str]) -> Vec<u8> {

@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
-use std::process::Output;
 
 use pqvcs_cli::git::objects::{tree_body, GitTreeEntry, LooseWriter};
 use pqvcs_cli::keys::device_signer;
@@ -29,7 +28,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 use proptest::prelude::*;
 
-use crate::common::{self, Sor};
+use crate::common::{self, checked_args, Sor};
 use crate::git_common::{git, isolate_git};
 
 const FORMAT: ObjectFormat = ObjectFormat::Sha1;
@@ -43,26 +42,15 @@ const FOREIGN_PATH: &str = "SOR~17";
 type Refs = BTreeMap<String, GitId>;
 type GitEntries = BTreeMap<String, (u32, GitId)>;
 
-fn checked(output: Output, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{args:?} failed: {:?}\nstdout: {}\nstderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
-}
-
 fn git_ok(sor: &Sor, args: &[&str]) -> Vec<u8> {
-    checked(git(sor, args), args)
+    checked_args(git(sor, args), args)
 }
 
 fn sor_ok(sor: &Sor, args: &[&str]) {
     let mut command = sor.command(args);
     isolate_git(&mut command, sor);
     command.env_remove("ORD_GIT");
-    checked(command.output().unwrap(), args);
+    checked_args(command.output().unwrap(), args);
 }
 
 fn load<T: Canonical>(repo: &Repo, id: &ObjectId) -> T {

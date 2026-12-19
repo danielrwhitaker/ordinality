@@ -5,9 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Output;
 
-use pqvcs_cli::ops::OpIndex;
 use pqvcs_cli::repo::{LockMode, Repo};
 use pqvcs_cli::wc::state::{reason, PathState, WcState};
 use pqvcs_kernel::chunk::{read_file, store_file, ChunkerParams};
@@ -18,7 +16,7 @@ use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 use proptest::prelude::*;
 
-use crate::common::{self, Sor};
+use crate::common::{self, checked, inspect_read_only_clean, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 
 const EDIT: &str = "edit.txt";
@@ -65,17 +63,6 @@ fn case_input() -> impl Strategy<Value = Case> {
             change_paths,
             pending,
         })
-}
-
-fn checked(output: Output, program: &str, args: &[&str]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
 }
 
 fn git_ok(sor: &Sor, args: &[&str]) -> Vec<u8> {
@@ -131,13 +118,6 @@ fn skip_paths(sor: &Sor) -> BTreeSet<String> {
         .collect()
 }
 
-fn inspect<T>(sor: &Sor, inspect: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, report) = OpIndex::open_read_only(&repo).unwrap();
-    assert_eq!(report.unrecovered_tail_bytes, 0);
-    inspect(&repo, &idx)
-}
-
 /// The first sync really exports, but HEAD has no commit before or after it.
 /// A nonempty index makes any attempted reset observable.
 fn check_unmoved_export(sor: &Sor) {
@@ -158,7 +138,7 @@ fn check_unmoved_export(sor: &Sor) {
         Some(1),
         "expected unborn HEAD: {head:?}"
     );
-    inspect(sor, |_, idx| {
+    inspect_read_only_clean(sor, |_, idx| {
         assert_eq!(idx.ops().last().unwrap().op_type, op_type::GIT_EXPORT);
         assert!(!idx.ops().iter().any(|op| op.op_type == op_type::RESCUE));
     });
@@ -273,7 +253,7 @@ fn check_rescues(
     expected: Option<&Files>,
     case: &Case,
 ) -> Result<(), TestCaseError> {
-    inspect(sor, |repo, idx| {
+    inspect_read_only_clean(sor, |repo, idx| {
         let ops = &idx.ops()[from..];
         let exported = ops.last().expect("save appended operations");
         prop_assert_eq!(exported.op_type, op_type::GIT_EXPORT, "{:?}", case);
@@ -380,7 +360,7 @@ fn run_case(case: &Case, keys: &Sor) -> Result<(), TestCaseError> {
         "{:?}",
         case
     );
-    let op_count = inspect(&sor, |_, idx| idx.ops().len());
+    let op_count = inspect_read_only_clean(&sor, |_, idx| idx.ops().len());
     let rescue = case.staging == Staging::IndexOnly;
     if rescue {
         save_checking_rescue_order(&sor);

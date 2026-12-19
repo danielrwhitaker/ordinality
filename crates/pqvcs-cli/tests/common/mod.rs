@@ -8,11 +8,17 @@
 
 pub mod fixture;
 pub mod git;
+pub mod rng;
+
+pub use rng::Rng;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use pqvcs_cli::ops::OpIndex;
+use pqvcs_cli::repo::{LockMode, Repo};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -218,6 +224,89 @@ impl Sor {
     {
         self.command(args).output().unwrap()
     }
+}
+
+/// Asserts that `output` succeeded for `program` with `args` and returns its
+/// stdout bytes.
+pub fn checked<S: std::fmt::Debug>(output: Output, program: &str, args: &[S]) -> Vec<u8> {
+    assert!(
+        output.status.success(),
+        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    output.stdout
+}
+
+/// Asserts that `output` succeeded for `args` and returns its stdout bytes.
+pub fn checked_args<S: std::fmt::Debug>(output: Output, args: &[S]) -> Vec<u8> {
+    assert!(
+        output.status.success(),
+        "{args:?} failed: {:?}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    output.stdout
+}
+
+/// Asserts that `output` succeeded for `action` and returns its stdout bytes.
+pub fn checked_action(output: Output, action: &str) -> Vec<u8> {
+    assert!(
+        output.status.success(),
+        "{action}: status {:?}\nstdout: {}\nstderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+/// Asserts that `output` succeeded for `action`.
+pub fn assert_checked_action(output: &Output, action: &str) {
+    assert!(
+        output.status.success(),
+        "{action}: status {:?}, stderr {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Joins a byte-slice directory `prefix` and entry `name` with `/`.
+pub fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if !prefix.is_empty() {
+        out.extend_from_slice(prefix);
+        out.push(b'/');
+    }
+    out.extend_from_slice(name);
+    out
+}
+
+/// Opens the repository and its [`OpIndex`] (with normal recovery) under a read
+/// lock and passes both to `f`.
+pub fn inspect<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
+    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
+    let (idx, _) = OpIndex::open(&repo).unwrap();
+    f(&repo, &idx)
+}
+
+/// Opens the repository and its [`OpIndex`] in read-only mode under a read lock
+/// and passes both to `f`.
+pub fn inspect_read_only<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
+    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
+    let (idx, _) = OpIndex::open_read_only(&repo).unwrap();
+    f(&repo, &idx)
+}
+
+/// Opens the repository and its [`OpIndex`] in read-only mode under a read
+/// lock, asserting there are no unrecovered tail bytes, and passes both to `f`.
+pub fn inspect_read_only_clean<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
+    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
+    let (idx, report) = OpIndex::open_read_only(&repo).unwrap();
+    assert_eq!(report.unrecovered_tail_bytes, 0);
+    f(&repo, &idx)
 }
 
 /// A property test's case count: `default`, or `PROPTEST_CASES` when that is

@@ -26,42 +26,8 @@ use pqvcs_kernel::record::{op_type, ActionType, DelegationRecord, DelegationScop
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 
-use crate::common::{self, Sor};
+use crate::common::{self, inspect_read_only, join, Rng, Sor};
 use crate::reference::undo_model::{FileState, OpKind, UndoModel};
-
-/// SplitMix64 state, using the milestone's seeded property-test convention:
-/// case `n` is replayed with `Rng::new(n)`, and a failure reports `n`.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
-    }
-
-    fn range(&mut self, lo: usize, hi: usize) -> usize {
-        lo + self.below(hi - lo + 1)
-    }
-
-    fn chance(&mut self, num: usize, den: usize) -> bool {
-        self.below(den) < num
-    }
-
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
-        &items[self.below(items.len())]
-    }
-}
 
 const PATHS: &[&str] = &[
     "a.txt",
@@ -131,12 +97,6 @@ fn with_write_repo<T>(sor: &Sor, f: impl FnOnce(&Repo, &mut OpIndex, &Signer) ->
     let key_store = key_store(sor);
     let signer = device_signer(&repo, &key_store, &mut Vec::new()).unwrap();
     f(&repo, &mut idx, &signer)
-}
-
-fn inspect<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, _) = OpIndex::open_read_only(&repo).unwrap();
-    f(&repo, &idx)
 }
 
 fn load_view(repo: &Repo, id: &ObjectId) -> View {
@@ -245,16 +205,6 @@ fn remove_work(sor: &Sor, path: &str) {
     fs::remove_file(sor.work().join(path)).unwrap();
 }
 
-fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if !prefix.is_empty() {
-        out.extend_from_slice(prefix);
-        out.push(b'/');
-    }
-    out.extend_from_slice(name);
-    out
-}
-
 fn disk_files(root: &Path) -> FileState {
     let mut out = FileState::new();
     collect_disk(root, b"", &mut out);
@@ -351,7 +301,7 @@ fn sync_model(
     new_positions: &[usize],
     context: &str,
 ) {
-    inspect(sor, |repo, idx| {
+    inspect_read_only(sor, |repo, idx| {
         assert_eq!(
             idx.ops().len(),
             model.ops().len(),
@@ -485,7 +435,7 @@ fn do_save(
     let context = format!("save at case {case} step {step}");
     sync_model(sor, model, op_ids, view_ids, &expected.positions, &context);
     assert_eq!(save_revisions.len(), expected.save_point);
-    let revision = inspect(sor, |_, idx| {
+    let revision = inspect_read_only(sor, |_, idx| {
         hex::encode(idx.ops()[expected.op_position].created[0].digest())
     });
     save_revisions.push(revision);
@@ -593,7 +543,7 @@ fn do_op_undo(
         return false;
     };
     let is_redo = model.ops()[target].kind == OpKind::Undo;
-    let target_hex = inspect(sor, |_, idx| hex::encode(idx.ops()[target].op_id.digest()));
+    let target_hex = inspect_read_only(sor, |_, idx| hex::encode(idx.ops()[target].op_id.digest()));
     let before = object_inventory(&sor.work());
     let positions = model.undo_op(target);
     run_ok(

@@ -21,7 +21,7 @@ use pqvcs_kernel::record::{op_type, ActionType, DelegationRecord, DelegationScop
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 
-use crate::common::Sor;
+use crate::common::{inspect, Sor};
 
 struct InitFixture {
     init_op: ObjectId,
@@ -84,12 +84,6 @@ fn with_write_repo<T>(sor: &Sor, f: impl FnOnce(&Repo, &mut OpIndex, &Signer) ->
     let key_store = key_store(sor);
     let signer = device_signer(&repo, &key_store, &mut Vec::new()).unwrap();
     f(&repo, &mut idx, &signer)
-}
-
-fn inspect<T>(sor: &Sor, f: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, _) = OpIndex::open(&repo).unwrap();
-    f(&repo, &idx)
 }
 
 fn snapshot_in(repo: &Repo, idx: &mut OpIndex, signer: &Signer) -> Option<Recorded> {

@@ -186,3 +186,143 @@ mod test_dir_tests {
         assert!(shard_range(1, 3, 4).is_empty());
     }
 }
+
+mod helper_tests {
+    use std::panic::catch_unwind;
+    use std::process::{ExitStatus, Output};
+
+    use crate::common::{
+        assert_checked_action, checked, checked_action, checked_args, join, panic_text, Rng,
+    };
+
+    fn fake_output(code: i32, stdout: &[u8], stderr: &[u8]) -> Output {
+        #[cfg(unix)]
+        let status = {
+            use std::os::unix::process::ExitStatusExt;
+            ExitStatus::from_raw(code << 8)
+        };
+        #[cfg(windows)]
+        let status = {
+            use std::os::windows::process::ExitStatusExt;
+            ExitStatus::from_raw(code as u32)
+        };
+        Output {
+            status,
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+        }
+    }
+
+    #[test]
+    fn join_handles_empty_and_non_empty_prefixes() {
+        assert_eq!(join(b"", b"file.txt"), b"file.txt");
+        assert_eq!(join(b"dir", b"file.txt"), b"dir/file.txt");
+        assert_eq!(join(b"a/b", b"c.bin"), b"a/b/c.bin");
+        assert_eq!(join(b"", b""), b"");
+        assert_eq!(join(b"dir", b""), b"dir/");
+    }
+
+    #[test]
+    fn rng_new_and_from_raw_seed_produce_deterministic_splitmix64_vectors() {
+        // Unmixed seed 0 matches standard SplitMix64(0).
+        let mut raw = Rng::from_raw_seed(0);
+        assert_eq!(raw.next_u64(), 0xe220_a839_7b1d_cdaf);
+        assert_eq!(raw.next_u64(), 0x6e78_9e6a_a1b9_65f4);
+
+        // Mixed seed 0 starts at 0xD1B5_4A32_D192_ED03 before the first step.
+        let mut mixed = Rng::new(0);
+        let mut equiv = Rng::from_raw_seed(0xD1B5_4A32_D192_ED03);
+        assert_eq!(mixed.next_u64(), equiv.next_u64());
+        assert_eq!(mixed.next_u64(), equiv.next_u64());
+
+        // Mixed seed 7 matches the explicit mixing formula.
+        let mut mixed7 = Rng::new(7);
+        let mut equiv7 =
+            Rng::from_raw_seed(7u64.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03);
+        assert_eq!(mixed7.next_u64(), equiv7.next_u64());
+
+        // Zero bounds return 0 without panicking or advancing unexpectedly.
+        assert_eq!(raw.below(0), 0);
+        assert_eq!(raw.below_u64(0), 0);
+
+        // Derived helpers stay in range and are deterministic across copies.
+        let mut copy = mixed7;
+        for _ in 0..16 {
+            assert_eq!(mixed7.range(3, 7), copy.range(3, 7));
+            assert_eq!(mixed7.chance(1, 3), copy.chance(1, 3));
+            assert_eq!(mixed7.byte(), copy.byte());
+            assert_eq!(mixed7.pick(&["a", "b", "c"]), copy.pick(&["a", "b", "c"]));
+        }
+    }
+
+    #[test]
+    fn checked_helpers_return_stdout_on_success() {
+        assert_eq!(
+            checked(fake_output(0, b"hello", b""), "git", &["status"]),
+            b"hello"
+        );
+        assert_eq!(
+            checked(
+                fake_output(0, b"owned", b""),
+                "ord",
+                &[String::from("save")]
+            ),
+            b"owned"
+        );
+        assert_eq!(
+            checked_args(fake_output(0, b"args-ok", b""), &["status"]),
+            b"args-ok"
+        );
+        assert_eq!(
+            checked_action(fake_output(0, b"action-ok", b""), "git checkout"),
+            b"action-ok"
+        );
+        assert_checked_action(&fake_output(0, b"ignored", b""), "git add");
+    }
+
+    #[test]
+    fn checked_helpers_preserve_exact_panic_formats() {
+        let failed = fake_output(1, b"out-bytes", b"err-bytes");
+        let status_dbg = format!("{:?}", failed.status);
+
+        let err = catch_unwind(|| {
+            checked(
+                fake_output(1, b"out-bytes", b"err-bytes"),
+                "git",
+                &["rev-parse"],
+            );
+        })
+        .unwrap_err();
+        assert_eq!(
+            panic_text(&*err),
+            format!("git [\"rev-parse\"]: {status_dbg}; stdout: out-bytes; stderr: err-bytes")
+        );
+
+        let err = catch_unwind(|| {
+            checked_args(fake_output(1, b"out-bytes", b"err-bytes"), &["status"]);
+        })
+        .unwrap_err();
+        assert_eq!(
+            panic_text(&*err),
+            format!("[\"status\"] failed: {status_dbg}\nstdout: out-bytes\nstderr: err-bytes")
+        );
+
+        let err = catch_unwind(|| {
+            checked_action(fake_output(1, b"out-bytes", b"err-bytes"), "git worktree");
+        })
+        .unwrap_err();
+        assert_eq!(
+            panic_text(&*err),
+            format!("git worktree: status {status_dbg}\nstdout: out-bytes\nstderr: err-bytes")
+        );
+
+        let err = catch_unwind(|| {
+            assert_checked_action(&fake_output(1, b"out-bytes", b"err-bytes"), "git add");
+        })
+        .unwrap_err();
+        assert_eq!(
+            panic_text(&*err),
+            format!("git add: status {status_dbg}, stderr err-bytes")
+        );
+    }
+}

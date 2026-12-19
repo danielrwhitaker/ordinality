@@ -33,41 +33,11 @@ use pqvcs_kernel::record::{
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::{device_entry_name, KeyStore};
 
-use crate::common::Sor;
+use crate::common::{Rng, Sor};
 
 const HASH: HashAlgorithm = HashAlgorithm::Sha384;
 const PROFILE: Profile = Profile::Default;
 const SMALL_CONTENT: &[u8] = b"small file for no-panic fixture\n";
-
-/// SplitMix64, the deterministic generator used by the M2 property tests.
-/// Case `n` is replayed exactly with `Rng::new(n)`.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        if n == 0 {
-            0
-        } else {
-            (self.next() % n as u64) as usize
-        }
-    }
-
-    fn byte(&mut self) -> u8 {
-        self.next() as u8
-    }
-}
 
 #[derive(Debug, Clone)]
 struct FileBytes {
@@ -572,7 +542,7 @@ fn spliced(valid: &[u8], rng: &mut Rng) -> Vec<u8> {
 }
 
 fn input_for(seed: u64, valid: &[u8]) -> Vec<u8> {
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::from_raw_seed(seed);
     let golden = &golden_encodings()[rng.below(golden_encodings().len())];
     match seed % 8 {
         0 => random_bytes(&mut rng),

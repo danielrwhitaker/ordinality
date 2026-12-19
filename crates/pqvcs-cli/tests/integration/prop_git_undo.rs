@@ -13,13 +13,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::process::Output;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use pqvcs_cli::git::mapping;
-use pqvcs_cli::ops::OpIndex;
-use pqvcs_cli::repo::{LockMode, Repo};
+use pqvcs_cli::repo::Repo;
 use pqvcs_kernel::chunk::read_file;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
@@ -27,7 +25,7 @@ use pqvcs_kernel::history::{Change, EntryKind, Tree, View};
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::common::Sor;
+use crate::common::{checked, inspect_read_only_clean, join, Rng, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 use crate::reference::undo_model::{FileState, OpKind, UndoModel};
 
@@ -35,38 +33,6 @@ const A: &str = "a.txt";
 const B: &str = "dir/b.txt";
 const PATHS: [&str; 2] = [A, B];
 const MAIN: &str = "refs/heads/main";
-
-/// SplitMix64 state; a failure reports the deterministic case seed.
-struct Rng(u64);
-
-impl Rng {
-    fn new(seed: u64) -> Self {
-        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
-    }
-}
-
-fn checked(output: Output, program: &str, args: &[String]) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{program} {args:?}: {:?}; stdout: {}; stderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
-    );
-    output.stdout
-}
 
 fn args(args: &[&str]) -> Vec<String> {
     args.iter().map(ToString::to_string).collect()
@@ -110,16 +76,6 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if !prefix.is_empty() {
-        out.extend_from_slice(prefix);
-        out.push(b'/');
-    }
-    out.extend_from_slice(name);
-    out
-}
-
 fn disk_files(root: &Path) -> FileState {
     let mut out = FileState::new();
     collect_disk(root, b"", &mut out);
@@ -144,13 +100,6 @@ fn collect_disk(dir: &Path, prefix: &[u8], out: &mut FileState) {
             panic!("unexpected non-file entry in the generated working copy: {entry:?}");
         }
     }
-}
-
-fn inspect<T>(sor: &Sor, inspect: impl FnOnce(&Repo, &OpIndex) -> T) -> T {
-    let repo = Repo::open(&sor.work(), LockMode::Read).unwrap();
-    let (idx, report) = OpIndex::open_read_only(&repo).unwrap();
-    assert_eq!(report.unrecovered_tail_bytes, 0);
-    inspect(&repo, &idx)
 }
 
 fn load<T: Canonical>(repo: &Repo, id: &ObjectId) -> T {
@@ -366,13 +315,13 @@ fn do_git_commit(sor: &Sor, state: &mut CaseState, step: StepContext) {
 }
 
 fn op_types_from(sor: &Sor, position: usize) -> Vec<u64> {
-    inspect(sor, |_, idx| {
+    inspect_read_only_clean(sor, |_, idx| {
         idx.ops()[position..].iter().map(|op| op.op_type).collect()
     })
 }
 
 fn check_undo_target(sor: &Sor, position: usize, import_pending: bool, context: &str) -> bool {
-    inspect(sor, |_, idx| {
+    inspect_read_only_clean(sor, |_, idx| {
         let undo = idx.ops()[position..]
             .iter()
             .find(|op| op.op_type == op_type::UNDO)
@@ -441,7 +390,7 @@ enum HeadOracle {
 }
 
 fn oracle_data(sor: &Sor) -> GitOracle {
-    inspect(sor, |repo, idx| {
+    inspect_read_only_clean(sor, |repo, idx| {
         let view: View = load(repo, idx.current_view().unwrap());
         let working: Change = load(repo, &view.working_copy);
         let mapping = mapping::load(repo, idx).unwrap();
@@ -613,7 +562,7 @@ fn check_git_status_oracle(sor: &Sor, oracle: &GitOracle, context: &str) {
 }
 
 fn check_model_state(sor: &Sor, model: &UndoModel, context: &str) {
-    inspect(sor, |repo, idx| {
+    inspect_read_only_clean(sor, |repo, idx| {
         assert_eq!(
             disk_files(&sor.work()),
             *model.disk(),
@@ -628,7 +577,7 @@ fn check_model_state(sor: &Sor, model: &UndoModel, context: &str) {
 }
 
 fn do_save(sor: &Sor, state: &mut CaseState, step: StepContext, dirty: bool) {
-    let before = inspect(sor, |_, idx| idx.ops().len());
+    let before = inspect_read_only_clean(sor, |_, idx| idx.ops().len());
     let imported = apply_pending_import(&mut state.model, &mut state.pending);
     if dirty {
         let path = PATHS[state.rng.below(PATHS.len())];
@@ -662,7 +611,7 @@ fn do_save(sor: &Sor, state: &mut CaseState, step: StepContext, dirty: bool) {
 }
 
 fn do_undo(sor: &Sor, state: &mut CaseState, step: StepContext) -> bool {
-    let before = inspect(sor, |_, idx| idx.ops().len());
+    let before = inspect_read_only_clean(sor, |_, idx| idx.ops().len());
     let imported = apply_pending_import(&mut state.model, &mut state.pending);
     let positions = state.model.undo_plain();
     assert_eq!(

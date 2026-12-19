@@ -21,7 +21,7 @@ use pqvcs_kernel::record::{op_type, LocalOperationRecord};
 use pqvcs_kernel::store::ObjectStore;
 use proptest::prelude::*;
 
-use crate::common::{self, Sor};
+use crate::common::{self, checked_action, join, Sor};
 use crate::git_common::{init_git, isolate_git};
 
 const CASES: u32 = 100;
@@ -342,17 +342,6 @@ fn case_input() -> impl Strategy<Value = Case> {
         )
 }
 
-fn checked(output: Output, action: &str) -> Vec<u8> {
-    assert!(
-        output.status.success(),
-        "{action}: status {:?}\nstdout: {}\nstderr: {}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
-}
-
 fn git_at<I, S>(sor: &Sor, dir: &Path, args: I) -> Output
 where
     I: IntoIterator<Item = S>,
@@ -373,7 +362,7 @@ where
 }
 
 fn git_ok(sor: &Sor, args: &[&str], action: &str) -> Vec<u8> {
-    checked(git_work(sor, args), action)
+    checked_action(git_work(sor, args), action)
 }
 
 fn sor_ok(sor: &Sor, key_dir: &Path, args: &[&str], action: &str) {
@@ -381,7 +370,7 @@ fn sor_ok(sor: &Sor, key_dir: &Path, args: &[&str], action: &str) {
     isolate_git(&mut command, sor);
     command.env("PQVCS_KEY_DIR", key_dir);
     command.env_remove("ORD_GIT");
-    checked(command.output().unwrap(), action);
+    checked_action(command.output().unwrap(), action);
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -478,12 +467,12 @@ fn worktree_checkout(sor: &Sor, name: &str, commit: &str) -> PathBuf {
         oracle.as_os_str().to_os_string(),
         OsString::from(commit),
     ];
-    checked(git_work(sor, args), "git worktree add oracle");
+    checked_action(git_work(sor, args), "git worktree add oracle");
     oracle
 }
 
 fn checkout_oracle(sor: &Sor, oracle: &Path, commit: &str) {
-    checked(
+    checked_action(
         git_at(
             sor,
             oracle,
@@ -552,15 +541,6 @@ fn oracle_files(root: &Path, entries: &GitEntries) -> OracleFiles {
 
 fn load<T: Canonical>(repo: &Repo, id: &ObjectId) -> T {
     T::decode(&repo.store().get(id).unwrap()).unwrap()
-}
-
-fn join(path: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = path.to_vec();
-    if !out.is_empty() {
-        out.push(b'/');
-    }
-    out.extend_from_slice(name);
-    out
 }
 
 fn flatten_tree(repo: &Repo, tree_id: &ObjectId, prefix: &[u8], files: &mut SorEntries) {

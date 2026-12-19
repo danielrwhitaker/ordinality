@@ -16,7 +16,7 @@ use pqvcs_kernel::git::{git_object_id, GitObjectType, ObjectFormat};
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 
-use crate::common::Sor;
+use crate::common::{assert_checked_action, Sor};
 use crate::git_common::{git, init_git, isolate_git};
 
 const CASES: u32 = 100;
@@ -403,15 +403,6 @@ fn conversion_config(autocrlf: AutoCrlfSpec, eol: EolSpec) -> GitConfig {
     }
 }
 
-fn checked(output: &Output, action: &str) {
-    assert!(
-        output.status.success(),
-        "{action}: status {:?}, stderr {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
 fn git_stdin<I, S>(sor: &Sor, args: I, input: &[u8]) -> Output
 where
     I: IntoIterator<Item = S>,
@@ -437,7 +428,7 @@ where
 
 fn install_crlf_parent(sor: &Sor, files: &[FileCase]) {
     let object = git_stdin(sor, ["hash-object", "-w", "--stdin"], PARENT_BLOB);
-    checked(&object, "hash parent blob");
+    assert_checked_action(&object, "hash parent blob");
     let oid = String::from_utf8(object.stdout).expect("parent object ID is UTF-8");
     let oid = oid.trim_ascii_end();
 
@@ -447,9 +438,9 @@ fn install_crlf_parent(sor: &Sor, files: &[FileCase]) {
         args.push(OsString::from(format!("100644,{oid},{}", file.path)));
     }
     let index = git(sor, args);
-    checked(&index, "install CRLF parent index entries");
+    assert_checked_action(&index, "install CRLF parent index entries");
     let commit = git(sor, ["commit", "--quiet", "-m", "CRLF parent"]);
-    checked(&commit, "commit CRLF parent");
+    assert_checked_action(&commit, "commit CRLF parent");
 }
 
 fn write_worktree_files(sor: &Sor, files: &[FileCase]) {
@@ -466,10 +457,10 @@ fn add_and_list(sor: &Sor, files: &[FileCase]) -> BTreeMap<Vec<u8>, String> {
     let mut args = vec![OsString::from("add"), OsString::from("--")];
     args.extend(files.iter().map(|file| OsString::from(&file.path)));
     let add = git(sor, args);
-    checked(&add, "git add generated files");
+    assert_checked_action(&add, "git add generated files");
 
     let listed = git(sor, ["ls-files", "-s"]);
-    checked(&listed, "git ls-files -s");
+    assert_checked_action(&listed, "git ls-files -s");
     let mut entries = BTreeMap::new();
     for line in listed.stdout.split(|&byte| byte == b'\n') {
         if line.is_empty() {
@@ -496,7 +487,7 @@ fn add_and_list(sor: &Sor, files: &[FileCase]) -> BTreeMap<Vec<u8>, String> {
 
 fn cat_file(sor: &Sor, id: &str) -> Vec<u8> {
     let output = git(sor, ["cat-file", "blob", id]);
-    checked(&output, "git cat-file blob");
+    assert_checked_action(&output, "git cat-file blob");
     output.stdout
 }
 
@@ -511,7 +502,7 @@ fn hash_with_git(sor: &Sor, path: &str, bytes: &[u8]) -> String {
         ],
         bytes,
     );
-    checked(&output, "git hash-object --path");
+    assert_checked_action(&output, "git hash-object --path");
     String::from_utf8(output.stdout.trim_ascii_end().to_vec()).expect("object ID is UTF-8")
 }
 
@@ -570,7 +561,7 @@ fn run_case(case: &CaseInput) -> Result<(), TestCaseError> {
         vec!["config", "--local", "core.quotepath", "false"],
     ] {
         let output = git(&sor, args);
-        checked(&output, "set scratch Git config");
+        assert_checked_action(&output, "set scratch Git config");
     }
     if case.attrs.uses_filter() {
         for args in [
@@ -578,7 +569,7 @@ fn run_case(case: &CaseInput) -> Result<(), TestCaseError> {
             vec!["config", "--local", "filter.proptest.required", "true"],
         ] {
             let output = git(&sor, args);
-            checked(&output, "configure proptest filter");
+            assert_checked_action(&output, "configure proptest filter");
         }
     }
 
