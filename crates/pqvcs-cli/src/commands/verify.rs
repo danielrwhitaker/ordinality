@@ -50,6 +50,7 @@ use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::verify::Verifier;
 use pqvcs_kernel::{DecodeError, KernelError};
 
+use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::git::mapping::Mapping;
@@ -106,11 +107,10 @@ pub struct VerifyArgs {
     pub json: bool,
 }
 
-/// Checks the repository around the current directory under the read lock,
-/// without a Snapshot, and prints the summary (Requirement 16).
-pub fn verify(args: &VerifyArgs) -> Result<(), CliError> {
-    let cwd = std::env::current_dir().map_err(|e| io_err(Path::new("."), e))?;
-    let repo = Repo::open(&cwd, LockMode::Read)?;
+/// Checks the repository around the resolved context directory under the read
+/// lock, without a Snapshot, and prints the summary (Requirement 16).
+pub fn verify(args: &VerifyArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let summary = verify_repo(&repo)?;
     if let Some(warning) = tail_warning(&summary.report) {
         eprintln!("ord: warning: {warning}");

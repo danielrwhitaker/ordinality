@@ -1,7 +1,6 @@
 //! `ord status` (Requirements 8.11, 10.8, 11.4).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -17,6 +16,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::KeyStore;
 
+use super::RunContext;
 use crate::display::{escape, shell_quote};
 use crate::error::CliError;
 use crate::git::attributes::Attributes;
@@ -38,12 +38,8 @@ const REVISION_PREFIX_CHARS: usize = 12;
 const CHANGE_PREFIX_CHARS: usize = 8;
 
 /// Snapshots the working copy and shows what changed.
-pub fn status() -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Write)?;
+pub fn status(ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     let (mut idx, open_report) = OpIndex::open(&repo)?;
     if open_report.discarded_tail_bytes != 0 {
         write_warning("discarded an unacknowledged operation log tail into a sidecar file");

@@ -1,7 +1,6 @@
 //! `ord save [-m M] [--include P...] [--allow-empty]` (Requirements 11.1 to
 //! 11.3).
 
-use std::env;
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
@@ -20,6 +19,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::KeyStore;
 
+use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::keys::current_signer;
@@ -44,16 +44,12 @@ pub struct SaveArgs {
 }
 
 /// Describes the working-copy change and starts a new one.
-pub fn save(args: &SaveArgs) -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Write)?;
+pub fn save(args: &SaveArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     let (mut idx, _) = OpIndex::open(&repo)?;
     let key_store = KeyStore::device_default()?;
     let signer = current_signer(&repo, &key_store, SystemClock.now())?;
-    let include = paths_for_repo(&repo, &cwd, &args.include)?;
+    let include = paths_for_repo(&repo, ctx.work_dir(), &args.include)?;
     let proof_path = match &signer {
         crate::keys::Signer::Agent { .. } => {
             let intent = args.message.as_deref().unwrap_or("").as_bytes();

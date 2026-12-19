@@ -1,7 +1,6 @@
 //! `ord restore [--from R] [--force] [P...]` (Requirement 11.5).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -26,6 +25,7 @@ use crate::wc::state::Entry;
 use crate::wc::tree::{build_tree, flatten, EmptyDirs};
 
 use super::save::{paths_for_repo, print_snapshot_warnings, write_stdout};
+use super::RunContext;
 
 /// Arguments of `ord restore`.
 #[derive(Debug, Args)]
@@ -41,17 +41,13 @@ pub struct RestoreArgs {
 }
 
 /// Takes paths from another revision and checks them out.
-pub fn restore(args: &RestoreArgs) -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Write)?;
+pub fn restore(args: &RestoreArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     super::undo::refuse_git_in_progress(&repo, args.force)?;
     let (mut idx, _) = OpIndex::open(&repo)?;
     let key_store = KeyStore::device_default()?;
     let signer = current_signer(&repo, &key_store, SystemClock.now())?;
-    let paths = paths_for_repo(&repo, &cwd, &args.paths)?;
+    let paths = paths_for_repo(&repo, ctx.work_dir(), &args.paths)?;
     let report = super::prepare(&repo, &mut idx, &signer, &key_store, &[])?;
     print_snapshot_warnings(&report);
 

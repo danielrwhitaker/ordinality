@@ -29,6 +29,17 @@ pub enum CliError {
         /// The value, as read.
         value: String,
     },
+    /// `ord config` was given a key that `.sor/config` does not define.
+    #[error("unknown config key '{}'", crate::display::escape(.0.as_bytes()))]
+    ConfigUnknownKey(String),
+    /// `ord config set` or `unset` targeted a key fixed at repository initialization.
+    #[error("config key '{key}' cannot be changed after repository initialization: {reason}")]
+    ConfigImmutable {
+        /// The immutable configuration key.
+        key: &'static str,
+        /// Why the key cannot change after initialization.
+        reason: &'static str,
+    },
     /// Another `ord` process held the repository lock for 30 seconds.
     #[error("the repository is locked by another ord process")]
     Locked,
@@ -201,6 +212,8 @@ impl CliError {
             Self::NoRepository => "no_repository",
             Self::RepositoryExists(_) => "repository_exists",
             Self::Config { .. } => "invalid_config",
+            Self::ConfigUnknownKey(_) => "unknown_config_key",
+            Self::ConfigImmutable { .. } => "immutable_config_key",
             Self::Locked => "locked",
             Self::Kernel(_) => "kernel_error",
             Self::KeyStore(_) => "key_store_error",

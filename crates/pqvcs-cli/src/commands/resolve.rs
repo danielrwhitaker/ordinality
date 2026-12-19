@@ -1,7 +1,6 @@
 //! `ord resolve` — inspect and resolve working-copy conflicts.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
@@ -30,6 +29,7 @@ use crate::wc::state::Entry;
 use crate::wc::tree::{build_tree, flatten, join, EmptyDirs};
 
 use super::save::{paths_for_repo, print_snapshot_warnings, write_stdout};
+use super::RunContext;
 
 /// Which side of a conflict to inspect or apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -94,22 +94,18 @@ pub struct ResolveArgs {
 }
 
 /// Inspects or resolves working-copy conflicts.
-pub fn resolve(args: &ResolveArgs) -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
+pub fn resolve(args: &ResolveArgs, ctx: &RunContext) -> Result<(), CliError> {
     if args.list {
-        return list_conflicts(&cwd);
+        return list_conflicts(ctx);
     }
     if let (Some(dest), Some(side)) = (&args.extract, args.side) {
-        return extract_side(&cwd, dest, side, &args.paths);
+        return extract_side(ctx, dest, side, &args.paths);
     }
     if let Some(side) = args.take {
-        return apply_resolution(&cwd, args.force, &args.paths, ResolutionMode::Take(side));
+        return apply_resolution(ctx, args.force, &args.paths, ResolutionMode::Take(side));
     }
     if args.mark_resolved {
-        return apply_resolution(&cwd, args.force, &args.paths, ResolutionMode::MarkResolved);
+        return apply_resolution(ctx, args.force, &args.paths, ResolutionMode::MarkResolved);
     }
     Err(CliError::Resolve(
         "choose one of --list, --extract, --take, or --mark-resolved".to_owned(),
@@ -136,8 +132,8 @@ struct PreparedResolution {
     target_tree: ObjectId,
 }
 
-fn list_conflicts(cwd: &Path) -> Result<(), CliError> {
-    let repo = Repo::open(cwd, LockMode::Read)?;
+fn list_conflicts(ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let (idx, _) = OpIndex::open(&repo)?;
     let wc = load_working_copy(&repo, &idx)?;
     let conflicts = conflict_entries(&wc.flat);
@@ -161,7 +157,7 @@ fn list_conflicts(cwd: &Path) -> Result<(), CliError> {
 }
 
 fn extract_side(
-    cwd: &Path,
+    ctx: &RunContext,
     dest: &Path,
     side_arg: ConflictSideArg,
     raw_paths: &[PathBuf],
@@ -171,9 +167,9 @@ fn extract_side(
             "--extract requires exactly one conflicted path".to_owned(),
         ));
     }
-    let repo = Repo::open(cwd, LockMode::Read)?;
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let (idx, _) = OpIndex::open(&repo)?;
-    let paths = paths_for_repo(&repo, cwd, raw_paths)?;
+    let paths = paths_for_repo(&repo, ctx.work_dir(), raw_paths)?;
     let Some(req_path) = paths.first() else {
         return Err(CliError::Resolve(
             "--extract requires exactly one conflicted path".to_owned(),
@@ -188,8 +184,8 @@ fn extract_side(
     let conflict = load_conflict(&repo, &entry.target)?;
     let side = select_side(&conflict, side_arg);
 
-    let dest_abs = normalize_extract_path(cwd, dest);
-    let trusted_anchor = extract_trusted_anchor(cwd, dest, &dest_abs);
+    let dest_abs = normalize_extract_path(ctx.external_dir(), dest);
+    let trusted_anchor = extract_trusted_anchor(ctx.external_dir(), dest, &dest_abs);
     match (side.kind, &side.target) {
         (None, None) => {
             return Err(CliError::Resolve(format!(
@@ -239,7 +235,7 @@ fn extract_side(
 }
 
 fn apply_resolution(
-    cwd: &Path,
+    ctx: &RunContext,
     force: bool,
     raw_paths: &[PathBuf],
     mode: ResolutionMode,
@@ -253,12 +249,12 @@ fn apply_resolution(
             "{flag} requires at least one conflicted path"
         )));
     }
-    let repo = Repo::open(cwd, LockMode::Write)?;
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     super::undo::refuse_git_in_progress(&repo, force)?;
     let (mut idx, _) = OpIndex::open(&repo)?;
     let key_store = KeyStore::device_default()?;
     let signer = current_signer(&repo, &key_store, SystemClock.now())?;
-    let paths = paths_for_repo(&repo, cwd, raw_paths)?;
+    let paths = paths_for_repo(&repo, ctx.work_dir(), raw_paths)?;
     let report = super::prepare(&repo, &mut idx, &signer, &key_store, &[])?;
     print_snapshot_warnings(&report);
     let snapshot_op = report.op.clone();

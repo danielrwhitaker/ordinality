@@ -9,6 +9,7 @@ use pqvcs_server_core::change_proof::{
     self, ProofEnvelope, ProofRecord, RecordKind, PCC_MAX_BYTES,
 };
 
+use super::RunContext;
 use crate::json::{self, Json};
 use crate::CliError;
 
@@ -34,17 +35,18 @@ pub struct ShowArgs {
 }
 
 /// Runs a proof inspection command.
-pub fn proof(command: &ProofCommand) -> Result<(), CliError> {
+pub fn proof(command: &ProofCommand, ctx: &RunContext) -> Result<(), CliError> {
     match command {
-        ProofCommand::Create(args) => super::proof_create::create(args),
-        ProofCommand::Verify(args) => super::proof_verify::verify(args),
-        ProofCommand::Show(args) => show(args),
+        ProofCommand::Create(args) => super::proof_create::create(args, ctx),
+        ProofCommand::Verify(args) => super::proof_verify::verify(args, ctx),
+        ProofCommand::Show(args) => show(args, ctx),
     }
 }
 
-fn show(args: &ShowArgs) -> Result<(), CliError> {
-    let metadata = fs::metadata(&args.path).map_err(|source| CliError::Io {
-        path: args.path.clone(),
+fn show(args: &ShowArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let path = ctx.resolve_external(&args.path);
+    let metadata = fs::metadata(&path).map_err(|source| CliError::Io {
+        path: path.clone(),
         source,
     })?;
     if metadata.len() > PCC_MAX_BYTES as u64 {
@@ -52,17 +54,14 @@ fn show(args: &ShowArgs) -> Result<(), CliError> {
             "proof bundle exceeds the canonical byte limit".to_owned(),
         ));
     }
-    let file = File::open(&args.path).map_err(|source| CliError::Io {
-        path: args.path.clone(),
+    let file = File::open(&path).map_err(|source| CliError::Io {
+        path: path.clone(),
         source,
     })?;
     let mut bytes = Vec::new();
     file.take(PCC_MAX_BYTES.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|source| CliError::Io {
-            path: args.path.clone(),
-            source,
-        })?;
+        .map_err(|source| CliError::Io { path, source })?;
     if bytes.len() > PCC_MAX_BYTES {
         return Err(CliError::ProofShowInvalid(
             "proof bundle exceeds the canonical byte limit".to_owned(),

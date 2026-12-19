@@ -38,6 +38,7 @@ use pqvcs_kernel::KernelError;
 use pqvcs_keystore::{device_entry_name, KeyStore, KeyStoreError};
 
 use super::tree_path::{self, TreeEntry};
+use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::git::mapping::{self, Mapping};
@@ -79,13 +80,12 @@ pub struct LogArgs {
 }
 
 /// Lists Revisions or Operations (Requirements 15.1 to 15.3).
-pub fn log(args: &LogArgs) -> Result<(), CliError> {
-    let cwd = std::env::current_dir().map_err(|e| io_err(PathBuf::from("."), e))?;
-    let repo = Repo::open(&cwd, LockMode::Read)?;
+pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let paths: Vec<Vec<Vec<u8>>> = args
         .paths
         .iter()
-        .map(|path| tree_path::repo_names(repo.root(), &cwd, path))
+        .map(|path| tree_path::repo_names(repo.root(), ctx.work_dir(), path))
         .collect::<Result<_, _>>()?;
     let idx = open_index(&repo)?;
     let mut listing = Listing::open(&repo, &idx, warn_unreadable_key)?;

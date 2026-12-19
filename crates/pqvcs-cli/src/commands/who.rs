@@ -21,10 +21,9 @@ use clap::Args;
 use pqvcs_kernel::crypto::Profile;
 use pqvcs_keystore::KeyStore;
 
-use super::log::{
-    device_algorithm, device_key, io_err, open_index, print, warn_unreadable_key, Listing,
-};
+use super::log::{device_algorithm, device_key, open_index, print, warn_unreadable_key, Listing};
 use super::tree_path::{self, TreeEntry};
+use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::keys::AGENT_RUN_VAR;
@@ -45,15 +44,14 @@ pub struct WhoArgs {
 }
 
 /// Shows the device key, or who changed a path (Requirements 15.4, 15.5).
-pub fn who(args: &WhoArgs) -> Result<(), CliError> {
-    let cwd = std::env::current_dir().map_err(|e| io_err(PathBuf::from("."), e))?;
-    let repo = Repo::open(&cwd, LockMode::Read)?;
+pub fn who(args: &WhoArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let limit = args
         .count
         .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
     let text = match &args.path {
         None => key_report(&repo)?,
-        Some(path) => path_report(&repo, &cwd, path, args.revision.as_deref(), limit)?,
+        Some(path) => path_report(&repo, ctx.work_dir(), path, args.revision.as_deref(), limit)?,
     };
     print(&text)
 }

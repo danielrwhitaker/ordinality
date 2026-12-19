@@ -452,6 +452,7 @@ fn rescue_order_child() {
     use std::rc::Rc;
 
     use pqvcs_cli::commands::save::{save, SaveArgs};
+    use pqvcs_cli::commands::RunContext;
     use pqvcs_cli::git::sync::fault::{self, Point};
     use pqvcs_kernel::log::OpLogFile;
     use pqvcs_kernel::record::LocalOperationRecord;
@@ -499,11 +500,15 @@ fn rescue_order_child() {
         }
         false
     });
-    let result = save(&SaveArgs {
-        message: Some(SAVE_ADVANCE[2].to_owned()),
-        include: vec![],
-        allow_empty: false,
-    });
+    let ctx = RunContext::current().unwrap();
+    let result = save(
+        &SaveArgs {
+            message: Some(SAVE_ADVANCE[2].to_owned()),
+            include: vec![],
+            allow_empty: false,
+        },
+        &ctx,
+    );
     fault::clear();
     result.unwrap();
     assert!(seen.get(), "rescue boundary did not fire");

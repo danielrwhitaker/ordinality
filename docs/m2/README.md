@@ -112,7 +112,13 @@ A new untracked file larger than `max_new_file_size` is not added automatically.
 ord save --include <path>
 ```
 
-Set `max_new_file_size` to `0` in `.sor/config` for no limit. A file already tracked has no size limit.
+Set `max_new_file_size` to `0` for no limit with:
+
+```console
+ord config set max_new_file_size 0
+```
+
+Reset it back to the 1 MiB default with `ord config unset max_new_file_size`. A file already tracked has no size limit.
 
 ## Installing when another `ord` exists
 
@@ -144,6 +150,7 @@ Human-readable output is for people and may change between releases. Machine con
 
 - `ord version --json`: positive product and binary identification;
 - `ord verify --json`: verification counts, signer kinds and operation-log tail state;
+- `ord config <list|get|set|unset|path> --json`: repository configuration values and updates;
 - `ord git mapping --json`: the recorded Git-commit/Revision mapping.
 
 Each successful command writes exactly one minified JSON object, terminated by a newline, to standard output:
@@ -172,9 +179,18 @@ Exit statuses are stable across the CLI:
 
 ## Command reference
 
-### `ord init [--strict] [--sha512]`
+### Global repository context flags
 
-Creates a repository in the current directory.
+Every command accepts one of these mutually exclusive global flags:
+
+- `-C <path>`: run as if `ord` were started in `<path>` (Git-style). May be repeated; each `-C` path is resolved relative to the previous one, and both repository-relative and external relative paths resolve against the effective `-C` directory.
+- `-R <path>` / `--repository <path>`: target the repository at `<path>` (Jujutsu-style) without changing how external relative paths (such as `PQVCS_KEY_DIR` or proof bundle output paths) resolve against the caller's working directory.
+
+Passing both `-C` and `-R`/`--repository` is a usage error (exit status `2`).
+
+### `ord init [--strict] [--sha512] [<directory>]`
+
+Creates a repository in `<directory>`, or in the current directory when `<directory>` is omitted. Missing parent directories are created automatically; an existing non-directory path is rejected with an I/O error.
 
 Defaults:
 
@@ -486,6 +502,20 @@ no revision changed <path>
 ```
 
 The path is read relative to the current directory. It does not need to exist.
+
+### `ord config <list | get <key> | set <key> <value> | unset <key> | path> [--json]`
+
+Inspects or safely updates repository configuration in `.sor/config`.
+
+Subcommands:
+
+- `ord config list [--json]`: prints all 7 `.sor/config` keys and values under a shared read lock.
+- `ord config get <key> [--json]`: reads one key (`format`, `repository`, `hash`, `profile`, `case_insensitive`, `normalization`, or `max_new_file_size`) under a shared read lock.
+- `ord config set <key> <value> [--json]`: updates a mutable key (`max_new_file_size`) under an exclusive write lock, writing `.sor/config` atomically.
+- `ord config unset <key> [--json]`: resets a mutable key (`max_new_file_size` back to `1048576`) under an exclusive write lock.
+- `ord config path [--json]`: prints the path to `.sor/config` under a shared read lock.
+
+Keys fixed at repository initialization (`format`, `repository`, `hash`, `profile`, `case_insensitive`, and `normalization`) cannot be changed with `set` or `unset`; attempting to modify them exits with status `1` without changing `.sor/config`.
 
 ### `ord verify`
 

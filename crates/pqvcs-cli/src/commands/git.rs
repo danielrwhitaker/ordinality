@@ -1,13 +1,11 @@
 //! `ord git colocate` and `ord git sync` (M3 Requirement 4), and the
 //! machine-readable `ord git mapping`.
 
-use std::env;
-use std::path::PathBuf;
-
 use clap::{Args, Subcommand};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_keystore::KeyStore;
 
+use super::RunContext;
 use crate::json::{self, Json};
 use crate::keys::current_signer;
 use crate::ops::OpIndex;
@@ -34,21 +32,19 @@ pub struct MappingArgs {
 }
 
 /// Runs a Git bridge command.
-pub fn git(command: &GitCommand) -> Result<(), CliError> {
+pub fn git(command: &GitCommand, ctx: &RunContext) -> Result<(), CliError> {
     match command {
-        GitCommand::Colocate => colocate(),
-        GitCommand::Sync => sync(),
-        GitCommand::Mapping(args) => mapping(args),
+        GitCommand::Colocate => colocate(ctx),
+        GitCommand::Sync => sync(ctx),
+        GitCommand::Mapping(args) => mapping(args, ctx),
     }
 }
 
 /// Opens the repository with its writing lock and loads this command's signer.
-fn open_write() -> Result<(Repo, OpIndex, crate::keys::Signer, KeyStore), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Write)?;
+fn open_write(
+    ctx: &RunContext,
+) -> Result<(Repo, OpIndex, crate::keys::Signer, KeyStore), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     let (idx, _) = OpIndex::open(&repo)?;
     let key_store = KeyStore::device_default()?;
     let signer = current_signer(&repo, &key_store, SystemClock.now())?;
@@ -58,12 +54,8 @@ fn open_write() -> Result<(Repo, OpIndex, crate::keys::Signer, KeyStore), CliErr
 /// Prints `<Git_ID> <Revision>` per line, sorted, for every Git commit in the
 /// replayed Mapping, including commits of older and undone exports and imports.
 /// Reads under the shared lock, like `ord log`, and never reads `.git`.
-fn mapping(args: &MappingArgs) -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Read)?;
+fn mapping(args: &MappingArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let idx = super::log::open_index(&repo)?;
     let mapping = crate::git::mapping::load(&repo, &idx)?;
     let mut entries: Vec<(String, String)> = mapping
@@ -94,8 +86,8 @@ fn mapping(args: &MappingArgs) -> Result<(), CliError> {
     }
 }
 
-fn colocate() -> Result<(), CliError> {
-    let (repo, mut idx, signer, key_store) = open_write()?;
+fn colocate(ctx: &RunContext) -> Result<(), CliError> {
+    let (repo, mut idx, signer, key_store) = open_write(ctx)?;
     if crate::git::colocate::read_config(&repo)?.is_some() {
         return super::save::write_stdout("already colocated with Git; nothing to do\n");
     }
@@ -108,8 +100,8 @@ fn colocate() -> Result<(), CliError> {
     )
 }
 
-fn sync() -> Result<(), CliError> {
-    let (repo, mut idx, signer, key_store) = open_write()?;
+fn sync(ctx: &RunContext) -> Result<(), CliError> {
+    let (repo, mut idx, signer, key_store) = open_write(ctx)?;
     let report = super::prepare(&repo, &mut idx, &signer, &key_store, &[])?;
     super::save::print_snapshot_warnings(&report);
     super::finish_sync(&repo, &mut idx, &signer)?;

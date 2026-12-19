@@ -176,7 +176,7 @@ impl Config {
 
 /// A [`CliError::Config`] with `key` and `value` cut to a printable length and
 /// escaped, since both come from a file that may be hostile.
-fn bad(key: &str, value: &str) -> CliError {
+pub(crate) fn bad(key: &str, value: &str) -> CliError {
     let tidy = |s: &str| s.chars().take(64).flat_map(char::escape_debug).collect();
     CliError::Config {
         key: tidy(key),
@@ -192,7 +192,7 @@ fn parse_id(s: &str) -> Option<[u8; 16]> {
 }
 
 /// A decimal byte count of digits only that fits a `u64`.
-fn parse_size(s: &str) -> Option<u64> {
+pub(crate) fn parse_size(s: &str) -> Option<u64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
@@ -205,6 +205,7 @@ pub struct Repo {
     dir: PathBuf,
     config: Config,
     store: FsStore,
+    mode: LockMode,
     /// Holds the lock until the `Repo` is dropped, or the process dies.
     _lock: File,
 }
@@ -319,6 +320,7 @@ impl Repo {
             dir: dir.to_path_buf(),
             store: FsStore::new(dir, config.hash),
             config,
+            mode,
             _lock: lock,
         })
     }
@@ -342,6 +344,60 @@ impl Repo {
     pub fn store(&self) -> &FsStore {
         &self.store
     }
+
+    /// Atomically replaces `.sor/config` under the repository's write lock.
+    ///
+    /// Renders `config` via [`Config::render`], verifies it round-trips through
+    /// [`Config::parse`], writes to a sibling temporary file in `.sor`, flushes
+    /// with `sync_all`, renames atomically over `.sor/config`, and calls
+    /// [`flush_dir`] on `.sor`.
+    pub fn write_config(&mut self, config: Config) -> Result<(), CliError> {
+        if self.mode != LockMode::Write {
+            return Err(pqvcs_kernel::KernelError::InvalidParams(
+                "writing .sor/config requires LockMode::Write",
+            )
+            .into());
+        }
+        let rendered = config.render();
+        let bytes = rendered.as_bytes();
+        Config::parse(bytes)?;
+
+        let (temp, mut file) = make_config_temp(&self.dir)?;
+        if let Err(source) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+            drop(file);
+            let _ = fs::remove_file(&temp);
+            return Err(io_err(&temp, source));
+        }
+        drop(file);
+
+        let target = self.dir.join("config");
+        if let Err(source) = fs::rename(&temp, &target) {
+            let _ = fs::remove_file(&temp);
+            return Err(io_err(&target, source));
+        }
+        flush_dir(&self.dir)?;
+        self.config = config;
+        Ok(())
+    }
+}
+
+/// Creates a unique sibling temporary file in `.sor` for atomic config writes.
+fn make_config_temp(repo_dir: &Path) -> Result<(PathBuf, File), CliError> {
+    for _ in 0..INIT_TRIES {
+        let path = repo_dir.join(format!("config.tmp-{}", hex::encode(random16()?)));
+        match File::create_new(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io_err(&path, e)),
+        }
+    }
+    Err(io_err(
+        repo_dir,
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "no free temporary config file name",
+        ),
+    ))
 }
 
 fn check_layout_owner(
@@ -1472,5 +1528,46 @@ mod tests {
     fn flush_dir_accepts_a_directory() {
         let dir = TestDir::new();
         flush_dir(&dir.0).unwrap();
+    }
+
+    #[test]
+    fn write_config_replaces_atomically_flushes_dir_and_leaves_no_temp_files() {
+        let dir = TestDir::new();
+        let mut repo = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
+        let _ = dir_flush_log::take();
+
+        let mut updated = repo.config().clone();
+        updated.max_new_file_size = 0;
+        repo.write_config(updated.clone()).unwrap();
+
+        assert_eq!(repo.config(), &updated);
+        let flushed = dir_flush_log::take();
+        assert!(
+            flushed.iter().any(|path| path == repo.dir()),
+            "expected flush_dir on .sor, got {flushed:?}"
+        );
+
+        let raw = fs::read(repo.dir().join("config")).unwrap();
+        let parsed = Config::parse(&raw).unwrap();
+        assert_eq!(parsed, updated);
+
+        let temps: Vec<_> = fs::read_dir(repo.dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("config.tmp-"))
+            .collect();
+        assert!(temps.is_empty(), "leftover temp files: {temps:?}");
+    }
+
+    #[test]
+    fn write_config_refuses_read_lock() {
+        let dir = TestDir::new();
+        let writer = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
+        drop(writer);
+        let mut reader = Repo::open(&dir.0, LockMode::Read).unwrap();
+        let mut updated = reader.config().clone();
+        updated.max_new_file_size = 42;
+        assert!(reader.write_config(updated).is_err());
+        assert_eq!(reader.config().max_new_file_size, DEFAULT_MAX_NEW_FILE_SIZE);
     }
 }

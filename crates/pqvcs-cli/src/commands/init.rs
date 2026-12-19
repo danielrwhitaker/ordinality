@@ -1,6 +1,5 @@
-//! `ord init [--git | --no-git] [--strict] [--sha512]` (Requirement 6).
+//! `ord init [--git | --no-git] [--strict] [--sha512] [<directory>]` (Requirement 6).
 
-use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +15,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::KeyStore;
 
+use super::RunContext;
 use crate::error::CliError;
 use crate::keys::{device_signer, ensure_key_store_outside_repo};
 use crate::ops::{record, OpIndex};
@@ -37,11 +37,14 @@ pub struct InitArgs {
     /// Use SHA-512 instead of SHA-384 for object IDs.
     #[arg(long)]
     pub sha512: bool,
+    /// Directory to initialize (defaults to the current directory).
+    #[arg(value_name = "DIRECTORY")]
+    pub directory: Option<PathBuf>,
 }
 
-/// Creates a repository in the current directory, records its init Operation
-/// and takes the first Snapshot.
-pub fn init(args: &InitArgs) -> Result<(), CliError> {
+/// Creates a repository in the target directory (defaulting to the current
+/// directory), records its init Operation and takes the first Snapshot.
+pub fn init(args: &InitArgs, ctx: &RunContext) -> Result<(), CliError> {
     let hash = if args.sha512 {
         HashAlgorithm::Sha512
     } else {
@@ -52,20 +55,21 @@ pub fn init(args: &InitArgs) -> Result<(), CliError> {
     } else {
         Profile::Default
     };
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let target = cwd.join(".sor");
+    let root = match &args.directory {
+        Some(dir) => ctx.resolve_external(dir),
+        None => ctx.repo_dir().to_path_buf(),
+    };
+    prepare_target_dir(&root)?;
+    let target = root.join(".sor");
     if exists(&target)? {
         return Err(CliError::RepositoryExists(target));
     }
     let key_store = KeyStore::device_default()?;
-    ensure_key_store_outside_repo(&cwd, &key_store)?;
+    ensure_key_store_outside_repo(&root, &key_store)?;
     if !args.no_git {
-        crate::git::colocate::preflight_init(&cwd)?;
+        crate::git::colocate::preflight_init(&root)?;
     }
-    let staging = make_staging_dir(&cwd)?;
+    let staging = make_staging_dir(&root)?;
     let op = match build_repository(&staging, &key_store, hash, profile) {
         Ok(op) => op,
         Err(error) => {
@@ -88,9 +92,9 @@ pub fn init(args: &InitArgs) -> Result<(), CliError> {
     }
 
     let result = (|| {
-        flush_dir(&cwd)?;
+        flush_dir(&root)?;
         fs::remove_dir(&staging).map_err(|source| io_error(&staging, source))?;
-        finish_snapshot(&cwd, &key_store, !args.no_git)
+        finish_snapshot(&root, &key_store, !args.no_git)
     })();
     if let Err(source) = result {
         return Err(CliError::RecordedThenFailed {
@@ -99,6 +103,25 @@ pub fn init(args: &InitArgs) -> Result<(), CliError> {
         });
     }
     Ok(())
+}
+
+/// Ensures `root` exists as a directory, creating missing parent directories
+/// when needed and rejecting non-directory targets with an I/O error.
+fn prepare_target_dir(root: &Path) -> Result<(), CliError> {
+    match fs::metadata(root) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(io_error(
+            root,
+            io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "target path exists and is not a directory",
+            ),
+        )),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(root).map_err(|err| io_error(root, err))
+        }
+        Err(source) => Err(io_error(root, source)),
+    }
 }
 
 /// Builds the complete `.sor` inside a temporary root. `Repo::init` owns the

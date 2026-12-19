@@ -1,6 +1,5 @@
 //! `ord proof create`: proof-producing save flow with pre-mutation ACW refusal.
 
-use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -25,6 +24,7 @@ use pqvcs_server_core::change_proof::{
 use pqvcs_server_core::merge::{MERGE_ENGINE_ID, MERGE_ENGINE_VERSION};
 use pqvcs_server_core::rec_codec::{put_b, put_id, put_id_list, put_n, put_u64, HashAlg, TypedId};
 
+use super::RunContext;
 use crate::error::CliError;
 use crate::json::Json;
 use crate::keys::Signer;
@@ -356,12 +356,8 @@ fn write_atomic(path: &PathBuf, bytes: &[u8]) -> Result<(), CliError> {
 /// Runs proof creation. The warrant scope predicate is evaluated while every
 /// newly scanned object is still memory-only, so a refusal cannot mutate the log,
 /// object store or Git publication state.
-pub fn create(args: &ProofCreateArgs) -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Write)?;
+pub fn create(args: &ProofCreateArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     let (mut idx, _) = OpIndex::open(&repo)?;
     let key_store = KeyStore::device_default()?;
     let signer = crate::keys::current_signer(&repo, &key_store, SystemClock.now())?;
@@ -401,7 +397,10 @@ pub fn create(args: &ProofCreateArgs) -> Result<(), CliError> {
         (None, warrant)
     } else {
         let signed_warrant = match &args.warrant {
-            Some(path) => load_warrant(path)?,
+            Some(path) => {
+                let resolved = ctx.resolve_external(path);
+                load_warrant(&resolved)?
+            }
             None => new_warrant(
                 &repo,
                 &signer,
@@ -865,7 +864,8 @@ pub fn create(args: &ProofCreateArgs) -> Result<(), CliError> {
     let proof_name = format!("{}.ocp", hex::encode(proof_digest));
     let proof_path = args
         .output
-        .clone()
+        .as_deref()
+        .map(|path| ctx.resolve_external(path))
         .unwrap_or_else(|| repo.root().join(".sor").join("proofs").join(proof_name));
     write_atomic(&proof_path, &envelope_bytes)?;
     let warrant_file = warrant_object.as_ref().map(|object| {

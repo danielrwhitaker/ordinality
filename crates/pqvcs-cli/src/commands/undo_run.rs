@@ -7,7 +7,6 @@
 //! which the requirement counts as part of the run.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
@@ -25,6 +24,7 @@ use pqvcs_keystore::KeyStore;
 use crate::commands::agent::{changed_by_run, resolve_run, run_end};
 use crate::commands::save::print_snapshot_warnings;
 use crate::commands::undo::UndoArgs;
+use crate::commands::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::keys::current_signer;
@@ -96,15 +96,11 @@ struct Target {
 }
 
 /// Reverts one agent run's file changes, keeping later work.
-pub fn undo_run(args: &UndoArgs) -> Result<(), CliError> {
+pub fn undo_run(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError> {
     if args.dry_run {
-        return undo_run_dry_run(args);
+        return undo_run_dry_run(args, ctx);
     }
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Write)?;
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Write)?;
     crate::commands::undo::refuse_git_in_progress(&repo, args.force)?;
     let (mut idx, _) = OpIndex::open(&repo)?;
     let key_store = KeyStore::device_default()?;
@@ -182,12 +178,8 @@ pub fn undo_run(args: &UndoArgs) -> Result<(), CliError> {
 /// Read-only preview of `ord undo --run <prefix> --dry-run`. Opens under the
 /// shared lock and never calls `commands::prepare`, `confirm`, or mutates
 /// `.sor/oplog` or the working copy.
-fn undo_run_dry_run(args: &UndoArgs) -> Result<(), CliError> {
-    let cwd = env::current_dir().map_err(|source| CliError::Io {
-        path: PathBuf::from("<current directory>"),
-        source,
-    })?;
-    let repo = Repo::open(&cwd, LockMode::Read)?;
+fn undo_run_dry_run(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError> {
+    let repo = Repo::open(ctx.repo_dir(), LockMode::Read)?;
     let idx = super::log::open_index(&repo)?;
     let prepared = prepare(&repo, &idx, args)?;
     if prepared.plans.is_empty() {
