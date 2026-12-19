@@ -371,6 +371,126 @@ mod tests {
             })
         );
     }
+
+    impl Fixture {
+        fn with_paths(warrant_paths: Vec<Vec<u8>>, action_paths: Vec<Vec<u8>>) -> Self {
+            let base = Self::new(b"src/change.rs");
+            let mut record = base.warrant.decode_record().unwrap();
+            record.paths = warrant_paths;
+            let warrant = sign_warrant(&record, &base.device, Profile::Strict).unwrap();
+            let mut action_record = base.action.decode_record().unwrap();
+            action_record.scope.paths = action_paths;
+            action_record.intent = Some(warrant_object_id(&warrant, HashAlgorithm::Sha384));
+            let action = SignedRecord::sign(&action_record, &base.agent, Profile::Strict).unwrap();
+            Self {
+                warrant,
+                action,
+                ..base
+            }
+        }
+    }
+
+    #[test]
+    fn agent_change_warrant_enforcement_refusal_precedence_and_unsorted_paths() {
+        let state = WarrantUseState::default();
+
+        // Missing path takes precedence over extra warrant paths.
+        let missing_and_extra = Fixture::with_paths(
+            vec![b"src/a.rs".to_vec(), b"src/b.rs".to_vec()],
+            vec![b"src/b.rs".to_vec(), b"src/c.rs".to_vec()],
+        );
+        assert_eq!(
+            enforce_warrant(
+                &missing_and_extra.warrant,
+                &missing_and_extra.context(&state, &missing_and_extra.proposal),
+            ),
+            Err(WarrantEnforcementError::Scope {
+                path: b"src/c.rs".to_vec()
+            })
+        );
+
+        // Extra warrant paths when all proposed paths are covered -> PathSetMismatch.
+        let extra_only = Fixture::with_paths(
+            vec![b"src/a.rs".to_vec(), b"src/b.rs".to_vec()],
+            vec![b"src/a.rs".to_vec()],
+        );
+        assert_eq!(
+            enforce_warrant(
+                &extra_only.warrant,
+                &extra_only.context(&state, &extra_only.proposal),
+            ),
+            Err(WarrantEnforcementError::PathSetMismatch)
+        );
+
+        // Unsorted proposed paths -> PathSetMismatch.
+        let unsorted = Fixture::with_paths(
+            vec![b"src/a.rs".to_vec(), b"src/b.rs".to_vec()],
+            vec![b"src/b.rs".to_vec(), b"src/a.rs".to_vec()],
+        );
+        assert_eq!(
+            enforce_warrant(
+                &unsorted.warrant,
+                &unsorted.context(&state, &unsorted.proposal),
+            ),
+            Err(WarrantEnforcementError::PathSetMismatch)
+        );
+
+        // Duplicate proposed paths -> PathSetMismatch.
+        let duplicate = Fixture::with_paths(
+            vec![b"src/a.rs".to_vec()],
+            vec![b"src/a.rs".to_vec(), b"src/a.rs".to_vec()],
+        );
+        assert_eq!(
+            enforce_warrant(
+                &duplicate.warrant,
+                &duplicate.context(&state, &duplicate.proposal),
+            ),
+            Err(WarrantEnforcementError::PathSetMismatch)
+        );
+    }
+
+    #[test]
+    fn agent_change_warrant_enforcement_linear_scaling_regression() {
+        fn make_paths(n: usize) -> Vec<Vec<u8>> {
+            (0..n)
+                .map(|i| format!("src/module_{:04}/file_{:06}.rs", i / 100, i).into_bytes())
+                .collect()
+        }
+
+        fn min_elapsed_ns(fixture: &Fixture, runs: usize) -> u128 {
+            let state = WarrantUseState::default();
+            let context = fixture.context(&state, &fixture.proposal);
+            assert_eq!(
+                enforce_warrant(&fixture.warrant, &context),
+                Ok(WarrantEnforcementResult::Admitted)
+            );
+            (0..runs)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    assert_eq!(
+                        enforce_warrant(&fixture.warrant, &context),
+                        Ok(WarrantEnforcementResult::Admitted)
+                    );
+                    start.elapsed().as_nanos()
+                })
+                .min()
+                .unwrap()
+        }
+
+        let small_paths = make_paths(500);
+        let large_paths = make_paths(5_000);
+        let small = Fixture::with_paths(small_paths.clone(), small_paths);
+        let large = Fixture::with_paths(large_paths.clone(), large_paths);
+
+        let small_ns = min_elapsed_ns(&small, 3).max(100_000);
+        let large_ns = min_elapsed_ns(&large, 3);
+        // 10x input growth: linear scales <= ~10x; quadratic scales ~100x.
+        assert!(
+            large_ns < small_ns.saturating_mul(35),
+            "enforce_warrant scaling regression: 500 paths={small_ns}ns, 5000 paths={large_ns}ns (ratio={:.2}x)",
+            large_ns as f64 / small_ns as f64
+        );
+    }
 }
 
 fn check<T>(result: Result<T, KernelError>, action: bool) -> Result<T, WarrantEnforcementError> {
@@ -381,6 +501,23 @@ fn check<T>(result: Result<T, KernelError>, action: bool) -> Result<T, WarrantEn
             WarrantEnforcementError::DeviceSignature(error.to_string())
         }
     })
+}
+
+fn first_uncovered_sorted<'a>(required: &'a [Vec<u8>], allowed: &[Vec<u8>]) -> Option<&'a [u8]> {
+    let mut allowed_iter = allowed.iter().peekable();
+    for item in required {
+        while allowed_iter
+            .next_if(|candidate| *candidate < item)
+            .is_some()
+        {}
+        if allowed_iter
+            .next_if(|candidate| *candidate == item)
+            .is_none()
+        {
+            return Some(item.as_slice());
+        }
+    }
+    None
 }
 
 /// Verify the warrant, signed action, delegation, and every prepared binding.
@@ -439,19 +576,21 @@ pub fn enforce_warrant(
     if action.scope.repository != context.repository {
         return Err(WarrantEnforcementError::RepositoryMismatch);
     }
-    let mut proposed_paths = action.scope.paths.clone();
-    proposed_paths.sort();
-    proposed_paths.dedup();
-    if proposed_paths != action.scope.paths {
+    if !action
+        .scope
+        .paths
+        .iter()
+        .zip(action.scope.paths.iter().skip(1))
+        .all(|(left, right)| left < right)
+    {
         return Err(WarrantEnforcementError::PathSetMismatch);
     }
-    if let Some(path) = proposed_paths
-        .iter()
-        .find(|path| !warrant.paths.contains(path))
-    {
-        return Err(WarrantEnforcementError::Scope { path: path.clone() });
+    if let Some(path) = first_uncovered_sorted(&action.scope.paths, &warrant.paths) {
+        return Err(WarrantEnforcementError::Scope {
+            path: path.to_vec(),
+        });
     }
-    if warrant.paths != proposed_paths {
+    if warrant.paths.len() != action.scope.paths.len() {
         return Err(WarrantEnforcementError::PathSetMismatch);
     }
     if let Some(previous) = &context.use_state.accepted {

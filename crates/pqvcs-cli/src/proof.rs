@@ -13,7 +13,7 @@
 //! full object closures.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use pqvcs_kernel::crypto::Profile;
@@ -487,6 +487,42 @@ pub fn capture_human_warrant() -> Result<WarrantSnapshot, ProofSnapshotError> {
     Ok(snapshot)
 }
 
+fn is_strictly_ascending(items: &[Vec<u8>]) -> bool {
+    items
+        .iter()
+        .zip(items.iter().skip(1))
+        .all(|(left, right)| left < right)
+}
+
+fn first_uncovered_sorted<'a>(required: &'a [Vec<u8>], allowed: &[Vec<u8>]) -> Option<&'a [u8]> {
+    let mut allowed_iter = allowed.iter().peekable();
+    for item in required {
+        while allowed_iter
+            .next_if(|candidate| *candidate < item)
+            .is_some()
+        {}
+        if allowed_iter
+            .next_if(|candidate| *candidate == item)
+            .is_none()
+        {
+            return Some(item.as_slice());
+        }
+    }
+    None
+}
+
+fn first_uncovered_path<'a>(required: &'a [Vec<u8>], allowed: &[Vec<u8>]) -> Option<&'a [u8]> {
+    if is_strictly_ascending(required) && is_strictly_ascending(allowed) {
+        first_uncovered_sorted(required, allowed)
+    } else {
+        let allowed_set: HashSet<&[u8]> = allowed.iter().map(Vec::as_slice).collect();
+        required
+            .iter()
+            .map(Vec::as_slice)
+            .find(|path| !allowed_set.contains(path))
+    }
+}
+
 /// Checks exact pre-mutation warrant bindings and returns the first stable refusal.
 pub fn validate_warrant_binding(
     warrant: &WarrantSnapshot,
@@ -523,7 +559,7 @@ pub fn validate_warrant_binding(
             "warrant.action",
         ));
     }
-    if let Some(path) = proposal.paths.iter().find(|path| !f.paths.contains(*path)) {
+    if let Some(path) = first_uncovered_path(&proposal.paths, &f.paths) {
         return Err(PccRefusal::at_path(
             RefusalCode::AcwScope,
             "warrant.paths",
@@ -2511,5 +2547,136 @@ mod tests {
                 .unwrap_err();
         assert_eq!(err.code, RefusalCode::AcwPolicyMismatch);
         assert_eq!(err.field, "warrant.policy");
+    }
+
+    #[test]
+    fn validate_warrant_binding_refusal_precedence_and_unsorted_public_structs() {
+        let mut f = fixture();
+        let agent = agent(&f, [9; 16]);
+        let snap = snapshot(&mut f, &agent);
+        let policy = policy();
+        let record = warrant_for(&snap, &policy, &f, &agent);
+        let signed = sign_warrant(&record, f.device.key(), Profile::Default).unwrap();
+        let base_warrant = capture_warrant(&signed).unwrap();
+
+        // Extra warrant path when all proposal paths are covered -> AcwPathSetMismatch.
+        let mut extra_warrant = base_warrant.clone();
+        extra_warrant.fields.paths = vec![b"a.txt".to_vec(), b"proof.txt".to_vec()];
+        let err =
+            validate_warrant_binding(&extra_warrant, &snap.repository, &snap.proposal, &policy)
+                .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwPathSetMismatch);
+        assert_eq!(err.field, "warrant.paths");
+        assert_eq!(err.path, None);
+
+        // Missing path + extra warrant path -> AcwScope takes precedence over AcwPathSetMismatch.
+        let mut missing_proposal = snap.proposal.clone();
+        missing_proposal.paths = vec![b"proof.txt".to_vec(), b"z.txt".to_vec()];
+        let err =
+            validate_warrant_binding(&extra_warrant, &snap.repository, &missing_proposal, &policy)
+                .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwScope);
+        assert_eq!(err.field, "warrant.paths");
+        assert_eq!(err.path, Some(b"z.txt".to_vec()));
+
+        // Unsorted public ProposalSnapshot.paths with missing paths preserves first-in-order AcwScope.
+        let mut unsorted_proposal = snap.proposal.clone();
+        unsorted_proposal.paths = vec![b"z.txt".to_vec(), b"proof.txt".to_vec(), b"a.txt".to_vec()];
+        let mut unsorted_warrant = base_warrant.clone();
+        unsorted_warrant.fields.paths = vec![b"extra.txt".to_vec(), b"proof.txt".to_vec()];
+        let err = validate_warrant_binding(
+            &unsorted_warrant,
+            &snap.repository,
+            &unsorted_proposal,
+            &policy,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwScope);
+        assert_eq!(err.field, "warrant.paths");
+        assert_eq!(err.path, Some(b"z.txt".to_vec()));
+
+        // Unsorted public slices covering the same elements in different order -> AcwPathSetMismatch.
+        let mut reordered_proposal = snap.proposal.clone();
+        reordered_proposal.paths = vec![b"b.txt".to_vec(), b"a.txt".to_vec()];
+        let mut sorted_warrant = base_warrant;
+        sorted_warrant.fields.paths = vec![b"a.txt".to_vec(), b"b.txt".to_vec()];
+        let err = validate_warrant_binding(
+            &sorted_warrant,
+            &snap.repository,
+            &reordered_proposal,
+            &policy,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::AcwPathSetMismatch);
+        assert_eq!(err.field, "warrant.paths");
+    }
+
+    #[test]
+    fn validate_warrant_binding_linear_scaling_regression() {
+        let mut f = fixture();
+        let agent = agent(&f, [9; 16]);
+        let snap = snapshot(&mut f, &agent);
+        let policy = policy();
+        let record = warrant_for(&snap, &policy, &f, &agent);
+        let signed = sign_warrant(&record, f.device.key(), Profile::Default).unwrap();
+        let base_warrant = capture_warrant(&signed).unwrap();
+
+        fn make_paths(n: usize) -> Vec<Vec<u8>> {
+            (0..n)
+                .map(|i| format!("src/mod_{:04}/file_{:06}.rs", i / 100, i).into_bytes())
+                .collect()
+        }
+
+        fn min_validate_ns(
+            warrant: &WarrantSnapshot,
+            repository: &RepositorySnapshot,
+            proposal: &ProposalSnapshot,
+            policy: &PolicySnapshot,
+            runs: usize,
+        ) -> u128 {
+            validate_warrant_binding(warrant, repository, proposal, policy).unwrap();
+            (0..runs)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    validate_warrant_binding(warrant, repository, proposal, policy).unwrap();
+                    start.elapsed().as_nanos()
+                })
+                .min()
+                .unwrap()
+        }
+
+        let small_paths = make_paths(500);
+        let mut small_warrant = base_warrant.clone();
+        small_warrant.fields.paths = small_paths.clone();
+        let mut small_proposal = snap.proposal.clone();
+        small_proposal.paths = small_paths;
+
+        let large_paths = make_paths(10_000);
+        let mut large_warrant = base_warrant;
+        large_warrant.fields.paths = large_paths.clone();
+        let mut large_proposal = snap.proposal.clone();
+        large_proposal.paths = large_paths;
+
+        let small_ns = min_validate_ns(
+            &small_warrant,
+            &snap.repository,
+            &small_proposal,
+            &policy,
+            5,
+        )
+        .max(10_000);
+        let large_ns = min_validate_ns(
+            &large_warrant,
+            &snap.repository,
+            &large_proposal,
+            &policy,
+            5,
+        );
+        // 20x input growth (500 -> 10,000): linear scales <= ~20x; quadratic scales ~400x.
+        assert!(
+            large_ns < small_ns.saturating_mul(100),
+            "validate_warrant_binding scaling regression: 500 paths={small_ns}ns, 10000 paths={large_ns}ns (ratio={:.2}x)",
+            large_ns as f64 / small_ns as f64
+        );
     }
 }
