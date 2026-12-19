@@ -372,4 +372,24 @@ mod tests {
             "ERR_REPRO_MISSING_KEY"
         );
     }
+
+    #[test]
+    fn hardened_rustflags_and_optional_cflags_pass() {
+        let make = |env: &str| {
+            format!(
+                "env_id={env}\nsource_sha256={DIGEST}\ncargo_lock_sha256={DIGEST}\n\
+                 rustc_version=rustc 1.100.1\ncargo_version=cargo 1.100.1\n\
+                 target=x86_64-pc-windows-msvc\nlinker_version=14.44\nsdk_version=10.0.26100.0\n\
+                 source_date_epoch=1700000000\n\
+                 rustflags=-C link-arg=/Brepro --remap-path-prefix=<work>=/src --remap-path-prefix=<cargo-home>=/cargo -C codegen-units=1 -C link-arg=/PDBALTPATH:%_PDB%\n\
+                 cflags=/experimental:deterministic /pathmap:<work>=/src /pathmap:<cargo-home>=/cargo\n\
+                 artifact.ord.exe={DIGEST}\n"
+            )
+        };
+        let release = compare_builds(&parse(&make("a-host1")), &parse(&make("b-host2"))).unwrap();
+        assert_eq!(
+            release.artifacts,
+            vec![("ord.exe".to_owned(), DIGEST.to_owned())]
+        );
+    }
 }
