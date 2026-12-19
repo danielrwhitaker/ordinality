@@ -1,4 +1,3 @@
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_core::{
     ByteLimits, CasObjectMeasurement, GroupCharge, ProofIoCharge, QuotaError,
     QuotaGenerationDimension, QuotaLedger, QuotaLimits, QuotaScope, ReservationId,
@@ -6,6 +5,7 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::SimFs;
 
+use crate::common::fill_id as typed_id;
 fn ledger_event_path(sequence: u64) -> StoragePath {
     StoragePath::parse(format!("quota/ledger/{sequence:016x}").as_bytes())
         .expect("valid ledger path")
@@ -42,13 +42,6 @@ fn limits(cap: u64) -> QuotaLimits {
         org: bytes,
         account: bytes,
         region: bytes,
-    }
-}
-
-fn typed_id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
     }
 }
 

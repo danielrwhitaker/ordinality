@@ -14,37 +14,12 @@ use pqvcs_server_core::group_install::{
 use pqvcs_server_core::log_bootstrap::{LogBootstrap, LogBootstrapPaths};
 use pqvcs_server_core::rec_codec::HashAlg;
 use pqvcs_server_core::{
-    CasStore, Digest48, IdempotentStatusIndex, ObjectHasher, RequestIndex, RequestIntent,
-    RequestScope, RequestToken, StoragePath,
+    CasStore, IdempotentStatusIndex, RequestIndex, RequestIntent, RequestScope, RequestToken,
+    StoragePath,
 };
 use pqvcs_server_sim::{SimFs, SimStorageFs};
 
-/// TEST-ONLY non-cryptographic fold hasher. It is deterministic for boundary
-/// tests, not collision resistant, and must never be production evidence.
-#[derive(Debug, Clone, Copy, Default)]
-struct FoldHasher;
-
-impl ObjectHasher for FoldHasher {
-    fn digest(&self, bytes: &[u8]) -> Digest48 {
-        let mut out = [0u8; 48];
-        for (index, byte) in bytes.iter().enumerate() {
-            let lane = index % 48;
-            let mixer = u8::try_from(index % 251)
-                .unwrap_or(0)
-                .rotate_left((index % 8) as u32);
-            if let Some(cell) = out.get_mut(lane) {
-                *cell = cell.wrapping_add(byte.wrapping_add(mixer));
-            }
-        }
-        for (index, byte) in (bytes.len() as u64).to_be_bytes().iter().enumerate() {
-            if let Some(cell) = out.get_mut(index) {
-                *cell = cell.wrapping_add(*byte);
-            }
-        }
-        Digest48::from_array(out)
-    }
-}
-
+use crate::common::{root_of, scope, FoldHasher};
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }
@@ -96,15 +71,6 @@ impl JournalRootVerifier for Rfc9162Roots {
     fn root(&self) -> Option<Vec<u8>> {
         self.0.root()
     }
-}
-
-fn root_of(payloads: &[&[u8]]) -> Vec<u8> {
-    let mut verifier = Rfc9162Roots::default();
-    verifier.reset();
-    for (position, payload) in payloads.iter().enumerate() {
-        verifier.add_frame(position as u64, payload);
-    }
-    verifier.root().expect("test root")
 }
 
 fn frame(payload: &[u8]) -> Vec<u8> {
@@ -163,14 +129,6 @@ fn installed_group(role: StorageRole) -> (GroupInstaller<SimFs, Rfc9162Roots>, G
 
 fn status_index(storage: SimStorageFs) -> IdempotentStatusIndex<SimStorageFs, FoldHasher> {
     IdempotentStatusIndex::new(RequestIndex::new(CasStore::new(storage, FoldHasher)))
-}
-
-fn scope(fill: u8) -> RequestScope {
-    RequestScope::new(
-        [fill; 16],
-        [fill.wrapping_add(1); 16],
-        [fill.wrapping_add(2); 16],
-    )
 }
 
 fn intent(scope: RequestScope, token: u64, payload: &[u8], signed: &[u8]) -> RequestIntent {

@@ -12,8 +12,9 @@ use pqvcs_server_core::conditional_companion::{
     SignedFd00eManifest, CONDITIONAL_COMPANION_SCHEMA_VERSION, FD00E_MANIFEST_SCHEMA_VERSION,
 };
 use pqvcs_server_core::config::{Profile, ProfileSet};
-use pqvcs_server_core::rec_codec::{Ctx, HashAlg, SignedHeader, TypedId};
+use pqvcs_server_core::rec_codec::{Ctx, SignedHeader};
 
+use crate::common::fill_id as typed_id;
 fn digest(fill: u8) -> [u8; 32] {
     [fill; 32]
 }
@@ -140,13 +141,6 @@ fn evaluate(
 > {
     let signed = manifest(entries);
     evaluate_conditional_companion_checkpoint(CONDITIONAL_COMPANION_SCHEMA_VERSION, &signed, rows)
-}
-
-fn typed_id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
 }
 
 fn check_statement() -> CheckStatement {

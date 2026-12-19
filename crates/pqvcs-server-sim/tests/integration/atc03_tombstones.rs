@@ -1,14 +1,11 @@
 //! AT-C03/V-RED-01-07 tombstone synchronization, crash and anti-resurrection evidence.
 
 use crate::common::closure_backup::{
-    fixture, paths, verification_input, ClosureFixture, HASHER, MARKER_SIG, MARKER_SIG_ALG,
-    RECEIPT_SIG,
+    fixture, paths, verification_input, ClosureFixture, HASHER, MARKER_SIG_ALG, RECEIPT_SIG,
 };
 use crate::common::tombstones::*;
 use pqvcs_server_core::land_receipt::LandReceiptV1;
-use pqvcs_server_core::object_role_closure::MarkerSignatureVerifier;
 use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
-use pqvcs_server_core::redacted::Redacted;
 use pqvcs_server_core::{
     CasNonce, CasStore, ClosureBackupError, ClosureBackupStore, Digest48, ObjectHasher,
     ReceiptSignatureVerifier, RetentionEvidence, StorageFailure, TombstoneAccessOperation,
@@ -16,31 +13,8 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimStorageFs, SimStorageOperation};
 
+use crate::common::{AcceptMarkers, FoldHasher};
 /// TEST-ONLY non-cryptographic CAS hasher, matching existing simulation style.
-#[derive(Debug, Clone, Copy, Default)]
-struct FoldHasher;
-
-impl ObjectHasher for FoldHasher {
-    fn digest(&self, bytes: &[u8]) -> Digest48 {
-        let mut out = [0u8; 48];
-        for (index, byte) in bytes.iter().enumerate() {
-            let lane = index % 48;
-            let mixer = u8::try_from(index % 251)
-                .unwrap_or(0)
-                .rotate_left((index % 8) as u32);
-            if let Some(cell) = out.get_mut(lane) {
-                *cell = cell.wrapping_add(byte.wrapping_add(mixer));
-            }
-        }
-        for (index, byte) in (bytes.len() as u64).to_be_bytes().iter().enumerate() {
-            if let Some(cell) = out.get_mut(index) {
-                *cell = cell.wrapping_add(*byte);
-            }
-        }
-        Digest48::from_array(out)
-    }
-}
-
 fn object_for_bytes(bytes: &[u8]) -> (Digest48, TypedId) {
     let digest = FoldHasher.digest(bytes);
     (
@@ -403,25 +377,6 @@ fn v_red_06_superseded_generation_is_terminal_and_replacement_starts_new_chain()
         replayed.redaction_fences()[0].tombstone_generation,
         TOMBSTONE_GENERATION + 1
     );
-}
-
-#[derive(Debug)]
-struct AcceptMarkers;
-
-impl MarkerSignatureVerifier for AcceptMarkers {
-    fn verify_marker_signature(
-        &self,
-        marker: &Redacted,
-        payload: &[u8],
-        algorithm: &[u8],
-        signature: &[u8],
-    ) -> Option<bool> {
-        Some(
-            algorithm == MARKER_SIG_ALG
-                && signature == MARKER_SIG
-                && payload == marker.encode().expect("marker encode"),
-        )
-    }
 }
 
 #[derive(Debug)]

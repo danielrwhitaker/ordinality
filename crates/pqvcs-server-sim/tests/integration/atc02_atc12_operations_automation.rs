@@ -4,7 +4,6 @@ use aws_lc_rs::digest;
 use pqvcs_server_core::closure_backup::ClosureBackupStore;
 use pqvcs_server_core::config::Profile;
 use pqvcs_server_core::land_receipt::LandReceiptV1;
-use pqvcs_server_core::object_role_closure::MarkerSignatureVerifier;
 use pqvcs_server_core::offline_bundle::{
     read_offline_capsule, stream_encode_capsule, OfflineBundleBudget, OfflineBundleChunkSink,
     OfflineBundleInput, OfflineBundleSectionInput, SliceBundleBytes,
@@ -17,7 +16,6 @@ use pqvcs_server_core::operations_automation::{
     UncertainFloor,
 };
 use pqvcs_server_core::rec_codec::TypedId;
-use pqvcs_server_core::redacted::Redacted;
 use pqvcs_server_core::{
     BackupInstallOutcome, ClosureBackupError, ReceiptSignatureVerifier, RestoreOutcome,
     StorageFailure, StorageFs, StoragePath,
@@ -26,26 +24,8 @@ use pqvcs_server_sim::SimStorageFs;
 
 use crate::common::closure_backup::*;
 
-#[derive(Debug)]
-struct AcceptMarkers;
-
+use crate::common::AcceptMarkers;
 static ACCEPT_MARKERS: AcceptMarkers = AcceptMarkers;
-
-impl MarkerSignatureVerifier for AcceptMarkers {
-    fn verify_marker_signature(
-        &self,
-        marker: &Redacted,
-        payload: &[u8],
-        algorithm: &[u8],
-        signature: &[u8],
-    ) -> Option<bool> {
-        Some(
-            algorithm == MARKER_SIG_ALG
-                && signature == MARKER_SIG
-                && payload == marker.encode().expect("marker encode"),
-        )
-    }
-}
 
 #[derive(Debug)]
 struct FixtureReceipts {
@@ -463,17 +443,6 @@ fn bframe(bytes: &[u8]) -> Vec<u8> {
         .to_be_bytes()
         .to_vec();
     out.extend_from_slice(bytes);
-    out
-}
-
-fn list(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = u32::try_from(items.len())
-        .expect("test count")
-        .to_be_bytes()
-        .to_vec();
-    for item in items {
-        out.extend_from_slice(item);
-    }
     out
 }
 

@@ -2,9 +2,6 @@
 //! SV06-SV20: exact recovery, fork-halt independence, stale-cutoff independence,
 //! durable reopen validation and deterministic refusal seams.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use crate::common::monitor_f3::{
     bootstrap, hex, key, native_digest, observation, path, paths, typed_id, F3Fixture,
 };
@@ -270,65 +267,7 @@ impl StorageFs for PositiveShortRead<'_> {
     }
 }
 
-#[derive(Clone)]
-struct SharedSimFs {
-    inner: Rc<RefCell<SimFs>>,
-}
-
-impl SharedSimFs {
-    fn new() -> Self {
-        Self {
-            inner: Rc::new(RefCell::new(SimFs::new())),
-        }
-    }
-
-    fn inject_failure_after(
-        &self,
-        operation: SimStorageOperation,
-        successful_calls: u64,
-        failure: StorageFailure,
-    ) {
-        self.inner
-            .borrow_mut()
-            .inject_failure_after(operation, successful_calls, failure);
-    }
-
-    fn crash(&self) {
-        self.inner.borrow_mut().crash();
-    }
-}
-
-impl StorageFs for SharedSimFs {
-    fn read_at(
-        &mut self,
-        path: &StoragePath,
-        offset: u64,
-        buf: &mut [u8],
-    ) -> Result<usize, StorageFailure> {
-        self.inner.borrow_mut().read_at(path, offset, buf)
-    }
-
-    fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
-        self.inner.borrow_mut().stat(path)
-    }
-
-    fn create_exclusive(&mut self, path: &StoragePath, bytes: &[u8]) -> Result<(), StorageFailure> {
-        self.inner.borrow_mut().create_exclusive(path, bytes)
-    }
-
-    fn publish(
-        &mut self,
-        path: &StoragePath,
-        bytes: &[u8],
-        mode: PublishMode,
-    ) -> Result<PublishReceipt, StorageFailure> {
-        self.inner.borrow_mut().publish(path, bytes, mode)
-    }
-
-    fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
-        self.inner.borrow_mut().sync_dir(path)
-    }
-}
+type SharedSimFs = crate::common::SharedStorage<SimFs>;
 
 struct ObjectLimit {
     inner: SimFs,

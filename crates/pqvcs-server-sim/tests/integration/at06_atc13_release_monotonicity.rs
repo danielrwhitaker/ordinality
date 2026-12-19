@@ -24,6 +24,7 @@ use pqvcs_server_core::{
     VerifiedPackage, VerifiedPackageParts,
 };
 
+use crate::common::fill_id as id;
 const ALG: &[u8] = b"ML-DSA-87";
 const SIG_LEN: usize = 4_627;
 
@@ -149,13 +150,6 @@ fn key_facts(key: &Key) -> ReleaseKeyFacts {
         status: LineageStatus::Active,
         purposes: PURPOSE_ARTIFACT,
         not_after_ms: 2_000,
-    }
-}
-
-fn id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
     }
 }
 

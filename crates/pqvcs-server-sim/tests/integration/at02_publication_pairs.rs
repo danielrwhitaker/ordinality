@@ -5,7 +5,6 @@ use aws_lc_rs::digest;
 use pqvcs_server_core::checkpoint_v2::CheckpointKind;
 use pqvcs_server_core::checkpoint_v2::CheckpointPin;
 use pqvcs_server_core::envelope_v2::NativeHash;
-use pqvcs_server_core::proof_preimage::NativeHasher;
 use pqvcs_server_core::rec_codec::HashAlg;
 use pqvcs_server_core::StorageFailure;
 use pqvcs_server_core::MAX_STORAGE_SEGMENTS;
@@ -16,17 +15,13 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
+use crate::common::{b, RingNativeHasher as Hasher};
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
 const JOURNAL_LOG: [u8; 16] = [0x33; 16];
 const ORIGIN: &[u8] = b"authority.example/private-c2sp";
 const STRICT: &[u8] = b"pqvcs-profile-strict-v1";
 
-fn b(x: &[u8]) -> Vec<u8> {
-    let mut out = (x.len() as u32).to_be_bytes().to_vec();
-    out.extend_from_slice(x);
-    out
-}
 fn u64be(x: u64) -> Vec<u8> {
     x.to_be_bytes().to_vec()
 }
@@ -61,17 +56,6 @@ fn node_hash(left: &[u8], right: &[u8]) -> Vec<u8> {
     digest::digest(&digest::SHA256, &[[1u8].as_slice(), left, right].concat())
         .as_ref()
         .to_vec()
-}
-
-struct Hasher;
-impl NativeHasher for Hasher {
-    fn hash(&self, alg: HashAlg, bytes: &[u8]) -> Option<Vec<u8>> {
-        let algorithm = match alg {
-            HashAlg::Sha384 => &digest::SHA384,
-            HashAlg::Sha512 => &digest::SHA512,
-        };
-        Some(digest::digest(algorithm, bytes).as_ref().to_vec())
-    }
 }
 
 fn path(text: &str) -> StoragePath {

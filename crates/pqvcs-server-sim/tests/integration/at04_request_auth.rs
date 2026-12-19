@@ -1,76 +1,23 @@
+use crate::common::FoldHasher;
 // Feature: m4-server-core, Property AT-04: signed request authentication binds canonical method, route, body, TLS session, principal and epoch before dispatch.
 // Feature: m4-server-core, Property AT-C08: volatile challenge loss at restart refuses replay without lookup while durable nonce redemption survives restart.
-
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use pqvcs_server_core::http_request::{
     BodyId, Ctx, HashAlgorithm, HttpRequest, Method, SignatureAlgorithm, SignedHeader,
 };
 use pqvcs_server_core::{
     BackendError, BackendErrorKind, BoundedStorageFs, ChallengeBinding, Digest48, Entropy,
-    ObjectHasher, Profile, ProfileSet, PublishMode, PublishReceipt, RequestAuth, RequestAuthError,
+    ObjectHasher, Profile, ProfileSet, PublishMode, RequestAuth, RequestAuthError,
     RequestAuthInput, RequestSignatureVerifier, SessionBinding, SignatureVerificationRefusal,
-    StorageBounds, StorageFailure, StorageFs, StorageObjectMetadata, StoragePath,
-    DEFAULT_MAX_OBJECT_BYTES, MAX_STORAGE_PATH_BYTES, REQUEST_AUTH_TOKEN_PAYLOAD_MISMATCH_STATUS,
+    StorageBounds, StorageFailure, StorageFs, StoragePath, DEFAULT_MAX_OBJECT_BYTES,
+    MAX_STORAGE_PATH_BYTES, REQUEST_AUTH_TOKEN_PAYLOAD_MISMATCH_STATUS,
     REQUEST_AUTH_UNAUTHORIZED_STATUS, REQUEST_AUTH_UNAVAILABLE_STATUS,
 };
 use pqvcs_server_sim::{SimEntropy, SimFs, SimStorageOperation};
 
-/// TEST-ONLY non-cryptographic fold hasher. It is deterministic for boundary
-/// tests, not collision resistant, and must never be production evidence.
-#[derive(Debug, Clone, Copy, Default)]
-struct FoldHasher;
-
-impl ObjectHasher for FoldHasher {
-    fn digest(&self, bytes: &[u8]) -> Digest48 {
-        let mut out = [0u8; 48];
-        for (index, byte) in bytes.iter().enumerate() {
-            let lane = index % 48;
-            let mixer = u8::try_from(index % 251)
-                .unwrap_or(0)
-                .rotate_left((index % 8) as u32);
-            if let Some(cell) = out.get_mut(lane) {
-                *cell = cell.wrapping_add(byte.wrapping_add(mixer));
-            }
-        }
-        for (index, byte) in (bytes.len() as u64).to_be_bytes().iter().enumerate() {
-            if let Some(cell) = out.get_mut(index) {
-                *cell = cell.wrapping_add(*byte);
-            }
-        }
-        Digest48::from_array(out)
-    }
-}
-
 /// Shared ownership of one simulated filesystem lets independent issuer
 /// instances model a restart without copying private core state.
-#[derive(Debug, Clone, Default)]
-struct SharedStorage {
-    inner: Rc<RefCell<SimFs>>,
-}
-
-impl SharedStorage {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn counts(&self) -> pqvcs_server_sim::SimStorageCounts {
-        self.inner.borrow().counts()
-    }
-
-    fn inject_failure(&self, operation: SimStorageOperation, failure: StorageFailure) {
-        self.inner.borrow_mut().inject_failure(operation, failure);
-    }
-
-    fn clear_failure(&self, operation: SimStorageOperation) {
-        self.inner.borrow_mut().clear_failure(operation);
-    }
-
-    fn crash(&self) {
-        self.inner.borrow_mut().crash();
-    }
-}
+type SharedStorage = crate::common::SharedStorage<SimFs>;
 
 #[derive(Debug)]
 struct SimRequestVerifier;
@@ -87,38 +34,6 @@ impl RequestSignatureVerifier for SimRequestVerifier {
         } else {
             Err(SignatureVerificationRefusal::Invalid)
         }
-    }
-}
-
-impl StorageFs for SharedStorage {
-    fn read_at(
-        &mut self,
-        path: &StoragePath,
-        offset: u64,
-        buf: &mut [u8],
-    ) -> Result<usize, StorageFailure> {
-        self.inner.borrow_mut().read_at(path, offset, buf)
-    }
-
-    fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
-        self.inner.borrow_mut().stat(path)
-    }
-
-    fn create_exclusive(&mut self, path: &StoragePath, bytes: &[u8]) -> Result<(), StorageFailure> {
-        self.inner.borrow_mut().create_exclusive(path, bytes)
-    }
-
-    fn publish(
-        &mut self,
-        path: &StoragePath,
-        bytes: &[u8],
-        mode: PublishMode,
-    ) -> Result<PublishReceipt, StorageFailure> {
-        self.inner.borrow_mut().publish(path, bytes, mode)
-    }
-
-    fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
-        self.inner.borrow_mut().sync_dir(path)
     }
 }
 

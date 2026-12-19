@@ -6,18 +6,11 @@ use pqvcs_server_core::real_process_recorder::{
     RealProcessRecorderLimits, RealProcessRecorderPaths, RealProcessRequestId, RealProcessRole,
     ResponseCapture, ResponseObservation, RestartCapture, RestartCause, WitnessBoundDimension,
 };
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_core::request_index::RequestToken;
 use pqvcs_server_core::storage::StoragePath;
 use pqvcs_server_sim::SimFs;
 
-fn typed_id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
-}
-
+use crate::common::fill_id as typed_id;
 fn metadata() -> pqvcs_server_core::real_process_recorder::RealProcessRunMetadata {
     pqvcs_server_core::real_process_recorder::RealProcessRunMetadata {
         run_id: [0x61; 16],

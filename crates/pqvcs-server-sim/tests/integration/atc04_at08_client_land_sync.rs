@@ -17,10 +17,7 @@ use pqvcs_server_core::storage::{PublishMode, StorageFs, StoragePath};
 use pqvcs_server_core::wire::ALG_COMPOSITE_RFC;
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
-fn b(bytes: &[u8]) -> Vec<u8> {
-    [(bytes.len() as u32).to_be_bytes().to_vec(), bytes.to_vec()].concat()
-}
-
+use crate::common::{b, fill_id as id};
 fn u64be(value: u64) -> Vec<u8> {
     value.to_be_bytes().to_vec()
 }
@@ -35,13 +32,6 @@ fn k(fill: u8) -> Vec<u8> {
 
 fn id_bytes(fill: u8) -> Vec<u8> {
     [b(b"sha384"), b(&[fill; 48])].concat()
-}
-
-fn id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
 }
 
 fn content_id(bytes: &[u8]) -> TypedId {

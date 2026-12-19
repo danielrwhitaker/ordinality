@@ -1,3 +1,4 @@
+use crate::common::{b, list};
 // Feature: m4-server-core, Property AT-13: malformed kind-2 offline bundles fail at exact streaming framing positions with bounded work.
 // Feature: m4-server-core, Property AT-18: local proof export publishes only a complete independently reread object and propagates storage faults without replacement.
 // Feature: m4-server-core, Property AT-C18: profile substitution and stale/no-replace publication cannot turn an offline proof read into unauthorized success.
@@ -16,26 +17,6 @@ use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
 fn u64be(value: u64) -> Vec<u8> {
     value.to_be_bytes().to_vec()
-}
-
-fn b(bytes: &[u8]) -> Vec<u8> {
-    let mut out = u32::try_from(bytes.len())
-        .expect("test length")
-        .to_be_bytes()
-        .to_vec();
-    out.extend_from_slice(bytes);
-    out
-}
-
-fn list(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = u32::try_from(items.len())
-        .expect("test count")
-        .to_be_bytes()
-        .to_vec();
-    for item in items {
-        out.extend_from_slice(item);
-    }
-    out
 }
 
 fn id(fill: u8) -> Vec<u8> {

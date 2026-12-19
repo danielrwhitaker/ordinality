@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use pqvcs_server_core::publication_pair::PublicationClockPins;
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
+use pqvcs_server_core::rec_codec::HashAlg;
 use pqvcs_server_core::storage::{PublishMode, StorageFs, StoragePath};
 use pqvcs_server_core::time::TimeIntervalMs;
 use pqvcs_server_core::witness_intake_reconciliation::{
@@ -17,6 +17,7 @@ use pqvcs_server_core::witness_intake_reconciliation::{
 };
 use pqvcs_server_sim::SimFs;
 
+use crate::common::fill_id as id;
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const ACCOUNT: [u8; 16] = [0xa0; 16];
 const ORIGIN: &[u8] = b"authority.example/private-c2sp";
@@ -25,13 +26,6 @@ const ROSTER_EPOCH: u64 = 7;
 
 fn ivl(lo: u64, hi: u64) -> TimeIntervalMs {
     TimeIntervalMs::new(lo, hi).expect("test interval")
-}
-
-fn id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
 }
 
 fn path(text: &str) -> StoragePath {

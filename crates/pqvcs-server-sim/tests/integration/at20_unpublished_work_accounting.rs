@@ -6,22 +6,13 @@ use pqvcs_server_core::{
 use pqvcs_server_sim::SimFs;
 use std::collections::BTreeMap;
 
+use crate::common::charge;
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }
 
 fn ledger_event_path(sequence: u64) -> StoragePath {
     path(&format!("unpublished/ledger/{sequence:016x}"))
-}
-
-fn charge(frames: u64, event: u64, referenced: u64, proof: u64, history: u64) -> WorkCharge {
-    WorkCharge {
-        journal_frames: frames,
-        event_bytes: event,
-        referenced_bytes: referenced,
-        proof_replay_bytes: proof,
-        history_bytes: history,
-    }
 }
 
 fn input(

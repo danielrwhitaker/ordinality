@@ -6,16 +6,7 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimFs, SimFsFileState};
 
-fn charge(frames: u64, event: u64, referenced: u64, proof: u64, history: u64) -> WorkCharge {
-    WorkCharge {
-        journal_frames: frames,
-        event_bytes: event,
-        referenced_bytes: referenced,
-        proof_replay_bytes: proof,
-        history_bytes: history,
-    }
-}
-
+use crate::common::charge;
 fn input(id: u64, kind: ObligationKind, direct: WorkCharge) -> ObligationInput {
     ObligationInput {
         id: ObligationId::from_u64(id),

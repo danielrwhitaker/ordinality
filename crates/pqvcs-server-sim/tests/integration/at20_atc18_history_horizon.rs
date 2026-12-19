@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::common::closure_backup::{
-    fixture as closure_fixture, paths as backup_paths, verification_input, GENERATION, MARKER_SIG,
+    fixture as closure_fixture, paths as backup_paths, verification_input, GENERATION,
     MARKER_SIG_ALG, RECEIPT_SIG,
 };
 use crate::common::stop_observation as stop;
@@ -19,13 +19,11 @@ use pqvcs_server_core::history_horizon::{
     SETTLEMENT_HEADROOM_BYTES, SETTLEMENT_HEADROOM_EVENTS,
 };
 use pqvcs_server_core::land_receipt::LandReceiptV1;
-use pqvcs_server_core::object_role_closure::MarkerSignatureVerifier;
 use pqvcs_server_core::offline_bundle::{
     export_offline_bundle, read_offline_capsule, OfflineBundleBudget, OfflineBundleChunkSink,
     OfflineBundleExportSpool, OfflineBundleInput, OfflineBundleSectionInput, StorageObjectBytes,
 };
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
-use pqvcs_server_core::redacted::Redacted;
+use pqvcs_server_core::rec_codec::HashAlg;
 use pqvcs_server_core::storage::{
     PublishMode, PublishReceipt, StorageFs, StorageObjectMetadata, StoragePath,
 };
@@ -41,18 +39,9 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimFs, SimStorageFs};
 
+use crate::common::{b, charge, fill_id as typed_id, list, AcceptMarkers};
 fn fact(case: HorizonCase, observation: HorizonObservation) -> HorizonCaseFact {
     HorizonCaseFact { case, observation }
-}
-
-fn charge(frames: u64, event: u64, referenced: u64, proof: u64, history: u64) -> WorkCharge {
-    WorkCharge {
-        journal_frames: frames,
-        event_bytes: event,
-        referenced_bytes: referenced,
-        proof_replay_bytes: proof,
-        history_bytes: history,
-    }
 }
 
 fn obligation(
@@ -622,13 +611,6 @@ fn quota_limits(cap: u64) -> QuotaLimits {
     }
 }
 
-fn typed_id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
-}
-
 fn backup_charge() -> GroupCharge {
     let object = typed_id(1);
     GroupCharge {
@@ -664,25 +646,6 @@ fn backup_charge() -> GroupCharge {
             recovery_working_bytes: 5,
             ..RetainedBytes::default()
         },
-    }
-}
-
-#[derive(Debug)]
-struct AcceptMarkers;
-
-impl MarkerSignatureVerifier for AcceptMarkers {
-    fn verify_marker_signature(
-        &self,
-        marker: &Redacted,
-        payload: &[u8],
-        algorithm: &[u8],
-        signature: &[u8],
-    ) -> Option<bool> {
-        Some(
-            algorithm == MARKER_SIG_ALG
-                && signature == MARKER_SIG
-                && payload == marker.encode().expect("marker encode"),
-        )
     }
 }
 
@@ -781,26 +744,6 @@ fn hold_and_backup_fact() -> HorizonCaseFact {
 
 fn u64be(value: u64) -> Vec<u8> {
     value.to_be_bytes().to_vec()
-}
-
-fn b(bytes: &[u8]) -> Vec<u8> {
-    let mut out = u32::try_from(bytes.len())
-        .expect("test length")
-        .to_be_bytes()
-        .to_vec();
-    out.extend_from_slice(bytes);
-    out
-}
-
-fn list(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = u32::try_from(items.len())
-        .expect("test count")
-        .to_be_bytes()
-        .to_vec();
-    for item in items {
-        out.extend_from_slice(item);
-    }
-    out
 }
 
 fn wire_id(fill: u8) -> Vec<u8> {

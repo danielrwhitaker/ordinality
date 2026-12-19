@@ -1,4 +1,3 @@
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_core::{
     derive_closure_accounting, BackendError, BackendErrorKind, BudgetDimension, ByteLimits,
     CasObjectMeasurement, GroupCharge, ProofIoCharge, QuotaDenial, QuotaError, QuotaLedger,
@@ -7,6 +6,7 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
+use crate::common::fill_id as typed_id;
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }
@@ -45,13 +45,6 @@ fn limits(cap: u64) -> QuotaLimits {
         org: bytes,
         account: bytes,
         region: bytes,
-    }
-}
-
-fn typed_id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
     }
 }
 

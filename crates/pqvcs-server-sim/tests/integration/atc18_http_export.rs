@@ -1,3 +1,4 @@
+use crate::common::{b, list};
 // Feature: m4-server-core, Property AT-C18: a free HTTP proof export is authorized and scoped before existence probing, while the free offline export remains host-independent.
 
 use pqvcs_server_core::capsule::SubjectKind;
@@ -20,26 +21,6 @@ use pqvcs_server_core::storage::{FenceToken, PublishReceipt};
 
 fn u64be(value: u64) -> Vec<u8> {
     value.to_be_bytes().to_vec()
-}
-
-fn b(bytes: &[u8]) -> Vec<u8> {
-    let mut out = u32::try_from(bytes.len())
-        .expect("test length")
-        .to_be_bytes()
-        .to_vec();
-    out.extend_from_slice(bytes);
-    out
-}
-
-fn list(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = u32::try_from(items.len())
-        .expect("test count")
-        .to_be_bytes()
-        .to_vec();
-    for item in items {
-        out.extend_from_slice(item);
-    }
-    out
 }
 
 fn encoded_id(fill: u8) -> Vec<u8> {

@@ -2,9 +2,7 @@
 
 use crate::common::closure_backup::*;
 use pqvcs_server_core::land_receipt::LandReceiptV1;
-use pqvcs_server_core::object_role_closure::MarkerSignatureVerifier;
 use pqvcs_server_core::rec_codec::TypedId;
-use pqvcs_server_core::redacted::Redacted;
 use pqvcs_server_core::{
     BackupInstallOutcome, ClosureBackupError, ClosureBackupStore, ClosureVerificationInput,
     PublishMode, ReceiptSignatureVerifier, RedactionFence, RestoreOutcome, StorageFailure,
@@ -12,25 +10,7 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimFs, SimStorageFs, SimStorageOperation};
 
-#[derive(Debug)]
-struct AcceptMarkers;
-
-impl MarkerSignatureVerifier for AcceptMarkers {
-    fn verify_marker_signature(
-        &self,
-        marker: &Redacted,
-        payload: &[u8],
-        algorithm: &[u8],
-        signature: &[u8],
-    ) -> Option<bool> {
-        Some(
-            algorithm == MARKER_SIG_ALG
-                && signature == MARKER_SIG
-                && payload == marker.encode().expect("marker encode"),
-        )
-    }
-}
-
+use crate::common::AcceptMarkers;
 #[derive(Debug)]
 struct FixtureReceipts {
     payload: Vec<u8>,

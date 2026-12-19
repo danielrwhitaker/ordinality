@@ -4,33 +4,8 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::{SimStorageFs, SimStorageOperation};
 
-/// TEST-ONLY non-cryptographic fold hasher. It is deterministic and useful for
-/// exercising the exact object-hasher boundary, but it is not collision
+use crate::common::FoldHasher;
 /// resistant and must never be used as production evidence.
-#[derive(Debug, Clone, Copy, Default)]
-struct FoldHasher;
-
-impl ObjectHasher for FoldHasher {
-    fn digest(&self, bytes: &[u8]) -> Digest48 {
-        let mut out = [0u8; 48];
-        for (index, byte) in bytes.iter().enumerate() {
-            let lane = index % 48;
-            let mixer = u8::try_from(index % 251)
-                .unwrap_or(0)
-                .rotate_left((index % 8) as u32);
-            if let Some(cell) = out.get_mut(lane) {
-                *cell = cell.wrapping_add(byte.wrapping_add(mixer));
-            }
-        }
-        for (index, byte) in (bytes.len() as u64).to_be_bytes().iter().enumerate() {
-            if let Some(cell) = out.get_mut(index) {
-                *cell = cell.wrapping_add(*byte);
-            }
-        }
-        Digest48::from_array(out)
-    }
-}
-
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }

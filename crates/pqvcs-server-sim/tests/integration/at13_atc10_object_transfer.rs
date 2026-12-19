@@ -1,3 +1,4 @@
+use crate::common::{fill_id as typed_id, FoldHasher};
 // Feature: m4-server-core, Property AT-13: malformed/oversized object-transfer input fails exactly at its first budget position without allocation, staging or lookup side effects.
 // Feature: m4-server-core, Property AT-C10: object transfer authorizes before lookup, conceals unauthorized/absent targets uniformly, applies tree/object/concurrency budgets, and never stages on an unsupported capability.
 
@@ -8,7 +9,6 @@ use pqvcs_server_core::http_request::{
 use pqvcs_server_core::identity_replay::{ReplayedKey, PURPOSE_LAND};
 use pqvcs_server_core::identity_v2::PRINCIPAL_HUMAN;
 use pqvcs_server_core::policy::{Policy, Rule, Voter};
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_core::{
     evaluate_concealment_acl, object_target_path, ConcealedScope, ConcealmentAclInput,
     ConcealmentKeyRoster, Digest48, ObjectHasher, ObjectTransfer, ObjectTransferError,
@@ -23,30 +23,6 @@ const JOURNAL: [u8; 16] = [2; 16];
 const REPO: [u8; 16] = [3; 16];
 const TARGET_LOG: [u8; 16] = [4; 16];
 const ACCOUNT: [u8; 16] = [0x11; 16];
-
-#[derive(Debug, Clone, Copy, Default)]
-struct FoldHasher;
-
-impl ObjectHasher for FoldHasher {
-    fn digest(&self, bytes: &[u8]) -> Digest48 {
-        let mut out = [0u8; 48];
-        for (index, byte) in bytes.iter().enumerate() {
-            let lane = index % 48;
-            let mixer = u8::try_from(index % 251)
-                .unwrap_or(0)
-                .rotate_left((index % 8) as u32);
-            if let Some(cell) = out.get_mut(lane) {
-                *cell = cell.wrapping_add(byte.wrapping_add(mixer));
-            }
-        }
-        for (index, byte) in (bytes.len() as u64).to_be_bytes().iter().enumerate() {
-            if let Some(cell) = out.get_mut(index) {
-                *cell = cell.wrapping_add(*byte);
-            }
-        }
-        Digest48::from_array(out)
-    }
-}
 
 fn typed_pk(seed: u8) -> Vec<u8> {
     let mut out = Vec::new();
@@ -226,13 +202,6 @@ fn storage_path_for_digest(digest: Digest48) -> StoragePath {
 
 fn storage_path_for(bytes: &[u8]) -> StoragePath {
     storage_path_for_digest(FoldHasher.digest(bytes))
-}
-
-fn typed_id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
 }
 
 fn assert_no_dispatch(counts: SimStorageCounts) {

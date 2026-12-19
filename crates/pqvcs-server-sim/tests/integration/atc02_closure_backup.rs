@@ -13,25 +13,7 @@ use pqvcs_server_core::{
     RedactionFence,
 };
 
-#[derive(Debug)]
-struct AcceptMarkers;
-
-impl MarkerSignatureVerifier for AcceptMarkers {
-    fn verify_marker_signature(
-        &self,
-        marker: &Redacted,
-        payload: &[u8],
-        algorithm: &[u8],
-        signature: &[u8],
-    ) -> Option<bool> {
-        Some(
-            algorithm == MARKER_SIG_ALG
-                && signature == MARKER_SIG
-                && payload == marker.encode().expect("marker encode"),
-        )
-    }
-}
-
+use crate::common::AcceptMarkers;
 #[derive(Debug)]
 struct RejectMarkers;
 

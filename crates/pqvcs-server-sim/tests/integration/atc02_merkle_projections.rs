@@ -13,12 +13,13 @@ use pqvcs_server_core::merkle_projection::{
     ProjectionPublishMode, ProjectionPublishOutcome, MERKLE_TILE_HASHES,
 };
 use pqvcs_server_core::projected_carrier::CarrierKind;
-use pqvcs_server_core::proof_preimage::{NativeHasher, PreimageForm, PreimageItem};
+use pqvcs_server_core::proof_preimage::{PreimageForm, PreimageItem};
 use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_core::{authority_event::EventType, authority_event::ProjectionBody, identity_v2};
 use pqvcs_server_core::{FenceToken, PublishMode, StorageFs, StoragePath};
 use pqvcs_server_sim::SimFs;
 
+use crate::common::RingNativeHasher as TestHasher;
 const WIDTH: usize = 48;
 const DOMAIN: [u8; 16] = [9; 16];
 const JOURNAL: [u8; 16] = [8; 16];
@@ -39,18 +40,6 @@ fn paths() -> ProjectionPaths {
 
 fn make_installer(fs: SimFs) -> ProjectionInstaller<SimFs> {
     ProjectionInstaller::new(fs, paths(), NativeHash::Sha384)
-}
-
-struct TestHasher;
-
-impl NativeHasher for TestHasher {
-    fn hash(&self, alg: HashAlg, bytes: &[u8]) -> Option<Vec<u8>> {
-        let algorithm = match alg {
-            HashAlg::Sha384 => &digest::SHA384,
-            HashAlg::Sha512 => &digest::SHA512,
-        };
-        Some(digest::digest(algorithm, bytes).as_ref().to_vec())
-    }
 }
 
 fn sha384(bytes: &[u8]) -> Vec<u8> {

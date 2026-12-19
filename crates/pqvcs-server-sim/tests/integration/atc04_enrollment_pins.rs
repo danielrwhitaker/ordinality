@@ -5,7 +5,6 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use pqvcs_server_core::certificate_lifecycle::typed_key_ids;
 use pqvcs_server_core::external_pin::PinFile;
 use pqvcs_server_core::identity_replay::PURPOSE_LAND;
-use pqvcs_server_core::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_core::wire::ALG_STRICT;
 use pqvcs_server_core::{
     enrollment_pop_input, evaluate_first_land, publish_pins, EnrollmentKeyFacts,
@@ -15,15 +14,9 @@ use pqvcs_server_core::{
 };
 use pqvcs_server_sim::SimStorageFs;
 
+use crate::common::fill_id as id;
 fn lenb(bytes: &[u8]) -> Vec<u8> {
     [(bytes.len() as u32).to_be_bytes().to_vec(), bytes.to_vec()].concat()
-}
-
-fn id(fill: u8) -> TypedId {
-    TypedId {
-        alg: HashAlg::Sha384,
-        digest: vec![fill; 48],
-    }
 }
 
 fn pin(seed: u8) -> PinFile {

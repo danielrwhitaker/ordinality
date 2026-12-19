@@ -42,21 +42,7 @@ mod work {
             .expect("valid ledger path")
     }
 
-    pub(super) fn charge(
-        frames: u64,
-        event: u64,
-        referenced: u64,
-        proof: u64,
-        history: u64,
-    ) -> WorkCharge {
-        WorkCharge {
-            journal_frames: frames,
-            event_bytes: event,
-            referenced_bytes: referenced,
-            proof_replay_bytes: proof,
-            history_bytes: history,
-        }
-    }
+    pub(super) use crate::common::charge;
 
     pub(super) fn input(
         id: u64,

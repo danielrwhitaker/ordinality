@@ -83,10 +83,14 @@ pub fn receipt(byte: u8) -> LandReceipt {
 
 pub mod client_freshness;
 pub mod closure_backup;
-pub mod monitor_f3;
-
 pub mod git_closure_privacy;
-
+pub mod helpers;
+pub mod monitor_f3;
 pub mod prepare;
 pub mod stop_observation;
 pub mod tombstones;
+
+pub use closure_backup::{b, fill_id, list};
+pub use helpers::{
+    charge, root_of, scope, AcceptMarkers, FoldHasher, RingNativeHasher, SharedStorage,
+};

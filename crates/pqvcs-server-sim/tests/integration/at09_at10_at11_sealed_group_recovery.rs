@@ -12,6 +12,7 @@ use pqvcs_server_core::sealed_recovery::{
 use pqvcs_server_core::{PublishMode, StorageFs, StoragePath};
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
+use crate::common::root_of;
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }
@@ -63,15 +64,6 @@ impl JournalRootVerifier for Rfc9162Roots {
     fn root(&self) -> Option<Vec<u8>> {
         self.0.root()
     }
-}
-
-fn root_of(payloads: &[&[u8]]) -> Vec<u8> {
-    let mut verifier = Rfc9162Roots::default();
-    verifier.reset();
-    for (position, payload) in payloads.iter().enumerate() {
-        verifier.add_frame(position as u64, payload);
-    }
-    verifier.root().expect("test root")
 }
 
 fn frame(payload: &[u8]) -> Vec<u8> {

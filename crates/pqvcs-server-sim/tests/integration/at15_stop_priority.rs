@@ -1,19 +1,16 @@
 // Feature: m4-server-core, Property AT-15/AT-C03: stop-priority intake,
 // fenced land exclusion, exact retry and crash-recovery invariants.
 
-use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 
 use pqvcs_server_core::group_boundary::{StorageRole, Tuple};
 use pqvcs_server_core::rec_codec::{HashAlg, SignedHeader};
 use pqvcs_server_core::{
-    deny_entry_digest, DenyPackage, FenceToken, FloorChallenge, FloorCustodyError,
-    FloorOperatorPin, FloorQuorum, FloorReadResponse, FloorRecoveryInput, FloorStatement,
-    FloorStorageFs, LineageStatus, LineageStops, OrdinaryInstallFence, Profile, ProfileSet,
-    PublishMode, PublishReceipt, Signed, StopIntakeStatus, StopLineage, StopPriorityError,
-    StopPriorityIntake, StopPriorityRequest, StorageFailure, StorageFs, StorageObjectMetadata,
-    StoragePath, FLOOR_CONTEXT, FLOOR_READ_CONTEXT,
+    deny_entry_digest, DenyPackage, FloorChallenge, FloorCustodyError, FloorOperatorPin,
+    FloorQuorum, FloorReadResponse, FloorRecoveryInput, FloorStatement, FloorStorageFs,
+    LineageStatus, LineageStops, OrdinaryInstallFence, Profile, ProfileSet, Signed,
+    StopIntakeStatus, StopLineage, StopPriorityError, StopPriorityIntake, StopPriorityRequest,
+    StorageFailure, FLOOR_CONTEXT, FLOOR_READ_CONTEXT,
 };
 use pqvcs_server_sim::{SimFs, SimStorageFs, SimStorageOperation};
 
@@ -26,59 +23,7 @@ const ISSUER_KEY: [u8; 48] = [0x51; 48];
 const TARGET_KEY: [u8; 48] = [0x52; 48];
 const TARGET_TWO_KEY: [u8; 48] = [0x53; 48];
 
-#[derive(Clone)]
-pub(crate) struct SharedStorage {
-    inner: Rc<RefCell<SimStorageFs>>,
-}
-
-impl SharedStorage {
-    pub(crate) fn new() -> Self {
-        Self {
-            inner: Rc::new(RefCell::new(SimStorageFs::new())),
-        }
-    }
-}
-
-impl StorageFs for SharedStorage {
-    fn read_at(
-        &mut self,
-        path: &StoragePath,
-        offset: u64,
-        buf: &mut [u8],
-    ) -> Result<usize, StorageFailure> {
-        self.inner.borrow_mut().read_at(path, offset, buf)
-    }
-
-    fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
-        let mut storage = self.inner.borrow_mut();
-        StorageFs::stat(&mut *storage, path)
-    }
-    fn create_exclusive(&mut self, path: &StoragePath, bytes: &[u8]) -> Result<(), StorageFailure> {
-        self.inner.borrow_mut().create_exclusive(path, bytes)
-    }
-
-    fn publish(
-        &mut self,
-        path: &StoragePath,
-        bytes: &[u8],
-        mode: PublishMode,
-    ) -> Result<PublishReceipt, StorageFailure> {
-        self.inner.borrow_mut().publish(path, bytes, mode)
-    }
-
-    fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
-        self.inner.borrow_mut().sync_dir(path)
-    }
-}
-
-impl FloorStorageFs for SharedStorage {
-    fn object_metadata(&self, path: &StoragePath) -> Result<(u64, FenceToken), StorageFailure> {
-        self.inner
-            .borrow()
-            .metadata(path)
-            .ok_or(StorageFailure::NotFound)
-    }
-}
+pub(crate) type SharedStorage = crate::common::SharedStorage<SimStorageFs>;
 
 fn hash64(seed: u64, bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

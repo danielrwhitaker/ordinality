@@ -7,7 +7,6 @@ use pqvcs_server_core::envelope_v2::NativeHash;
 use pqvcs_server_core::identity_replay::KeyIdDerivation;
 use pqvcs_server_core::native_role_paths::NativeHeadSignatureVerifier;
 use pqvcs_server_core::note_time::{parse_publication_note, NoteSignatureVerifier};
-use pqvcs_server_core::proof_preimage::NativeHasher;
 use pqvcs_server_core::publication_pair::{PublicationHead, PublicationPaths, PublicationPins};
 use pqvcs_server_core::publication_roles::{
     PublicationLeafItem, PublicationProofBody, PublicationProofItem, PublicationProofRole,
@@ -26,6 +25,7 @@ use pqvcs_server_core::{
 use pqvcs_server_sim::SimFs;
 use std::collections::BTreeSet;
 
+use crate::common::{b, RingNativeHasher as Hasher};
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
 const JOURNAL_LOG: [u8; 16] = [0x33; 16];
@@ -41,11 +41,6 @@ const OP1: &[u8] = b"n1+aaaa";
 const OP2: &[u8] = b"n2+bbbb";
 const OP3: &[u8] = b"n3+cccc";
 
-fn b(x: &[u8]) -> Vec<u8> {
-    let mut out = (x.len() as u32).to_be_bytes().to_vec();
-    out.extend_from_slice(x);
-    out
-}
 fn u64be(x: u64) -> Vec<u8> {
     x.to_be_bytes().to_vec()
 }
@@ -128,17 +123,6 @@ fn sh() -> Vec<u8> {
 }
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
-}
-
-struct Hasher;
-impl NativeHasher for Hasher {
-    fn hash(&self, alg: HashAlg, bytes: &[u8]) -> Option<Vec<u8>> {
-        let algorithm = match alg {
-            HashAlg::Sha384 => &digest::SHA384,
-            HashAlg::Sha512 => &digest::SHA512,
-        };
-        Some(digest::digest(algorithm, bytes).as_ref().to_vec())
-    }
 }
 
 #[derive(Debug)]

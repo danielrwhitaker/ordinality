@@ -14,7 +14,6 @@ use pqvcs_server_core::checkpoint_v2::{self, CheckpointKind, CheckpointPin};
 use pqvcs_server_core::envelope_v2::NativeHash;
 use pqvcs_server_core::identity_replay::KeyIdDerivation;
 use pqvcs_server_core::note_time::{parse_publication_note, NoteSignatureVerifier};
-use pqvcs_server_core::proof_preimage::NativeHasher;
 use pqvcs_server_core::publication_pair::{
     PublicationCadence, PublicationCause, PublicationClockPins, PublicationOutcome,
     PublicationPairInput, PublicationPairPublisher, PublicationPaths, PublicationPins,
@@ -55,6 +54,7 @@ use pqvcs_server_core::witness_intake_reconciliation::{
 };
 use pqvcs_server_core::witness_quorum::WitnessQuorumReport;
 
+use crate::common::{b, RingNativeHasher as Hasher};
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
 const JOURNAL_LOG: [u8; 16] = [0x33; 16];
@@ -69,11 +69,6 @@ const OP2: &[u8] = b"n2+cccc";
 const OP3: &[u8] = b"n3+dddd";
 const OP4: &[u8] = b"n4+eeee";
 
-fn b(x: &[u8]) -> Vec<u8> {
-    let mut out = (x.len() as u32).to_be_bytes().to_vec();
-    out.extend_from_slice(x);
-    out
-}
 fn u64be(x: u64) -> Vec<u8> {
     x.to_be_bytes().to_vec()
 }
@@ -143,17 +138,6 @@ fn sh() -> Vec<u8> {
 
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
-}
-
-struct Hasher;
-impl NativeHasher for Hasher {
-    fn hash(&self, alg: HashAlg, bytes: &[u8]) -> Option<Vec<u8>> {
-        let algorithm = match alg {
-            HashAlg::Sha384 => &digest::SHA384,
-            HashAlg::Sha512 => &digest::SHA512,
-        };
-        Some(digest::digest(algorithm, bytes).as_ref().to_vec())
-    }
 }
 
 #[derive(Debug)]

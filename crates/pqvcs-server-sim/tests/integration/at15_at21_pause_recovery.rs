@@ -39,18 +39,9 @@ use crate::at15_personal_recovery::{
     authorization_input, derive_key, fixture, sign_challenges, verified_signatures,
 };
 
+use crate::common::charge;
 fn ivl(lo: u64, hi: u64) -> TimeIntervalMs {
     TimeIntervalMs::new(lo, hi).expect("valid test interval")
-}
-
-fn charge(frames: u64, event: u64, referenced: u64, proof: u64, history: u64) -> WorkCharge {
-    WorkCharge {
-        journal_frames: frames,
-        event_bytes: event,
-        referenced_bytes: referenced,
-        proof_replay_bytes: proof,
-        history_bytes: history,
-    }
 }
 
 fn obligation_input(
