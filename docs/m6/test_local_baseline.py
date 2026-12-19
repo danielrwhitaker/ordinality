@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 import sys
@@ -165,6 +168,38 @@ class ValidationTests(unittest.TestCase):
             local_baseline.split_windows_command_line('runner "two words" plain'),
             ["runner", "two words", "plain"],
         )
+
+    def test_split_command_prefix_raises_harness_failure_on_unbalanced_quotes(self) -> None:
+        with mock.patch.object(local_baseline.harness_common.os, "name", "posix"):
+            with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                local_baseline.split_command_prefix('runner "unterminated')
+        self.assertEqual(raised.exception.code, "ERR_M6_OFFLINE_RUNNER")
+        self.assertEqual(raised.exception.field, "offline.runner")
+
+    def test_base_env_creates_private_keys_dir_and_rejects_hosted_env(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            root = Path(temp_name) / "clean"
+            root.mkdir()
+            clean_env = {k: v for k, v in os.environ.items() if not local_baseline.HOSTED_ENV.fullmatch(k)}
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                env = local_baseline.base_env(root)
+            keys_dir = root / "keys"
+            self.assertTrue(keys_dir.is_dir())
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(keys_dir.stat().st_mode), 0o700)
+            self.assertEqual(env["PQVCS_KEY_DIR"], str(keys_dir))
+            self.assertTrue((root / "empty-gitconfig").is_file())
+            self.assertEqual(env["GIT_AUTHOR_NAME"], "Ordinality M6 Baseline")
+            self.assertEqual(env["GIT_AUTHOR_EMAIL"], "m6-baseline@ord.invalid")
+
+            hosted_root = Path(temp_name) / "hosted"
+            hosted_root.mkdir()
+            with mock.patch.dict(os.environ, {"ORD_HOSTED_ACCOUNT": "acme"}, clear=False):
+                with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                    local_baseline.base_env(hosted_root)
+            self.assertEqual(raised.exception.code, "ERR_M6_HOSTED_CONFIGURATION")
+            self.assertEqual(raised.exception.field, "ORD_HOSTED_ACCOUNT")
+            self.assertFalse((hosted_root / "keys").exists())
 
 
 class ArtifactTests(unittest.TestCase):

@@ -10,11 +10,9 @@ AC-01/AC-02/AC-03 product evidence.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import socket
 import subprocess
@@ -24,6 +22,21 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
+
+_DOCS_DIR = str(Path(__file__).resolve().parents[1])
+if _DOCS_DIR not in sys.path:
+    sys.path.insert(0, _DOCS_DIR)
+
+import harness_common  # noqa: E402
+from harness_common import (  # noqa: E402
+    CommandResult,
+    HarnessFailure,
+    canonical_json,
+    fail,
+    prefixed_sha384_text,
+    sha384_hex,
+    split_windows_command_line,
+)
 
 CONTRACT_SCHEMA = "pqvcs/m5-demo-contract/v1"
 RESULT_SCHEMA = "pqvcs/m5-demo-contract-result/v1"
@@ -137,79 +150,8 @@ if __name__ == "__main__":
 '''
 
 
-@dataclass
-class CommandResult:
-    argv: list[str]
-    cwd: Path
-    exit_code: int
-    stdout: str
-    stderr: str
-
-
-class HarnessFailure(Exception):
-    def __init__(self, code: str, field: str, detail: str, next_action: str = ""):
-        super().__init__(detail)
-        self.code = code
-        self.field = field
-        self.detail = detail
-        self.next_action = next_action
-
-
-def fail(code: str, field: str, detail: str, next_action: str = "") -> None:
-    raise HarnessFailure(code, field, detail, next_action)
-
-
-def canonical_json(value: Any) -> bytes:
-    return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode(
-        "utf-8"
-    )
-
-
-def sha384_hex(data: bytes) -> str:
-    return hashlib.sha384(data).hexdigest()
-
-
-def split_windows_command_line(command_line: str) -> list[str]:
-    args: list[str] = []
-    current: list[str] = []
-    started = False
-    in_quotes = False
-    pending_backslashes = 0
-    for char in command_line:
-        if char == "\\":
-            pending_backslashes += 1
-            continue
-        if char == '"':
-            current.append("\\" * (pending_backslashes // 2))
-            if pending_backslashes % 2:
-                current.append('"')
-            else:
-                in_quotes = not in_quotes
-            started = True
-            pending_backslashes = 0
-            continue
-        if pending_backslashes:
-            current.append("\\" * pending_backslashes)
-            pending_backslashes = 0
-        if char in " \t" and not in_quotes:
-            if started or current:
-                args.append("".join(current))
-                current = []
-                started = False
-            continue
-        current.append(char)
-        started = True
-    if pending_backslashes:
-        current.append("\\" * pending_backslashes)
-    if started or current:
-        args.append("".join(current))
-    return args
-
-
 def split_command_prefix(command_line: str) -> list[str]:
-    if os.name == "nt":
-        return split_windows_command_line(command_line)
-    return shlex.split(command_line)
+    return harness_common.split_command_prefix(command_line)
 
 
 def random_digest(label: str) -> str:
@@ -217,13 +159,15 @@ def random_digest(label: str) -> str:
 
 
 def parse_json_document(text: str, field: str) -> dict[str, Any]:
-    try:
-        value = json.loads(text)
-    except json.JSONDecodeError as error:
-        fail("ERR_M5_OUTPUT_NOT_JSON", field, f"expected one JSON object: {error.msg}")
-    if not isinstance(value, dict):
-        fail("ERR_M5_OUTPUT_SHAPE", field, "expected one JSON object")
-    return value
+    return harness_common.parse_json_document(
+        text,
+        field,
+        invalid_json_code="ERR_M5_OUTPUT_NOT_JSON",
+        invalid_shape_code="ERR_M5_OUTPUT_SHAPE",
+        invalid_json_prefix="expected one JSON object",
+        use_error_msg=True,
+        invalid_shape_detail="expected one JSON object",
+    )
 
 
 def run_process(
@@ -232,35 +176,25 @@ def run_process(
     env: dict[str, str],
     timeout: int = 90,
 ) -> CommandResult:
-    args = [str(part) for part in argv]
-    try:
-        proc = subprocess.run(
-            args,
-            cwd=cwd,
-            env=env,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=True,
-            timeout=timeout,
-            check=False,
-        )
-    except FileNotFoundError:
-        fail("ERR_M5_COMMAND_MISSING", "command", f"command not found: {args[0]}")
-    except subprocess.TimeoutExpired:
-        fail("ERR_M5_COMMAND_TIMEOUT", "command", f"command timed out: {args[0]}")
-    return CommandResult(args, cwd, proc.returncode, proc.stdout, proc.stderr)
+    return harness_common.run_process(
+        argv,
+        cwd,
+        env,
+        timeout=timeout,
+        missing_code="ERR_M5_COMMAND_MISSING",
+        timeout_code="ERR_M5_COMMAND_TIMEOUT",
+        error_field="command",
+        include_timeout_seconds=False,
+    )
 
 
 def require_success(result: CommandResult, field: str) -> CommandResult:
-    if result.exit_code != 0:
-        detail = result.stderr.strip() or result.stdout.strip() or "no command output"
-        fail(
-            "ERR_M5_COMMAND_FAILED",
-            field,
-            f"exit {result.exit_code} from {' '.join(result.argv)}: {detail}",
-        )
-    return result
+    return harness_common.require_success(
+        result,
+        field,
+        failed_code="ERR_M5_COMMAND_FAILED",
+        include_argv=True,
+    )
 
 
 def digest_tree(root: Path) -> str:
@@ -288,8 +222,12 @@ def count_operation(lines: list[str], wanted: str) -> int:
 
 
 def validate_sha384_digest(value: Any, field: str) -> None:
-    if not isinstance(value, str) or not re.fullmatch(r"sha384:[0-9a-f]{96}", value):
-        fail("ERR_M5_OUTPUT_SHAPE", field, "expected sha384:<96 lowercase hex digits>")
+    harness_common.validate_sha384_digest(
+        value,
+        field,
+        error_code="ERR_M5_OUTPUT_SHAPE",
+        detail="expected sha384:<96 lowercase hex digits>",
+    )
 
 
 def validate_positive_evidence(evidence: Any, field: str) -> None:
@@ -472,25 +410,13 @@ class ProductionDriver:
 
     @staticmethod
     def resolve_ord(ord_bin: str) -> str:
-        candidate = Path(ord_bin)
-        if candidate.is_file():
-            return str(candidate.resolve())
-        found = shutil.which(ord_bin)
-        if found:
-            return str(Path(found).resolve())
-        fail(
-            "ERR_M5_COMMAND_MISSING",
-            "ord",
-            f"ord binary not found: {ord_bin}",
-            "build ord or pass --ord /path/to/ord",
-        )
-        raise AssertionError("unreachable")
+        return harness_common.resolve_ord(ord_bin, missing_code="ERR_M5_COMMAND_MISSING")
 
     def run_ord(self, args: list[str], cwd: Path | None = None) -> CommandResult:
-        return run_process([self.ord_bin, *args], cwd or self.repo, self.env)
+        return harness_common.run_ord(self.ord_bin, args, cwd or self.repo, self.env, run=run_process)
 
     def run_git(self, args: list[str], cwd: Path | None = None) -> CommandResult:
-        return run_process(["git", *args], cwd or self.repo, self.env)
+        return harness_common.run_git(args, cwd or self.repo, self.env, run=run_process)
 
     def setup(self) -> None:
         self.repo.mkdir(parents=True)
@@ -689,55 +615,32 @@ class ProductionDriver:
         return value
 
     def verify_proof(self, proof: Path, cwd: Path, offline: bool) -> dict[str, Any]:
-        cwd.mkdir(parents=True, exist_ok=True)
-        command = [self.ord_bin, "proof", "verify", str(proof), "--json"]
-        if offline:
-            command = self.offline_command(command)
-        result = run_process(command, cwd, self.env)
-        require_success(result, "proof.verify.offline" if offline else "proof.verify")
-        value = parse_json_document(result.stdout, "proof.verify")
-        validate_verify_result(value, "proof.verify")
-        return value
+        return harness_common.verify_proof_command(
+            self.ord_bin,
+            proof,
+            cwd,
+            self.env,
+            offline,
+            offline_command=self.offline_command,
+            run=run_process,
+            require_ok=require_success,
+            parse_json=parse_json_document,
+            validate=validate_verify_result,
+        )
 
     def offline_command(self, command: list[str]) -> list[str]:
-        if self.offline_runner:
-            prefix = split_command_prefix(self.offline_runner)
-            if not prefix:
-                fail(
-                    "ERR_M5_OFFLINE_RUNNER_EMPTY",
-                    "offline.runner",
-                    "the caller-supplied offline runner did not contain an executable command",
-                )
-            is_m7_runner = any(
-                part.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower() == "m7-offline.py"
-                for part in prefix
-            )
-            self.offline_isolation = "m7-offline-runner" if is_m7_runner else "caller-supplied"
-            return [*prefix, *command]
-        if sys.platform.startswith("linux"):
-            unshare = shutil.which("unshare", path=self.env.get("PATH"))
-            if unshare:
-                candidates = [
-                    ("linux-unshare-user-net", [unshare, "--user", "--map-root-user", "--net"]),
-                    ("linux-unshare-net", [unshare, "--net"]),
-                ]
-                for label, prefix in candidates:
-                    probe = run_process(
-                        [*prefix, sys.executable, "-c", "pass"],
-                        self.work,
-                        self.env,
-                        timeout=10,
-                    )
-                    if probe.exit_code == 0:
-                        self.offline_isolation = label
-                        return [*prefix, *command]
-        fail(
-            "ERR_M5_OFFLINE_ISOLATION_UNAVAILABLE",
-            "offline.runner",
-            "no strong network-isolation runner is available",
-            "pass --offline-runner with a command prefix that executes the verifier with network access removed",
+        resolved, self.offline_isolation = harness_common.resolve_offline_command(
+            command,
+            offline_runner=self.offline_runner,
+            probe_cwd=self.work,
+            env=self.env,
+            split_prefix=split_command_prefix,
+            run_probe=lambda argv, cwd, env: run_process(argv, cwd, env, timeout=10),
+            empty_code="ERR_M5_OFFLINE_RUNNER_EMPTY",
+            empty_detail="the caller-supplied offline runner did not contain an executable command",
+            unavailable_code="ERR_M5_OFFLINE_ISOLATION_UNAVAILABLE",
         )
-        raise AssertionError("unreachable")
+        return resolved
 
     def probe(self) -> dict[str, Any]:
         ops_text = require_success(self.run_ord(["log", "--ops"]), "probe.ops").stdout
@@ -982,45 +885,11 @@ def self_test_verify_bundle(path: Path) -> int:
 
 
 def base_env(root: Path) -> dict[str, str]:
-    env: dict[str, str] = {}
-    for key in (
-        "PATH",
-        "PATHEXT",
-        "COMSPEC",
-        "SystemDrive",
-        "SYSTEMDRIVE",
-        "SystemRoot",
-        "SYSTEMROOT",
-        "WINDIR",
-        "HOME",
-        "USERPROFILE",
-        "LOCALAPPDATA",
-        "XDG_DATA_HOME",
-        "TEMP",
-        "TMP",
-        "TMPDIR",
-        "LANG",
-        "LC_ALL",
-        "ORD_M7_OFFLINE_BACKEND",
-        "ORD_M7_OFFLINE_SUDO",
-        "ORD_M7_OFFLINE_PROBE_RECEIPT",
-        "ORD_M7_OFFLINE_PROBE_NONCE",
-        "GITHUB_ACTIONS",
-    ):
-        value = os.environ.get(key)
-        if value is not None:
-            env[key] = value
-    env["PQVCS_KEY_DIR"] = str(root / "keys")
-    empty_gitconfig = root / "empty-gitconfig"
-    empty_gitconfig.write_text("", encoding="utf-8")
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["GIT_CONFIG_GLOBAL"] = str(empty_gitconfig)
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    env["GIT_AUTHOR_NAME"] = "Ordinality Demo"
-    env["GIT_AUTHOR_EMAIL"] = "demo@ord.invalid"
-    env["GIT_COMMITTER_NAME"] = "Ordinality Demo"
-    env["GIT_COMMITTER_EMAIL"] = "demo@ord.invalid"
-    return env
+    return harness_common.build_base_env(
+        root,
+        git_author_name="Ordinality Demo",
+        git_author_email="demo@ord.invalid",
+    )
 
 
 @dataclass
@@ -1167,10 +1036,6 @@ def run_contract_detailed(mode: str, ord_bin: str, offline_runner: str) -> Contr
 ARCHIVE_SUMMARY_FILE = "m5-demo-summary.json"
 ARCHIVE_TRANSCRIPT_FILE = "m5-demo-transcript.txt"
 ARCHIVE_DIGESTS_FILE = "m5-demo-digests.json"
-
-
-def prefixed_sha384_text(text: str) -> str:
-    return f"sha384:{sha384_hex(text.encode('utf-8'))}"
 
 
 def write_archive(archive_dir: Path, run: ContractRun) -> None:

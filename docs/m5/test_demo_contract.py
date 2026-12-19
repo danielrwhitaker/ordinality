@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "docs" / "m5"))
@@ -191,6 +193,22 @@ class HarnessValidationTests(unittest.TestCase):
             ["runner", "--flag", "two words"],
         )
 
+    def test_split_command_prefix_propagates_value_error_on_unbalanced_quotes(self) -> None:
+        with mock.patch.object(demo_contract.harness_common.os, "name", "posix"):
+            with self.assertRaises(ValueError):
+                demo_contract.split_command_prefix('runner "unterminated')
+
+    def test_base_env_does_not_create_keys_dir_or_reject_hosted_env(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_name:
+            root = Path(temp_name)
+            with mock.patch.dict(os.environ, {"ORD_HOSTED_ACCOUNT": "ignored-in-m5"}, clear=False):
+                env = demo_contract.base_env(root)
+            self.assertFalse((root / "keys").exists())
+            self.assertEqual(env["PQVCS_KEY_DIR"], str(root / "keys"))
+            self.assertTrue((root / "empty-gitconfig").is_file())
+            self.assertEqual(env["GIT_AUTHOR_NAME"], "Ordinality Demo")
+            self.assertEqual(env["GIT_AUTHOR_EMAIL"], "demo@ord.invalid")
+
 class HarnessArtifactTests(unittest.TestCase):
     def test_scripts_exist_and_reference_runner(self) -> None:
         shell = SH_PATH.read_text(encoding="utf-8")
@@ -209,6 +227,12 @@ class HarnessArtifactTests(unittest.TestCase):
             self.assertNotIn(b"\r\n", data, path.as_posix())
             self.assertTrue(data.endswith(b"\n"), path.as_posix())
         self.assertNotIn("docs\\m5", SH_PATH.read_text(encoding="utf-8"))
+
+    def test_shared_harness_common_uses_lf_line_endings(self) -> None:
+        shared_path = REPO / "docs" / "harness_common.py"
+        data = shared_path.read_bytes()
+        self.assertNotIn(b"\r\n", data, shared_path.as_posix())
+        self.assertTrue(data.endswith(b"\n"), shared_path.as_posix())
 
     def test_documentation_freezes_required_contract_terms(self) -> None:
         text = DOC_PATH.read_text(encoding="utf-8")
