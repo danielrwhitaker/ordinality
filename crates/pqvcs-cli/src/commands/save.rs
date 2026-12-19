@@ -107,47 +107,17 @@ pub fn save(args: &SaveArgs) -> Result<(), CliError> {
         return Err(CliError::NothingToSave);
     }
 
-    let attached = attached_sync_point_branch(&repo, &idx)?;
-    let now = SystemClock.now();
     let description = args.message.as_deref().unwrap_or("").as_bytes().to_vec();
-    let described_change = Change {
-        id: current.id,
-        parents: current.parents.clone(),
-        predecessors: vec![view.working_copy.clone()],
-        tree: current.tree.clone(),
-        description: description.clone(),
-        time: now,
-    };
-    let batch = repo.store().batch();
-    let described = batch.put(&described_change.encode()?)?;
-    let next_change = Change {
-        id: ChangeId::random()?,
-        parents: vec![described.clone()],
-        predecessors: Vec::new(),
-        tree: current.tree.clone(),
-        description: Vec::new(),
-        time: now,
-    };
-    let next = batch.put(&next_change.encode()?)?;
-
-    let branch = branch_to_move(&view, current.parents.first(), attached.as_deref());
-    let mut branches = view.branches().to_vec();
-    if let Some(branch) = branch {
-        branches.retain(|(name, _)| name.as_slice() != branch.as_slice());
-        branches.push((branch, described.clone()));
-    }
-    let next_view = View::new(next.clone(), branches)?;
-    batch.put(&next_view.encode()?)?;
-    batch.finish()?;
-    let op = record(
+    let recorded = record_save_commit(
         &repo,
         &mut idx,
         &signer,
-        op_type::SAVE,
-        &next_view,
-        &[described.clone(), next],
-        None,
+        &view,
+        &view.working_copy,
+        &current,
+        &description,
     )?;
+    let op = recorded.op;
 
     let mut text = format!("saved {}", current.id.render());
     if !description.is_empty() {
@@ -298,6 +268,82 @@ fn create_agent_proof(
     // reference in the agent authorization evidence.
     repo.store().put(&signed_warrant.payload)?;
     Ok(repo.store().object_path(&warrant_object))
+}
+
+/// Result of recording a save commit shared by `ord save` and `ord proof create`.
+pub(super) struct RecordedSave {
+    /// The recorded `op_type::SAVE` operation ID.
+    pub(super) op: ObjectId,
+    /// The logical timestamp used for the saved change.
+    pub(super) now: u64,
+}
+
+/// Records the described save change, advances the resolved attached branch
+/// (or `main`), and appends `op_type::SAVE`.
+pub(super) fn record_save_commit(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &crate::keys::Signer,
+    view: &View,
+    base_revision: &ObjectId,
+    current: &Change,
+    description: &[u8],
+) -> Result<RecordedSave, CliError> {
+    let now = SystemClock.now();
+    let described_change = Change {
+        id: current.id,
+        parents: current.parents.clone(),
+        predecessors: vec![base_revision.clone()],
+        tree: current.tree.clone(),
+        description: description.to_vec(),
+        time: now,
+    };
+    let described = repo.store().put(&described_change.encode()?)?;
+    record_saved_revision(repo, idx, signer, view, &described, &described_change, now)
+}
+
+/// Advances the resolved attached branch (or `main`) to an already-persisted
+/// revision, creates the next working-copy change, and appends `op_type::SAVE`.
+pub(super) fn record_saved_revision(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &crate::keys::Signer,
+    view: &View,
+    saved_revision: &ObjectId,
+    saved_change: &Change,
+    now: u64,
+) -> Result<RecordedSave, CliError> {
+    let attached = attached_sync_point_branch(repo, idx)?;
+    let batch = repo.store().batch();
+    let next_change = Change {
+        id: ChangeId::random()?,
+        parents: vec![saved_revision.clone()],
+        predecessors: Vec::new(),
+        tree: saved_change.tree.clone(),
+        description: Vec::new(),
+        time: now,
+    };
+    let next = batch.put(&next_change.encode()?)?;
+
+    let branch = branch_to_move(view, saved_change.parents.first(), attached.as_deref());
+    let mut branches = view.branches().to_vec();
+    if let Some(branch) = branch {
+        branches.retain(|(name, _)| name.as_slice() != branch.as_slice());
+        branches.push((branch, saved_revision.clone()));
+    }
+    let next_view = View::new(next.clone(), branches)?;
+    batch.put(&next_view.encode()?)?;
+    batch.finish()?;
+    let op = record(
+        repo,
+        idx,
+        signer,
+        op_type::SAVE,
+        &next_view,
+        &[saved_revision.clone(), next],
+        None,
+    )?;
+    Ok(RecordedSave { op, now })
 }
 
 pub(crate) fn attached_sync_point_branch(

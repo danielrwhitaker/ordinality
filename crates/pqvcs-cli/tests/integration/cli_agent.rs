@@ -436,6 +436,36 @@ fn proof_scope_child(work: &Path) {
     assert!(!refusal.contains("\"proof_digest\""), "{refusal}");
     assert_eq!(mutation_oracle(work), before);
     assert!(!fault_dir.join("index-done.reached").exists());
+
+    // Human mode prints readable refusal details and next action instead of JSON.
+    fs::write(demo.join("out-of-scope.txt"), b"first refused path\n").unwrap();
+    let human_negative = Command::new(binary())
+        .args(["proof", "create", "--warrant", &warrant])
+        .current_dir(work)
+        .env("ORD_TEST_FAULT", "index-done")
+        .env("ORD_TEST_FAULT_DIR", &fault_dir)
+        .output()
+        .unwrap();
+    let _ = fs::remove_file(demo.join("out-of-scope.txt"));
+    assert_eq!(human_negative.status.code(), Some(1));
+    let human_refusal = String::from_utf8(human_negative.stdout).unwrap();
+    assert!(
+        !human_refusal.trim_start().starts_with('{'),
+        "human mode printed raw JSON: {human_refusal}"
+    );
+    for needle in [
+        "proof refused: ERR_ACW_SCOPE at warrant.paths",
+        "demo/out-of-scope.txt",
+        "expected scope: demo/allowed.txt",
+        "next action: reissue the agent change warrant with demo/out-of-scope.txt",
+    ] {
+        assert!(
+            human_refusal.contains(needle),
+            "missing {needle}: {human_refusal}"
+        );
+    }
+    assert_eq!(mutation_oracle(work), before);
+    assert!(!fault_dir.join("index-done.reached").exists());
 }
 
 /// The agent command's child. It is ignored in the outer run; `ord agent`

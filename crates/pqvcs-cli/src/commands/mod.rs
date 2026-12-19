@@ -7,6 +7,7 @@ pub mod hosted;
 pub mod init;
 pub mod log;
 pub mod proof_create;
+pub(crate) mod proof_output;
 pub mod proof_show;
 pub mod proof_verify;
 pub mod resolve;
