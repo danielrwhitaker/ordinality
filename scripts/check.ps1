@@ -13,8 +13,8 @@
 #                 Windows CI shards (or the FaultTests archive when combined
 #                 with -CiLane FaultTests).
 #   -CiStatic     run the Windows CI static checks (fmt, build firewall, all
-#                 three Clippy passes, standalone format conformance, doctests,
-#                 and cargo-deny).
+#                 four Clippy passes, standalone format conformance, doctests,
+#                 hosted-client unit tests, and cargo-deny).
 #   -CiLane       run a single Windows CI secondary test suite (FaultTests,
 #                 NoDefaultTests, or E5). FaultTests may also be combined with
 #                 -CiBuild and -ArchiveFile to build a shared fault archive, or
@@ -398,9 +398,11 @@ try {
         ClippyDefault = "static"
         ClippyFault = "static"
         ClippyNoDefault = "static"
+        ClippyHostedClient = "static"
         StandaloneFormat = "static"
         M5Corpus = "static"
         DocTests = "static"
+        HostedClientTests = "static"
         CargoDeny = "static"
         FaultTests = "lane:FaultTests"
         NoDefaultTests = "lane:NoDefaultTests"
@@ -633,13 +635,17 @@ try {
     # - fault-injection: pqvcs-cli's lib hooks and fault_integration test.
     # - --no-default-features: the four interim-backend libs, the pqvcs-sign
     #   and ord binaries, and the integration/backend_integration tests.
-    # Extend these target lists if new fault-injection or interim-backend
-    # binaries, crates, or integration tests are added.
+    # - hosted-client: pqvcs-cli's opt-in hosted_transport lib module.
+    # Extend these target lists if new fault-injection, interim-backend, or
+    # hosted-client binaries, crates, or integration tests are added.
     if (Test-StepEnabled "ClippyFault") {
         Step "cargo clippy (fault injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings }
     }
     if (Test-StepEnabled "ClippyNoDefault") {
         Step "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interim --lib --bin pqvcs-sign --bin ord --test integration --test backend_integration -- -D warnings }
+    }
+    if (Test-StepEnabled "ClippyHostedClient") {
+        Step "cargo clippy (hosted-client)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli --lib --features hosted-client -- -D warnings }
     }
     if (Test-StepEnabled "StandaloneFormat") {
         $pythonCommand = Resolve-PythonCommand "the standalone format publication conformance tests"
@@ -671,6 +677,9 @@ try {
     } elseif ($CiStatic) {
         if (Test-StepEnabled "DocTests") {
             Step "cargo test --doc" { Invoke-DocTests }
+        }
+        if (Test-StepEnabled "HostedClientTests") {
+            Step-TestRun "cargo test (hosted-client)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --lib --features hosted-client hosted_transport }
         }
     } elseif ($CiLane -ne "") {
         if (Test-StepEnabled "E5") {
@@ -818,6 +827,9 @@ try {
         if (Test-StepEnabled "DocTests") {
             Step "cargo test --doc" { Invoke-DocTests }
         }
+        if (Test-StepEnabled "HostedClientTests") {
+            Step-TestRun "cargo test (hosted-client)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --lib --features hosted-client hosted_transport }
+        }
         if ($Quick) {
             Write-Host "==> skipping the no-default-features and checkout crash-safety test runs (-Quick)" -ForegroundColor Yellow
         } else {
@@ -839,6 +851,9 @@ try {
             Step-TestRun "cargo test (checkout crash safety)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration prop_checkout_safety }
             Step-TestRun "cargo test (bridge crash safety)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration backend_prop_git_crash }
             Step-TestRun "cargo test (export fault injection)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration export_fault_env }
+        }
+        if (Test-StepEnabled "HostedClientTests") {
+            Step-TestRun "cargo test (hosted-client)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --lib --features hosted-client hosted_transport }
         }
     }
     if (Test-StepEnabled "CargoDeny") {

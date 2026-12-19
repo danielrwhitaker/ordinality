@@ -32,6 +32,8 @@ When iterating on a targeted change, you can run the individual guardrails direc
 - Lint (workspace): `cargo clippy --locked --workspace --all-targets -- -D warnings`
 - Lint (fault injection): `cargo clippy --locked -p pqvcs-cli --all-targets --features fault-injection -- -D warnings`
 - Lint (no default features): `cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --all-targets --no-default-features -- -D warnings`
+- Lint (hosted-client): `cargo clippy --locked -p pqvcs-cli --lib --features hosted-client -- -D warnings`
+- Unit tests (hosted-client): `cargo test --locked -p pqvcs-cli --lib --features hosted-client hosted_transport`
 - Dependency and license policy: `cargo deny --locked --all-features check`
 - Signing action tests (Linux, offline): `bash scripts/onramp-action-test.sh [default|strict]` (also run for both profiles by `scripts/check.sh` and `scripts/check.sh --ci-static` on Linux)
 - GitHub Actions SHA pinning: `python3 scripts/check-action-pins.py`
@@ -55,7 +57,7 @@ Enable the repository's tracked Git hooks once per clone (`core.hooksPath=.githo
 For local worker tasks requesting Cargo checks, Clippy and relevant tests, run
 `bash scripts/check.sh --worker -p <package> -E '<nextest filter>'` (Git Bash
 on Windows, Python 3 and nextest required). This runs formatting, build
-firewall, all three Clippy configurations, and the selected nextest tests
+firewall, all four Clippy configurations, and the selected nextest tests
 (plus the conditional M4 regression selection below when triggered by
 `scripts/automation/review_check.py`). It does not replace full validation or
 the pre-push hook.
