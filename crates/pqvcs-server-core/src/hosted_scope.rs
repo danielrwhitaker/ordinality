@@ -25,7 +25,9 @@ use std::fmt;
 
 use aws_lc_rs::digest;
 
-use crate::change_proof::{canonical_policy_digest, ProofEnvelope, ProofRecord, RecordKind};
+use crate::change_proof::{
+    canonical_policy_digest, ProofEnvelope, ProofRecord, ProofTrustAnchors, RecordKind,
+};
 use crate::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedPolicyPin, HostedScope, RetentionTerms,
     TransferKind,
@@ -547,6 +549,7 @@ pub struct PolicyPublishReport {
 #[derive(Debug, Default)]
 pub struct HostedScopeService {
     enrollments: BTreeMap<HostedScope, EnrollmentPreview>,
+    proof_trust_anchors: BTreeMap<HostedScope, ProofTrustAnchors>,
     grants: BTreeMap<(HostedScope, [u8; 16]), BTreeSet<HostedGrant>>,
     mutations: BTreeMap<MutationKey, IdempotencyRecord>,
     enrollment_mutations: BTreeMap<EnrollmentKey, IdempotencyRecord>,
@@ -564,6 +567,27 @@ impl HostedScopeService {
     /// Constructs empty service state.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enrolls cryptographic proof trust anchors for an already enrolled scope.
+    ///
+    /// Proof-retaining services fail closed unless trust anchors have been
+    /// explicitly enrolled for the target scope.
+    pub fn set_proof_trust_anchors(
+        &mut self,
+        scope: &HostedScope,
+        anchors: ProofTrustAnchors,
+    ) -> Result<(), HostedScopeError> {
+        if !self.enrollments.contains_key(scope) || anchors.is_empty() {
+            return Err(HostedScopeError::MalformedInput("proof trust anchors"));
+        }
+        self.proof_trust_anchors.insert(scope.clone(), anchors);
+        Ok(())
+    }
+
+    /// Returns the enrolled cryptographic proof trust anchors for `scope`, if any.
+    pub fn proof_trust_anchors(&self, scope: &HostedScope) -> Option<&ProofTrustAnchors> {
+        self.proof_trust_anchors.get(scope)
     }
 
     /// Validates and returns the exact enrollment preview without mutating service

@@ -29,7 +29,8 @@ use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_core::change_proof::{
-    self, canonical_policy_digest, object_closure_roots, RecordKind,
+    self, canonical_policy_digest, object_closure_roots, ProofTrustAnchors, RecordKind,
+    TrustedProofKey,
 };
 use pqvcs_server_core::error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_core::hosted_archive::{
@@ -1077,14 +1078,74 @@ fn publish_policy(
     assert_eq!(sync.result, release_bytes);
 }
 
+type RawTrustKey = (Vec<u8>, Vec<u8>);
+
+fn load_repo_trust_anchors(work: &Path) -> (ProofTrustAnchors, Vec<RawTrustKey>) {
+    let signers_dir = work.join(".sor/signers");
+    let mut keys = Vec::new();
+    let mut raw_keys = Vec::new();
+    for entry in fs::read_dir(&signers_dir).expect("read .sor/signers") {
+        let entry = entry.expect("signer entry");
+        if !entry.file_type().expect("file type").is_file() {
+            continue;
+        }
+        let bytes = fs::read(entry.path()).expect("read signer public key file");
+        let pk_file = PublicKeyFile::decode(&bytes).expect("decode PublicKeyFile");
+        let alg = pk_file.key.alg().id().to_vec();
+        let pk = pk_file.key.encode();
+        keys.push(TrustedProofKey::new(alg.clone(), pk.clone()).expect("trusted proof key"));
+        raw_keys.push((alg, pk));
+    }
+    assert!(
+        !keys.is_empty(),
+        "expected at least one enrolled signer key"
+    );
+    let anchors = ProofTrustAnchors::new(keys)
+        .expect("trust anchors")
+        .with_verifier(pqvcs_hosted_service::kernel_proof_verifier());
+    (anchors, raw_keys)
+}
+
+fn control_trust_anchors(addr: SocketAddr, scope: &HostedScope, trust_keys: &[(Vec<u8>, Vec<u8>)]) {
+    let alice = client(addr, "alice", b'a');
+    let refs: Vec<(&[u8], &[u8])> = trust_keys
+        .iter()
+        .map(|(alg, pk)| (alg.as_slice(), pk.as_slice()))
+        .collect();
+    let response = exchange(
+        &alice,
+        control_wire(scope),
+        "review",
+        "trust-anchors-1",
+        payload::trust_anchors(&control_wire(scope), &refs),
+    );
+    assert_eq!(response.outcome, "host-accepted");
+}
+
+fn proof_eval_time(proof_bytes: &[u8], fallback_ms: u64) -> u64 {
+    change_proof::decode(proof_bytes)
+        .ok()
+        .and_then(|env| {
+            env.record(RecordKind::Warrant)
+                .and_then(|record| record.uint(19))
+        })
+        .map_or(fallback_ms, |not_before| not_before.max(fallback_ms))
+}
+
 fn ingest_review(addr: SocketAddr, scope: &HostedScope, proof_bytes: &[u8]) -> ([u8; 16], u64) {
     let alice = client(addr, "alice", b'a');
+    let eval_time = proof_eval_time(proof_bytes, 100);
     let response = exchange(
         &alice,
         control_wire(scope),
         "review",
         "journey-proof-ingest",
-        payload::proof(&control_wire(scope), b"journey-proof", proof_bytes, 100),
+        payload::proof(
+            &control_wire(scope),
+            b"journey-proof",
+            proof_bytes,
+            eval_time,
+        ),
     );
     assert_eq!(response.outcome, "host-accepted");
     let (_, subject, duplicates, _) = payload::ingest_result(&response.result).unwrap();
@@ -1095,7 +1156,7 @@ fn ingest_review(addr: SocketAddr, scope: &HostedScope, proof_bytes: &[u8]) -> (
         wire.clone(),
         "review",
         "journey-claim",
-        payload::claim(&wire, subject, 0, 130),
+        payload::claim(&wire, subject, 0, eval_time + 30),
     );
     assert_eq!(claim.outcome, "host-accepted");
     let handoff = exchange(
@@ -1103,7 +1164,14 @@ fn ingest_review(addr: SocketAddr, scope: &HostedScope, proof_bytes: &[u8]) -> (
         wire.clone(),
         "review",
         "journey-handoff",
-        payload::handoff(&wire, subject, 1, 140, b"bob", b"cross-restart review"),
+        payload::handoff(
+            &wire,
+            subject,
+            1,
+            eval_time + 40,
+            b"bob",
+            b"cross-restart review",
+        ),
     );
     assert_eq!(handoff.outcome, "host-accepted");
     (subject, 2)
@@ -1268,7 +1336,10 @@ fn archive_enrollment(scope: &HostedScope) -> EnrollmentPreview {
     .unwrap()
 }
 
-fn archive_scope_service(scope: &HostedScope) -> HostedScopeService {
+fn archive_scope_service(
+    scope: &HostedScope,
+    trust_anchors: &ProofTrustAnchors,
+) -> HostedScopeService {
     let mut scopes = HostedScopeService::new();
     let admin_grants = BTreeSet::from([
         HostedGrant::EnrolledReader,
@@ -1293,6 +1364,9 @@ fn archive_scope_service(scope: &HostedScope) -> HostedScopeService {
         .unwrap();
     assert!(matches!(outcome, HostOutcome::Accepted(_)));
     scopes
+        .set_proof_trust_anchors(scope, trust_anchors.clone())
+        .unwrap();
+    scopes
 }
 
 struct ArchiveJourney {
@@ -1301,16 +1375,18 @@ struct ArchiveJourney {
     scope: HostedScope,
     caller: HostedCaller,
     proof_ids: Vec<[u8; 48]>,
+    last_now_ms: u64,
 }
 
 impl ArchiveJourney {
-    fn new(scope: &HostedScope, dir: &Path) -> Self {
+    fn new(scope: &HostedScope, dir: &Path, trust_anchors: &ProofTrustAnchors) -> Self {
         Self {
             worker: LifecycleWorker::new(FileStore::new(dir.to_path_buf())),
-            scopes: archive_scope_service(scope),
+            scopes: archive_scope_service(scope, trust_anchors),
             scope: scope.clone(),
             caller: HostedCaller::enrolled(scope.team_id, ARCHIVE_CLIENT),
             proof_ids: Vec::new(),
+            last_now_ms: 1_000,
         }
     }
 
@@ -1373,13 +1449,15 @@ impl ArchiveJourney {
             aggregate_bytes: preview.aggregate_bytes,
         };
         let request = HostedRequestId::new(format!("archive-{index}").into_bytes()).unwrap();
+        let now_ms = proof_eval_time(&input.proof_bytes, 1_000) + index as u64;
+        self.last_now_ms = self.last_now_ms.max(now_ms);
         let outcome = self
             .worker
             .retain_proof_set(
                 self.caller,
                 &request,
                 &input,
-                1_000 + index as u64,
+                now_ms,
                 &self.scopes,
                 &expected,
             )
@@ -1399,7 +1477,7 @@ impl ArchiveJourney {
                 &request,
                 &self.scope,
                 &self.proof_ids,
-                5_000,
+                self.last_now_ms + 1_000,
                 &self.scopes,
             )
             .unwrap();
@@ -1581,8 +1659,10 @@ fn protected_agent_journey_across_two_roster_rotation_cuts() {
     assert_eq!(epoch0_proofs.len(), 2);
     let first_v1 = fs::read(sor.work().join(&epoch0_proofs[0])).unwrap();
     let hosted_scope = hosted_scope_from_proof(&first_v1);
+    let (trust_anchors, trust_keys) = load_repo_trust_anchors(&sor.work());
     let policy_key = KeyPair::generate(Profile::Strict).unwrap();
     control_enroll(control.addr, &hosted_scope, &policy_key);
+    control_trust_anchors(control.addr, &hosted_scope, &trust_keys);
     let (key_file, policy0, digest0) = policy_release(&policy_key, &hosted_scope, 0, None);
     publish_policy(control.addr, &hosted_scope, &key_file, &policy0, 0);
     let (_, policy1, digest1) = policy_release(&policy_key, &hosted_scope, 1, Some(digest0));
@@ -1590,7 +1670,11 @@ fn protected_agent_journey_across_two_roster_rotation_cuts() {
     let (review_subject, review_revision) = ingest_review(control.addr, &hosted_scope, &first_v1);
     let refusal_report = fs::read(artifacts.join("epoch0-acw-refusal.json")).unwrap();
     ingest_acw_refusal_report(control.addr, &hosted_scope, &refusal_report);
-    let mut archive = ArchiveJourney::new(&hosted_scope, &sor.dir().join("archive-state"));
+    let mut archive = ArchiveJourney::new(
+        &hosted_scope,
+        &sor.dir().join("archive-state"),
+        &trust_anchors,
+    );
     let mut processed = Vec::new();
     let mut expected_before = Vec::new();
     for (index, proof) in epoch0_proofs.iter().enumerate() {

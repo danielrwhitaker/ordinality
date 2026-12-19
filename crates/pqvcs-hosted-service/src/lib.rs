@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use aws_lc_rs::digest::{digest, SHA384};
@@ -25,10 +26,14 @@ use pqvcs_hosted_net::{
     ServiceHandler, TransportError,
 };
 use pqvcs_hosted_store::{HostedStateStore, PendingResolution};
-use pqvcs_kernel::crypto::keys::Profile;
+use pqvcs_kernel::crypto::keys::{Profile, PublicKey, SigAlgorithm};
+use pqvcs_kernel::crypto::{verify_signature, Signature};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, StoredRecord};
-use pqvcs_server_core::change_proof::{self, ProofRecord, RecordKind};
+use pqvcs_server_core::change_proof::{
+    self, ProofRecord, ProofSignatureVerifier, ProofTrustAnchors, RecordKind,
+    SignatureVerificationRefusal, TrustedProofKey,
+};
 use pqvcs_server_core::error::StorageFailure;
 use pqvcs_server_core::hosted_archive::{
     preview_proof_set, ArchivePreviewItem, ArchiveReceipt, CancellationReceipt, DeletionReport,
@@ -54,11 +59,38 @@ const MAX_EVENTS: usize = 65_536;
 const EV_ENROLL: u64 = 1;
 const EV_POLICY: u64 = 2;
 const EV_REVIEW: u64 = 3;
+
+#[derive(Debug)]
+struct KernelProofSignatureVerifier;
+
+impl ProofSignatureVerifier for KernelProofSignatureVerifier {
+    fn verify_signature(
+        &self,
+        algorithm: &[u8],
+        public_key_bytes: &[u8],
+        payload: &[u8],
+        signature: &[u8],
+    ) -> Result<(), SignatureVerificationRefusal> {
+        let alg = SigAlgorithm::from_id(algorithm)
+            .ok_or(SignatureVerificationRefusal::UnsupportedAlgorithm)?;
+        let pk = PublicKey::from_encoded(alg, public_key_bytes)
+            .map_err(|_| SignatureVerificationRefusal::Malformed)?;
+        let sig = Signature::new(alg, signature.to_vec());
+        verify_signature(&pk, payload, &sig).map_err(|_| SignatureVerificationRefusal::Invalid)
+    }
+}
+
+/// Returns a kernel-backed proof signature verifier supporting strict, interim,
+/// and RFC composite algorithms.
+pub fn kernel_proof_verifier() -> Arc<dyn ProofSignatureVerifier> {
+    Arc::new(KernelProofSignatureVerifier)
+}
 const R_PROOF: u64 = 1;
 const R_REPORT: u64 = 2;
 const R_CLAIM: u64 = 3;
 const R_HANDOFF: u64 = 4;
 const R_REVIEWED: u64 = 5;
+const R_TRUST_ANCHORS: u64 = 6;
 const R_GET: u64 = 20;
 const R_LIST: u64 = 21;
 
@@ -377,6 +409,40 @@ impl<S: HostedStateStore> Plane<S> {
         }
         let mut r = Reader::new(body);
         match op {
+            R_TRUST_ANCHORS => {
+                let count = usize::try_from(r.n().map_err(|_| bad())?).map_err(|_| bad())?;
+                if count == 0 || count > 32 {
+                    return Err(bad());
+                }
+                let mut keys = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let alg = rb(&mut r)?;
+                    let pk = rb(&mut r)?;
+                    let key = TrustedProofKey::new(alg, pk).map_err(|_| bad())?;
+                    keys.push(key);
+                }
+                done(&r, body.len())?;
+                let caller = principal(actor);
+                if !self
+                    .scopes
+                    .has_grant(&scope, caller, HostedGrant::PolicyPublisher)
+                    && !self
+                        .scopes
+                        .has_grant(&scope, caller, HostedGrant::RetentionAdministrator)
+                {
+                    return Ok(Applied::new("host-deny-scope", Vec::new(), false));
+                }
+                let anchors = ProofTrustAnchors::new(keys)
+                    .map_err(|_| bad())?
+                    .with_verifier(kernel_proof_verifier());
+                self.scopes
+                    .set_proof_trust_anchors(&scope, anchors.clone())
+                    .map_err(|e| rej(e.to_string()))?;
+                self.queue
+                    .set_trust_anchors(scope, anchors)
+                    .map_err(|e| rej(e.to_string()))?;
+                Ok(Applied::new("host-accepted", Vec::new(), true))
+            }
             R_PROOF => {
                 let input = ProofIngest::new(
                     rb(&mut r)?,
@@ -1016,6 +1082,17 @@ pub mod payload {
             let _ = put_b(&mut out, identity.as_bytes());
         }
         out
+    }
+
+    /// Encodes scope proof trust anchors as `(algorithm, public_key)` pairs.
+    pub fn trust_anchors(scope: &WireScope, keys: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let mut body = Vec::new();
+        let _ = put_n(&mut body, keys.len());
+        for (alg, pk) in keys {
+            let _ = put_b(&mut body, alg);
+            let _ = put_b(&mut body, pk);
+        }
+        scoped(scope, R_TRUST_ANCHORS, body)
     }
 
     /// Encodes a signed policy release and its publisher public-key file.

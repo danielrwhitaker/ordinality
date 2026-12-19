@@ -533,6 +533,9 @@ fn m6_journey_complete_exit_path_rehearsal() {
 
     let mut archive = HostedArchiveService::new();
     let mut archive_store = SimArchiveStore::new();
+    scopes
+        .set_proof_trust_anchors(&alpha, unenrolled.trust_anchors.clone())
+        .expect("register journey proof trust anchors");
     let retained = archive
         .retain_proof_set(
             alpha_a1,
@@ -550,6 +553,9 @@ fn m6_journey_complete_exit_path_rehearsal() {
     assert!(archive_store.counts().publish > 0);
 
     let mut queue = SharedExceptionQueue::new();
+    queue
+        .set_trust_anchors(alpha.clone(), unenrolled.trust_anchors.clone())
+        .expect("register journey queue trust anchors");
     let proof_ingest = ProofIngest::new(
         b"journey-proof-delivery".to_vec(),
         unenrolled.proof_bytes.clone(),

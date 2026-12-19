@@ -41,6 +41,7 @@ use super::m6_journey::{
     CLIENT_B1, SVC_ARCHIVE_INTAKE_MS, SVC_CANCEL_MS, SVC_REVIEW_MS,
 };
 use super::m6_witness::positive_receipt_for_journey;
+use crate::common::m6_signed_proof::load_repo_trust_anchors;
 
 const ALLOWED_PATH: &str = "demo/allowed.txt";
 const OUT_OF_SCOPE_PATH: &str = "demo/out-of-scope.txt";
@@ -396,6 +397,7 @@ fn produce_agent_pilot_proof() -> PilotProduction {
     );
     let verify_exit_code = original_verify.status.code().unwrap_or(1);
     let objects = archive_objects_for_proof(&repo, &proof_bytes);
+    let trust_anchors = load_repo_trust_anchors(&repo, true);
 
     let mut stderr_bytes = init.stderr;
     stderr_bytes.extend_from_slice(&agent.stderr);
@@ -404,6 +406,7 @@ fn produce_agent_pilot_proof() -> PilotProduction {
         produced: ProducedProof {
             proof_bytes,
             objects,
+            trust_anchors,
             original_verify_stdout: original_verify.stdout,
             create_stdout,
             stderr_bytes,
@@ -539,12 +542,23 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
 
     let mut archive = HostedArchiveService::new();
     let mut archive_store = SimArchiveStore::new();
+    scopes
+        .set_proof_trust_anchors(&alpha, pilot.produced.trust_anchors.clone())
+        .expect("register pilot proof trust anchors");
+    let warrant_not_before = pqvcs_server_core::change_proof::decode(&pilot.produced.proof_bytes)
+        .expect("pilot proof decodes")
+        .record(RecordKind::Warrant)
+        .and_then(|record| record.uint(19))
+        .expect("pilot warrant notBefore");
+    let pilot_intake_ms = warrant_not_before.max(SVC_ARCHIVE_INTAKE_MS);
+    let pilot_review_ms = pilot_intake_ms.max(SVC_REVIEW_MS);
+    let pilot_cancel_ms = pilot_intake_ms + (SVC_CANCEL_MS - SVC_ARCHIVE_INTAKE_MS);
     let retained = archive
         .retain_proof_set(
             alpha_a1,
             &request("pilot-retain-proof"),
             &proof_input,
-            SVC_ARCHIVE_INTAKE_MS,
+            pilot_intake_ms,
             &scopes,
             &mut archive_store,
         )
@@ -554,11 +568,14 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
     };
 
     let mut queue = SharedExceptionQueue::new();
+    queue
+        .set_trust_anchors(alpha.clone(), pilot.produced.trust_anchors.clone())
+        .expect("register pilot queue trust anchors");
     let proof_ingest = ProofIngest::new(
         b"pilot-proof-delivery".to_vec(),
         pilot.produced.proof_bytes.clone(),
         service_projection(),
-        SVC_REVIEW_MS,
+        pilot_review_ms,
     )
     .expect("proof ingest input");
     let accepted_subject = match queue
@@ -620,7 +637,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
         .expect("failure projection"),
         vec![OUT_OF_SCOPE_PATH.as_bytes().to_vec()],
         service_projection(),
-        SVC_REVIEW_MS + 10,
+        pilot_review_ms + 10,
     )
     .expect("report input");
     let report_subject = match queue
@@ -667,7 +684,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
             report_subject,
             b"reviewer-a1",
             0,
-            SVC_REVIEW_MS + 20
+            pilot_review_ms + 20
         ),
         Ok(1)
     );
@@ -677,7 +694,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
             report_subject,
             b"reviewer-a1",
             1,
-            SVC_REVIEW_MS + 30,
+            pilot_review_ms + 30,
             b"reviewer-a2",
             b"pilot exception handoff",
         ),
@@ -689,7 +706,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
             report_subject,
             b"reviewer-a1",
             1,
-            SVC_REVIEW_MS + 40,
+            pilot_review_ms + 40,
             b"stale pilot update",
         )
         .expect_err("stale reviewer update must fail closed");
@@ -706,7 +723,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
             report_subject,
             b"reviewer-a2",
             2,
-            SVC_REVIEW_MS + 50,
+            pilot_review_ms + 50,
             b"pilot exception understood",
         ),
         Ok(3)
@@ -721,7 +738,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
         &request("pilot-beta-export-denied"),
         &alpha,
         &BTreeSet::from([archive_receipt.proof_id]),
-        SVC_ARCHIVE_INTAKE_MS,
+        pilot_intake_ms,
         &scopes,
     );
     assert!(matches!(beta_export, Ok(HostOutcome::DenyScope)));
@@ -743,7 +760,7 @@ fn m6_pilot_internal_synthetic_walkthrough_records_g2_evidence() {
     };
 
     let cancelled = archive
-        .cancel_service(alpha_admin, &alpha, SVC_CANCEL_MS, &scopes)
+        .cancel_service(alpha_admin, &alpha, pilot_cancel_ms, &scopes)
         .expect("cancellation evaluates");
     let HostOutcome::Accepted(cancellation) = cancelled else {
         panic!("cancellation must be accepted: {cancelled:?}");

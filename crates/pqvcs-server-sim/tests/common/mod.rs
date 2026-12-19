@@ -86,6 +86,7 @@ pub mod closure_backup;
 pub mod monitor_f3;
 
 pub mod git_closure_privacy;
+pub mod m6_signed_proof;
 
 pub mod prepare;
 pub mod stop_observation;

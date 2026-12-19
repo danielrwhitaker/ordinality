@@ -20,7 +20,9 @@ use std::fmt;
 
 use aws_lc_rs::digest;
 
-use crate::change_proof::{evaluate_at_with_objects, ProofEnvelope, ProofVerdict};
+use crate::change_proof::{
+    evaluate_verified_with_objects, ProofEnvelope, ProofVerdict, RefusalCode,
+};
 use crate::error::StorageFailure;
 use crate::hosted_enrollment::{EvidenceClass, HostedScope};
 use crate::hosted_scope::{
@@ -1262,6 +1264,16 @@ fn prepare_proof_set(
             "proof evidence disclosure",
         ));
     }
+    if let Some(caller_time) = input.evaluation_time_ms {
+        if caller_time < now_ms {
+            return Err(HostedArchiveError::MalformedInput("evaluation time"));
+        }
+    }
+    let Some(trust_anchors) = scope_service.proof_trust_anchors(&input.scope) else {
+        return Err(HostedArchiveError::ProofRefused(
+            RefusalCode::AcwSignatureInvalid.as_str(),
+        ));
+    };
     let closure_roots = crate::change_proof::object_closure_roots(&bundle.envelope);
     let mut supplied_closure = BTreeSet::new();
     let mut evaluation_objects = BTreeMap::new();
@@ -1291,10 +1303,11 @@ fn prepare_proof_set(
             return Err(HostedArchiveError::MalformedInput("object content id"));
         }
     }
-    let proof_digest = match evaluate_at_with_objects(
+    let proof_digest = match evaluate_verified_with_objects(
         &input.proof_bytes,
-        input.evaluation_time_ms,
+        now_ms,
         &evaluation_objects,
+        trust_anchors,
     ) {
         ProofVerdict::Accepted(accepted) => accepted.digests.change_proof_envelope,
         ProofVerdict::Refused(refusal) => {
@@ -1302,6 +1315,22 @@ fn prepare_proof_set(
         }
         ProofVerdict::Incomplete(_) => return Err(HostedArchiveError::ProofIncomplete),
     };
+    if let Some(caller_time) = input.evaluation_time_ms {
+        if caller_time > now_ms {
+            match evaluate_verified_with_objects(
+                &input.proof_bytes,
+                caller_time,
+                &evaluation_objects,
+                trust_anchors,
+            ) {
+                ProofVerdict::Accepted(_) => {}
+                ProofVerdict::Refused(refusal) => {
+                    return Err(HostedArchiveError::ProofRefused(refusal.code_str()))
+                }
+                ProofVerdict::Incomplete(_) => return Err(HostedArchiveError::ProofIncomplete),
+            }
+        }
+    }
     let closure_roots = crate::change_proof::checked_object_closure_roots(&bundle.envelope)
         .map_err(|error| HostedArchiveError::ProofRefused(error.code_str()))?;
     if supplied_closure != closure_roots {
@@ -1340,7 +1369,7 @@ fn prepare_proof_set(
         inventory_revision: 0,
         intake_time_ms: now_ms,
         expires_at_ms,
-        evaluation_time_ms: input.evaluation_time_ms,
+        evaluation_time_ms: Some(input.evaluation_time_ms.unwrap_or(now_ms)),
         object_roots: input.object_roots.clone(),
         objects,
     })))
@@ -1358,6 +1387,9 @@ fn object_closure_incomplete(objects: &[ArchivedObject]) -> Result<bool, HostedA
         .map_err(|error| HostedArchiveError::ProofRefused(error.code()))?;
     let required = crate::change_proof::checked_object_closure_roots(&bundle.envelope)
         .map_err(|error| HostedArchiveError::ProofRefused(error.code_str()))?;
+    if required.is_empty() {
+        return Ok(false);
+    }
     let supplied = objects
         .iter()
         .filter(|object| {
@@ -2354,26 +2386,85 @@ mod tests {
 
     #[test]
     fn positive_proof_with_empty_object_roots_is_refused_at_intake() {
-        let mut source = SliceBundleBytes::new(POSITIVE_PROOF);
+        let (proof_bytes, anchors) = crate::change_proof::tests::signed_agent_proof_fixture();
+        let mut source = SliceBundleBytes::new(&proof_bytes);
         let bundle =
             read_change_proof_bundle(&mut source, &OfflineBundleBudget::default()).unwrap();
         assert!(
             !crate::change_proof::object_closure_roots(&bundle.envelope).is_empty(),
-            "positive-agent-change.ocp must declare closure roots for this regression test"
+            "signed agent proof must declare closure roots for this regression test"
         );
-        let (scopes, scope, _) = scope_service();
+        let header = bundle.envelope.record(RecordKind::Header).unwrap();
+        let repository = bundle.envelope.record(RecordKind::Repository).unwrap();
+        let publication = bundle.envelope.record(RecordKind::Publication).unwrap();
+        let scope = HostedScope::new(
+            [1; 16],
+            HostedRepositoryIdentity::new(
+                repository.bytes(2).unwrap().try_into().unwrap(),
+                header.uint(4).unwrap(),
+                header.bytes(5).unwrap().to_vec(),
+                header.bytes(6).unwrap().to_vec(),
+            )
+            .unwrap(),
+            repository.bytes(3).unwrap().try_into().unwrap(),
+            repository.bytes(4).unwrap().try_into().unwrap(),
+            publication.bytes(2).unwrap().to_vec(),
+        )
+        .unwrap();
+        let preview = EnrollmentPreview::new(
+            scope.clone(),
+            [7; 48],
+            BTreeSet::from([
+                HostedGrant::EnrolledReader,
+                HostedGrant::EvidenceWriter,
+                HostedGrant::EvidenceReader,
+                HostedGrant::Exporter,
+            ]),
+            TransferChoices::none().with(TransferKind::EvidenceRetention),
+            BTreeSet::from([
+                EvidenceClass::AcceptedProofBytes,
+                EvidenceClass::DependencyObjects,
+            ]),
+            RetentionTerms {
+                retention_ms: 100_000,
+                cancellation_export_ms: 10_000,
+            },
+            [8; 48],
+        )
+        .unwrap();
+        let caller = HostedCaller::enrolled(scope.team_id, [11; 16]);
+        let mut scopes = HostedScopeService::new();
+        assert!(matches!(
+            scopes
+                .enroll(
+                    &HostedRequestId::new(b"enroll-signed".to_vec()).unwrap(),
+                    preview,
+                    vec![(
+                        caller.principal_id,
+                        BTreeSet::from([
+                            HostedGrant::EnrolledReader,
+                            HostedGrant::EvidenceWriter,
+                            HostedGrant::EvidenceReader,
+                            HostedGrant::Exporter,
+                        ])
+                    )],
+                )
+                .unwrap(),
+            HostOutcome::Accepted(_)
+        ));
+        scopes.set_proof_trust_anchors(&scope, anchors).unwrap();
         let input = ProofSetInput {
             scope: scope.clone(),
             target: scope.target.clone(),
             proof_name: "objects/positive.ocp".to_owned(),
-            proof_bytes: POSITIVE_PROOF.to_vec(),
+            proof_bytes,
             objects: Vec::new(),
             evaluation_time_ms: None,
             object_roots: Vec::new(),
         };
         assert!(
             matches!(
-                prepare_proof_set(&input, 1_000, &scopes, &bundle),
+                prepare_proof_set(&input, 150, &scopes, &bundle),
                 Err(HostedArchiveError::ProofIncomplete)
             ),
             "intake must refuse missing closure objects even when object_roots is empty"

@@ -330,6 +330,9 @@ fn fixture() -> Fixture {
             .unwrap(),
         HostOutcome::Accepted(_)
     ));
+    scopes
+        .set_proof_trust_anchors(&scope, produced().trust_anchors.clone())
+        .unwrap();
     Fixture {
         admin: HostedCaller::enrolled(scope.team_id, ADMIN),
         client: HostedCaller::enrolled(scope.team_id, CLIENT),

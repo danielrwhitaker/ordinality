@@ -360,6 +360,9 @@ fn exit_fixture(team: u8, cancellation_export_ms: u64) -> Fixture {
             .unwrap(),
         HostOutcome::Accepted(_)
     ));
+    scopes
+        .set_proof_trust_anchors(&scope, produced().trust_anchors.clone())
+        .unwrap();
     Fixture {
         admin: HostedCaller::enrolled(scope.team_id, ADMIN),
         client: HostedCaller::enrolled(scope.team_id, CLIENT),

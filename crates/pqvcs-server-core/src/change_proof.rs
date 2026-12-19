@@ -32,8 +32,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use aws_lc_rs::digest;
+use aws_lc_rs::signature::{ParsedPublicKey, UnparsedPublicKey, ECDSA_P384_SHA384_ASN1, ML_DSA_87};
+
+use crate::certificate_lifecycle::typed_key_ids;
+pub use crate::certificate_lifecycle::SignatureVerificationRefusal;
+use crate::config::Profile;
+use crate::default_root_signer::{
+    verify_interim_composite_signature, COMPOSITE_MLDSA87_PUBLIC_KEY_LEN,
+    COMPOSITE_MLDSA87_SIGNATURE_LEN,
+};
 
 use crate::hard_authorization::PolicyDecision;
 use crate::m5_handoff::M5BuildEvidenceInput;
@@ -48,13 +58,15 @@ use crate::proof_composition::{
     ProofCompositionRequirements, ProofDependency, ProofSubjectPin, ValidatedProofSection,
 };
 use crate::rec_codec::{
-    put_b, put_n, put_u64, Ctx, HashAlg, Reader, RecordError, RecordErrorKind, TypedId,
+    put_b, put_n, put_u64, Ctx, HashAlg, Reader, RecordError, RecordErrorKind, SignedHeader,
+    TypedId,
 };
 use crate::verify::{
     ApprovalAssurance, AuthorizationStatus, FreshnessStatus, IntegrityStatus, LegacyUnbound,
     OrderStatus, RedactionStatus, StrictWitnessStatus, TimeTier, VerifierStatus,
     WitnessQuorumStatus,
 };
+use crate::wire::{ALG_COMPOSITE_INTERIM, ALG_COMPOSITE_RFC, ALG_STRICT};
 use crate::witness_intake_reconciliation::{
     ProtectedWriteEvaluation, ProtectedWriteRefusal, ReconciliationClockStatus,
 };
@@ -4563,6 +4575,924 @@ pub fn evaluate_at_with_objects(
     }
 }
 
+/// A trusted signer public key enrolled as a proof verification trust anchor.
+///
+/// The canonical 48-byte `key_id` and component Key_IDs are always derived from
+/// `algorithm` and `public_key` rather than accepted from caller metadata.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TrustedProofKey {
+    /// Derived canonical 48-byte Key_ID.
+    pub key_id: Digest384,
+    /// Derived signed-header component Key_IDs (ML-DSA-87 first, then ECDSA-P384 for composite).
+    pub component_key_ids: Vec<Digest384>,
+    /// Signature algorithm identifier (`ML-DSA-87`, interim composite, or RFC composite).
+    pub algorithm: Vec<u8>,
+    /// Encoded public key bytes.
+    pub public_key: Vec<u8>,
+}
+
+impl TrustedProofKey {
+    /// Constructs a validated trusted key, deriving its canonical Key_ID and
+    /// verifying key shape and ECDSA curve point validity when composite.
+    pub fn new(algorithm: Vec<u8>, public_key: Vec<u8>) -> Result<Self, PccRefusal> {
+        let (key_id, component_key_ids) = typed_key_ids(&algorithm, &public_key)
+            .map_err(|_| refusal(RefusalCode::PccNoncanonical, "trustAnchors.publicKey"))?;
+        if algorithm == ALG_COMPOSITE_INTERIM || algorithm == ALG_COMPOSITE_RFC {
+            let Some((_, ecdsa)) = public_key.split_at_checked(COMPOSITE_MLDSA87_PUBLIC_KEY_LEN)
+            else {
+                return Err(refusal(
+                    RefusalCode::PccNoncanonical,
+                    "trustAnchors.publicKey",
+                ));
+            };
+            ParsedPublicKey::new(&ECDSA_P384_SHA384_ASN1, ecdsa)
+                .map_err(|_| refusal(RefusalCode::PccNoncanonical, "trustAnchors.publicKey"))?;
+        }
+        Ok(Self {
+            key_id,
+            component_key_ids,
+            algorithm,
+            public_key,
+        })
+    }
+
+    /// Signature profile required by this key's algorithm.
+    pub fn profile(&self) -> Profile {
+        if self.algorithm == ALG_STRICT {
+            Profile::Strict
+        } else {
+            Profile::Default
+        }
+    }
+}
+
+/// Pure sans-I/O signature verifier used during cryptographic proof verification.
+pub trait ProofSignatureVerifier: fmt::Debug + Send + Sync {
+    /// Verifies `signature` over `payload` using the typed `algorithm` and `public_key`.
+    fn verify_signature(
+        &self,
+        algorithm: &[u8],
+        public_key: &[u8],
+        payload: &[u8],
+        signature: &[u8],
+    ) -> Result<(), SignatureVerificationRefusal>;
+}
+
+/// Built-in `aws-lc-rs` verifier supporting strict `ML-DSA-87` and interim composite
+/// (`pqvcs-interim-MLDSA87-ECDSA-P384-SHA512`) signatures. Unsupported algorithms fail closed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DefaultProofSignatureVerifier;
+
+impl ProofSignatureVerifier for DefaultProofSignatureVerifier {
+    fn verify_signature(
+        &self,
+        algorithm: &[u8],
+        public_key: &[u8],
+        payload: &[u8],
+        signature: &[u8],
+    ) -> Result<(), SignatureVerificationRefusal> {
+        if algorithm == ALG_STRICT {
+            if public_key.len() != COMPOSITE_MLDSA87_PUBLIC_KEY_LEN
+                || signature.len() != COMPOSITE_MLDSA87_SIGNATURE_LEN
+            {
+                return Err(SignatureVerificationRefusal::Malformed);
+            }
+            UnparsedPublicKey::new(&ML_DSA_87, public_key)
+                .verify(payload, signature)
+                .map_err(|_| SignatureVerificationRefusal::Invalid)
+        } else if algorithm == ALG_COMPOSITE_INTERIM {
+            verify_interim_composite_signature(public_key, payload, signature).map_err(|err| {
+                match err {
+                    crate::default_root_signer::CompositeVerifyError::Malformed => {
+                        SignatureVerificationRefusal::Malformed
+                    }
+                    crate::default_root_signer::CompositeVerifyError::MlDsaFailed
+                    | crate::default_root_signer::CompositeVerifyError::EcdsaFailed => {
+                        SignatureVerificationRefusal::Invalid
+                    }
+                }
+            })
+        } else {
+            Err(SignatureVerificationRefusal::UnsupportedAlgorithm)
+        }
+    }
+}
+
+/// Enrolled scope trust anchors for cryptographic change-proof verification.
+///
+/// An empty anchor set always fails closed.
+#[derive(Debug, Clone, Default)]
+pub struct ProofTrustAnchors {
+    device_keys: BTreeMap<Digest384, TrustedProofKey>,
+    verifier: Option<Arc<dyn ProofSignatureVerifier>>,
+}
+
+impl ProofTrustAnchors {
+    /// Creates an empty trust-anchor set (fails closed until trusted keys are added).
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Creates a trust-anchor set from one or more trusted device keys.
+    pub fn new(keys: impl IntoIterator<Item = TrustedProofKey>) -> Result<Self, PccRefusal> {
+        let mut device_keys = BTreeMap::new();
+        for key in keys {
+            device_keys.insert(key.key_id, key);
+        }
+        if device_keys.is_empty() {
+            return Err(refusal(RefusalCode::PccNoncanonical, "trustAnchors"));
+        }
+        Ok(Self {
+            device_keys,
+            verifier: None,
+        })
+    }
+
+    /// Attaches a custom pure signature verifier (for example, an adapter with
+    /// RFC 10073 ML-DSA context-string support).
+    pub fn with_verifier(mut self, verifier: Arc<dyn ProofSignatureVerifier>) -> Self {
+        self.verifier = Some(verifier);
+        self
+    }
+
+    /// Returns whether no trusted device keys are enrolled.
+    pub fn is_empty(&self) -> bool {
+        self.device_keys.is_empty()
+    }
+
+    /// Looks up a trusted device key by its canonical 48-byte Key_ID.
+    pub fn get(&self, key_id: &Digest384) -> Option<&TrustedProofKey> {
+        self.device_keys.get(key_id)
+    }
+
+    /// Verifies `signature` over `payload` using either the configured verifier
+    /// or the built-in [`DefaultProofSignatureVerifier`].
+    pub fn verify_signature(
+        &self,
+        algorithm: &[u8],
+        public_key: &[u8],
+        payload: &[u8],
+        signature: &[u8],
+    ) -> Result<(), SignatureVerificationRefusal> {
+        match &self.verifier {
+            Some(verifier) => verifier.verify_signature(algorithm, public_key, payload, signature),
+            None => DefaultProofSignatureVerifier
+                .verify_signature(algorithm, public_key, payload, signature),
+        }
+    }
+}
+
+const STORED_RECORD_TAG: &[u8] = b"pqvcs/storedrecord/v1\0";
+const DELEGATION_V1_TAG: &[u8] = b"pqvcs/delegation/v1\0";
+const ACTION_V1_TAG: &[u8] = b"pqvcs/action/v1\0";
+const AGENT_CHANGE_WARRANT_TAG: &[u8] = b"pqvcs/agent-change-warrant/v1\0";
+const MAX_CRYPTO_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+
+fn signed_header_matches_key(header: &SignedHeader, key: &TrustedProofKey) -> bool {
+    header.profile == key.profile()
+        && header.algorithm == key.algorithm
+        && header.key_ids == key.component_key_ids
+}
+
+fn read_optional_bytes<'a>(
+    reader: &mut Reader<'a>,
+    max: usize,
+) -> Result<Option<&'a [u8]>, RecordError> {
+    let bytes = reader.b_max(max)?.bytes;
+    if bytes.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(bytes))
+    }
+}
+
+fn read_optional_typed_id(reader: &mut Reader<'_>) -> Result<Option<TypedId>, RecordError> {
+    let name_span = reader.b_max(32)?;
+    if name_span.bytes.is_empty() {
+        return Ok(None);
+    }
+    let alg = HashAlg::from_name(name_span.bytes)
+        .ok_or_else(|| RecordError::new(RecordErrorKind::InvalidValue, name_span.start))?;
+    let digest = reader.b_exact(alg.width())?.bytes.to_vec();
+    Ok(Some(TypedId { alg, digest }))
+}
+
+struct DecodedWarrantPayload {
+    header: SignedHeader,
+    warrant_id: Vec<u8>,
+    nonce: Vec<u8>,
+    repository: Vec<u8>,
+    branch_or_target: Vec<u8>,
+    run: Vec<u8>,
+    delegation: Vec<u8>,
+    agent_key: [u8; 48],
+    delegator_key: [u8; 48],
+    action_code: u64,
+    paths: Vec<Vec<u8>>,
+    previous_revision: TypedId,
+    previous_tree: TypedId,
+    proposal: TypedId,
+    policy_digest: TypedId,
+    policy_epoch: u64,
+    not_before: u64,
+    expiry: u64,
+    maximum_one_use_window: u64,
+    use_key: TypedId,
+}
+
+fn decode_warrant_payload(bytes: &[u8]) -> Result<DecodedWarrantPayload, RecordError> {
+    let mut reader = Reader::new(bytes);
+    reader.tag(AGENT_CHANGE_WARRANT_TAG)?;
+    let header = reader.signed_header()?;
+    let warrant_id = reader.b_max(64)?.bytes.to_vec();
+    let nonce = reader.b_max(64)?.bytes.to_vec();
+    let repository = reader.b_exact(16)?.bytes.to_vec();
+    let branch_or_target = reader.b_max(4_096)?.bytes.to_vec();
+    let run = reader.b_max(64)?.bytes.to_vec();
+    let delegation = reader.b_max(64)?.bytes.to_vec();
+    let agent_key = reader.k()?;
+    let delegator_key = reader.k()?;
+    let action_code = reader.u64()?;
+    let path_count = reader.count(4)?;
+    if path_count > PCC_MAX_PATHS {
+        return Err(reader.error_here(RecordErrorKind::Malformed));
+    }
+    let mut paths = Vec::with_capacity(path_count);
+    for _ in 0..path_count {
+        paths.push(reader.b_max(4_096)?.bytes.to_vec());
+    }
+    let previous_revision = reader.id()?;
+    let previous_tree = reader.id()?;
+    let proposal = reader.id()?;
+    let policy_digest = reader.id()?;
+    let policy_epoch = reader.u64()?;
+    let not_before = reader.u64()?;
+    let expiry = reader.u64()?;
+    let maximum_one_use_window = reader.u64()?;
+    let use_key = reader.id()?;
+    reader.finish()?;
+    Ok(DecodedWarrantPayload {
+        header,
+        warrant_id,
+        nonce,
+        repository,
+        branch_or_target,
+        run,
+        delegation,
+        agent_key,
+        delegator_key,
+        action_code,
+        paths,
+        previous_revision,
+        previous_tree,
+        proposal,
+        policy_digest,
+        policy_epoch,
+        not_before,
+        expiry,
+        maximum_one_use_window,
+        use_key,
+    })
+}
+
+struct DecodedStoredRecord<'a> {
+    payload: &'a [u8],
+    sig_alg: &'a [u8],
+    sig_bytes: &'a [u8],
+}
+
+fn decode_stored_record(bytes: &[u8]) -> Result<DecodedStoredRecord<'_>, RecordError> {
+    let mut reader = Reader::new(bytes);
+    reader.tag(STORED_RECORD_TAG)?;
+    let payload = reader.b_max(MAX_CRYPTO_PAYLOAD_BYTES)?.bytes;
+    let sig_alg = reader.b_max(128)?.bytes;
+    let sig_bytes = reader.b_max(65_536)?.bytes;
+    reader.finish()?;
+    Ok(DecodedStoredRecord {
+        payload,
+        sig_alg,
+        sig_bytes,
+    })
+}
+
+struct DecodedDelegationScope {
+    repository: Vec<u8>,
+    actions: Vec<u64>,
+}
+
+struct DecodedDelegationPayload {
+    header: SignedHeader,
+    delegator: [u8; 48],
+    agent_alg: Vec<u8>,
+    agent_public_key: Vec<u8>,
+    agent_run: Vec<u8>,
+    scopes: Vec<DecodedDelegationScope>,
+    not_before: u64,
+    expiry: u64,
+}
+
+fn decode_delegation_v1_payload(bytes: &[u8]) -> Result<DecodedDelegationPayload, RecordError> {
+    let mut reader = Reader::new(bytes);
+    reader.tag(DELEGATION_V1_TAG)?;
+    let header = reader.signed_header()?;
+    let delegator = reader.k()?;
+    let agent_alg = reader.b_max(128)?.bytes.to_vec();
+    let agent_public_key = reader.b_max(65_536)?.bytes.to_vec();
+    let _workload = reader.b_max(4_096)?.bytes;
+    let agent_run = reader.b_max(4_096)?.bytes.to_vec();
+    let scope_count = reader.count(12)?;
+    if scope_count > PCC_MAX_FRAMED_ITEMS {
+        return Err(reader.error_here(RecordErrorKind::Malformed));
+    }
+    let mut scopes = Vec::with_capacity(scope_count);
+    for _ in 0..scope_count {
+        let repository = reader.b_max(64)?.bytes.to_vec();
+        let pattern_count = reader.count(4)?;
+        if pattern_count > PCC_MAX_PATHS {
+            return Err(reader.error_here(RecordErrorKind::Malformed));
+        }
+        for _ in 0..pattern_count {
+            let _ = reader.b_max(4_096)?;
+        }
+        let action_count = reader.count(8)?;
+        if action_count > 64 {
+            return Err(reader.error_here(RecordErrorKind::Malformed));
+        }
+        let mut actions = Vec::with_capacity(action_count);
+        for _ in 0..action_count {
+            actions.push(reader.u64()?);
+        }
+        scopes.push(DecodedDelegationScope {
+            repository,
+            actions,
+        });
+    }
+    let not_before = reader.u64()?;
+    let expiry = reader.u64()?;
+    reader.finish()?;
+    Ok(DecodedDelegationPayload {
+        header,
+        delegator,
+        agent_alg,
+        agent_public_key,
+        agent_run,
+        scopes,
+        not_before,
+        expiry,
+    })
+}
+
+struct DecodedActionPayload {
+    header: SignedHeader,
+    action_type: u64,
+    actor: [u8; 48],
+    delegation: Option<Vec<u8>>,
+    agent_run: Option<Vec<u8>>,
+    repository: Vec<u8>,
+    paths: Vec<Vec<u8>>,
+    inputs: Vec<Vec<u8>>,
+    outputs: Vec<Vec<u8>>,
+}
+
+fn decode_action_v1_payload(bytes: &[u8]) -> Result<DecodedActionPayload, RecordError> {
+    let mut reader = Reader::new(bytes);
+    reader.tag(ACTION_V1_TAG)?;
+    let header = reader.signed_header()?;
+    let action_type = reader.u64()?;
+    let actor = reader.k()?;
+    let _device = reader.b_max(4_096)?.bytes;
+    let delegation = read_optional_bytes(&mut reader, 64)?.map(<[u8]>::to_vec);
+    let agent_run = read_optional_bytes(&mut reader, 4_096)?.map(<[u8]>::to_vec);
+    if delegation.is_some() != agent_run.is_some() {
+        return Err(reader.error_here(RecordErrorKind::InvalidValue));
+    }
+    let repository = reader.b_max(64)?.bytes.to_vec();
+    let path_count = reader.count(4)?;
+    if path_count > PCC_MAX_PATHS {
+        return Err(reader.error_here(RecordErrorKind::Malformed));
+    }
+    let mut paths = Vec::with_capacity(path_count);
+    for _ in 0..path_count {
+        paths.push(reader.b_max(4_096)?.bytes.to_vec());
+    }
+    let _base_index = reader.u64()?;
+    let _base_entry = read_optional_bytes(&mut reader, 64)?;
+    let inputs = reader
+        .id_list(false)?
+        .into_iter()
+        .map(|id| id.digest)
+        .collect();
+    let outputs = reader
+        .id_list(false)?
+        .into_iter()
+        .map(|id| id.digest)
+        .collect();
+    let _intent = read_optional_typed_id(&mut reader)?;
+    let _client_time = reader.u64()?;
+    reader.finish()?;
+    Ok(DecodedActionPayload {
+        header,
+        action_type,
+        actor,
+        delegation,
+        agent_run,
+        repository,
+        paths,
+        inputs,
+        outputs,
+    })
+}
+
+fn copy_key_id48(
+    bytes: &[u8],
+    code: RefusalCode,
+    field: &'static str,
+) -> Result<[u8; 48], PccRefusal> {
+    let mut out = [0u8; 48];
+    if bytes.len() != 48 {
+        return Err(refusal(code, field));
+    }
+    out.copy_from_slice(bytes);
+    Ok(out)
+}
+
+fn verify_action_signature_and_bindings(
+    envelope: &ProofEnvelope,
+    header_repo: &[u8],
+    signer_key: &TrustedProofKey,
+    expected_delegation: Option<&[u8]>,
+    expected_run: Option<&[u8]>,
+    trust_anchors: &ProofTrustAnchors,
+) -> Result<(), PccRefusal> {
+    let signed_action_bytes = bytes_field(
+        envelope,
+        RecordKind::Authorization,
+        1,
+        "authorization.signedActionBytes",
+    )?;
+    let sig_alg = bytes_field(
+        envelope,
+        RecordKind::Authorization,
+        11,
+        "authorization.signature.algorithm",
+    )?;
+    let sig_bytes = bytes_field(
+        envelope,
+        RecordKind::Authorization,
+        12,
+        "authorization.signature.bytes",
+    )?;
+    if signed_action_bytes.is_empty() || sig_bytes.is_empty() {
+        return Err(refusal(
+            RefusalCode::PccActionSignatureInvalid,
+            "authorization.signature",
+        ));
+    }
+    let action = decode_action_v1_payload(signed_action_bytes).map_err(|_| {
+        refusal(
+            RefusalCode::PccActionSignatureInvalid,
+            "authorization.signedActionBytes",
+        )
+    })?;
+    if !signed_header_matches_key(&action.header, signer_key) || sig_alg != signer_key.algorithm {
+        return Err(refusal(
+            RefusalCode::PccActionSignatureInvalid,
+            "authorization.signature",
+        ));
+    }
+    trust_anchors
+        .verify_signature(
+            &signer_key.algorithm,
+            &signer_key.public_key,
+            signed_action_bytes,
+            sig_bytes,
+        )
+        .map_err(|_| {
+            refusal(
+                RefusalCode::PccActionSignatureInvalid,
+                "authorization.signature",
+            )
+        })?;
+
+    let action_code = uint_field(
+        envelope,
+        RecordKind::Authorization,
+        3,
+        "authorization.action.actionCode",
+    )?;
+    let actor_key_id = bytes_field(
+        envelope,
+        RecordKind::Authorization,
+        4,
+        "authorization.action.actorKeyId",
+    )?;
+    let auth_paths = list_field(
+        envelope,
+        RecordKind::Authorization,
+        7,
+        "authorization.action.paths",
+    )?;
+    let auth_inputs = list_field(
+        envelope,
+        RecordKind::Authorization,
+        8,
+        "authorization.action.inputObjectIds",
+    )?;
+    let auth_outputs = list_field(
+        envelope,
+        RecordKind::Authorization,
+        9,
+        "authorization.action.outputObjectIds",
+    )?;
+    let signer_key_id = bytes_field(
+        envelope,
+        RecordKind::Authorization,
+        10,
+        "authorization.signerKeyId",
+    )?;
+    if action.action_type != action_code
+        || action.actor.as_slice() != actor_key_id
+        || action.actor != signer_key.key_id
+        || signer_key_id != signer_key.key_id.as_slice()
+        || action.delegation.as_deref() != expected_delegation
+        || action.agent_run.as_deref() != expected_run
+        || action.repository.as_slice() != header_repo
+        || action.paths != auth_paths
+        || action.inputs != auth_inputs
+        || action.outputs != auth_outputs
+    {
+        return Err(refusal(
+            RefusalCode::PccAuthorizationMismatch,
+            "authorization.signedActionBytes",
+        ));
+    }
+    Ok(())
+}
+
+/// Cryptographically verifies the warrant, delegation, and signed-action
+/// signatures in `envelope` against `trust_anchors` at `evaluation_time`.
+///
+/// Always fails closed when `trust_anchors` is empty, when any signer key is
+/// untrusted, when any signature is missing or invalid, or when signed payload
+/// fields contradict the envelope records.
+pub fn verify_envelope_cryptography(
+    envelope: &ProofEnvelope,
+    evaluation_time: u64,
+    trust_anchors: &ProofTrustAnchors,
+) -> Result<(), PccRefusal> {
+    let header_repo = bytes_field(
+        envelope,
+        RecordKind::Header,
+        H_REPOSITORY_ID,
+        "header.repositoryId",
+    )?;
+    let warrant_present = bool_field(envelope, RecordKind::Warrant, W_PRESENT, "warrant.present")?;
+
+    if trust_anchors.is_empty() {
+        return Err(if warrant_present {
+            refusal(RefusalCode::AcwSignatureInvalid, "warrant.delegatorKeyId")
+        } else {
+            refusal(
+                RefusalCode::PccActionSignatureInvalid,
+                "authorization.signerKeyId",
+            )
+        });
+    }
+
+    if warrant_present {
+        let delegator_key_id = copy_key_id48(
+            bytes_field(envelope, RecordKind::Warrant, 10, "warrant.delegatorKeyId")?,
+            RefusalCode::AcwSignatureInvalid,
+            "warrant.delegatorKeyId",
+        )?;
+        let Some(delegator_key) = trust_anchors.get(&delegator_key_id) else {
+            return Err(refusal(
+                RefusalCode::AcwSignatureInvalid,
+                "warrant.delegatorKeyId",
+            ));
+        };
+
+        // 1. Verify warrant payload decoding, exact field bindings, and device signature.
+        let signed_acw_bytes =
+            bytes_field(envelope, RecordKind::Warrant, 23, "warrant.signedAcwBytes")?;
+        let device_signature_bytes = bytes_field(
+            envelope,
+            RecordKind::Warrant,
+            24,
+            "warrant.deviceSignatureBytes",
+        )?;
+        if signed_acw_bytes.is_empty() || device_signature_bytes.is_empty() {
+            return Err(refusal(
+                RefusalCode::AcwSignatureInvalid,
+                "warrant.deviceSignatureBytes",
+            ));
+        }
+        let decoded_warrant = decode_warrant_payload(signed_acw_bytes)
+            .map_err(|_| refusal(RefusalCode::AcwMalformed, "warrant.signedAcwBytes"))?;
+        if !signed_header_matches_key(&decoded_warrant.header, delegator_key) {
+            return Err(refusal(
+                RefusalCode::AcwSignatureInvalid,
+                "warrant.deviceSignatureBytes",
+            ));
+        }
+        trust_anchors
+            .verify_signature(
+                &delegator_key.algorithm,
+                &delegator_key.public_key,
+                signed_acw_bytes,
+                device_signature_bytes,
+            )
+            .map_err(|_| {
+                refusal(
+                    RefusalCode::AcwSignatureInvalid,
+                    "warrant.deviceSignatureBytes",
+                )
+            })?;
+
+        let warrant_agent_key_id = copy_key_id48(
+            bytes_field(envelope, RecordKind::Warrant, 9, "warrant.agentKeyId")?,
+            RefusalCode::AcwKeyMismatch,
+            "warrant.agentKeyId",
+        )?;
+        if decoded_warrant.warrant_id
+            != bytes_field(envelope, RecordKind::Warrant, W_ID, "warrant.warrantId")?
+            || decoded_warrant.nonce
+                != bytes_field(envelope, RecordKind::Warrant, 4, "warrant.nonce")?
+            || decoded_warrant.repository
+                != bytes_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_REPOSITORY_ID,
+                    "warrant.repositoryId",
+                )?
+            || decoded_warrant.branch_or_target
+                != bytes_field(envelope, RecordKind::Warrant, 6, "warrant.branchOrTarget")?
+            || decoded_warrant.run
+                != bytes_field(envelope, RecordKind::Warrant, W_RUN_ID, "warrant.runId")?
+            || decoded_warrant.delegation
+                != bytes_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_DELEGATION_ID,
+                    "warrant.delegationId",
+                )?
+            || decoded_warrant.agent_key != warrant_agent_key_id
+            || decoded_warrant.delegator_key != delegator_key_id
+            || decoded_warrant.action_code
+                != uint_field(envelope, RecordKind::Warrant, 12, "warrant.actionCode")?
+            || decoded_warrant.paths
+                != list_field(envelope, RecordKind::Warrant, W_PATHS, "warrant.paths")?
+            || decoded_warrant.previous_revision.digest
+                != bytes_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_PREVIOUS_REVISION,
+                    "warrant.previousRevision",
+                )?
+            || decoded_warrant.previous_tree.digest
+                != bytes_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_PREVIOUS_TREE,
+                    "warrant.previousTree",
+                )?
+            || decoded_warrant.proposal.digest
+                != bytes_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_PROPOSAL_DIGEST,
+                    "warrant.proposalDigest",
+                )?
+            || decoded_warrant.policy_digest.digest
+                != bytes_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_POLICY_DIGEST,
+                    "warrant.policyDigest",
+                )?
+            || decoded_warrant.policy_epoch
+                != uint_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_POLICY_EPOCH,
+                    "warrant.policyEpoch",
+                )?
+            || decoded_warrant.not_before
+                != uint_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    W_NOT_BEFORE,
+                    "warrant.notBefore",
+                )?
+            || decoded_warrant.expiry
+                != uint_field(envelope, RecordKind::Warrant, W_EXPIRY, "warrant.expiry")?
+            || decoded_warrant.maximum_one_use_window
+                != uint_field(
+                    envelope,
+                    RecordKind::Warrant,
+                    21,
+                    "warrant.maximumOneUseWindow",
+                )?
+            || decoded_warrant.use_key.digest
+                != bytes_field(envelope, RecordKind::Warrant, W_USE_KEY, "warrant.useKeyId")?
+        {
+            return Err(refusal(RefusalCode::AcwMalformed, "warrant.signedAcwBytes"));
+        }
+
+        // 2. Verify delegation StoredRecord, delegator signature, window, and agent key binding.
+        let delegation_bytes = bytes_field(
+            envelope,
+            RecordKind::Authorization,
+            A_DELEGATION_BYTES,
+            "authorization.delegationBytes",
+        )?;
+        let delegation_id = bytes_field(
+            envelope,
+            RecordKind::Authorization,
+            A_DELEGATION_ID,
+            "authorization.delegationId",
+        )?;
+        let proposal_run = bytes_field(
+            envelope,
+            RecordKind::Proposal,
+            P_AGENT_RUN_ID,
+            "proposal.agentRunId",
+        )?;
+        if delegation_bytes.is_empty() {
+            return Err(refusal(
+                RefusalCode::PccAuthorizationIncomplete,
+                "authorization.delegationBytes",
+            ));
+        }
+        let stored = decode_stored_record(delegation_bytes).map_err(|_| {
+            refusal(
+                RefusalCode::AcwDelegationRejected,
+                "authorization.delegationBytes",
+            )
+        })?;
+        if sha384(stored.payload).as_slice() != delegation_id {
+            return Err(refusal(
+                RefusalCode::AcwDelegationMismatch,
+                "authorization.delegationBytes",
+            ));
+        }
+        let delegation = decode_delegation_v1_payload(stored.payload).map_err(|_| {
+            refusal(
+                RefusalCode::AcwDelegationRejected,
+                "authorization.delegationBytes",
+            )
+        })?;
+        if !signed_header_matches_key(&delegation.header, delegator_key)
+            || stored.sig_alg != delegator_key.algorithm
+        {
+            return Err(refusal(
+                RefusalCode::AcwDelegationRejected,
+                "authorization.delegationBytes",
+            ));
+        }
+        trust_anchors
+            .verify_signature(
+                &delegator_key.algorithm,
+                &delegator_key.public_key,
+                stored.payload,
+                stored.sig_bytes,
+            )
+            .map_err(|_| {
+                refusal(
+                    RefusalCode::AcwDelegationRejected,
+                    "authorization.delegationBytes",
+                )
+            })?;
+        if delegation.delegator != delegator_key_id || delegation.agent_run != proposal_run {
+            return Err(refusal(
+                RefusalCode::AcwDelegationMismatch,
+                "authorization.delegationBytes",
+            ));
+        }
+        if delegation.not_before > delegation.expiry
+            || evaluation_time < delegation.not_before
+            || evaluation_time > delegation.expiry
+        {
+            return Err(refusal(
+                RefusalCode::AcwDelegationRejected,
+                "authorization.delegationBytes",
+            ));
+        }
+        let scope_permits_land = delegation
+            .scopes
+            .iter()
+            .any(|scope| scope.repository == header_repo && scope.actions.contains(&1));
+        if !scope_permits_land {
+            return Err(refusal(
+                RefusalCode::AcwDelegationRejected,
+                "authorization.delegationBytes",
+            ));
+        }
+        let agent_key = TrustedProofKey::new(delegation.agent_alg, delegation.agent_public_key)
+            .map_err(|_| {
+                refusal(
+                    RefusalCode::AcwDelegationRejected,
+                    "authorization.delegationBytes",
+                )
+            })?;
+        if agent_key.key_id != warrant_agent_key_id {
+            return Err(refusal(RefusalCode::AcwKeyMismatch, "warrant.agentKeyId"));
+        }
+
+        // 3. Verify signed action using the delegated agent public key.
+        verify_action_signature_and_bindings(
+            envelope,
+            header_repo,
+            &agent_key,
+            Some(delegation_id),
+            Some(proposal_run),
+            trust_anchors,
+        )?;
+        Ok(())
+    } else {
+        if !explicit_human_warrant_absence(envelope) {
+            return Err(refusal(RefusalCode::AcwRequired, "warrant"));
+        }
+        let signer_key_id = copy_key_id48(
+            bytes_field(
+                envelope,
+                RecordKind::Authorization,
+                10,
+                "authorization.signerKeyId",
+            )?,
+            RefusalCode::PccActionSignatureInvalid,
+            "authorization.signerKeyId",
+        )?;
+        let Some(device_key) = trust_anchors.get(&signer_key_id) else {
+            return Err(refusal(
+                RefusalCode::PccActionSignatureInvalid,
+                "authorization.signerKeyId",
+            ));
+        };
+        verify_action_signature_and_bindings(
+            envelope,
+            header_repo,
+            device_key,
+            None,
+            None,
+            trust_anchors,
+        )
+    }
+}
+
+/// Evaluates a canonical envelope with mandatory server evaluation time and
+/// trust-anchored cryptographic signature verification.
+///
+/// Cryptographic verification failures, untrusted signers, and expired warrants
+/// always return [`ProofVerdict::Refused`] and are never downgraded to
+/// [`ProofVerdict::Incomplete`].
+pub fn evaluate_verified(
+    bytes: &[u8],
+    evaluation_time: u64,
+    trust_anchors: &ProofTrustAnchors,
+) -> ProofVerdict {
+    evaluate_verified_with_objects(bytes, evaluation_time, &BTreeMap::new(), trust_anchors)
+}
+
+/// Evaluates a canonical envelope with mandatory server evaluation time,
+/// exact content-addressed object closure, and trust-anchored cryptographic
+/// signature verification.
+///
+/// Cryptographic verification failures, untrusted signers, and expired warrants
+/// always return [`ProofVerdict::Refused`] and are never downgraded to
+/// [`ProofVerdict::Incomplete`].
+pub fn evaluate_verified_with_objects(
+    bytes: &[u8],
+    evaluation_time: u64,
+    objects: &BTreeMap<Vec<u8>, Vec<u8>>,
+    trust_anchors: &ProofTrustAnchors,
+) -> ProofVerdict {
+    let envelope = match decode(bytes) {
+        Ok(envelope) => envelope,
+        Err(error) => return ProofVerdict::Refused(error),
+    };
+    let eval_result = evaluate_inner(&envelope, Some(evaluation_time), Some(objects));
+    match eval_result {
+        Err(EvalFailure::Refusal(error)) => ProofVerdict::Refused(error),
+        Ok(accepted) => {
+            if let Err(error) =
+                verify_envelope_cryptography(&envelope, evaluation_time, trust_anchors)
+            {
+                return ProofVerdict::Refused(error);
+            }
+            ProofVerdict::Accepted(Box::new(accepted))
+        }
+        Err(EvalFailure::Incomplete(missing)) => {
+            if let Err(error) =
+                verify_envelope_cryptography(&envelope, evaluation_time, trust_anchors)
+            {
+                return ProofVerdict::Refused(error);
+            }
+            ProofVerdict::Incomplete(IncompleteProof { missing })
+        }
+    }
+}
+
 fn conservative_verifier_status() -> VerifierStatus {
     VerifierStatus {
         integrity: IntegrityStatus::NotChecked,
@@ -8315,5 +9245,408 @@ pub(crate) mod tests {
             .map(|domain| domain_digest(domain, preimage))
             .collect::<BTreeSet<_>>();
         assert_eq!(digests.len(), DigestDomain::EVIDENCE.len() - 1);
+    }
+
+    fn set_record_field(rec: &mut ProofRecord, id: u64, value: PccValue) {
+        if let Some(field) = rec.fields.iter_mut().find(|f| f.id == id) {
+            field.value = value;
+        } else {
+            panic!("missing field {id} in {:?}", rec.kind);
+        }
+    }
+
+    pub(crate) fn signed_agent_proof_fixture() -> (Vec<u8>, ProofTrustAnchors) {
+        use pqvcs_kernel::crypto::{KeyPair, Profile};
+        use pqvcs_kernel::encoding::Canonical;
+        use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
+        use pqvcs_kernel::record::action::{ActionRecord, ActionScope, ActionType};
+        use pqvcs_kernel::record::agent_change_warrant::{
+            compute_use_key, sign_warrant, AgentChangeWarrant,
+        };
+        use pqvcs_kernel::record::delegation::{DelegationRecord, DelegationScope};
+        use pqvcs_kernel::record::{SignedRecord, StoredRecord};
+
+        let device_kp = KeyPair::generate(Profile::Strict).expect("generate device keypair");
+        let agent_kp = KeyPair::generate(Profile::Strict).expect("generate agent keypair");
+        let device_pk = device_kp.public();
+        let agent_pk = agent_kp.public();
+
+        let mut env = positive_envelope();
+        let repository = env
+            .record(RecordKind::Repository)
+            .unwrap()
+            .bytes(R_REPOSITORY_ID)
+            .unwrap()
+            .to_vec();
+        let previous_revision = env
+            .record(RecordKind::Repository)
+            .unwrap()
+            .bytes(R_PREVIOUS_REVISION)
+            .unwrap()
+            .to_vec();
+        let previous_tree = env
+            .record(RecordKind::Repository)
+            .unwrap()
+            .bytes(R_PREVIOUS_TREE)
+            .unwrap()
+            .to_vec();
+        let run_id = env
+            .record(RecordKind::Proposal)
+            .unwrap()
+            .bytes(P_AGENT_RUN_ID)
+            .unwrap()
+            .to_vec();
+        let paths = env
+            .record(RecordKind::Proposal)
+            .unwrap()
+            .bytes_list(P_PATHS)
+            .unwrap()
+            .to_vec();
+        let input_objects = env
+            .record(RecordKind::Proposal)
+            .unwrap()
+            .bytes_list(P_INPUT_OBJECTS)
+            .unwrap()
+            .to_vec();
+        let output_objects = env
+            .record(RecordKind::Proposal)
+            .unwrap()
+            .bytes_list(P_OUTPUT_OBJECTS)
+            .unwrap()
+            .to_vec();
+        let policy_digest = env
+            .record(RecordKind::Policy)
+            .unwrap()
+            .bytes(POLICY_DIGEST)
+            .unwrap()
+            .to_vec();
+        let policy_epoch = env
+            .record(RecordKind::Policy)
+            .unwrap()
+            .uint(POLICY_EPOCH)
+            .unwrap();
+
+        let delegation_record = DelegationRecord {
+            delegator: device_kp.key_id(),
+            agent_public_key: agent_pk.clone(),
+            workload: b"m5-test-workload".to_vec(),
+            agent_run: run_id.clone(),
+            scopes: vec![DelegationScope {
+                repository: repository.clone(),
+                patterns: paths.clone(),
+                actions: vec![ActionType::Land],
+            }],
+            not_before: 100,
+            expiry: 200,
+        };
+        let signed_delegation = SignedRecord::sign(&delegation_record, &device_kp, Profile::Strict)
+            .expect("sign delegation");
+        let delegation_id = signed_delegation.entry_id(HashAlgorithm::Sha384);
+        let delegation_bytes = StoredRecord::from_signed(&signed_delegation)
+            .encode()
+            .expect("encode stored delegation");
+
+        // Update Proposal's delegation_id and recompute its digest before binding into warrant.
+        {
+            let proposal = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Proposal)
+                .unwrap();
+            set_record_field(
+                proposal,
+                P_DELEGATION_ID,
+                PccValue::Bytes(delegation_id.clone()),
+            );
+            let d = proposal_digest(proposal).unwrap().to_vec();
+            set_record_field(proposal, P_DIGEST, PccValue::Bytes(d));
+        }
+        let proposal_digest_bytes = env
+            .record(RecordKind::Proposal)
+            .unwrap()
+            .bytes(P_DIGEST)
+            .unwrap()
+            .to_vec();
+
+        let warrant_id = id48(0x44);
+        let nonce = patterned(0x45, 24);
+        let proposal_oid =
+            ObjectId::from_digest(HashAlgorithm::Sha384, &proposal_digest_bytes).unwrap();
+        let use_key = compute_use_key(
+            HashAlgorithm::Sha384,
+            &repository,
+            &warrant_id,
+            &proposal_oid,
+        )
+        .unwrap();
+
+        let warrant_record = AgentChangeWarrant {
+            warrant_id: warrant_id.clone(),
+            nonce: nonce.clone(),
+            repository: repository.clone(),
+            branch_or_target: b"refs/heads/main".to_vec(),
+            run: run_id.clone(),
+            delegation: delegation_id.clone(),
+            agent_key: agent_kp.key_id(),
+            delegator_key: device_kp.key_id(),
+            action: ActionType::Land,
+            paths: paths.clone(),
+            previous_revision: ObjectId::from_digest(HashAlgorithm::Sha384, &previous_revision)
+                .unwrap(),
+            previous_tree: ObjectId::from_digest(HashAlgorithm::Sha384, &previous_tree).unwrap(),
+            proposal: proposal_oid,
+            policy_digest: ObjectId::from_digest(HashAlgorithm::Sha384, &policy_digest).unwrap(),
+            policy_epoch,
+            not_before: 100,
+            expiry: 200,
+            maximum_one_use_window: 300,
+            use_key: use_key.clone(),
+        };
+        let signed_warrant =
+            sign_warrant(&warrant_record, &device_kp, Profile::Strict).expect("sign warrant");
+        let signed_acw_bytes = signed_warrant.payload.clone();
+        let warrant_sig_bytes = signed_warrant.signature.bytes().to_vec();
+
+        let action_record = ActionRecord {
+            action_type: ActionType::Land,
+            actor: agent_kp.key_id(),
+            device: b"m5-test-workload".to_vec(),
+            delegation: Some(delegation_id.clone()),
+            agent_run: Some(run_id.clone()),
+            scope: ActionScope {
+                repository: repository.clone(),
+                paths: paths.clone(),
+            },
+            base: None,
+            inputs: input_objects
+                .iter()
+                .map(|d| ObjectId::from_digest(HashAlgorithm::Sha384, d).unwrap())
+                .collect(),
+            outputs: output_objects
+                .iter()
+                .map(|d| ObjectId::from_digest(HashAlgorithm::Sha384, d).unwrap())
+                .collect(),
+            intent: None,
+            client_time: 150,
+        };
+        let signed_action =
+            SignedRecord::sign(&action_record, &agent_kp, Profile::Strict).expect("sign action");
+        let signed_action_bytes = signed_action.payload.clone();
+        let action_sig_bytes = signed_action.signature.bytes().to_vec();
+
+        // Update Warrant, Authorization, Durability, and recompute digests.
+        {
+            let warrant = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Warrant)
+                .unwrap();
+            set_record_field(
+                warrant,
+                W_DELEGATION_ID,
+                PccValue::Bytes(delegation_id.clone()),
+            );
+            set_record_field(
+                warrant,
+                9,
+                PccValue::Bytes(agent_kp.key_id().as_bytes().to_vec()),
+            );
+            set_record_field(
+                warrant,
+                10,
+                PccValue::Bytes(device_kp.key_id().as_bytes().to_vec()),
+            );
+            set_record_field(
+                warrant,
+                W_PROPOSAL_DIGEST,
+                PccValue::Bytes(proposal_digest_bytes.clone()),
+            );
+            set_record_field(
+                warrant,
+                W_USE_KEY,
+                PccValue::Bytes(use_key.digest().to_vec()),
+            );
+            set_record_field(warrant, 23, PccValue::Bytes(signed_acw_bytes));
+            set_record_field(warrant, 24, PccValue::Bytes(warrant_sig_bytes));
+            let d = warrant_digest(warrant).unwrap().to_vec();
+            set_record_field(warrant, W_DIGEST, PccValue::Bytes(d));
+        }
+        {
+            let auth = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Authorization)
+                .unwrap();
+            set_record_field(auth, 1, PccValue::Bytes(signed_action_bytes));
+            set_record_field(
+                auth,
+                4,
+                PccValue::Bytes(agent_kp.key_id().as_bytes().to_vec()),
+            );
+            set_record_field(auth, A_AGENT_RUN_ID, PccValue::Bytes(run_id));
+            set_record_field(auth, A_DELEGATION_ID, PccValue::Bytes(delegation_id));
+            set_record_field(
+                auth,
+                10,
+                PccValue::Bytes(agent_kp.key_id().as_bytes().to_vec()),
+            );
+            set_record_field(auth, 11, PccValue::Bytes(b"ML-DSA-87".to_vec()));
+            set_record_field(auth, 12, PccValue::Bytes(action_sig_bytes));
+            set_record_field(auth, A_DELEGATION_BYTES, PccValue::Bytes(delegation_bytes));
+            let d = authorization_digest(auth).unwrap().to_vec();
+            set_record_field(auth, A_DIGEST, PccValue::Bytes(d));
+        }
+        {
+            let durability = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Durability)
+                .unwrap();
+            set_record_field(durability, 14, PccValue::Bytes(use_key.digest().to_vec()));
+            let d = durability_digest(durability).unwrap().to_vec();
+            set_record_field(durability, D_DIGEST, PccValue::Bytes(d));
+        }
+
+        let provisional = encode(&env).expect("encode provisional signed agent proof");
+        let envelope_digest = decode(&provisional)
+            .expect("decode provisional signed agent proof")
+            .transport_digest;
+        if let Some(result) = env
+            .records
+            .iter_mut()
+            .find(|record| record.kind == RecordKind::Result)
+        {
+            set_record_field(result, 6, PccValue::Bytes(envelope_digest.to_vec()));
+        }
+
+        let proof_bytes = encode(&env).expect("encode signed agent proof");
+        let anchors = ProofTrustAnchors::new(vec![TrustedProofKey::new(
+            device_pk.alg().id().to_vec(),
+            device_pk.encode(),
+        )
+        .expect("trusted proof key")])
+        .expect("trust anchors");
+        (proof_bytes, anchors)
+    }
+
+    #[test]
+    fn evaluate_verified_accepts_valid_signed_agent_proof_and_rejects_mutants() {
+        let (proof_bytes, anchors) = signed_agent_proof_fixture();
+        assert!(
+            matches!(
+                evaluate_verified(&proof_bytes, 150, &anchors),
+                ProofVerdict::Accepted(_)
+            ),
+            "valid ML-DSA-87 signed agent proof must be accepted, got {:?}",
+            evaluate_verified(&proof_bytes, 150, &anchors)
+        );
+
+        // Expired evaluation time must refuse with AcwExpired.
+        assert!(matches!(
+            evaluate_verified(&proof_bytes, 250, &anchors),
+            ProofVerdict::Refused(ref r) if r.code == RefusalCode::AcwExpired
+        ));
+
+        // Empty trust anchors must be refused at construction time.
+        assert!(ProofTrustAnchors::new(Vec::new()).is_err());
+
+        // Untrusted key (different device keypair) must refuse.
+        let other_kp =
+            pqvcs_kernel::crypto::KeyPair::generate(pqvcs_kernel::crypto::Profile::Strict)
+                .expect("generate unrelated keypair");
+        let other_anchors = ProofTrustAnchors::new(vec![TrustedProofKey::new(
+            other_kp.public().alg().id().to_vec(),
+            other_kp.public().encode(),
+        )
+        .expect("other trusted key")])
+        .expect("other anchors");
+        assert!(matches!(
+            evaluate_verified(&proof_bytes, 150, &other_anchors),
+            ProofVerdict::Refused(ref r) if r.code == RefusalCode::AcwSignatureInvalid
+        ));
+
+        // Tampering with warrant signature (field 24) must refuse.
+        {
+            let mut env = decode(&proof_bytes).unwrap();
+            let w = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Warrant)
+                .unwrap();
+            set_record_field(w, 24, PccValue::Bytes(vec![0u8; 64]));
+            let d = warrant_digest(w).unwrap().to_vec();
+            set_record_field(w, W_DIGEST, PccValue::Bytes(d));
+            let mutated = encode(&env).unwrap();
+            assert!(matches!(
+                evaluate_verified(&mutated, 150, &anchors),
+                ProofVerdict::Refused(ref r) if r.code == RefusalCode::AcwSignatureInvalid
+            ));
+        }
+
+        // Tampering with action signature (field 12) must refuse.
+        {
+            let mut env = decode(&proof_bytes).unwrap();
+            let a = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Authorization)
+                .unwrap();
+            set_record_field(a, 12, PccValue::Bytes(vec![0u8; 64]));
+            let d = authorization_digest(a).unwrap().to_vec();
+            set_record_field(a, A_DIGEST, PccValue::Bytes(d));
+            let mutated = encode(&env).unwrap();
+            assert!(matches!(
+                evaluate_verified(&mutated, 150, &anchors),
+                ProofVerdict::Refused(ref r) if r.code == RefusalCode::PccActionSignatureInvalid
+            ));
+        }
+
+        // Tampering with delegation bytes (field 13) must refuse.
+        {
+            let mut env = decode(&proof_bytes).unwrap();
+            let a = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Authorization)
+                .unwrap();
+            set_record_field(a, A_DELEGATION_BYTES, PccValue::Bytes(vec![0u8; 64]));
+            let d = authorization_digest(a).unwrap().to_vec();
+            set_record_field(a, A_DIGEST, PccValue::Bytes(d));
+            let mutated = encode(&env).unwrap();
+            assert!(matches!(
+                evaluate_verified(&mutated, 150, &anchors),
+                ProofVerdict::Refused(ref r) if r.code == RefusalCode::AcwDelegationRejected
+            ));
+        }
+
+        // Incomplete witness with invalid signature MUST refuse, NEVER downgrade to Incomplete.
+        {
+            let mut env = decode(&proof_bytes).unwrap();
+            let pub_rec = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Publication)
+                .unwrap();
+            set_record_field(pub_rec, 11, PccValue::Bool(true));
+            set_record_field(pub_rec, 13, PccValue::BytesList(Vec::new()));
+            let pd = publication_digest(pub_rec).unwrap().to_vec();
+            set_record_field(pub_rec, 14, PccValue::Bytes(pd));
+            let a = env
+                .records
+                .iter_mut()
+                .find(|r| r.kind == RecordKind::Authorization)
+                .unwrap();
+            set_record_field(a, 12, PccValue::Bytes(vec![0u8; 64]));
+            let ad = authorization_digest(a).unwrap().to_vec();
+            set_record_field(a, A_DIGEST, PccValue::Bytes(ad));
+            let mutated = encode(&env).unwrap();
+            assert!(
+                matches!(
+                    evaluate_verified(&mutated, 150, &anchors),
+                    ProofVerdict::Refused(_)
+                ),
+                "invalid signature must never downgrade to Incomplete"
+            );
+        }
     }
 }

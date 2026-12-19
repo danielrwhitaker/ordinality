@@ -3,7 +3,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pqvcs_server_core::change_proof::{object_closure_roots, sha384, RecordKind};
+use pqvcs_kernel::encoding::Canonical;
+use pqvcs_kernel::record::PublicKeyFile;
+use pqvcs_server_core::change_proof::{
+    object_closure_roots, sha384, ProofTrustAnchors, RecordKind, TrustedProofKey,
+};
 use pqvcs_server_core::hosted_archive::{ArchiveObjectInput, ArchiveObjectKind};
 use pqvcs_server_core::hosted_enrollment::EvidenceClass;
 use pqvcs_server_core::offline_bundle::{
@@ -88,9 +92,44 @@ fn ord_binary() -> PathBuf {
     binary
 }
 
+pub(crate) type RawTrustKey = (Vec<u8>, Vec<u8>);
+
 pub(crate) struct ProducedProof {
     pub(crate) proof_bytes: Vec<u8>,
+    #[allow(dead_code)]
     pub(crate) objects: Vec<ArchiveObjectInput>,
+    #[allow(dead_code)]
+    pub(crate) trust_anchors: ProofTrustAnchors,
+    #[allow(dead_code)]
+    pub(crate) trust_keys: Vec<RawTrustKey>,
+    #[allow(dead_code)]
+    pub(crate) replacement_proof_bytes: Vec<u8>,
+}
+
+fn load_repo_trust_anchors(work: &Path) -> (ProofTrustAnchors, Vec<RawTrustKey>) {
+    let signers_dir = work.join(".sor/signers");
+    let mut keys = Vec::new();
+    let mut raw_keys = Vec::new();
+    for entry in fs::read_dir(&signers_dir).expect("read .sor/signers") {
+        let entry = entry.expect("signer entry");
+        if !entry.file_type().expect("file type").is_file() {
+            continue;
+        }
+        let bytes = fs::read(entry.path()).expect("read signer public key file");
+        let pk_file = PublicKeyFile::decode(&bytes).expect("decode PublicKeyFile");
+        let alg = pk_file.key.alg().id().to_vec();
+        let pk = pk_file.key.encode();
+        keys.push(TrustedProofKey::new(alg.clone(), pk.clone()).expect("trusted proof key"));
+        raw_keys.push((alg, pk));
+    }
+    assert!(
+        !keys.is_empty(),
+        "expected at least one enrolled signer key"
+    );
+    let anchors = ProofTrustAnchors::new(keys)
+        .expect("trust anchors")
+        .with_verifier(pqvcs_hosted_service::kernel_proof_verifier());
+    (anchors, raw_keys)
 }
 
 fn ord_in(work: &Path, keys: &Path, sign_keys: &Path, args: &[&str]) -> Output {
@@ -280,8 +319,26 @@ pub(crate) fn produce_real_proof() -> ProducedProof {
         String::from_utf8_lossy(&verify.stderr)
     );
     let objects = archive_objects_for_proof(&work, &proof_bytes);
+    let (trust_anchors, trust_keys) = load_repo_trust_anchors(&work);
+    fs::write(
+        work.join("change.txt"),
+        b"hosted lifecycle replacement object\n",
+    )
+    .unwrap();
+    let create_replacement = ord_in(&work, &keys, &sign_keys, &["proof", "create", "--json"]);
+    assert!(
+        create_replacement.status.success(),
+        "ord proof create (replacement) failed: {}{}",
+        String::from_utf8_lossy(&create_replacement.stdout),
+        String::from_utf8_lossy(&create_replacement.stderr)
+    );
+    let replacement_relative = json_string(&create_replacement.stdout, "proof_path");
+    let replacement_proof_bytes = fs::read(work.join(&replacement_relative)).unwrap();
     ProducedProof {
         proof_bytes,
         objects,
+        trust_anchors,
+        trust_keys,
+        replacement_proof_bytes,
     }
 }

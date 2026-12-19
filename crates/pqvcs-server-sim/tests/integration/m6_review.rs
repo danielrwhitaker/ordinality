@@ -1,13 +1,20 @@
 //! M6-3.2 shared exception queue integration tests.
 
+use std::sync::OnceLock;
+
+use crate::common::m6_signed_proof::{
+    forge_zeroed_expired_proof, scope_from_proof, signed_agent_proof_for_scope, SignedM6Proof,
+    POSITIVE_PROOF as RAW_POSITIVE_PROOF,
+};
 use pqvcs_evidence_gate_adapter::portable::{
     parse_review_contract, PortablePolicyPin, PortableReviewExpectation, PortableReviewSubjectKind,
     PortableScope, REVIEW_CONTRACT_SCHEMA,
 };
 use pqvcs_server_core::change_proof::{
-    decode, encode, evaluate, publication_digest, sha384, PccValue, ProofVerdict, RecordKind,
+    authorization_digest, decode, encode, evaluate, publication_digest, sha384, PccValue,
+    ProofVerdict, RecordKind, RefusalCode,
 };
-use pqvcs_server_core::hosted_enrollment::{HostedRepositoryIdentity, HostedScope};
+use pqvcs_server_core::hosted_enrollment::HostedScope;
 use pqvcs_server_core::hosted_review::{
     FailureProjection, HostedReviewError, IngestOutcome, ProofIngest, QueueFilter, QueueItem,
     QueueItemKind, QueueOutcome, RefusalReportSubmission, ReproducedFailure, ReviewAuditResult,
@@ -16,8 +23,25 @@ use pqvcs_server_core::hosted_review::{
 };
 use serde_json::{json, Value};
 
-const POSITIVE_PROOF: &[u8] =
-    include_bytes!("../../../pqvcs-cli/tests/fixtures/positive-agent-change.ocp");
+fn signed_fixture() -> &'static SignedM6Proof {
+    static FIXTURE: OnceLock<SignedM6Proof> = OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let scope = scope_from_proof([0x01; 16], RAW_POSITIVE_PROOF);
+        signed_agent_proof_for_scope(&scope, 100, 10_000)
+    })
+}
+
+fn positive_proof() -> &'static [u8] {
+    &signed_fixture().proof_bytes
+}
+
+fn new_queue(scope: &HostedScope) -> SharedExceptionQueue {
+    let mut queue = SharedExceptionQueue::new();
+    queue
+        .set_trust_anchors(scope.clone(), signed_fixture().trust_anchors.clone())
+        .expect("register trust anchors");
+    queue
+}
 
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -34,42 +58,11 @@ fn arr48(bytes: &[u8]) -> [u8; 48] {
 }
 
 fn hosted_scope() -> HostedScope {
-    let envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
-    let header = envelope.record(RecordKind::Header).expect("header");
-    let repository = envelope.record(RecordKind::Repository).expect("repository");
-    let publication = envelope
-        .record(RecordKind::Publication)
-        .expect("publication");
-    HostedScope::new(
-        [0x01; 16],
-        HostedRepositoryIdentity::new(
-            repository
-                .bytes(2)
-                .expect("repository id")
-                .try_into()
-                .expect("repository id width"),
-            header.uint(4).expect("format"),
-            header.bytes(5).expect("hash algorithm").to_vec(),
-            header.bytes(6).expect("signature profile").to_vec(),
-        )
-        .expect("repository identity"),
-        repository
-            .bytes(3)
-            .expect("journal")
-            .try_into()
-            .expect("journal width"),
-        repository
-            .bytes(4)
-            .expect("target")
-            .try_into()
-            .expect("target width"),
-        publication.bytes(2).expect("publication target").to_vec(),
-    )
-    .expect("hosted scope")
+    signed_fixture().scope.clone()
 }
 
 fn proof_fact(field: u64) -> Vec<u8> {
-    let envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
+    let envelope = decode(positive_proof()).expect("positive fixture decodes");
     let publication = envelope
         .record(RecordKind::Publication)
         .expect("publication");
@@ -80,7 +73,7 @@ fn proof_fact(field: u64) -> Vec<u8> {
 }
 
 fn run_id() -> Vec<u8> {
-    let envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
+    let envelope = decode(positive_proof()).expect("positive fixture decodes");
     envelope
         .record(RecordKind::Proposal)
         .expect("proposal")
@@ -90,7 +83,7 @@ fn run_id() -> Vec<u8> {
 }
 
 fn delegation_id() -> Vec<u8> {
-    let envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
+    let envelope = decode(positive_proof()).expect("positive fixture decodes");
     envelope
         .record(RecordKind::Proposal)
         .expect("proposal")
@@ -100,7 +93,7 @@ fn delegation_id() -> Vec<u8> {
 }
 
 fn proof_policy() -> ReviewPolicyPin {
-    let envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
+    let envelope = decode(positive_proof()).expect("positive fixture decodes");
     let policy = envelope.record(RecordKind::Policy).expect("policy");
     ReviewPolicyPin::new(
         arr48(policy.bytes(1).expect("policy id")),
@@ -171,14 +164,14 @@ fn ingest_accepted(queue: &mut SharedExceptionQueue, scope: &HostedScope) -> [u8
         queue
             .ingest_proof(
                 scope,
-                &proof_input(POSITIVE_PROOF, "proof-a-1-attempt-1", 100),
+                &proof_input(positive_proof(), "proof-a-1-attempt-1", 100),
             )
             .expect("accepted proof ingests"),
     )
 }
 
 fn incomplete_witness_proof() -> Vec<u8> {
-    let mut envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
+    let mut envelope = decode(positive_proof()).expect("positive fixture decodes");
     let publication = envelope
         .records
         .iter_mut()
@@ -204,7 +197,7 @@ fn incomplete_witness_proof() -> Vec<u8> {
 }
 
 fn replacement_proof() -> Vec<u8> {
-    let mut envelope = decode(POSITIVE_PROOF).expect("positive fixture decodes");
+    let mut envelope = decode(positive_proof()).expect("positive fixture decodes");
     let publication = envelope
         .records
         .iter_mut()
@@ -345,12 +338,12 @@ fn portable_review_json(scope: &HostedScope, item: &QueueItem) -> Value {
 #[test]
 fn m6_review_groups_duplicates_and_filters_by_run_policy_target_and_outcome() {
     let scope = hosted_scope();
-    let mut queue = SharedExceptionQueue::new();
+    let mut queue = new_queue(&scope);
     let accepted_id = ingest_accepted(&mut queue, &scope);
     let duplicate = queue
         .ingest_proof(
             &scope,
-            &proof_input(POSITIVE_PROOF, "proof-a-1-attempt-2", 110),
+            &proof_input(positive_proof(), "proof-a-1-attempt-2", 110),
         )
         .expect("exact duplicate proof ingests");
     assert_eq!(
@@ -401,12 +394,12 @@ fn m6_review_groups_duplicates_and_filters_by_run_policy_target_and_outcome() {
         HostedReviewError::NoAcceptedArtifact
     );
 
-    let mut second_queue = SharedExceptionQueue::new();
+    let mut second_queue = new_queue(&scope);
     let deterministic_id = new_subject(
         second_queue
             .ingest_proof(
                 &scope,
-                &proof_input(POSITIVE_PROOF, "different-delivery-attempt", 999),
+                &proof_input(positive_proof(), "different-delivery-attempt", 999),
             )
             .expect("deterministic proof ingests"),
     );
@@ -572,7 +565,7 @@ fn m6_review_groups_duplicates_and_filters_by_run_policy_target_and_outcome() {
         queue
             .ingest_proof(
                 &evidence_scope,
-                &proof_input(POSITIVE_PROOF, "wrong-scope-proof", 150),
+                &proof_input(positive_proof(), "wrong-scope-proof", 150),
             )
             .expect_err("proof evidence must bind to the ingested repository scope")
             .code(),
@@ -580,11 +573,14 @@ fn m6_review_groups_duplicates_and_filters_by_run_policy_target_and_outcome() {
     );
     assert_eq!(queue.subject_count(), before);
 
+    queue
+        .set_trust_anchors(other_scope.clone(), signed_fixture().trust_anchors.clone())
+        .expect("register trust anchors for other team scope");
     let beta_id = new_subject(
         queue
             .ingest_proof(
                 &other_scope,
-                &proof_input(POSITIVE_PROOF, "beta-copy-attempt", 160),
+                &proof_input(positive_proof(), "beta-copy-attempt", 160),
             )
             .expect("same proof bytes may exist in an isolated team scope"),
     );
@@ -616,15 +612,15 @@ fn m6_review_groups_duplicates_and_filters_by_run_policy_target_and_outcome() {
 #[test]
 fn m6_review_shows_scope_next_action_trace_and_portable_review_contract() {
     let scope = hosted_scope();
-    let mut queue = SharedExceptionQueue::new();
+    let mut queue = new_queue(&scope);
     let accepted_id = ingest_accepted(&mut queue, &scope);
     let item = queue.get(&scope, accepted_id).expect("accepted item");
     let trace = item.proof_trace.as_ref().expect("proof trace");
 
     assert_eq!(item.summary.kind, QueueItemKind::AcceptedProof);
     assert_eq!(item.summary.scope, scope);
-    assert_eq!(trace.proof_id, sha384(POSITIVE_PROOF));
-    let ProofVerdict::Accepted(accepted) = evaluate(POSITIVE_PROOF) else {
+    assert_eq!(trace.proof_id, sha384(positive_proof()));
+    let ProofVerdict::Accepted(accepted) = evaluate(positive_proof()) else {
         panic!("positive fixture must be accepted")
     };
     assert_eq!(trace.proof_digest, accepted.digests.change_proof_envelope);
@@ -639,10 +635,7 @@ fn m6_review_shows_scope_next_action_trace_and_portable_review_contract() {
         b"claim and review verified proof evidence".to_vec()
     );
     assert_eq!(hex(&trace.run_id), "34157657b091f2d3cc2d0e6f48a98aeb");
-    assert_eq!(
-        hex(&trace.delegation_id),
-        "33127150b796f5d4cb2a09684fae8decc322016047a685e4db3a19785fbe9dfcd332117057b695f4ebca29086f4ead8c"
-    );
+    assert_eq!(trace.delegation_id, delegation_id());
     assert_eq!(
         trace.changed_paths,
         vec![b"docs/agent-note.md".to_vec(), b"src/main.rs".to_vec()]
@@ -653,9 +646,16 @@ fn m6_review_shows_scope_next_action_trace_and_portable_review_contract() {
         hex(&trace.warrant.warrant_id.expect("warrant id")),
         "43620120c7e685a4bb5a79183fdefd9cb352711037d6f594ab4a69082fceed8ca342610027c6e5849bba59781f3eddfc"
     );
+    let expected_use_key = decode(positive_proof())
+        .expect("signed proof decodes")
+        .record(RecordKind::Warrant)
+        .expect("warrant record")
+        .bytes(22)
+        .expect("warrant use key")
+        .to_vec();
     assert_eq!(
-        hex(&trace.warrant.use_key_id.expect("use key")),
-        "a70d407fae6472b5e09181c7a16aba27e9e78d317784e423890083d30846e090de34f86ed1491d1751117b73ccedb8c4"
+        trace.warrant.use_key_id.expect("use key").as_slice(),
+        expected_use_key.as_slice()
     );
     assert_eq!(trace.warrant.action, b"Land".to_vec());
     assert_eq!(trace.policy.pin.epoch, 7);
@@ -722,7 +722,7 @@ fn m6_review_shows_scope_next_action_trace_and_portable_review_contract() {
 #[test]
 fn m6_review_two_reviewer_claim_handoff_and_stale_update_fail_closed() {
     let scope = hosted_scope();
-    let mut queue = SharedExceptionQueue::new();
+    let mut queue = new_queue(&scope);
     let subject = ingest_accepted(&mut queue, &scope);
 
     assert_eq!(
@@ -828,7 +828,7 @@ fn m6_review_two_reviewer_claim_handoff_and_stale_update_fail_closed() {
 #[test]
 fn m6_review_replacement_head_supersedes_without_inheriting_review_state() {
     let scope = hosted_scope();
-    let mut queue = SharedExceptionQueue::new();
+    let mut queue = new_queue(&scope);
     let old_subject = ingest_accepted(&mut queue, &scope);
     queue
         .claim(&scope, old_subject, b"reviewer-a1", 0, 300)
@@ -891,7 +891,7 @@ fn m6_review_replacement_head_supersedes_without_inheriting_review_state() {
         queue
             .accepted_artifact(&scope, old_subject)
             .expect("old artifact remains available"),
-        POSITIVE_PROOF
+        positive_proof()
     );
 
     let new_item = queue.get(&scope, new_subject_id).expect("replacement item");
@@ -1124,4 +1124,101 @@ fn m6_review_enforces_inventory_page_and_per_subject_audit_capacity() {
         queue.get(&scope, subject).expect("unchanged").audit.len(),
         256
     );
+}
+
+#[test]
+fn m6_review_refuses_forged_zeroed_expired_proof_and_preserves_active_proof() {
+    let scope = hosted_scope();
+    let mut queue = new_queue(&scope);
+    let baseline_id = ingest_accepted(&mut queue, &scope);
+
+    let forged = forge_zeroed_expired_proof(positive_proof());
+    let err = queue
+        .ingest_proof(
+            &scope,
+            &proof_input(&forged, "forged-zeroed-attempt", 10_000_000),
+        )
+        .expect_err("forged zeroed proof must be refused");
+    assert!(
+        matches!(err, HostedReviewError::ProofRefused(_)),
+        "expected ProofRefused, got {err:?}"
+    );
+
+    let baseline = queue
+        .get(&scope, baseline_id)
+        .expect("baseline still exists");
+    assert_ne!(baseline.summary.review_state, ReviewState::Superseded);
+    assert!(
+        baseline.summary.superseded_by.is_none(),
+        "forged proof must never supersede an active verified proof"
+    );
+}
+
+#[test]
+fn m6_review_refuses_validly_signed_expired_proof_with_acw_expired_and_preserves_active_proof() {
+    let scope = hosted_scope();
+    let mut queue = new_queue(&scope);
+    let baseline_id = ingest_accepted(&mut queue, &scope);
+
+    let replacement = replacement_proof();
+    let expired_time = signed_fixture().expiry + 1;
+    let err = queue
+        .ingest_proof(
+            &scope,
+            &proof_input(&replacement, "expired-replacement-attempt", expired_time),
+        )
+        .expect_err("expired validly signed proof must be refused");
+    assert!(
+        matches!(
+            err,
+            HostedReviewError::ProofRefused(ref refusal)
+                if refusal.code == RefusalCode::AcwExpired
+        ),
+        "expected ProofRefused(AcwExpired), got {err:?}"
+    );
+
+    let baseline = queue
+        .get(&scope, baseline_id)
+        .expect("baseline still exists");
+    assert_ne!(baseline.summary.review_state, ReviewState::Superseded);
+    assert!(
+        baseline.summary.superseded_by.is_none(),
+        "expired proof must never supersede an active verified proof"
+    );
+}
+
+#[test]
+fn m6_review_never_downgrades_invalid_signature_on_incomplete_witness_to_incomplete_evidence() {
+    let scope = hosted_scope();
+    let mut queue = new_queue(&scope);
+    let mut envelope = decode(&incomplete_witness_proof()).expect("incomplete proof decodes");
+    let auth = envelope
+        .records
+        .iter_mut()
+        .find(|r| r.kind == RecordKind::Authorization)
+        .expect("authorization record");
+    for field in &mut auth.fields {
+        if field.id == 12 {
+            field.value = PccValue::Bytes(vec![0u8; 64]);
+        }
+    }
+    let digest = authorization_digest(auth).expect("recomputed authorization digest");
+    for field in &mut auth.fields {
+        if field.id == 16 {
+            field.value = PccValue::Bytes(digest.to_vec());
+        }
+    }
+    let tampered = encode(&envelope).expect("tampered incomplete proof encodes");
+
+    let err = queue
+        .ingest_proof(
+            &scope,
+            &proof_input(&tampered, "tampered-incomplete-attempt", 150),
+        )
+        .expect_err("invalid signature must refuse even when witness evidence is incomplete");
+    assert!(
+        matches!(err, HostedReviewError::ProofRefused(_)),
+        "invalid signature must never downgrade to IncompleteEvidence, got {err:?}"
+    );
+    assert_eq!(queue.subject_count(), 0);
 }

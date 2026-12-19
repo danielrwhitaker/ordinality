@@ -15,8 +15,8 @@ use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_core::change_proof::{
-    canonical_policy_digest, decode as proof_decode, encode as proof_encode, evaluate,
-    publication_digest, sha384, PccValue, ProofVerdict, RecordKind,
+    canonical_policy_digest, decode as proof_decode, encode as proof_encode, evaluate, sha384,
+    PccValue, ProofVerdict, RecordKind,
 };
 use pqvcs_server_core::error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_core::hosted_enrollment::{
@@ -25,6 +25,9 @@ use pqvcs_server_core::hosted_enrollment::{
 };
 use pqvcs_server_core::rec_codec::Reader;
 use pqvcs_server_core::storage::FenceToken;
+
+#[path = "support/real_proof.rs"]
+mod real_proof;
 
 const PROOF: &[u8] = include_bytes!("../../pqvcs-cli/tests/fixtures/positive-agent-change.ocp");
 
@@ -209,7 +212,11 @@ impl HostedStateStore for FileStore {
 }
 
 fn scope() -> HostedScope {
-    let envelope = proof_decode(PROOF).unwrap();
+    scope_for_proof(PROOF)
+}
+
+fn scope_for_proof(proof_bytes: &[u8]) -> HostedScope {
+    let envelope = proof_decode(proof_bytes).unwrap();
     let header = envelope.record(RecordKind::Header).unwrap();
     let repository = envelope.record(RecordKind::Repository).unwrap();
     HostedScope::new(
@@ -376,28 +383,6 @@ fn release(
     .encode()
     .unwrap();
     (key_file, bytes, digest)
-}
-fn replacement_proof() -> Vec<u8> {
-    let mut envelope = proof_decode(PROOF).unwrap();
-    let publication = envelope
-        .records
-        .iter_mut()
-        .find(|record| record.kind == RecordKind::Publication)
-        .unwrap();
-    for field in &mut publication.fields {
-        if field.id == 4 {
-            field.value = PccValue::Bytes([0x99; 32].to_vec());
-        }
-    }
-    let digest = publication_digest(publication).unwrap();
-    for field in &mut publication.fields {
-        if field.id == 14 {
-            field.value = PccValue::Bytes(digest.to_vec());
-        }
-    }
-    let bytes = proof_encode(&envelope).unwrap();
-    assert!(matches!(evaluate(&bytes), ProofVerdict::Accepted(_)));
-    bytes
 }
 fn ingest_subject(bytes: &[u8]) -> ([u8; 16], u64, Vec<[u8; 16]>) {
     let (_, subject, duplicates, superseded) = payload::ingest_result(bytes).unwrap();
@@ -593,19 +578,33 @@ fn m7_policy_two_clients_converge_and_wrong_signer_fork_rollback_stale_acw_lose(
 fn m7_review_restart_preserves_dedup_report_filter_actor_history_and_lifecycle() {
     let dir = tempdir("review");
     let server = start(&dir);
-    let scope = scope();
+    let produced = real_proof::produce_real_proof();
+    let scope = scope_for_proof(&produced.proof_bytes);
     let wire = wire(&scope);
     let key = KeyPair::generate(Profile::Strict).unwrap();
     enroll(&server, &scope, &key);
     let alice = client(&server, "alice");
     let _bob = client(&server, "bob");
+    let trust_refs: Vec<(&[u8], &[u8])> = produced
+        .trust_keys
+        .iter()
+        .map(|(alg, pk)| (alg.as_slice(), pk.as_slice()))
+        .collect();
+    let anchors = exchange(
+        &alice,
+        wire.clone(),
+        "review",
+        "anchors-1",
+        payload::trust_anchors(&wire, &trust_refs),
+    );
+    assert_eq!(anchors.outcome, "host-accepted");
 
     let ingested = exchange(
         &alice,
         wire.clone(),
         "review",
         "proof-1",
-        payload::proof(&wire, b"proof-attempt", PROOF, 100),
+        payload::proof(&wire, b"proof-attempt", &produced.proof_bytes, 100),
     );
     assert_eq!(ingested.outcome, "host-accepted");
     let (subject, _, _) = ingest_subject(&ingested.result);
@@ -614,7 +613,7 @@ fn m7_review_restart_preserves_dedup_report_filter_actor_history_and_lifecycle()
         wire.clone(),
         "review",
         "proof-2",
-        payload::proof(&wire, b"proof-attempt-2", PROOF, 101),
+        payload::proof(&wire, b"proof-attempt-2", &produced.proof_bytes, 101),
     );
     assert_eq!(ingest_subject(&duplicate.result).1, 1);
     let report = exchange(
@@ -664,7 +663,7 @@ fn m7_review_restart_preserves_dedup_report_filter_actor_history_and_lifecycle()
         wire.clone(),
         "review",
         "proof-2",
-        payload::proof(&wire, b"proof-attempt-2", PROOF, 101),
+        payload::proof(&wire, b"proof-attempt-2", &produced.proof_bytes, 101),
     );
     assert_eq!(exact_retry.outcome, "host-inert-retry");
     assert_eq!(ingest_subject(&exact_retry.result).1, 1);
@@ -673,7 +672,7 @@ fn m7_review_restart_preserves_dedup_report_filter_actor_history_and_lifecycle()
         wire.clone(),
         "review",
         "proof-3",
-        payload::proof(&wire, b"proof-attempt-3", PROOF, 120),
+        payload::proof(&wire, b"proof-attempt-3", &produced.proof_bytes, 120),
     );
     assert_eq!(ingest_subject(&duplicate.result).1, 2);
 
@@ -754,7 +753,12 @@ fn m7_review_restart_preserves_dedup_report_filter_actor_history_and_lifecycle()
         wire.clone(),
         "review",
         "proof-replacement",
-        payload::proof(&wire, b"replacement-attempt", &replacement_proof(), 170),
+        payload::proof(
+            &wire,
+            b"replacement-attempt",
+            &produced.replacement_proof_bytes,
+            170,
+        ),
     );
     assert_eq!(replacement.outcome, "host-accepted");
     let (new_subject, _, superseded) = ingest_subject(&replacement.result);

@@ -171,6 +171,9 @@ fn service_with_scope(
 ) -> (HostedScopeService, HostedCaller) {
     let mut scopes = HostedScopeService::new();
     let caller = enroll_scope(&mut scopes, scope, "scope-enroll", principal);
+    scopes
+        .set_proof_trust_anchors(scope, real_proof().trust_anchors.clone())
+        .expect("enroll proof trust anchors");
     (scopes, caller)
 }
 

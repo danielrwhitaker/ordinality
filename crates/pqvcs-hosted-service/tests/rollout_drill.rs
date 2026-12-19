@@ -351,6 +351,9 @@ fn exit_fixture(team: u8, cancellation_export_ms: u64) -> Fixture {
             .unwrap(),
         HostOutcome::Accepted(_)
     ));
+    scopes
+        .set_proof_trust_anchors(&scope, produced().trust_anchors.clone())
+        .unwrap();
     Fixture {
         admin: HostedCaller::enrolled(scope.team_id, ADMIN),
         client: HostedCaller::enrolled(scope.team_id, CLIENT),
@@ -957,6 +960,9 @@ fn m7rollout_design6_load_abort_rotation_forward_recovery_and_exit() {
     let mut alpha_review = SharedExceptionQueue::new();
     let mut beta_review = SharedExceptionQueue::new();
     for (queue, fixture) in [(&mut alpha_review, &alpha), (&mut beta_review, &beta)] {
+        queue
+            .set_trust_anchors(fixture.scope.clone(), produced().trust_anchors.clone())
+            .unwrap();
         let ingest = ProofIngest::new(
             format!("review-setup-{}", fixture.scope.team_id[0]).into_bytes(),
             produced().proof_bytes.clone(),

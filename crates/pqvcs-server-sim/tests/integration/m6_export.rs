@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::common::m6_signed_proof::{load_repo_trust_anchors, scope_from_proof};
 use pqvcs_server_core::change_proof::{
     decode as decode_change_proof, encode as encode_change_proof, object_closure_roots, sha384,
-    PccValue, RecordKind,
+    PccValue, ProofTrustAnchors, RecordKind,
 };
 use pqvcs_server_core::hosted_archive::{
     decode_export_package, ArchiveObjectInput, ArchiveObjectKind, ArchiveReceipt, ExportArtifact,
@@ -153,6 +154,7 @@ pub(crate) fn ord_binary() -> PathBuf {
 pub(crate) struct ProducedProof {
     pub(crate) proof_bytes: Vec<u8>,
     pub(crate) objects: Vec<ArchiveObjectInput>,
+    pub(crate) trust_anchors: ProofTrustAnchors,
     pub(crate) original_verify_stdout: Vec<u8>,
     pub(crate) create_stdout: Vec<u8>,
     pub(crate) stderr_bytes: Vec<u8>,
@@ -324,12 +326,14 @@ pub(crate) fn produce_real_proof() -> ProducedProof {
         String::from_utf8_lossy(&original_verify.stderr)
     );
     let objects = archive_objects_for_proof(&work, &proof_bytes);
+    let trust_anchors = load_repo_trust_anchors(&work, true);
     let mut stderr_bytes = init.stderr;
     stderr_bytes.extend_from_slice(&create.stderr);
     stderr_bytes.extend_from_slice(&original_verify.stderr);
     ProducedProof {
         proof_bytes,
         objects,
+        trust_anchors,
         original_verify_stdout: original_verify.stdout,
         create_stdout: create.stdout,
         stderr_bytes,
@@ -339,10 +343,6 @@ pub(crate) fn produce_real_proof() -> ProducedProof {
 
 fn digest(fill: u8) -> [u8; 48] {
     [fill; 48]
-}
-
-fn arr16(bytes: &[u8]) -> [u8; 16] {
-    bytes.try_into().expect("16-byte proof field")
 }
 
 fn repository(repo: u8) -> HostedRepositoryIdentity {
@@ -380,38 +380,11 @@ struct ArchiveFixture {
     client: HostedCaller,
 }
 
-fn proof_scope(proof_bytes: &[u8]) -> HostedScope {
-    let envelope = decode_change_proof(proof_bytes).expect("produced proof decodes");
-    let header = envelope.record(RecordKind::Header).expect("header");
-    let repository = envelope.record(RecordKind::Repository).expect("repository");
-    let publication = envelope
-        .record(RecordKind::Publication)
-        .expect("publication");
-    HostedScope::new(
-        [1; 16],
-        HostedRepositoryIdentity::new(
-            arr16(repository.bytes(2).expect("repository id")),
-            header.uint(4).expect("format"),
-            header.bytes(5).expect("hash algorithm").to_vec(),
-            header.bytes(6).expect("signature profile").to_vec(),
-        )
-        .expect("repository identity"),
-        arr16(repository.bytes(3).expect("authority journal")),
-        arr16(repository.bytes(4).expect("target log")),
-        publication.bytes(2).expect("publication target").to_vec(),
-    )
-    .expect("hosted scope")
-}
-
-fn archive_fixture_for_proof(proof_bytes: &[u8]) -> ArchiveFixture {
-    archive_fixture_with_scope(proof_scope(proof_bytes))
-}
-
-fn archive_fixture() -> ArchiveFixture {
-    archive_fixture_with_scope(scope(1, 2))
-}
-
-fn archive_fixture_with_scope(alpha: HostedScope) -> ArchiveFixture {
+fn archive_fixture_for(produced: Option<&ProducedProof>) -> ArchiveFixture {
+    let alpha = match produced {
+        Some(produced) => scope_from_proof([1; 16], &produced.proof_bytes),
+        None => scope(1, 2),
+    };
     let preview = EnrollmentPreview::new(
         alpha.clone(),
         digest(41),
@@ -481,6 +454,11 @@ fn archive_fixture_with_scope(alpha: HostedScope) -> ArchiveFixture {
             .unwrap(),
         HostOutcome::Accepted(_)
     ));
+    if let Some(produced) = produced {
+        scopes
+            .set_proof_trust_anchors(&alpha, produced.trust_anchors.clone())
+            .unwrap();
+    }
     ArchiveFixture {
         scopes,
         alpha,
@@ -536,7 +514,7 @@ struct RetainedExport {
 
 fn retain_and_export() -> RetainedExport {
     let produced = produce_real_proof();
-    let fixture = archive_fixture_for_proof(&produced.proof_bytes);
+    let fixture = archive_fixture_for(Some(&produced));
     let input = proof_input(&fixture.alpha, &produced);
     let mut archive = HostedArchiveService::new();
     let mut store = SimArchiveStore::new();
@@ -1096,7 +1074,7 @@ fn m6_export_mutated_embedded_policy_or_witness_evidence_is_refused() {
 #[test]
 fn m6_export_refuses_incomplete_inventory_and_unsafe_portable_names_before_storage() {
     let produced = produce_real_proof();
-    let fixture = archive_fixture_for_proof(&produced.proof_bytes);
+    let fixture = archive_fixture_for(Some(&produced));
 
     let mut missing = proof_input(&fixture.alpha, &produced);
     let index = missing
@@ -1189,7 +1167,7 @@ fn m6_export_refuses_incomplete_inventory_and_unsafe_portable_names_before_stora
 
 #[test]
 fn m6_export_refuses_oversized_selection_before_freeze() {
-    let fixture = archive_fixture();
+    let fixture = archive_fixture_for(None);
     let mut archive = HostedArchiveService::new();
     let mut selected = BTreeSet::new();
     for index in 0..33_u8 {
@@ -1216,7 +1194,7 @@ fn m6_export_refuses_oversized_selection_before_freeze() {
 #[test]
 fn m6_export_cancellation_preserves_frozen_export_through_inclusive_cutoff() {
     let produced = produce_real_proof();
-    let fixture = archive_fixture_for_proof(&produced.proof_bytes);
+    let fixture = archive_fixture_for(Some(&produced));
     let input = proof_input(&fixture.alpha, &produced);
     let mut archive = HostedArchiveService::new();
     let mut store = SimArchiveStore::new();
