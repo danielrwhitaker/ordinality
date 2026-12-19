@@ -86,44 +86,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Resolve pinned Rust toolchain cache path
-        id: rust_toolchain
-        shell: bash
-        run: |
-          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-          channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml | head -n 1)"
-          host="$(cd "${RUNNER_TEMP:-/tmp}" && rustc -vV 2>/dev/null | sed -n 's/^host: //p' || true)"
-          if [[ -z "$host" ]]; then
-            host="x86_64-unknown-linux-gnu"
-          fi
-          if [[ -n "$channel" ]]; then
-            echo "toolchain_dir=${rustup_home}/toolchains/${channel}-${host}" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Restore pinned Rust toolchain cache
-        id: rust_toolchain_cache
-        if: steps.rust_toolchain.outputs.toolchain_dir != ''
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ steps.rust_toolchain.outputs.toolchain_dir }}
-          key: codeql-rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}
-      - name: Install pinned Rust toolchain
-        shell: bash
-        run: |
-          if [[ "${{ steps.rust_toolchain_cache.outputs.cache-hit }}" != "true" ]] || ! rustc --version >/dev/null 2>&1; then
-            rustup toolchain install
-          fi
-          rustc --version
-          cargo --version
-      - name: Save pinned Rust toolchain cache
-        if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-          steps.rust_toolchain.outputs.toolchain_dir != '' &&
-          steps.rust_toolchain_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        continue-on-error: true
-        with:
-          path: ${{ steps.rust_toolchain.outputs.toolchain_dir }}
-          key: ${{ steps.rust_toolchain_cache.outputs.cache-primary-key }}
+      - name: Setup pinned Rust toolchain
+        uses: ./actions/setup-rust-toolchain
       - name: Cache Cargo registry and git dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
