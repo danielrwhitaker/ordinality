@@ -64,6 +64,9 @@ pub enum CliError {
     /// A revision expression names nothing.
     #[error("unknown revision {0}")]
     UnknownRevision(String),
+    /// A revset expression could not be parsed.
+    #[error("invalid revset: {0}")]
+    InvalidRevset(String),
     /// A revision prefix names more than one Revision.
     #[error("ambiguous revision {prefix}: {}", .candidates.join(", "))]
     AmbiguousRevision {
@@ -210,6 +213,7 @@ impl CliError {
             Self::NothingToUndo => "nothing_to_undo",
             Self::PathNotFound(_) => "path_not_found",
             Self::UnknownRevision(_) => "unknown_revision",
+            Self::InvalidRevset(_) => "invalid_revset",
             Self::AmbiguousRevision { .. } => "ambiguous_revision",
             Self::UnknownRun(_) => "unknown_run",
             Self::UndoRunExistingConflict { .. } => "undo_run_existing_conflict",

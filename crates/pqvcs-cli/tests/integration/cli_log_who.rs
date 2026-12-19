@@ -398,6 +398,43 @@ fn log_lists_revisions_with_each_signer_kind() {
             &format!("you {} [run closed]  closed run", h.you_key),
         ),
         row(
+            "o",
+            a1,
+            "2001-09-09T01:49:40Z",
+            &format!("agent a1a1a1a1 {WORKLOAD_SHOWN}  {HOSTILE_SHOWN}"),
+        ),
+        row(
+            "o",
+            o1,
+            "2001-09-09T01:48:40Z",
+            &format!("other device {}  from the other device", h.other_key),
+        ),
+        row(
+            "o",
+            d1,
+            "2001-09-09T01:47:40Z",
+            &format!("you {}  first save", h.you_key),
+        ),
+        // An empty description leaves nothing after the signer.
+        row(
+            "o",
+            r0,
+            "2001-09-09T01:46:40Z",
+            &format!("you {}", h.you_key),
+        ),
+    ];
+    assert_eq!(rows, expected);
+
+    // `--no-graph` prints flat lines without graph characters.
+    let flat_rows = lines(&ok(h.sor.run(["log", "--no-graph"])));
+    let expected_flat = [
+        row(
+            "@",
+            x,
+            "2001-09-09T01:50:40Z",
+            &format!("you {} [run closed]  closed run", h.you_key),
+        ),
+        row(
             " ",
             a1,
             "2001-09-09T01:49:40Z",
@@ -415,7 +452,6 @@ fn log_lists_revisions_with_each_signer_kind() {
             "2001-09-09T01:47:40Z",
             &format!("you {}  first save", h.you_key),
         ),
-        // An empty description leaves nothing after the signer.
         row(
             " ",
             r0,
@@ -423,7 +459,7 @@ fn log_lists_revisions_with_each_signer_kind() {
             &format!("you {}", h.you_key),
         ),
     ];
-    assert_eq!(rows, expected);
+    assert_eq!(flat_rows, expected_flat);
 }
 
 #[test]
@@ -1157,9 +1193,17 @@ fn log_revision_starts_at_branch_or_offset_and_marks_only_working_copy() {
 
     let topic_rows = lines(&ok(sor.run(["log", "-r", "topic"])));
     assert_eq!(topic_rows.len(), 3);
-    assert!(topic_rows[0].starts_with(" ") && topic_rows[0].ends_with("  t2"));
-    assert!(topic_rows[1].starts_with(" ") && topic_rows[1].ends_with("  t1"));
-    assert!(topic_rows[2].starts_with(" ") && topic_rows[2].ends_with("  r0"));
+    assert!(
+        topic_rows[0].starts_with("o ")
+            && topic_rows[0].contains(" [topic]")
+            && topic_rows[0].ends_with("  t2")
+    );
+    assert!(
+        topic_rows[1].starts_with("o ")
+            && topic_rows[1].contains(" [parked:HEAD:1]")
+            && topic_rows[1].ends_with("  t1")
+    );
+    assert!(topic_rows[2].starts_with("o ") && topic_rows[2].ends_with("  r0"));
 
     let limited = lines(&ok(sor.run(["log", "-r", "topic", "-n", "2"])));
     assert_eq!(limited, topic_rows[..2]);
@@ -1174,8 +1218,19 @@ fn log_revision_starts_at_branch_or_offset_and_marks_only_working_copy() {
     let at_rows = lines(&ok(sor.run(["log", "-r", "@"])));
     assert_eq!(at_rows.len(), 3);
     assert!(at_rows[0].starts_with("@ ") && at_rows[0].ends_with("  wc"));
-    assert!(at_rows[1].starts_with(" ") && at_rows[1].ends_with("  m1"));
-    assert!(at_rows[2].starts_with(" ") && at_rows[2].ends_with("  r0"));
+    assert!(
+        at_rows[1].starts_with("o ")
+            && at_rows[1].contains(" [main]")
+            && at_rows[1].ends_with("  m1")
+    );
+    assert!(at_rows[2].starts_with("o ") && at_rows[2].ends_with("  r0"));
+
+    // `--no-graph` omits graph glyphs and branch badges.
+    let flat_topic = lines(&ok(sor.run(["log", "--no-graph", "-r", "topic"])));
+    assert_eq!(flat_topic.len(), 3);
+    assert!(flat_topic[0].starts_with("  ") && flat_topic[0].ends_with("  t2"));
+    assert!(flat_topic[1].starts_with("  ") && flat_topic[1].ends_with("  t1"));
+    assert!(flat_topic[2].starts_with("  ") && flat_topic[2].ends_with("  r0"));
 
     // Invalid revision fails with exit status 1.
     let bad = sor.run(["log", "-r", "topic~5"]);
@@ -1191,7 +1246,7 @@ fn log_path_filters_and_who_revision_and_count() {
     // `ord log a.txt` lists only V4 and V1 (neither is V5 = @, so neither has '@').
     let a_rows = lines(&ok(f.sor.run(["log", "a.txt"])));
     assert_eq!(a_rows.len(), 2, "{a_rows:?}");
-    assert!(a_rows[0].starts_with("  "), "{a_rows:?}");
+    assert!(a_rows[0].starts_with("o "), "{a_rows:?}");
     assert!(!a_rows[0].starts_with("@ "), "{a_rows:?}");
     assert!(a_rows[0].contains(&hex12(&f.revisions[4])));
     assert!(a_rows[1].contains(&hex12(&f.revisions[1])));
@@ -1200,8 +1255,8 @@ fn log_path_filters_and_who_revision_and_count() {
     let dir_rows = lines(&ok(f.sor.run(["log", "dir"])));
     assert_eq!(dir_rows.len(), 3, "{dir_rows:?}");
     assert!(dir_rows[0].starts_with("@ ") && dir_rows[0].contains(&hex12(&f.revisions[5])));
-    assert!(dir_rows[1].starts_with(" ") && dir_rows[1].contains(&hex12(&f.revisions[3])));
-    assert!(dir_rows[2].starts_with(" ") && dir_rows[2].contains(&hex12(&f.revisions[2])));
+    assert!(dir_rows[1].starts_with("o ") && dir_rows[1].contains(&hex12(&f.revisions[3])));
+    assert!(dir_rows[2].starts_with("o ") && dir_rows[2].contains(&hex12(&f.revisions[2])));
 
     // Multiple paths match the union: V5, V4, V3, V2, V1.
     let both = lines(&ok(f.sor.run(["log", "a.txt", "dir/b.txt"])));
@@ -1215,8 +1270,8 @@ fn log_path_filters_and_who_revision_and_count() {
     // `-r @~2` starts at V3, so `dir/b.txt` matches V3 and V2 only; `-n 1` caps to V3.
     let from_v3 = lines(&ok(f.sor.run(["log", "-r", "@~2", "dir/b.txt"])));
     assert_eq!(from_v3.len(), 2, "{from_v3:?}");
-    assert!(from_v3[0].starts_with(" ") && from_v3[0].contains(&hex12(&f.revisions[3])));
-    assert!(from_v3[1].starts_with(" ") && from_v3[1].contains(&hex12(&f.revisions[2])));
+    assert!(from_v3[0].starts_with("o ") && from_v3[0].contains(&hex12(&f.revisions[3])));
+    assert!(from_v3[1].starts_with("o ") && from_v3[1].contains(&hex12(&f.revisions[2])));
 
     let from_v3_one = lines(&ok(f.sor.run(["log", "-r", "@~2", "-n", "1", "dir/b.txt"])));
     assert_eq!(from_v3_one, from_v3[..1]);
@@ -1249,6 +1304,10 @@ fn log_and_who_reject_conflicting_or_missing_arguments() {
     let f = files();
     for args in [
         &["log", "--ops", "-r", "@"][..],
+        &["log", "--ops", "--all"],
+        &["log", "--ops", "--no-graph"],
+        &["log", "--ops", "--grep", "fix"],
+        &["log", "--ops", "--author", "you"],
         &["log", "--ops", "a.txt"],
         &["who", "-r", "@"],
         &["who", "-n", "5"],
@@ -1258,4 +1317,184 @@ fn log_and_who_reject_conflicting_or_missing_arguments() {
         assert_eq!(out.status.code(), Some(2), "ord {args:?}");
         assert!(!out.stderr.is_empty(), "ord {args:?}");
     }
+}
+
+#[test]
+fn log_dag_graph_all_ranges_filters_and_invalid_revsets() {
+    let mut b = Built::new("dag-log", Profile::Default, true);
+    let blob = |s: &[u8]| ObjectId::of_encoded(ALG, s);
+    let f_a = blob(b"a");
+    let f_b = blob(b"b");
+    let t_empty = b.tree(&[]);
+    let t_a = b.tree(&[(b"a.txt", EntryKind::File, &f_a)]);
+    let t_b = b.tree(&[(b"b.txt", EntryKind::File, &f_b)]);
+    let t_ab = b.tree(&[
+        (b"a.txt", EntryKind::File, &f_a),
+        (b"b.txt", EntryKind::File, &f_b),
+    ]);
+
+    let make_change =
+        |b: &Built, parents: Vec<ObjectId>, tree: &ObjectId, desc: &[u8], time: u64| {
+            let change = Change {
+                id: ChangeId::random().unwrap(),
+                parents,
+                predecessors: vec![],
+                tree: tree.clone(),
+                description: desc.to_vec(),
+                time,
+            };
+            b.repo.store().put(&change.encode().unwrap()).unwrap()
+        };
+
+    // Build a DAG with a merge (2 parents) and a parallel branch:
+    //   r0 (you, T0)
+    //   ├─ m1 (you, T0+1000, a.txt, "main base")      <- branch: main
+    //   ├─ f1 (agent, T0+2000, b.txt, "fix feature")
+    //   │   └─ merge (you, T0+3000, parents=[m1, f1], "merge fix") <- @
+    //   └─ s1 (other device, T0+2500, "side work")    <- branch: side\x1b[31m
+    let r0 = make_change(&b, vec![], &t_empty, b"root", T0);
+    b.record(By::You, op_type::INIT, &r0, std::slice::from_ref(&r0), None);
+
+    let m1 = make_change(&b, vec![r0.clone()], &t_a, b"main base", T0 + 1000);
+    b.record(
+        By::You,
+        op_type::SNAPSHOT,
+        &m1,
+        std::slice::from_ref(&m1),
+        None,
+    );
+
+    let run = b.agent([0xc3; 16], b"local:fixer");
+    b.record(run, op_type::RUN_START, &m1, &[], None);
+    let f1 = make_change(&b, vec![r0.clone()], &t_b, b"fix feature", T0 + 2000);
+    b.record(run, op_type::SNAPSHOT, &f1, std::slice::from_ref(&f1), None);
+    b.record(run, op_type::RUN_END, &f1, &[], None);
+
+    let s1 = make_change(&b, vec![r0.clone()], &t_empty, b"side work", T0 + 2500);
+    b.record(
+        By::Other,
+        op_type::SNAPSHOT,
+        &s1,
+        std::slice::from_ref(&s1),
+        None,
+    );
+
+    let merge = make_change(
+        &b,
+        vec![m1.clone(), f1.clone()],
+        &t_ab,
+        b"merge fix",
+        T0 + 3000,
+    );
+    let v = View::new(
+        merge.clone(),
+        vec![
+            (b"main".to_vec(), m1.clone()),
+            (b"side\x1b[31m".to_vec(), s1.clone()),
+        ],
+    )
+    .unwrap();
+    b.record_view(
+        By::You,
+        op_type::SNAPSHOT,
+        &v,
+        std::slice::from_ref(&merge),
+        None,
+    );
+
+    let sor = b.finish();
+    let before = listing(&sor.work().join(".sor"));
+
+    // 1. Default `ord log` walks all parents of `@` (including non-first merge parent `f1`)
+    //    and renders an ASCII DAG graph with `@`, `|\`, `|/`, and `[main]`.
+    let default_text = text(&ok(sor.run(["log"])));
+    assert!(default_text.contains("@ "), "{default_text}");
+    assert!(default_text.contains("|\\"), "{default_text}");
+    assert!(default_text.contains("|/"), "{default_text}");
+    assert!(default_text.contains(" [main]"), "{default_text}");
+    assert!(default_text.contains("  merge fix"), "{default_text}");
+    assert!(default_text.contains("  fix feature"), "{default_text}");
+    assert!(default_text.contains("  main base"), "{default_text}");
+    assert!(default_text.contains("  root"), "{default_text}");
+    assert!(!default_text.contains("  side work"), "{default_text}");
+
+    // 2. `ord log --all` and `ord log -r "all()"` produce identical output including escaped branch labels.
+    let all_flag = text(&ok(sor.run(["log", "--all"])));
+    let all_revset = text(&ok(sor.run(["log", "-r", "all()"])));
+    assert_eq!(all_flag, all_revset);
+    assert!(all_flag.contains("  side work"), "{all_flag}");
+    assert!(all_flag.contains(" [side\\x1b[31m]"), "{all_flag}");
+    assert!(!all_flag.contains('\x1b'), "{all_flag}");
+
+    // 3. `ord log -r main..@` lists revisions reachable from `@` and not `main` (merge and non-first parent f1).
+    let range_rows = lines(&ok(sor.run(["log", "--no-graph", "-r", "main..@"])));
+    assert_eq!(range_rows.len(), 2, "{range_rows:?}");
+    assert!(range_rows[0].starts_with("@ ") && range_rows[0].ends_with("  merge fix"));
+    assert!(range_rows[1].starts_with("  ") && range_rows[1].ends_with("  fix feature"));
+
+    // 4. `--grep`, `--author`, and revset equivalents compose with `-r`, `-n`, and `[PATH]...`.
+    let grep_and_author = lines(&ok(sor.run([
+        "log",
+        "--no-graph",
+        "-r",
+        "main..@",
+        "--grep",
+        "fix",
+        "--author",
+        "agent",
+    ])));
+    let revset_equiv = lines(&ok(sor.run([
+        "log",
+        "--no-graph",
+        "-r",
+        "main..@ & description(fix) & author(agent)",
+    ])));
+    assert_eq!(grep_and_author, revset_equiv);
+    assert_eq!(grep_and_author.len(), 1, "{grep_and_author:?}");
+    assert!(grep_and_author[0].ends_with("  fix feature"));
+
+    // `--author` matches `other device` and `-n` caps results.
+    let other_rows = lines(&ok(sor.run([
+        "log",
+        "--all",
+        "--no-graph",
+        "--author",
+        "other device",
+    ])));
+    assert_eq!(other_rows.len(), 1, "{other_rows:?}");
+    assert!(other_rows[0].ends_with("  side work"));
+
+    // Path filtering composes with `--grep` and `-n`.
+    let path_and_grep = lines(&ok(sor.run([
+        "log",
+        "--no-graph",
+        "--grep",
+        "fix",
+        "b.txt",
+    ])));
+    assert_eq!(path_and_grep.len(), 1, "{path_and_grep:?}");
+    assert!(path_and_grep[0].ends_with("  fix feature"));
+
+    let capped = lines(&ok(sor.run([
+        "log",
+        "--no-graph",
+        "-r",
+        "main..@",
+        "-n",
+        "1",
+    ])));
+    assert_eq!(capped.len(), 1, "{capped:?}");
+    assert!(capped[0].ends_with("  merge fix"));
+
+    // 5. Invalid revset syntax returns exit status 1 with a clear error message.
+    let invalid = sor.run(["log", "-r", "main..@ & ("]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("invalid revset"),
+        "{}",
+        String::from_utf8_lossy(&invalid.stderr)
+    );
+
+    // Read-only guarantee: `.sor` is completely untouched.
+    assert_eq!(listing(&sor.work().join(".sor")), before);
 }

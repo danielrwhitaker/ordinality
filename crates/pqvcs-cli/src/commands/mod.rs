@@ -6,6 +6,7 @@ pub mod git;
 pub mod hosted;
 pub mod init;
 pub mod log;
+pub(crate) mod log_graph;
 pub mod proof_create;
 pub mod proof_show;
 pub mod proof_verify;
