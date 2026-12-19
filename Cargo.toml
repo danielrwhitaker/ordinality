@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-cli", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-server-core", "crates/pqvcs-server-sim", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service"]
+members = ["crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-cli", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-server-core", "crates/pqvcs-server-sim", "crates/pqvcs-nextest-adapter-common", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service"]
 
 [workspace.package]
 version = "0.1.0"
@@ -34,6 +34,7 @@ postgres = "=0.19.15"
 postgres-native-tls = "=0.5.3"
 native-tls = "=0.2.18"
 pqvcs-kernel = { path = "crates/pqvcs-kernel" }
+pqvcs-nextest-adapter-common = { path = "crates/pqvcs-nextest-adapter-common" }
 pqvcs-server-core = { path = "crates/pqvcs-server-core" }
 pqvcs-server-error = { path = "crates/pqvcs-server-error" }
 pqvcs-server-qualification = { path = "crates/pqvcs-server-qualification" }

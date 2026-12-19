@@ -11,13 +11,16 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
+use pqvcs_nextest_adapter_common::{
+    decode_utf8, os_args, parse_test_events, parse_test_list as parse_nextest_list,
+    run_cargo as run_cargo_process, TestEventKind,
+};
 use pqvcs_server_qualification::e5_test_inventory::{
     m4_e5_test_inventory, ExecutionError, ExecutionVerification, FeatureInventory, InventoryError,
     TestExecution, TestStatus, EXECUTION_SCHEMA_VERSION,
 };
-use serde_json::Value;
 
 const PACKAGES: &[&str] = &["pqvcs-server-core", "pqvcs-server-qualification"];
 
@@ -207,20 +210,8 @@ impl From<ExecutionError> for AdapterError {
     }
 }
 
-fn os_args(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
-
 fn run_cargo(args: Vec<OsString>, libtest_json: bool) -> Result<Output, AdapterError> {
-    let mut command = Command::new("cargo");
-    command
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
-    if libtest_json {
-        command.env("NEXTEST_EXPERIMENTAL_LIBTEST_JSON", "1");
-    }
-    command.output().map_err(|source| AdapterError::Io {
+    run_cargo_process(args, libtest_json).map_err(|source| AdapterError::Io {
         action: "cargo process launch",
         source,
     })
@@ -247,44 +238,15 @@ fn evidence_error(phase: &'static str, detail: impl Into<String>) -> AdapterErro
 /// Parse `cargo nextest list --message-format json` output into exact
 /// `pqvcs-server-core` test selectors.
 pub fn parse_test_list(input: &str) -> Result<Vec<String>, AdapterError> {
-    let value: Value = serde_json::from_str(input)
-        .map_err(|error| evidence_error("test-list", error.to_string()))?;
-    let expected_count = value
-        .get("test-count")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| evidence_error("test-list", "missing numeric test-count"))?;
-    let suites = value
-        .get("rust-suites")
-        .and_then(Value::as_object)
-        .ok_or_else(|| evidence_error("test-list", "missing rust-suites object"))?;
+    let suites = parse_nextest_list(input).map_err(|detail| evidence_error("test-list", detail))?;
 
     let mut tests = Vec::new();
-    let mut total_testcases = 0u64;
     let mut matched_packages = BTreeSet::new();
-    for (binary_id, suite) in suites {
-        let package_name = suite
-            .get("package-name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                evidence_error("test-list", format!("suite {binary_id} lacks package-name"))
-            })?;
-        let testcases = suite
-            .get("testcases")
-            .and_then(Value::as_object)
-            .ok_or_else(|| {
-                evidence_error("test-list", format!("suite {binary_id} lacks testcases"))
-            })?;
-        total_testcases = total_testcases.saturating_add(testcases.len() as u64);
-        if let Some(&expected_package) = PACKAGES.iter().find(|&&pkg| pkg == package_name) {
+    for suite in suites {
+        if let Some(&expected_package) = PACKAGES.iter().find(|&&pkg| pkg == suite.package_name) {
             matched_packages.insert(expected_package);
-            tests.extend(testcases.keys().cloned());
+            tests.extend(suite.testcases.into_iter().map(|tc| tc.selector));
         }
-    }
-    if total_testcases != expected_count {
-        return Err(evidence_error(
-            "test-list",
-            format!("test-count {expected_count} differs from {total_testcases} testcase entries"),
-        ));
     }
     for &package in PACKAGES {
         if !matched_packages.contains(package) {
@@ -299,47 +261,37 @@ pub fn parse_test_list(input: &str) -> Result<Vec<String>, AdapterError> {
 
 /// Parse final per-test events from nextest `libtest-json-plus` output.
 pub fn parse_execution_results(input: &str) -> Result<Vec<ParsedExecution>, AdapterError> {
+    let events = parse_test_events(input).map_err(|detail| evidence_error("execution", detail))?;
     let mut executions = Vec::new();
-    for (line_index, line) in input.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let line_number = line_index.saturating_add(1);
-        let value: Value = serde_json::from_str(line)
-            .map_err(|error| evidence_error("execution", format!("line {line_number}: {error}")))?;
-        if value.get("type").and_then(Value::as_str) != Some("test") {
-            continue;
-        }
-        let event = value.get("event").and_then(Value::as_str).ok_or_else(|| {
-            evidence_error("execution", format!("line {line_number}: missing event"))
-        })?;
-        if event == "started" {
-            continue;
-        }
-        let status = match event {
-            "ok" => TestStatus::Passed,
-            "failed" | "timeout" => TestStatus::Failed,
-            "ignored" => TestStatus::Skipped,
-            _ => {
-                return Err(evidence_error(
-                    "execution",
-                    format!("line {line_number}: unknown terminal event {event}"),
-                ));
-            }
+    for event in events {
+        let status = match event.kind {
+            TestEventKind::Started => continue,
+            TestEventKind::Ok => TestStatus::Passed,
+            TestEventKind::Failed | TestEventKind::Timeout => TestStatus::Failed,
+            TestEventKind::Ignored => TestStatus::Skipped,
         };
-        let name = value.get("name").and_then(Value::as_str).ok_or_else(|| {
-            evidence_error("execution", format!("line {line_number}: missing name"))
+        let name = event.name.as_deref().ok_or_else(|| {
+            evidence_error(
+                "execution",
+                format!("line {}: missing name", event.line_number),
+            )
         })?;
         let (binary, selector) = name.split_once('$').ok_or_else(|| {
             evidence_error(
                 "execution",
-                format!("line {line_number}: name lacks nextest binary separator"),
+                format!(
+                    "line {}: name lacks nextest binary separator",
+                    event.line_number
+                ),
             )
         })?;
         if !is_expected_binary(binary) {
             return Err(evidence_error(
                 "execution",
-                format!("line {line_number}: unexpected test binary {binary}"),
+                format!(
+                    "line {}: unexpected test binary {binary}",
+                    event.line_number
+                ),
             ));
         }
         executions.push(ParsedExecution {
@@ -454,15 +406,15 @@ pub fn verify_execution_with_options(
     let list_args = build_list_args(&effective_options, cargo_args);
     let list_output = run_cargo(list_args, false)?;
     require_success(&list_output, "test list")?;
-    let list_json = String::from_utf8(list_output.stdout)
-        .map_err(|error| evidence_error("test-list", format!("not UTF-8: {error}")))?;
+    let list_json =
+        decode_utf8(list_output.stdout).map_err(|detail| evidence_error("test-list", detail))?;
     let listing = parse_test_list(&list_json)?;
 
     let run_args = build_run_args(&effective_options, &inventory, cargo_args);
     let run_output = run_cargo(run_args, true)?;
     let run_status = run_output.status;
-    let run_json = String::from_utf8(run_output.stdout)
-        .map_err(|error| evidence_error("execution", format!("not UTF-8: {error}")))?;
+    let run_json =
+        decode_utf8(run_output.stdout).map_err(|detail| evidence_error("execution", detail))?;
     let parsed = parse_execution_results(&run_json)?;
 
     let listing_refs: Vec<&str> = listing.iter().map(String::as_str).collect();

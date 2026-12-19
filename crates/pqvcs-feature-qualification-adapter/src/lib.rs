@@ -20,17 +20,19 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{ExitStatus, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pqvcs_nextest_adapter_common::{
+    decode_utf8, os_args, parse_test_events, parse_test_list as parse_nextest_list,
+    run_cargo as run_cargo_process, TestEventKind,
+};
 use pqvcs_server_qualification::feature_qualification::{
     compile_qualification, feature_qualification_plan, m4_feature_qualification, FeatureSelection,
     ListedTest, OutcomeStatus, PackageScope, QualificationVerification, RunEvidence, RunKind,
     RunPlan, TestOutcome, QUALIFICATION_EXECUTION_SCHEMA_VERSION, QUALIFICATION_SCHEMA_VERSION,
 };
 use serde_json::{json, Value};
-
-const LIBTEST_JSON_ENV: &str = "NEXTEST_EXPERIMENTAL_LIBTEST_JSON";
 
 /// Schema/version identifier for serialized per-lane or per-shard evidence files.
 pub const LANE_EVIDENCE_SCHEMA_VERSION: &str = "m4-feature-qualification-lane-evidence/v1";
@@ -227,24 +229,12 @@ fn evidence_error(stream: &'static str, detail: impl Into<String>) -> AdapterErr
     }
 }
 
-fn os_args(args: &[&str]) -> Vec<OsString> {
-    args.iter().map(OsString::from).collect()
-}
-
 fn ci_profile_enabled() -> bool {
     std::env::var_os("CI").is_some_and(|value| !value.is_empty())
 }
 
 fn run_cargo(args: Vec<OsString>, libtest_json: bool) -> Result<Output, AdapterError> {
-    let mut command = Command::new("cargo");
-    command
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
-    if libtest_json {
-        command.env(LIBTEST_JSON_ENV, "1");
-    }
-    command.output().map_err(|source| AdapterError::Spawn {
+    run_cargo_process(args, libtest_json).map_err(|source| AdapterError::Spawn {
         program: "cargo",
         source,
     })
@@ -309,8 +299,7 @@ fn require_success(
 }
 
 fn utf8(bytes: &[u8], stream: &'static str) -> Result<String, AdapterError> {
-    String::from_utf8(bytes.to_vec())
-        .map_err(|error| evidence_error(stream, format!("not UTF-8: {error}")))
+    decode_utf8(bytes).map_err(|detail| evidence_error(stream, detail))
 }
 
 /// Owned parsed selected-list entry.
@@ -339,73 +328,43 @@ pub struct OwnedOutcome {
 /// for both ordinary and compile-time ignored tests; the `ignored` flag then
 /// determines whether the match is executable evidence or skipped evidence.
 pub fn parse_test_list(input: &str) -> Result<Vec<OwnedListedTest>, AdapterError> {
-    let value: Value = serde_json::from_str(input)
-        .map_err(|error| evidence_error("test-list", error.to_string()))?;
-    let expected_count = value
-        .get("test-count")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| evidence_error("test-list", "missing numeric test-count"))?;
-    let suites = value
-        .get("rust-suites")
-        .and_then(Value::as_object)
-        .ok_or_else(|| evidence_error("test-list", "missing rust-suites object"))?;
+    let suites = parse_nextest_list(input).map_err(|detail| evidence_error("test-list", detail))?;
 
     let mut tests = Vec::new();
-    let mut testcase_entries = 0u64;
-    for (binary_id, suite) in suites {
-        let package = suite
-            .get("package-name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                evidence_error("test-list", format!("suite {binary_id} lacks package-name"))
+    for suite in suites {
+        let binary = suite.binary_name.as_deref().ok_or_else(|| {
+            evidence_error(
+                "test-list",
+                format!("suite {} lacks binary-name", suite.binary_id),
+            )
+        })?;
+        for testcase in suite.testcases {
+            let filter_status = testcase.filter_match_status.as_deref().ok_or_else(|| {
+                evidence_error(
+                    "test-list",
+                    format!(
+                        "{} test {} lacks filter-match.status",
+                        suite.binary_id, testcase.selector
+                    ),
+                )
             })?;
-        let binary = suite
-            .get("binary-name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                evidence_error("test-list", format!("suite {binary_id} lacks binary-name"))
+            let ignored = testcase.ignored.ok_or_else(|| {
+                evidence_error(
+                    "test-list",
+                    format!(
+                        "{} test {} lacks boolean ignored",
+                        suite.binary_id, testcase.selector
+                    ),
+                )
             })?;
-        let testcases = suite
-            .get("testcases")
-            .and_then(Value::as_object)
-            .ok_or_else(|| {
-                evidence_error("test-list", format!("suite {binary_id} lacks testcases"))
-            })?;
-        for (selector, metadata) in testcases {
-            testcase_entries = testcase_entries.saturating_add(1);
-            let filter_status = metadata
-                .get("filter-match")
-                .and_then(|entry| entry.get("status"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    evidence_error(
-                        "test-list",
-                        format!("{binary_id} test {selector} lacks filter-match.status"),
-                    )
-                })?;
-            let ignored = metadata
-                .get("ignored")
-                .and_then(Value::as_bool)
-                .ok_or_else(|| {
-                    evidence_error(
-                        "test-list",
-                        format!("{binary_id} test {selector} lacks boolean ignored"),
-                    )
-                })?;
             if filter_status != "matches" {
                 continue;
             }
             tests.push(OwnedListedTest {
-                test_id: format!("{package}::{binary}${selector}"),
+                test_id: format!("{}::{}${}", suite.package_name, binary, testcase.selector),
                 ignored,
             });
         }
-    }
-    if testcase_entries != expected_count {
-        return Err(evidence_error(
-            "test-list",
-            format!("test-count {expected_count} differs from {testcase_entries} testcase entries"),
-        ));
     }
     tests.sort_by(|left, right| left.test_id.cmp(&right.test_id));
     Ok(tests)
@@ -418,41 +377,27 @@ struct ExecutionEvents {
 }
 
 fn parse_execution_events(input: &str) -> Result<ExecutionEvents, AdapterError> {
+    let events = parse_test_events(input).map_err(|detail| evidence_error("execution", detail))?;
     let mut outcomes = Vec::new();
     let mut started_test_ids = BTreeSet::new();
-    for (line_index, line) in input.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let line_number = line_index.saturating_add(1);
-        let value: Value = serde_json::from_str(line)
-            .map_err(|error| evidence_error("execution", format!("line {line_number}: {error}")))?;
-        if value.get("type").and_then(Value::as_str) != Some("test") {
-            continue;
-        }
-        let event = value.get("event").and_then(Value::as_str).ok_or_else(|| {
-            evidence_error("execution", format!("line {line_number}: missing event"))
+    for event in events {
+        let name = event.name.ok_or_else(|| {
+            evidence_error(
+                "execution",
+                format!("line {}: missing name", event.line_number),
+            )
         })?;
-        let name = value.get("name").and_then(Value::as_str).ok_or_else(|| {
-            evidence_error("execution", format!("line {line_number}: missing name"))
-        })?;
-        if event == "started" {
-            started_test_ids.insert(name.to_owned());
-            continue;
-        }
-        let status = match event {
-            "ok" => OutcomeStatus::Passed,
-            "failed" | "timeout" => OutcomeStatus::Failed,
-            "ignored" => OutcomeStatus::Skipped,
-            _ => {
-                return Err(evidence_error(
-                    "execution",
-                    format!("line {line_number}: unknown terminal event {event}"),
-                ));
+        let status = match event.kind {
+            TestEventKind::Started => {
+                started_test_ids.insert(name);
+                continue;
             }
+            TestEventKind::Ok => OutcomeStatus::Passed,
+            TestEventKind::Failed | TestEventKind::Timeout => OutcomeStatus::Failed,
+            TestEventKind::Ignored => OutcomeStatus::Skipped,
         };
         outcomes.push(OwnedOutcome {
-            test_id: name.to_owned(),
+            test_id: name,
             status,
         });
     }
@@ -1898,6 +1843,7 @@ fn verify_execution_with_runner(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::process::Command;
 
     use super::*;
 

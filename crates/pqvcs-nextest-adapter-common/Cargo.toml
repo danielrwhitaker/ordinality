@@ -1,0 +1,13 @@
+[package]
+name = "pqvcs-nextest-adapter-common"
+description = "Shared cargo-nextest subprocess runner and JSON evidence parsers for qualification adapters"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+serde_json.workspace = true

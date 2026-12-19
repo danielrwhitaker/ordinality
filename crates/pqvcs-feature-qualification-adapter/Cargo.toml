@@ -15,5 +15,6 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+pqvcs-nextest-adapter-common.workspace = true
 pqvcs-server-qualification.workspace = true
 serde_json.workspace = true
