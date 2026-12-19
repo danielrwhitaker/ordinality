@@ -537,6 +537,7 @@ struct SequentialReader<'a, R: OfflineBundleBytes + ?Sized> {
     object_len: u64,
     pos: u64,
     chunk_bytes: usize,
+    skip_scratch: Vec<u8>,
     digest: digest::Context,
 }
 
@@ -547,6 +548,7 @@ impl<'a, R: OfflineBundleBytes + ?Sized> SequentialReader<'a, R> {
             object_len,
             pos: 0,
             chunk_bytes,
+            skip_scratch: Vec::new(),
             digest: digest::Context::new(&digest::SHA384),
         }
     }
@@ -606,21 +608,36 @@ impl<'a, R: OfflineBundleBytes + ?Sized> SequentialReader<'a, R> {
         if len == 0 {
             return Ok(());
         }
-        let mut remaining = len;
-        let mut scratch = vec![0u8; self.chunk_bytes.min(65_536)];
-        while remaining > 0 {
-            let wanted_u64 = remaining
-                .min(u64::try_from(scratch.len()).map_err(|_| StorageFailure::BoundsExceeded)?);
-            let wanted = usize::try_from(wanted_u64).map_err(|_| StorageFailure::BoundsExceeded)?;
-            let Some(slot) = scratch.get_mut(..wanted) else {
-                return Err(OfflineBundleError::Storage(StorageFailure::Corrupted));
-            };
-            self.read_exact(slot, field)?;
-            remaining = remaining
-                .checked_sub(wanted_u64)
-                .ok_or(StorageFailure::Corrupted)?;
+        let max_chunk = self.chunk_bytes.min(65_536);
+        if max_chunk == 0 {
+            return Err(OfflineBundleError::InvalidInput("zero capsule chunk size"));
         }
-        Ok(())
+        let max_chunk_u64 = u64::try_from(max_chunk).map_err(|_| StorageFailure::BoundsExceeded)?;
+        let target =
+            usize::try_from(len.min(max_chunk_u64)).map_err(|_| StorageFailure::BoundsExceeded)?;
+        let mut scratch = std::mem::take(&mut self.skip_scratch);
+        if scratch.len() < target {
+            scratch.resize(target, 0);
+        }
+        let result = (|| -> Result<(), OfflineBundleError> {
+            let mut remaining = len;
+            while remaining > 0 {
+                let wanted_u64 = remaining
+                    .min(u64::try_from(scratch.len()).map_err(|_| StorageFailure::BoundsExceeded)?);
+                let wanted =
+                    usize::try_from(wanted_u64).map_err(|_| StorageFailure::BoundsExceeded)?;
+                let Some(slot) = scratch.get_mut(..wanted) else {
+                    return Err(OfflineBundleError::Storage(StorageFailure::Corrupted));
+                };
+                self.read_exact(slot, field)?;
+                remaining = remaining
+                    .checked_sub(wanted_u64)
+                    .ok_or(StorageFailure::Corrupted)?;
+            }
+            Ok(())
+        })();
+        self.skip_scratch = scratch;
+        result
     }
 
     fn read_array<const N: usize>(
