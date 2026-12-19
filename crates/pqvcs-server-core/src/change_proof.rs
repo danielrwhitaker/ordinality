@@ -3726,7 +3726,7 @@ fn check_protected_v2_evidence(
     Ok(())
 }
 
-fn evaluate_decoded(
+pub(crate) fn evaluate_decoded(
     envelope: &ProofEnvelope,
     evaluation_time: Option<u64>,
     objects: Option<&BTreeMap<Vec<u8>, Vec<u8>>>,

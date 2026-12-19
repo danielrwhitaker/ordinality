@@ -21,7 +21,7 @@
 //! state. A replacement proof for the same scoped target supersedes prior
 //! proof-shaped subjects; the replacement starts unassigned and unreviewed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::change_proof::{
@@ -1089,7 +1089,11 @@ impl Subject {
 pub struct SharedExceptionQueue {
     subjects: BTreeMap<[u8; 16], Subject>,
     proof_groups: BTreeMap<ProofGroupKey, [u8; 16]>,
+    proof_bytes_groups: BTreeMap<ProofGroupKey, [u8; 16]>,
     report_groups: BTreeMap<ReportGroupKey, [u8; 16]>,
+    active_proof_lanes: BTreeMap<(HostedScope, Vec<u8>), BTreeSet<[u8; 16]>>,
+    scope_subjects: BTreeMap<HostedScope, BTreeSet<(u64, [u8; 16])>>,
+    active_scope_subjects: BTreeMap<HostedScope, BTreeSet<(u64, [u8; 16])>>,
 }
 
 impl SharedExceptionQueue {
@@ -1101,6 +1105,24 @@ impl SharedExceptionQueue {
     /// Returns the number of distinct grouped subjects.
     pub fn subject_count(&self) -> usize {
         self.subjects.len()
+    }
+
+    fn record_duplicate(
+        &mut self,
+        existing_id: [u8; 16],
+        logical_time_ms: u64,
+    ) -> Result<IngestOutcome, HostedReviewError> {
+        let subject = self
+            .subjects
+            .get_mut(&existing_id)
+            .ok_or(HostedReviewError::SubjectNotFound)?;
+        subject.item.summary.duplicate_count =
+            subject.item.summary.duplicate_count.saturating_add(1);
+        subject.last_received_ms = logical_time_ms;
+        Ok(IngestOutcome::Duplicate {
+            subject_id: existing_id,
+            duplicate_count: subject.item.summary.duplicate_count,
+        })
     }
 
     /// Ingests exact proof-shaped bytes after independent local decoding and evaluation.
@@ -1115,43 +1137,45 @@ impl SharedExceptionQueue {
             true,
             "attempt id",
         )?;
+        let proof_bytes_digest = change_proof::sha384(&input.proof_bytes);
+        let proof_bytes_key = ProofGroupKey {
+            scope: scope.clone(),
+            proof_digest: proof_bytes_digest,
+        };
+        if let Some(existing_id) = self.proof_bytes_groups.get(&proof_bytes_key).copied() {
+            return self.record_duplicate(existing_id, input.logical_time_ms);
+        }
+
         let envelope =
             change_proof::decode(&input.proof_bytes).map_err(HostedReviewError::ProofEvidence)?;
         validate_proof_scope(&envelope, scope)?;
-        let (kind, outcome, basis, missing) = match change_proof::evaluate(&input.proof_bytes) {
-            ProofVerdict::Accepted(_) => (
-                QueueItemKind::AcceptedProof,
-                QueueOutcome::Accepted,
-                VerificationBasis::VerifiedProof,
-                Vec::new(),
-            ),
-            ProofVerdict::Incomplete(IncompleteProof { missing }) => (
-                QueueItemKind::IncompleteEvidence,
-                QueueOutcome::Incomplete,
-                VerificationBasis::IncompleteProof,
-                missing.into_iter().collect(),
-            ),
-            ProofVerdict::Refused(refusal) => {
-                return Err(HostedReviewError::ProofRefused(refusal));
-            }
-        };
-        let trace = proof_trace(&envelope, change_proof::sha384(&input.proof_bytes))?;
+        let (kind, outcome, basis, missing) =
+            match change_proof::evaluate_decoded(&envelope, None, None) {
+                ProofVerdict::Accepted(_) => (
+                    QueueItemKind::AcceptedProof,
+                    QueueOutcome::Accepted,
+                    VerificationBasis::VerifiedProof,
+                    Vec::new(),
+                ),
+                ProofVerdict::Incomplete(IncompleteProof { missing }) => (
+                    QueueItemKind::IncompleteEvidence,
+                    QueueOutcome::Incomplete,
+                    VerificationBasis::IncompleteProof,
+                    missing.into_iter().collect(),
+                ),
+                ProofVerdict::Refused(refusal) => {
+                    return Err(HostedReviewError::ProofRefused(refusal));
+                }
+            };
+        let trace = proof_trace(&envelope, proof_bytes_digest)?;
         let key = ProofGroupKey {
             scope: scope.clone(),
             proof_digest: trace.proof_digest,
         };
         if let Some(existing_id) = self.proof_groups.get(&key).copied() {
-            let subject = self
-                .subjects
-                .get_mut(&existing_id)
-                .ok_or(HostedReviewError::SubjectNotFound)?;
-            subject.item.summary.duplicate_count =
-                subject.item.summary.duplicate_count.saturating_add(1);
-            subject.last_received_ms = input.logical_time_ms;
-            return Ok(IngestOutcome::Duplicate {
-                subject_id: existing_id,
-                duplicate_count: subject.item.summary.duplicate_count,
-            });
+            let outcome = self.record_duplicate(existing_id, input.logical_time_ms)?;
+            self.proof_bytes_groups.insert(proof_bytes_key, existing_id);
+            return Ok(outcome);
         }
 
         let scope_bytes = scope.encode_vec()?;
@@ -1172,6 +1196,7 @@ impl SharedExceptionQueue {
         }
 
         let missing_text = missing_exception(&missing);
+        let target_ref = trace.publication.target_ref.clone();
         let item = QueueItem {
             summary: QueueItemSummary {
                 subject_id: id,
@@ -1181,7 +1206,7 @@ impl SharedExceptionQueue {
                 verification_basis: basis,
                 review_state: ReviewState::New,
                 run_id: trace.run_id.clone(),
-                target_ref: trace.publication.target_ref.clone(),
+                target_ref: target_ref.clone(),
                 policy: trace.policy.pin.clone(),
                 proof_digest: Some(trace.proof_digest),
                 report_digest: None,
@@ -1216,9 +1241,23 @@ impl SharedExceptionQueue {
             },
         );
         self.proof_groups.insert(key, id);
+        self.proof_bytes_groups.insert(proof_bytes_key, id);
         for lane_id in &lane_members {
             self.mark_superseded(*lane_id, id, input.logical_time_ms)?;
         }
+        self.active_proof_lanes
+            .entry((scope.clone(), target_ref))
+            .or_default()
+            .insert(id);
+        let order_key = (input.logical_time_ms, id);
+        self.scope_subjects
+            .entry(scope.clone())
+            .or_default()
+            .insert(order_key);
+        self.active_scope_subjects
+            .entry(scope.clone())
+            .or_default()
+            .insert(order_key);
         Ok(IngestOutcome::NewSubject {
             subject_id: id,
             superseded: lane_members,
@@ -1253,17 +1292,7 @@ impl SharedExceptionQueue {
             policy_digest: input.policy.digest,
         };
         if let Some(existing_id) = self.report_groups.get(&key).copied() {
-            let subject = self
-                .subjects
-                .get_mut(&existing_id)
-                .ok_or(HostedReviewError::SubjectNotFound)?;
-            subject.item.summary.duplicate_count =
-                subject.item.summary.duplicate_count.saturating_add(1);
-            subject.last_received_ms = input.logical_time_ms;
-            return Ok(IngestOutcome::Duplicate {
-                subject_id: existing_id,
-                duplicate_count: subject.item.summary.duplicate_count,
-            });
+            return self.record_duplicate(existing_id, input.logical_time_ms);
         }
 
         let scope_bytes = scope.encode_vec()?;
@@ -1323,6 +1352,15 @@ impl SharedExceptionQueue {
             },
         );
         self.report_groups.insert(key, id);
+        let order_key = (input.logical_time_ms, id);
+        self.scope_subjects
+            .entry(scope.clone())
+            .or_default()
+            .insert(order_key);
+        self.active_scope_subjects
+            .entry(scope.clone())
+            .or_default()
+            .insert(order_key);
         Ok(IngestOutcome::NewSubject {
             subject_id: id,
             superseded: Vec::new(),
@@ -1332,11 +1370,21 @@ impl SharedExceptionQueue {
     /// Lists deterministic scoped inventory rows, filtered and bounded.
     pub fn list(&self, scope: &HostedScope, filter: &QueueFilter) -> Vec<QueueItemSummary> {
         let limit = filter.limit.min(MAX_REVIEW_INVENTORY_PAGE);
-        let mut rows = self
-            .subjects
-            .values()
-            .filter(|subject| subject.scope_matches(scope))
-            .filter_map(|subject| {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let index = if filter.include_superseded {
+            &self.scope_subjects
+        } else {
+            &self.active_scope_subjects
+        };
+        let Some(entries) = index.get(scope) else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .filter_map(|(_, id)| {
+                let subject = self.subjects.get(id)?;
                 let summary = &subject.item.summary;
                 if !filter.include_superseded && summary.review_state == ReviewState::Superseded {
                     return None;
@@ -1366,16 +1414,16 @@ impl SharedExceptionQueue {
                 {
                     return None;
                 }
-                let mut row = summary.clone();
-                row.next_action = next_action(&subject.item);
-                Some(row)
+                Some(subject)
             })
-            .collect::<Vec<_>>();
-        rows.sort_by(|left, right| {
-            (left.first_received_ms, left.subject_id)
-                .cmp(&(right.first_received_ms, right.subject_id))
-        });
-        rows.into_iter().skip(filter.offset).take(limit).collect()
+            .skip(filter.offset)
+            .take(limit)
+            .map(|subject| {
+                let mut row = subject.item.summary.clone();
+                row.next_action = next_action(&subject.item);
+                row
+            })
+            .collect()
     }
 
     /// Returns a detailed exact-scope item projection.
@@ -1552,24 +1600,10 @@ impl SharedExceptionQueue {
     }
 
     fn active_proof_lane(&self, scope: &HostedScope, target_ref: &[u8]) -> Vec<[u8; 16]> {
-        self.subjects
-            .iter()
-            .filter_map(|(id, subject)| {
-                let summary = &subject.item.summary;
-                if subject.scope_matches(scope)
-                    && matches!(
-                        summary.kind,
-                        QueueItemKind::AcceptedProof | QueueItemKind::IncompleteEvidence
-                    )
-                    && summary.target_ref == target_ref
-                    && summary.review_state != ReviewState::Superseded
-                {
-                    Some(*id)
-                } else {
-                    None
-                }
-            })
-            .collect()
+        self.active_proof_lanes
+            .get(&(scope.clone(), target_ref.to_vec()))
+            .map(|ids| ids.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     fn mark_superseded(
@@ -1578,27 +1612,54 @@ impl SharedExceptionQueue {
         new_id: [u8; 16],
         logical_time_ms: u64,
     ) -> Result<(), HostedReviewError> {
-        let subject = self
-            .subjects
-            .get_mut(&old_id)
-            .ok_or(HostedReviewError::SubjectNotFound)?;
-        if subject.item.audit.len() >= MAX_REVIEW_EVENTS_PER_SUBJECT {
-            return Err(HostedReviewError::EventCapacity);
+        let (scope, target_ref, first_received_ms, kind) = {
+            let subject = self
+                .subjects
+                .get_mut(&old_id)
+                .ok_or(HostedReviewError::SubjectNotFound)?;
+            if subject.item.audit.len() >= MAX_REVIEW_EVENTS_PER_SUBJECT {
+                return Err(HostedReviewError::EventCapacity);
+            }
+            subject.item.summary.review_state = ReviewState::Superseded;
+            subject.item.summary.superseded_by = Some(new_id);
+            subject.item.summary.assignee = None;
+            subject.item.summary.revision = subject.item.summary.revision.saturating_add(1);
+            let revision = subject.item.summary.revision;
+            subject.push_event(
+                ACTOR_SERVICE,
+                ReviewOperation::Supersede,
+                ReviewAuditResult::Applied,
+                revision,
+                logical_time_ms,
+                None,
+                None,
+            )?;
+            (
+                subject.item.summary.scope.clone(),
+                subject.item.summary.target_ref.clone(),
+                subject.item.summary.first_received_ms,
+                subject.item.summary.kind,
+            )
+        };
+        if matches!(
+            kind,
+            QueueItemKind::AcceptedProof | QueueItemKind::IncompleteEvidence
+        ) {
+            let lane_key = (scope.clone(), target_ref);
+            if let Some(lane) = self.active_proof_lanes.get_mut(&lane_key) {
+                lane.remove(&old_id);
+                if lane.is_empty() {
+                    self.active_proof_lanes.remove(&lane_key);
+                }
+            }
         }
-        subject.item.summary.review_state = ReviewState::Superseded;
-        subject.item.summary.superseded_by = Some(new_id);
-        subject.item.summary.assignee = None;
-        subject.item.summary.revision = subject.item.summary.revision.saturating_add(1);
-        let revision = subject.item.summary.revision;
-        subject.push_event(
-            ACTOR_SERVICE,
-            ReviewOperation::Supersede,
-            ReviewAuditResult::Applied,
-            revision,
-            logical_time_ms,
-            None,
-            None,
-        )
+        if let Some(active) = self.active_scope_subjects.get_mut(&scope) {
+            active.remove(&(first_received_ms, old_id));
+            if active.is_empty() {
+                self.active_scope_subjects.remove(&scope);
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1883,7 +1944,11 @@ impl From<RecordError> for HostedReviewError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::change_proof::{encode, publication_digest, PccValue};
     use crate::hosted_enrollment::{HostedRepositoryIdentity, HostedScope};
+
+    const POSITIVE_PROOF: &[u8] =
+        include_bytes!("../../pqvcs-cli/tests/fixtures/positive-agent-change.ocp");
 
     fn scope() -> HostedScope {
         HostedScope::new(
@@ -1902,6 +1967,106 @@ mod tests {
         .expect("scope")
     }
 
+    fn proof_scope() -> HostedScope {
+        let envelope = change_proof::decode(POSITIVE_PROOF).expect("positive proof decodes");
+        let header = envelope.record(RecordKind::Header).expect("header");
+        let repository = envelope.record(RecordKind::Repository).expect("repository");
+        HostedScope::new(
+            [0x01; 16],
+            HostedRepositoryIdentity::new(
+                repository
+                    .bytes(2)
+                    .expect("repository id")
+                    .try_into()
+                    .expect("repository id width"),
+                header.uint(4).expect("format"),
+                header.bytes(5).expect("hash algorithm").to_vec(),
+                header.bytes(6).expect("signature profile").to_vec(),
+            )
+            .expect("identity"),
+            repository
+                .bytes(3)
+                .expect("journal")
+                .try_into()
+                .expect("journal width"),
+            repository
+                .bytes(4)
+                .expect("target")
+                .try_into()
+                .expect("target width"),
+            b"refs/heads/main".to_vec(),
+        )
+        .expect("proof scope")
+    }
+
+    fn proof_input(proof: &[u8], attempt: &str, time: u64) -> ProofIngest {
+        ProofIngest::new(attempt.as_bytes().to_vec(), proof.to_vec(), service(), time)
+            .expect("proof input")
+    }
+
+    fn proof_with_commit_seed(seed: u8) -> Vec<u8> {
+        let mut envelope = change_proof::decode(POSITIVE_PROOF).expect("positive proof decodes");
+        let publication = envelope
+            .records
+            .iter_mut()
+            .find(|record| record.kind == RecordKind::Publication)
+            .expect("publication record");
+        for field in &mut publication.fields {
+            if field.id == 4 {
+                field.value = PccValue::Bytes([seed; 32].to_vec());
+            }
+        }
+        let digest = publication_digest(publication).expect("publication digest");
+        for field in &mut publication.fields {
+            if field.id == 14 {
+                field.value = PccValue::Bytes(digest.to_vec());
+            }
+        }
+        encode(&envelope).expect("encode proof")
+    }
+
+    fn incomplete_proof_with_commit_seed(seed: u8) -> Vec<u8> {
+        let mut envelope = change_proof::decode(POSITIVE_PROOF).expect("positive proof decodes");
+        let publication = envelope
+            .records
+            .iter_mut()
+            .find(|record| record.kind == RecordKind::Publication)
+            .expect("publication record");
+        for field in &mut publication.fields {
+            if field.id == 4 {
+                field.value = PccValue::Bytes([seed; 32].to_vec());
+            }
+            if field.id == 11 {
+                field.value = PccValue::Bool(true);
+            }
+            if field.id == 13 {
+                field.value = PccValue::BytesList(Vec::new());
+            }
+        }
+        let digest = publication_digest(publication).expect("publication digest");
+        for field in &mut publication.fields {
+            if field.id == 14 {
+                field.value = PccValue::Bytes(digest.to_vec());
+            }
+        }
+        encode(&envelope).expect("encode incomplete proof")
+    }
+
+    fn proof_with_alternate_result_record() -> Vec<u8> {
+        let mut envelope = change_proof::decode(POSITIVE_PROOF).expect("positive proof decodes");
+        let result = envelope
+            .records
+            .iter_mut()
+            .find(|record| record.kind == RecordKind::Result)
+            .expect("result record");
+        for field in &mut result.fields {
+            if field.id == 1 {
+                field.value = PccValue::Bool(false);
+            }
+        }
+        encode(&envelope).expect("encode alternate result proof")
+    }
+
     fn policy() -> ReviewPolicyPin {
         ReviewPolicyPin::new([5; 48], 1, 1, [6; 48]).expect("policy")
     }
@@ -1916,10 +2081,14 @@ mod tests {
     }
 
     fn report() -> RefusalReportSubmission {
+        report_at(b"report bytes", b"run-1", 10)
+    }
+
+    fn report_at(bytes: &[u8], run_id: &[u8], time: u64) -> RefusalReportSubmission {
         RefusalReportSubmission::new(
-            b"attempt-1".to_vec(),
-            b"report bytes".to_vec(),
-            b"run-1".to_vec(),
+            format!("attempt-{time}-{}", bytes.len()).into_bytes(),
+            bytes.to_vec(),
+            run_id.to_vec(),
             [7; 48].to_vec(),
             b"refs/heads/main".to_vec(),
             policy(),
@@ -1934,7 +2103,7 @@ mod tests {
             .expect("failure"),
             vec![b"demo/out-of-scope.txt".to_vec()],
             service(),
-            10,
+            time,
         )
         .expect("report")
     }
@@ -1983,5 +2152,302 @@ mod tests {
             .audit
             .iter()
             .any(|event| event.result == ReviewAuditResult::HostConflict));
+    }
+
+    #[test]
+    fn hosted_review_list_pagination_ordering_and_empty_scope() {
+        let mut queue = SharedExceptionQueue::new();
+        let scope_a = scope();
+        let scope_b = proof_scope();
+
+        assert!(queue.list(&scope_a, &QueueFilter::default()).is_empty());
+
+        let mut expected = Vec::new();
+        for (idx, time) in [(0u8, 30u64), (1, 10), (2, 20), (3, 20), (4, 10)] {
+            let bytes = format!("report-{idx}");
+            let run = format!("run-{}", idx % 2);
+            let IngestOutcome::NewSubject { subject_id, .. } = queue
+                .ingest_refusal_report(&scope_a, &report_at(bytes.as_bytes(), run.as_bytes(), time))
+                .expect("ingest report")
+            else {
+                panic!("new subject");
+            };
+            expected.push((time, subject_id));
+        }
+        queue
+            .ingest_refusal_report(&scope_b, &report_at(b"other-scope", b"run-0", 1))
+            .expect("ingest other scope");
+
+        expected.sort();
+        let expected_ids: Vec<[u8; 16]> = expected.iter().map(|(_, id)| *id).collect();
+
+        let all = queue.list(&scope_a, &QueueFilter::default());
+        let all_ids: Vec<[u8; 16]> = all.iter().map(|row| row.subject_id).collect();
+        assert_eq!(all_ids, expected_ids);
+
+        let page = queue.list(
+            &scope_a,
+            &QueueFilter {
+                offset: 1,
+                limit: 2,
+                ..QueueFilter::default()
+            },
+        );
+        let page_ids: Vec<[u8; 16]> = page.iter().map(|row| row.subject_id).collect();
+        assert_eq!(page_ids, expected_ids[1..3]);
+
+        let zero_limit = queue.list(
+            &scope_a,
+            &QueueFilter {
+                limit: 0,
+                ..QueueFilter::default()
+            },
+        );
+        assert!(zero_limit.is_empty());
+
+        let empty_scope = HostedScope::new(
+            [9; 16],
+            scope_a.repository.clone(),
+            [8; 16],
+            [7; 16],
+            b"refs/heads/empty".to_vec(),
+        )
+        .expect("empty scope");
+        assert!(queue.list(&empty_scope, &QueueFilter::default()).is_empty());
+    }
+
+    #[test]
+    fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
+        let mut queue = SharedExceptionQueue::new();
+        let scope = proof_scope();
+        let other_scope = self::scope();
+
+        let IngestOutcome::NewSubject { subject_id, .. } = queue
+            .ingest_proof(&scope, &proof_input(POSITIVE_PROOF, "attempt-1", 100))
+            .expect("first ingest")
+        else {
+            panic!("expected new subject");
+        };
+        assert_eq!(queue.subject_count(), 1);
+
+        // Exact-byte duplicate hits proof_bytes_groups without decoding.
+        assert_eq!(
+            queue
+                .ingest_proof(&scope, &proof_input(POSITIVE_PROOF, "attempt-2", 101))
+                .expect("exact-byte duplicate"),
+            IngestOutcome::Duplicate {
+                subject_id,
+                duplicate_count: 1,
+            }
+        );
+
+        // Alternate non-authoritative Result record has different raw SHA-384
+        // (misses proof_bytes_groups) but shares transport_digest (hits proof_groups).
+        let alt_bytes = proof_with_alternate_result_record();
+        assert_ne!(
+            change_proof::sha384(POSITIVE_PROOF),
+            change_proof::sha384(&alt_bytes)
+        );
+        assert_eq!(
+            change_proof::decode(POSITIVE_PROOF)
+                .expect("decode original")
+                .transport_digest,
+            change_proof::decode(&alt_bytes)
+                .expect("decode alternate")
+                .transport_digest
+        );
+        assert_eq!(
+            queue
+                .ingest_proof(&scope, &proof_input(&alt_bytes, "attempt-3", 102))
+                .expect("transport-digest duplicate"),
+            IngestOutcome::Duplicate {
+                subject_id,
+                duplicate_count: 2,
+            }
+        );
+        assert_eq!(
+            queue
+                .ingest_proof(&scope, &proof_input(&alt_bytes, "attempt-4", 103))
+                .expect("cached alternate-byte duplicate"),
+            IngestOutcome::Duplicate {
+                subject_id,
+                duplicate_count: 3,
+            }
+        );
+        assert_eq!(queue.subject_count(), 1);
+
+        // Corrupted bytes and mismatched scope still fail closed.
+        assert!(matches!(
+            queue.ingest_proof(&scope, &proof_input(b"corrupted", "attempt-5", 104)),
+            Err(HostedReviewError::ProofEvidence(_))
+        ));
+        assert_eq!(
+            queue.ingest_proof(&other_scope, &proof_input(POSITIVE_PROOF, "attempt-6", 105)),
+            Err(HostedReviewError::ScopeMismatch)
+        );
+    }
+
+    #[test]
+    fn hosted_review_lane_superseding_include_superseded_and_pruning() {
+        let mut queue = SharedExceptionQueue::new();
+        let scope = proof_scope();
+
+        let IngestOutcome::NewSubject {
+            subject_id: accepted_id,
+            superseded: first_superseded,
+        } = queue
+            .ingest_proof(&scope, &proof_input(POSITIVE_PROOF, "attempt-1", 100))
+            .expect("accepted proof")
+        else {
+            panic!("expected new subject");
+        };
+        assert!(first_superseded.is_empty());
+
+        let incomplete_bytes = incomplete_proof_with_commit_seed(0x42);
+        let IngestOutcome::NewSubject {
+            subject_id: incomplete_id,
+            superseded: incomplete_superseded,
+        } = queue
+            .ingest_proof(&scope, &proof_input(&incomplete_bytes, "attempt-2", 110))
+            .expect("incomplete proof")
+        else {
+            panic!("expected new subject");
+        };
+        assert!(incomplete_superseded.is_empty());
+
+        let IngestOutcome::NewSubject {
+            subject_id: report_id,
+            ..
+        } = queue
+            .ingest_refusal_report(&scope, &report_at(b"report-in-lane", b"run-r", 115))
+            .expect("refusal report")
+        else {
+            panic!("expected new report");
+        };
+
+        let replacement_bytes = proof_with_commit_seed(0x99);
+        let IngestOutcome::NewSubject {
+            subject_id: replacement_id,
+            superseded,
+        } = queue
+            .ingest_proof(&scope, &proof_input(&replacement_bytes, "attempt-3", 120))
+            .expect("replacement proof")
+        else {
+            panic!("expected replacement subject");
+        };
+
+        let mut expected_superseded = vec![accepted_id, incomplete_id];
+        expected_superseded.sort();
+        assert_eq!(superseded, expected_superseded);
+
+        let active_ids: Vec<[u8; 16]> = queue
+            .list(&scope, &QueueFilter::default())
+            .into_iter()
+            .map(|row| row.subject_id)
+            .collect();
+        assert_eq!(active_ids, vec![report_id, replacement_id]);
+
+        let all_ids: Vec<[u8; 16]> = queue
+            .list(
+                &scope,
+                &QueueFilter {
+                    include_superseded: true,
+                    ..QueueFilter::default()
+                },
+            )
+            .into_iter()
+            .map(|row| row.subject_id)
+            .collect();
+        assert_eq!(
+            all_ids,
+            vec![accepted_id, incomplete_id, report_id, replacement_id]
+        );
+
+        // Verify mark_superseded prunes empty inner sets when the last active
+        // entry in a lane/scope is superseded.
+        let mut single_queue = SharedExceptionQueue::new();
+        let IngestOutcome::NewSubject {
+            subject_id: lone_id,
+            ..
+        } = single_queue
+            .ingest_proof(&scope, &proof_input(POSITIVE_PROOF, "lone-1", 10))
+            .expect("lone proof")
+        else {
+            panic!("expected lone subject");
+        };
+        single_queue
+            .mark_superseded(lone_id, [0xAA; 16], 20)
+            .expect("mark superseded");
+        assert!(single_queue.active_proof_lanes.is_empty());
+        assert!(single_queue.active_scope_subjects.is_empty());
+        assert!(single_queue
+            .list(&scope, &QueueFilter::default())
+            .is_empty());
+        assert_eq!(
+            single_queue
+                .list(
+                    &scope,
+                    &QueueFilter {
+                        include_superseded: true,
+                        ..QueueFilter::default()
+                    },
+                )
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn hosted_review_event_capacity_failure_rolls_back_all_indexes() {
+        let mut queue = SharedExceptionQueue::new();
+        let scope = proof_scope();
+
+        let IngestOutcome::NewSubject {
+            subject_id: first_id,
+            ..
+        } = queue
+            .ingest_proof(&scope, &proof_input(POSITIVE_PROOF, "attempt-1", 100))
+            .expect("first proof")
+        else {
+            panic!("expected new subject");
+        };
+        queue
+            .claim(&scope, first_id, b"reviewer-1", 0, 101)
+            .expect("claim");
+        for step in 1..MAX_REVIEW_EVENTS_PER_SUBJECT {
+            let err = queue
+                .mark_reviewed(&scope, first_id, b"reviewer-1", 0, 101 + step as u64, b"x")
+                .expect_err("stale revision fills audit log");
+            assert_eq!(err.code(), "host-conflict");
+        }
+        assert_eq!(
+            queue.get(&scope, first_id).expect("subject").audit.len(),
+            MAX_REVIEW_EVENTS_PER_SUBJECT
+        );
+
+        let replacement_bytes = proof_with_commit_seed(0x77);
+        assert_eq!(
+            queue.ingest_proof(&scope, &proof_input(&replacement_bytes, "attempt-2", 500)),
+            Err(HostedReviewError::EventCapacity)
+        );
+
+        // No subject or secondary index should have been mutated.
+        assert_eq!(queue.subject_count(), 1);
+        assert_eq!(queue.proof_groups.len(), 1);
+        assert_eq!(queue.proof_bytes_groups.len(), 1);
+        assert_eq!(queue.active_proof_lanes.len(), 1);
+        assert_eq!(queue.scope_subjects.get(&scope).map(BTreeSet::len), Some(1));
+        assert_eq!(
+            queue.active_scope_subjects.get(&scope).map(BTreeSet::len),
+            Some(1)
+        );
+        assert_eq!(
+            queue
+                .get(&scope, first_id)
+                .expect("first subject")
+                .summary
+                .review_state,
+            ReviewState::Claimed
+        );
     }
 }
