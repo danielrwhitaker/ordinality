@@ -96,7 +96,7 @@ classify_paths() {
                 ;;
         esac
         case "$path" in
-            scripts/automation/*|.githooks/*|scripts/ci-scope.sh)
+            scripts/automation/*|.githooks/*|scripts/ci-scope.sh|scripts/prune-gha-target-caches.py|scripts/prune-target-cache.py|scripts/restore-git-mtime.py)
                 automation=true
                 ;;
         esac

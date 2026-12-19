@@ -240,6 +240,46 @@ class CiScopeTest(unittest.TestCase):
                 self.assertEqual(out["action_pins"], "false")
                 self.assertEqual(out["automation"], "true")
 
+        for path in (
+            "scripts/prune-gha-target-caches.py",
+            "scripts/prune-target-cache.py",
+            "scripts/restore-git-mtime.py",
+        ):
+            with self.subTest(cache_or_mtime_script=path):
+                self.assertEqual(
+                    self.run_classify_stdin(f"{path}\n", mode="check"),
+                    {
+                        "rust": "true",
+                        "deps": "false",
+                        "actions": "false",
+                        "action_pins": "false",
+                        "automation": "true",
+                    },
+                )
+                self.assertEqual(
+                    self.run_classify_stdin(f"{path}\n", mode="codeql"),
+                    {
+                        "rust": "false",
+                        "deps": "false",
+                        "actions": "false",
+                        "action_pins": "false",
+                        "automation": "true",
+                    },
+                )
+
+        self.assertEqual(
+            self.run_classify_stdin(
+                "scripts/restore-git-mtime.py\nREADME.md\n", mode="check"
+            ),
+            {
+                "rust": "true",
+                "deps": "false",
+                "actions": "false",
+                "action_pins": "false",
+                "automation": "true",
+            },
+        )
+
         workflow_only = self.run_classify_stdin(
             ".github/workflows/privacy-guard.yml\n", mode="check"
         )
