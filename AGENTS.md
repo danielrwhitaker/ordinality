@@ -41,6 +41,21 @@ When iterating on a targeted change, you can run the individual guardrails direc
 - Doctests (doctest-enabled workspace packages only; resolved from `cargo metadata` by `run_doctests` in `scripts/check.sh` and `Invoke-DocTests` in `scripts/check.ps1`—avoid bare `cargo test --locked --doc --workspace`, which runs rustdoc on crates with `doctest = false`): `cargo test --locked --doc -p <pkg>...`
 - Experiment-2 harness self-test: `bash scripts/experiment-2/selftest.sh`
 
+### Required checks on `main`
+
+Direct merges and Mergify queue merges to `main` (`.mergify.yml` and GitHub ruleset `29454572`) require all four GitHub Actions (`integration_id: 15368`) checks:
+
+- `check (linux)` (`.github/workflows/check.yml`)
+- `check (windows)` (`.github/workflows/check.yml`)
+- `Gitleaks secret scan` (`.github/workflows/gitleaks.yml`)
+- `Privacy & hygiene guard` (`.github/workflows/privacy-guard.yml`)
+
+The check-name and trigger contract between `.mergify.yml` and the workflows is enforced by `scripts/automation/test_required_checks.py` (run automatically by `python3 -m unittest discover -s scripts/automation`). Verify live ruleset enforcement locally with:
+
+```sh
+gh api repos/danielrwhitaker/ordinality/rulesets/29454572 --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks'
+```
+
 ### Git hooks
 
 Enable the repository's tracked Git hooks once per clone (`core.hooksPath=.githooks`):
