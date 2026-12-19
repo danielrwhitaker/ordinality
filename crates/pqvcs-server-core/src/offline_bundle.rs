@@ -1396,19 +1396,25 @@ pub fn export_offline_bundle<S: OfflineBundleExportSpool + ?Sized>(
     })
 }
 
-fn proof_bundle_integrity(
-    bytes: &[u8],
+struct ValidatedProofBundle {
+    envelope: crate::change_proof::ProofEnvelope,
+    envelope_digest: [u8; 48],
+    capsule_digest: [u8; 48],
+    manifest_hash: [u8; 48],
+}
+
+fn validate_decoded_proof_bundle(
+    envelope_bytes: &[u8],
+    envelope: crate::change_proof::ProofEnvelope,
     profile: Profile,
-) -> Result<([u8; 48], [u8; 48]), OfflineBundleError> {
+) -> Result<ValidatedProofBundle, OfflineBundleError> {
     if profile != Profile::Strict {
         return Err(OfflineBundleError::InvalidInput(
             "M5 proof bundles require the strict profile",
         ));
     }
-    let envelope = crate::change_proof::decode(bytes)
-        .map_err(|_| OfflineBundleError::InvalidInput("invalid change-proof envelope"))?;
-    match crate::change_proof::evaluate(bytes) {
-        crate::change_proof::ProofVerdict::Accepted(_) => {}
+    let accepted = match crate::change_proof::evaluate_decoded(&envelope, None, None) {
+        crate::change_proof::ProofVerdict::Accepted(accepted) => accepted,
         crate::change_proof::ProofVerdict::Refused(refusal) => {
             return Err(OfflineBundleError::Proof(refusal));
         }
@@ -1418,7 +1424,7 @@ fn proof_bundle_integrity(
                 offset: 0,
             });
         }
-    }
+    };
     let capsule_record = envelope
         .record(crate::change_proof::RecordKind::Capsule)
         .ok_or(OfflineBundleError::InvalidInput("missing capsule record"))?;
@@ -1446,7 +1452,61 @@ fn proof_bundle_integrity(
             "capsule integrity binding mismatch",
         ));
     }
-    Ok((sha384(bytes), capsule.manifest_hash))
+    Ok(ValidatedProofBundle {
+        envelope,
+        envelope_digest: sha384(envelope_bytes),
+        capsule_digest: accepted.digests.capsule,
+        manifest_hash: capsule.manifest_hash,
+    })
+}
+
+fn validate_proof_bundle(
+    envelope_bytes: &[u8],
+    profile: Profile,
+) -> Result<ValidatedProofBundle, OfflineBundleError> {
+    if profile != Profile::Strict {
+        return Err(OfflineBundleError::InvalidInput(
+            "M5 proof bundles require the strict profile",
+        ));
+    }
+    let envelope = crate::change_proof::decode(envelope_bytes)
+        .map_err(|_| OfflineBundleError::InvalidInput("invalid change-proof envelope"))?;
+    validate_decoded_proof_bundle(envelope_bytes, envelope, profile)
+}
+
+fn verify_durable_acceptance(
+    envelope: &crate::change_proof::ProofEnvelope,
+    durable_acceptance: &crate::durable_acceptance::CapturedDurableAcceptance,
+) -> Result<(), OfflineBundleError> {
+    let embedded_durability = envelope
+        .record(crate::change_proof::RecordKind::Durability)
+        .ok_or(OfflineBundleError::InvalidInput(
+            "missing durability record",
+        ))?;
+    if embedded_durability != &durable_acceptance.record
+        || durable_acceptance.record.kind != crate::change_proof::RecordKind::Durability
+    {
+        return Err(OfflineBundleError::InvalidInput(
+            "durable acceptance receipt mismatch",
+        ));
+    }
+    let mut facts_record = crate::change_proof::DurabilityRecordFields::from_facts(
+        &durable_acceptance.facts,
+        vec![0; 48],
+    );
+    let unsigned = crate::change_proof::durability_record(facts_record.clone())
+        .map_err(OfflineBundleError::Proof)?;
+    facts_record.durability_digest = crate::change_proof::durability_digest(&unsigned)
+        .map_err(OfflineBundleError::Proof)?
+        .to_vec();
+    let reconstructed =
+        crate::change_proof::durability_record(facts_record).map_err(OfflineBundleError::Proof)?;
+    if reconstructed != durable_acceptance.record {
+        return Err(OfflineBundleError::InvalidInput(
+            "durable receipt facts mismatch",
+        ));
+    }
+    Ok(())
 }
 
 fn artifact_hex(bytes: &[u8]) -> String {
@@ -1466,23 +1526,12 @@ fn artifact_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Validates a complete PCC envelope and derives its deterministic local
-/// artifact identity and default publication paths.
-///
-/// This function performs all validation before a caller creates a spool or
-/// writes a byte. It therefore gives refusal paths a simple cleanup rule:
-/// there is no staged artifact to clean up when this function fails.
-pub fn prepare_local_proof_artifact(
+fn prepare_local_proof_artifact_with_bundle(
     envelope_bytes: &[u8],
     attempt: u64,
-) -> Result<LocalProofArtifact, OfflineBundleError> {
-    let envelope = crate::change_proof::decode(envelope_bytes)
-        .map_err(|_| OfflineBundleError::InvalidInput("invalid change-proof envelope"))?;
-    let (proof_digest, _) = proof_bundle_integrity(envelope_bytes, Profile::Strict)?;
-    let capsule_digest = envelope
-        .record(crate::change_proof::RecordKind::Capsule)
-        .and_then(|record| record.bytes(4).map(sha384))
-        .ok_or(OfflineBundleError::InvalidInput("missing capsule bytes"))?;
+) -> Result<(LocalProofArtifact, ValidatedProofBundle), OfflineBundleError> {
+    let validated = validate_proof_bundle(envelope_bytes, Profile::Strict)?;
+    let proof_digest = validated.envelope_digest;
     let hex = artifact_hex(&proof_digest);
     let target_bytes = format!(
         "{}/{}{}",
@@ -1493,20 +1542,34 @@ pub fn prepare_local_proof_artifact(
     let temporary_bytes = format!(
         "{}/.{}.{}.tmp",
         String::from_utf8_lossy(LOCAL_PROOF_ARTIFACT_DIRECTORY),
-        artifact_hex(&proof_digest),
+        hex,
         attempt
     );
     let target_path = StoragePath::parse(target_bytes.as_bytes())
         .map_err(|_| OfflineBundleError::InvalidInput("invalid proof artifact target"))?;
     let temporary_path = StoragePath::parse(temporary_bytes.as_bytes())
         .map_err(|_| OfflineBundleError::InvalidInput("invalid proof artifact temporary"))?;
-    Ok(LocalProofArtifact {
+    let artifact = LocalProofArtifact {
         proof_id: proof_digest,
         proof_digest,
-        capsule_digest,
+        capsule_digest: validated.capsule_digest,
         target_path,
         temporary_path,
-    })
+    };
+    Ok((artifact, validated))
+}
+
+/// Validates a complete PCC envelope and derives its deterministic local
+/// artifact identity and default publication paths.
+///
+/// This function performs all validation before a caller creates a spool or
+/// writes a byte. It therefore gives refusal paths a simple cleanup rule:
+/// there is no staged artifact to clean up when this function fails.
+pub fn prepare_local_proof_artifact(
+    envelope_bytes: &[u8],
+    attempt: u64,
+) -> Result<LocalProofArtifact, OfflineBundleError> {
+    Ok(prepare_local_proof_artifact_with_bundle(envelope_bytes, attempt)?.0)
 }
 
 /// Alias emphasizing that the returned digest is the user-visible artifact ID.
@@ -1525,13 +1588,14 @@ pub fn emit_local_proof_artifact<S: LocalProofArtifactSpool + ?Sized>(
     attempt: u64,
     durable_acceptance: &crate::durable_acceptance::CapturedDurableAcceptance,
 ) -> Result<LocalProofArtifactExportReceipt, OfflineBundleError> {
-    let artifact = match prepare_local_proof_artifact(envelope_bytes, attempt) {
-        Ok(artifact) => artifact,
-        Err(error) => {
-            let _ = spool.discard_staged();
-            return Err(error);
-        }
-    };
+    let (artifact, validated) =
+        match prepare_local_proof_artifact_with_bundle(envelope_bytes, attempt) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                let _ = spool.discard_staged();
+                return Err(error);
+            }
+        };
     if spool.target_path() != artifact.target_path()
         || spool.temporary_path() != artifact.temporary_path()
     {
@@ -1540,12 +1604,11 @@ pub fn emit_local_proof_artifact<S: LocalProofArtifactSpool + ?Sized>(
             "proof artifact spool path mismatch",
         ));
     }
-    let export = match export_change_proof_bundle(
-        spool,
-        envelope_bytes,
-        Profile::Strict,
-        durable_acceptance,
-    ) {
+    if let Err(error) = verify_durable_acceptance(&validated.envelope, durable_acceptance) {
+        let _ = spool.discard_staged();
+        return Err(error);
+    }
+    let export = match export_validated_change_proof_bundle(spool, envelope_bytes, &validated) {
         Ok(export) => export,
         Err(error) => {
             let _ = spool.discard_staged();
@@ -1740,54 +1803,12 @@ fn read_spool_exact<S: OfflineBundleExportSpool + ?Sized>(
     Ok(bytes)
 }
 
-/// Publishes a canonical PCC envelope that embeds and binds a complete M4
-/// kind-2 capsule. The wrapper applies the same durability sequence as the M4
-/// exporter, but validates the PCC framing and capsule bindings on every
-/// staged and published reread.
-pub fn export_change_proof_bundle<S: OfflineBundleExportSpool + ?Sized>(
+fn export_validated_change_proof_bundle<S: OfflineBundleExportSpool + ?Sized>(
     spool: &mut S,
     envelope_bytes: &[u8],
-    profile: Profile,
-    durable_acceptance: &crate::durable_acceptance::CapturedDurableAcceptance,
+    validated: &ValidatedProofBundle,
 ) -> Result<ChangeProofExportReceipt, OfflineBundleError> {
-    if envelope_bytes.len() > crate::change_proof::PCC_MAX_BYTES {
-        return Err(OfflineBundleError::ResourceLimit {
-            resource: "change-proof bytes",
-            limit: crate::change_proof::PCC_MAX_BYTES as u64,
-            actual: u64::try_from(envelope_bytes.len()).unwrap_or(u64::MAX),
-        });
-    }
-    let envelope = crate::change_proof::decode(envelope_bytes)
-        .map_err(|_| OfflineBundleError::InvalidInput("invalid change-proof envelope"))?;
-    let embedded_durability = envelope
-        .record(crate::change_proof::RecordKind::Durability)
-        .ok_or(OfflineBundleError::InvalidInput(
-            "missing durability record",
-        ))?;
-    if embedded_durability != &durable_acceptance.record
-        || durable_acceptance.record.kind != crate::change_proof::RecordKind::Durability
-    {
-        return Err(OfflineBundleError::InvalidInput(
-            "durable acceptance receipt mismatch",
-        ));
-    }
-    let mut facts_record = crate::change_proof::DurabilityRecordFields::from_facts(
-        &durable_acceptance.facts,
-        vec![0; 48],
-    );
-    let unsigned = crate::change_proof::durability_record(facts_record.clone())
-        .map_err(OfflineBundleError::Proof)?;
-    facts_record.durability_digest = crate::change_proof::durability_digest(&unsigned)
-        .map_err(OfflineBundleError::Proof)?
-        .to_vec();
-    let reconstructed =
-        crate::change_proof::durability_record(facts_record).map_err(OfflineBundleError::Proof)?;
-    if reconstructed != durable_acceptance.record {
-        return Err(OfflineBundleError::InvalidInput(
-            "durable receipt facts mismatch",
-        ));
-    }
-    let (envelope_digest, manifest_hash) = proof_bundle_integrity(envelope_bytes, profile)?;
+    let envelope_digest = validated.envelope_digest;
     let staged_result = (|| {
         for chunk in envelope_bytes.chunks(DEFAULT_OFFLINE_BUNDLE_CHUNK_BYTES) {
             spool.write_chunk(chunk)?;
@@ -1803,14 +1824,10 @@ pub fn export_change_proof_bundle<S: OfflineBundleExportSpool + ?Sized>(
             });
         }
         let staged = read_spool_exact(spool, staged_len, false)?;
-        let (staged_digest, staged_manifest) = proof_bundle_integrity(&staged, profile)?;
-        if staged_digest != envelope_digest
-            || staged_manifest != manifest_hash
-            || staged.as_slice() != envelope_bytes
-        {
+        if staged.as_slice() != envelope_bytes {
             return Err(OfflineBundleError::SpoolDigestMismatch {
                 expected: envelope_digest,
-                actual: staged_digest,
+                actual: sha384(&staged),
             });
         }
         Ok(staged_len)
@@ -1849,36 +1866,44 @@ pub fn export_change_proof_bundle<S: OfflineBundleExportSpool + ?Sized>(
             },
         }
     })?;
-    let (published_digest, published_manifest) = proof_bundle_integrity(&published, profile)
-        .map_err(|_| OfflineBundleError::PublicationIndeterminate {
-            stage: "published integrity",
-            failure: StorageFailure::Corrupted,
-        })?;
-    if published_digest != envelope_digest
-        || published_manifest != manifest_hash
-        || published.as_slice() != envelope_bytes
-    {
+    if published.as_slice() != envelope_bytes {
         return Err(OfflineBundleError::PublicationIndeterminate {
             stage: "published reread",
             failure: StorageFailure::Corrupted,
         });
     }
-    let capsule_digest = crate::change_proof::decode(envelope_bytes)
-        .ok()
-        .and_then(|envelope| {
-            envelope
-                .record(crate::change_proof::RecordKind::Capsule)
-                .cloned()
-        })
-        .and_then(|record| record.bytes(4).map(sha384))
-        .ok_or(OfflineBundleError::InvalidInput("missing capsule bytes"))?;
     Ok(ChangeProofExportReceipt {
         byte_len: staged_len,
         envelope_digest,
-        capsule_digest,
-        manifest_hash,
+        capsule_digest: validated.capsule_digest,
+        manifest_hash: validated.manifest_hash,
         publication,
     })
+}
+
+/// Publishes a canonical PCC envelope that embeds and binds a complete M4
+/// kind-2 capsule. The wrapper applies the same durability sequence as the M4
+/// exporter, validating the PCC framing and capsule bindings once before
+/// staging and verifying exact byte equality on every staged and published
+/// reread.
+pub fn export_change_proof_bundle<S: OfflineBundleExportSpool + ?Sized>(
+    spool: &mut S,
+    envelope_bytes: &[u8],
+    profile: Profile,
+    durable_acceptance: &crate::durable_acceptance::CapturedDurableAcceptance,
+) -> Result<ChangeProofExportReceipt, OfflineBundleError> {
+    if envelope_bytes.len() > crate::change_proof::PCC_MAX_BYTES {
+        return Err(OfflineBundleError::ResourceLimit {
+            resource: "change-proof bytes",
+            limit: crate::change_proof::PCC_MAX_BYTES as u64,
+            actual: u64::try_from(envelope_bytes.len()).unwrap_or(u64::MAX),
+        });
+    }
+    let envelope = crate::change_proof::decode(envelope_bytes)
+        .map_err(|_| OfflineBundleError::InvalidInput("invalid change-proof envelope"))?;
+    verify_durable_acceptance(&envelope, durable_acceptance)?;
+    let validated = validate_decoded_proof_bundle(envelope_bytes, envelope, profile)?;
+    export_validated_change_proof_bundle(spool, envelope_bytes, &validated)
 }
 
 #[cfg(test)]

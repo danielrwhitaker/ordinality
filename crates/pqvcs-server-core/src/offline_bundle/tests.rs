@@ -82,6 +82,8 @@ struct MemorySpool {
     fail_write_call: Option<usize>,
     write_calls: usize,
     corrupt_after_sync: bool,
+    corrupt_published: bool,
+    trailing_published_byte: Option<u8>,
     discarded: bool,
     max_read_chunk: Option<usize>,
     target_path: Option<crate::storage::StoragePath>,
@@ -155,7 +157,16 @@ impl OfflineBundleExportSpool for MemorySpool {
             return Err(StorageFailure::AlreadyExists);
         }
         self.events.push("publish");
-        self.published = Some(self.staged.clone());
+        let mut published = self.staged.clone();
+        if self.corrupt_published {
+            if let Some(byte) = published.last_mut() {
+                *byte = byte.wrapping_add(1);
+            }
+        }
+        if let Some(trailing) = self.trailing_published_byte {
+            published.push(trailing);
+        }
+        self.published = Some(published);
         Ok(PublishReceipt {
             generation: 7,
             fence: FenceToken::new(19),
@@ -372,6 +383,123 @@ fn change_proof_wrapper_refuses_bad_inputs_before_writing() {
         .expect_err("receipt facts from another operation cannot be paired");
     assert!(matches!(error, OfflineBundleError::InvalidInput(_)));
     assert!(spool.events.is_empty());
+}
+
+#[test]
+fn change_proof_export_rejects_corrupted_staged_reread_and_discards() {
+    let envelope = crate::change_proof::tests::positive_bytes();
+    let durable = crate::change_proof::tests::positive_durable_acceptance();
+    let mut corrupted = envelope.clone();
+    if let Some(byte) = corrupted.last_mut() {
+        *byte = byte.wrapping_add(1);
+    }
+    let mut spool = MemorySpool {
+        corrupt_after_sync: true,
+        ..MemorySpool::default()
+    };
+    let error = export_change_proof_bundle(&mut spool, &envelope, Profile::Strict, &durable)
+        .expect_err("corrupted staged reread must refuse");
+    assert_eq!(
+        error,
+        OfflineBundleError::SpoolDigestMismatch {
+            expected: sha384(&envelope),
+            actual: sha384(&corrupted),
+        }
+    );
+    assert!(spool.discarded);
+    assert!(spool.staged.is_empty());
+    assert!(spool.published.is_none());
+    assert!(!spool.events.contains(&"publish"));
+}
+
+#[test]
+fn change_proof_export_rejects_corrupted_and_trailing_published_rereads() {
+    let envelope = crate::change_proof::tests::positive_bytes();
+    let durable = crate::change_proof::tests::positive_durable_acceptance();
+
+    let mut corrupted_spool = MemorySpool {
+        corrupt_published: true,
+        ..MemorySpool::default()
+    };
+    let error =
+        export_change_proof_bundle(&mut corrupted_spool, &envelope, Profile::Strict, &durable)
+            .expect_err("corrupted published reread must report indeterminate publication");
+    assert_eq!(
+        error,
+        OfflineBundleError::PublicationIndeterminate {
+            stage: "published reread",
+            failure: StorageFailure::Corrupted,
+        }
+    );
+
+    let mut trailing_spool = MemorySpool {
+        trailing_published_byte: Some(0),
+        ..MemorySpool::default()
+    };
+    let error =
+        export_change_proof_bundle(&mut trailing_spool, &envelope, Profile::Strict, &durable)
+            .expect_err("trailing published byte must report indeterminate publication");
+    assert_eq!(
+        error,
+        OfflineBundleError::PublicationIndeterminate {
+            stage: "published reread",
+            failure: StorageFailure::Corrupted,
+        }
+    );
+}
+
+#[test]
+fn change_proof_export_and_emit_preserve_durable_acceptance_error_ordering() {
+    let envelope = crate::change_proof::tests::positive_bytes();
+    let durable = crate::change_proof::tests::positive_durable_acceptance();
+    let mut wrong_durable = durable.clone();
+    wrong_durable.facts.operation_position += 1;
+
+    // In export_change_proof_bundle, durable_acceptance is checked before Profile::Strict.
+    let mut spool = MemorySpool::default();
+    let error = export_change_proof_bundle(&mut spool, &envelope, Profile::Default, &wrong_durable)
+        .expect_err("durable mismatch must surface before strict profile check");
+    assert_eq!(
+        error,
+        OfflineBundleError::InvalidInput("durable receipt facts mismatch")
+    );
+    assert!(spool.events.is_empty());
+
+    // In emit_local_proof_artifact, spool path mismatch surfaces before durable_acceptance.
+    let wrong_target =
+        crate::storage::StoragePath::parse(b".sor/proofs/wrong.ocp").expect("valid wrong target");
+    let wrong_temporary = crate::storage::StoragePath::parse(b".sor/proofs/.wrong.tmp")
+        .expect("valid wrong temporary");
+    let mut wrong_path_spool = MemorySpool {
+        target_path: Some(wrong_target),
+        temporary_path: Some(wrong_temporary),
+        ..MemorySpool::default()
+    };
+    let error = emit_local_proof_artifact(&mut wrong_path_spool, &envelope, 5, &wrong_durable)
+        .expect_err("spool path mismatch must surface before durable acceptance check");
+    assert_eq!(
+        error,
+        OfflineBundleError::InvalidInput("proof artifact spool path mismatch")
+    );
+    assert!(wrong_path_spool.discarded);
+    assert!(wrong_path_spool.events.is_empty());
+
+    // Once prepare validation and spool paths pass, durable_acceptance is checked and discards.
+    let expected = prepare_local_proof_artifact(&envelope, 5).expect("artifact paths");
+    let mut matched_path_spool = MemorySpool {
+        target_path: Some(expected.target_path().clone()),
+        temporary_path: Some(expected.temporary_path().clone()),
+        ..MemorySpool::default()
+    };
+    let error = emit_local_proof_artifact(&mut matched_path_spool, &envelope, 5, &wrong_durable)
+        .expect_err("durable mismatch must refuse before staging writes");
+    assert_eq!(
+        error,
+        OfflineBundleError::InvalidInput("durable receipt facts mismatch")
+    );
+    assert!(matched_path_spool.discarded);
+    assert!(matched_path_spool.events.is_empty());
+    assert!(matched_path_spool.published.is_none());
 }
 
 #[test]
