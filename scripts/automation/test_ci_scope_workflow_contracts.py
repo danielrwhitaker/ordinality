@@ -673,18 +673,12 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
 
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         scope_body = self._extract_check_workflow_job_body(workflow_text, "scope")
-        self.assertIn(
+        for snippet in (
             "macos_rust: ${{ steps.scope.outputs.macos_rust }}",
-            scope_body,
-        )
-        self.assertIn(
             "macos_secondary_lanes: ${{ steps.scope.outputs.macos_secondary_lanes }}",
-            scope_body,
-        )
-        self.assertIn(
             "macos_specific: ${{ steps.scope.outputs.macos_specific }}",
-            scope_body,
-        )
+        ):
+            self.assertIn(snippet, scope_body)
 
         for path, exp_specific in (
             ("scripts/check.sh\n", "false"),
@@ -698,18 +692,10 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                 out = self.run_classify_stdin(path, mode="check", include_metadata=True)
                 self.assertEqual(out["macos_specific"], exp_specific)
 
-        macos_build_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_build"
-        )
-        macos_clippy_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_clippy"
-        )
-        macos_secondary_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_secondary"
-        )
-        macos_shard_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_shard"
-        )
+        macos_build_body = self._extract_check_workflow_job_body(workflow_text, "macos_build")
+        macos_clippy_body = self._extract_check_workflow_job_body(workflow_text, "macos_clippy")
+        macos_secondary_body = self._extract_check_workflow_job_body(workflow_text, "macos_secondary")
+        macos_shard_body = self._extract_check_workflow_job_body(workflow_text, "macos_shard")
         macos_body = self._extract_check_workflow_job_body(workflow_text, "macos")
 
         for macos_runner_body in (
@@ -725,68 +711,65 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true' || needs.scope.outputs.macos_specific == 'true')",
             macos_build_body,
         )
-        self.assertIn("cargo build --locked --workspace --all-targets", macos_build_body)
-        self.assertIn("cargo nextest archive", macos_build_body)
-        self.assertIn("compression-level: 0", macos_build_body)
-        self.assertIn("rust-target-macosbuild-", macos_build_body)
+        for snippet in (
+            "cargo build --locked --workspace --all-targets",
+            "cargo nextest archive",
+            "compression-level: 0",
+            "rust-target-macosbuild-",
+            "./actions/verify-proof/run.sh",
+            "pqvcs/proof-verify-result/v1",
+            "pqvcs/proof-refusal/v1",
+            "Extract AWS-LC static prefix",
+            "Save AWS-LC static prefix cache",
+            "Save target cache",
+        ):
+            self.assertIn(snippet, macos_build_body)
         for crate in (
-            "pqvcs-kernel",
-            "pqvcs-keystore",
-            "pqvcs-sign",
-            "pqvcs-cli-core",
-            "pqvcs-cli-wc",
-            "pqvcs-cli-git",
-            "pqvcs-cli",
-            "pqvcs-wire",
-            "pqvcs-wire-proofs",
-            "pqvcs-proof-verifier",
-            "pqvcs-hosted-client",
-            "pqvcs-test-git-shim",
+            "pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign", "pqvcs-cli-core",
+            "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli", "pqvcs-wire",
+            "pqvcs-wire-proofs", "pqvcs-proof-verifier", "pqvcs-hosted-client", "pqvcs-test-git-shim",
         ):
             self.assertIn(f"-p {crate}", macos_build_body)
-        self.assertIn("./actions/verify-proof/run.sh", macos_build_body)
-        self.assertIn("pqvcs/proof-verify-result/v1", macos_build_body)
-        self.assertIn("pqvcs/proof-refusal/v1", macos_build_body)
-        self.assertIn("Extract AWS-LC static prefix", macos_build_body)
-        self.assertIn("Save AWS-LC static prefix cache", macos_build_body)
-        self.assertIn("Save target cache", macos_build_body)
 
-        self.assertIn("needs: [scope]", macos_clippy_body)
-        self.assertIn("rust-target-macosclippy-", macos_clippy_body)
-        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_clippy_body)
-        self.assertIn("-- -D warnings", macos_clippy_body)
+        for snippet in (
+            "needs: [scope]",
+            "rust-target-macosclippy-",
+            "cargo clippy --locked --workspace --all-targets",
+            "-- -D warnings",
+        ):
+            self.assertIn(snippet, macos_clippy_body)
 
-        self.assertIn("needs: [scope]", macos_secondary_body)
-        self.assertIn(
+        for snippet in (
+            "needs: [scope]",
             "lane: ${{ fromJSON(needs.scope.outputs.macos_secondary_lanes || '[]') }}",
-            macos_secondary_body,
-        )
-        self.assertIn("rust-target-macos${{ matrix.lane }}-", macos_secondary_body)
-        self.assertIn("--no-default-features", macos_secondary_body)
-        self.assertIn("--features fault-injection", macos_secondary_body)
+            "rust-target-macos${{ matrix.lane }}-",
+            "--no-default-features",
+            "--features fault-injection",
+        ):
+            self.assertIn(snippet, macos_secondary_body)
 
-        self.assertIn("needs: [scope, macos_build]", macos_shard_body)
-        self.assertIn("shard: [1, 2, 3, 4]", macos_shard_body)
-        self.assertIn("fail-fast: false", macos_shard_body)
-        self.assertIn("cargo-nextest nextest run", macos_shard_body)
-        self.assertNotIn("cargo nextest run", macos_shard_body)
-        self.assertIn("--archive-file", macos_shard_body)
-        self.assertIn("--profile ci", macos_shard_body)
-        self.assertIn('--partition "hash:${{ matrix.shard }}/4"', macos_shard_body)
-        self.assertNotIn("rust-target-", macos_shard_body)
-        self.assertNotIn("./actions/setup-rust-toolchain", macos_shard_body)
+        for snippet in (
+            "needs: [scope, macos_build]",
+            "shard: [1, 2, 3, 4]",
+            "fail-fast: false",
+            "cargo-nextest nextest run",
+            "--archive-file",
+            "--profile ci",
+            '--partition "hash:${{ matrix.shard }}/4"',
+        ):
+            self.assertIn(snippet, macos_shard_body)
+        for forbidden in ("cargo nextest run", "rust-target-", "./actions/setup-rust-toolchain"):
+            self.assertNotIn(forbidden, macos_shard_body)
 
-        self.assertIn("name: check (macos apple silicon)", macos_body)
-        self.assertIn("runs-on: ubuntu-latest", macos_body)
-        self.assertIn(
+        for snippet in (
+            "name: check (macos apple silicon)",
+            "runs-on: ubuntu-latest",
             "needs: [scope, macos_build, macos_clippy, macos_shard, macos_secondary]",
-            macos_body,
-        )
-        self.assertIn("if: always()", macos_body)
+            "if: always()",
+        ):
+            self.assertIn(snippet, macos_body)
 
-        prune_body = self._extract_check_workflow_job_body(
-            workflow_text, "prune_target_caches"
-        )
+        prune_body = self._extract_check_workflow_job_body(workflow_text, "prune_target_caches")
         for dep in ("macos_build", "macos_clippy", "macos_secondary"):
             self.assertIn(dep, prune_body)
         self.assertNotIn(", macos]", prune_body)
