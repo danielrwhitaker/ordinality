@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Playwright verification for OrdFocusManager across all ten keyboard focus-preservation flows."""
+"""Playwright verification for OrdFocusManager across all core and extended keyboard focus flows."""
 
 from __future__ import annotations
 
@@ -42,8 +42,19 @@ def get_active_info(page) -> dict[str, object]:
                 dataFilePath: el.getAttribute('data-file-path'),
                 dataFile: el.getAttribute('data-file'),
                 dataStageCheckbox: el.getAttribute('data-stage-checkbox'),
+                dataJsonKey: el.getAttribute('data-json-key'),
+                dataCheckKey: el.getAttribute('data-check-key'),
+                dataRehearseCandidate: el.getAttribute('data-rehearse-candidate'),
+                dataRehearseCell: el.getAttribute('data-rehearse-cell'),
+                dataAgentRun: el.getAttribute('data-agent-run'),
+                dataOplogId: el.getAttribute('data-oplog-id'),
+                dataToggleKeyTrust: el.getAttribute('data-toggle-key-trust'),
+                dataCliEntryId: el.getAttribute('data-cli-entry-id'),
+                dataCliAction: el.getAttribute('data-cli-action'),
                 hasIndicator: hasOutline || hasBoxShadow,
                 outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
+                outlineOffset: style.outlineOffset,
+                border: `${style.borderTopStyle} ${style.borderTopWidth} ${style.borderTopColor}`,
                 boxShadow: style.boxShadow,
             };
         }"""
@@ -286,6 +297,192 @@ def verify_action_log_workbench(browser, port: int, screenshots_dir: Path | None
     page.close()
 
 
+def verify_extended_views(browser, port: int, screenshots_dir: Path | None) -> None:
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+    page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+    # Flow 11: #offline-proofs check rows, JSON field buttons, and #toggle-signer-trust-btn
+    page.goto(f"http://127.0.0.1:{port}/index.html#offline-proofs", wait_until="load")
+    assert_focus_manager_loaded(page, "index.html#offline-proofs")
+
+    check_row = page.locator("#proof-checks-list .proof-check-row").nth(1)
+    check_key = check_row.get_attribute("data-check-key")
+    assert check_key, "Expected proof check row to have data-check-key"
+    info = activate_with_keyboard(page, check_row, "Enter")
+    assert not info["isBody"], f"Offline Proofs check row dropped focus to BODY: {info}"
+    assert info["dataCheckKey"] == check_key, f"Expected focus on check row {check_key}, got {info}"
+    assert info["hasIndicator"], f"Missing visible focus indicator on proof check row: {info}"
+
+    json_btn = page.locator("#proof-json-viewer .json-field-btn").nth(2)
+    json_key = json_btn.get_attribute("data-json-key")
+    assert json_key, "Expected JSON field button to have data-json-key"
+    info = activate_with_keyboard(page, json_btn, "Enter")
+    assert not info["isBody"], f"Offline Proofs JSON field dropped focus to BODY: {info}"
+    assert info["dataJsonKey"] == json_key, f"Expected focus on JSON field {json_key}, got {info}"
+    assert info["hasIndicator"], f"Missing visible focus indicator on JSON field button: {info}"
+
+    trust_btn = page.locator("#toggle-signer-trust-btn")
+    info = activate_with_keyboard(page, trust_btn, "Enter")
+    assert not info["isBody"], f"#toggle-signer-trust-btn dropped focus to BODY: {info}"
+    assert info["id"] == "toggle-signer-trust-btn", (
+        f"Expected focus on #toggle-signer-trust-btn, got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator on #toggle-signer-trust-btn: {info}"
+
+    # Flow 12: #rehearsal-matrix candidate checkboxes, matrix cells, and selected focus ring
+    page.goto(f"http://127.0.0.1:{port}/index.html#rehearsal-matrix", wait_until="load")
+    cand_cb = page.locator('#rehearsal-candidate-list input[data-rehearse-candidate]:not([disabled])').nth(0)
+    cand_id = cand_cb.get_attribute("data-rehearse-candidate")
+    assert cand_id, "Expected enabled candidate checkbox to have data-rehearse-candidate"
+    info = activate_with_keyboard(page, cand_cb, "Space")
+    assert not info["isBody"], f"Rehearsal candidate checkbox dropped focus to BODY: {info}"
+    assert info["dataRehearseCandidate"] == cand_id, (
+        f"Expected focus on candidate checkbox {cand_id}, got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator on candidate checkbox: {info}"
+    # Re-enable candidate so full matrix is active for cell tests
+    cand_cb = page.locator(f'#rehearsal-candidate-list input[data-rehearse-candidate="{cand_id}"]')
+    info = activate_with_keyboard(page, cand_cb, "Space")
+    assert info["dataRehearseCandidate"] == cand_id, (
+        f"Expected focus to remain on candidate checkbox {cand_id} after re-check, got {info}"
+    )
+
+    matrix_cell = page.locator("#rehearsal-matrix-table .matrix-cell-btn[data-rehearse-cell]").nth(1)
+    cell_key = matrix_cell.get_attribute("data-rehearse-cell")
+    assert cell_key, "Expected matrix cell button to have data-rehearse-cell"
+    info = activate_with_keyboard(page, matrix_cell, "Enter")
+    assert not info["isBody"], f"Rehearsal matrix cell dropped focus to BODY: {info}"
+    assert info["dataRehearseCell"] == cell_key, (
+        f"Expected focus on exact matrix cell {cell_key}, got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator on selected matrix cell: {info}"
+
+    matrix_style_check = page.evaluate(
+        """(focusedCellKey) => {
+            const selectedCells = Array.from(
+                document.querySelectorAll('#rehearsal-matrix-table .matrix-cell-btn.is-selected')
+            );
+            const focused = selectedCells.find(
+                (el) => el.getAttribute('data-rehearse-cell') === focusedCellKey
+            );
+            const unfocused = selectedCells.find(
+                (el) => el.getAttribute('data-rehearse-cell') !== focusedCellKey
+            );
+            if (!focused || !unfocused) {
+                return { ok: false, count: selectedCells.length };
+            }
+            const fStyle = window.getComputedStyle(focused);
+            const uStyle = window.getComputedStyle(unfocused);
+            return {
+                ok: true,
+                focusedMatchesFocusVisible: focused.matches(':focus-visible'),
+                focusedOutline: `${fStyle.outlineStyle} ${fStyle.outlineWidth} ${fStyle.outlineColor}`,
+                focusedOutlineOffset: fStyle.outlineOffset,
+                focusedBorder: `${fStyle.borderTopStyle} ${fStyle.borderTopWidth} ${fStyle.borderTopColor}`,
+                unfocusedOutline: `${uStyle.outlineStyle} ${uStyle.outlineWidth} ${uStyle.outlineColor}`,
+                unfocusedOutlineOffset: uStyle.outlineOffset,
+                unfocusedBorder: `${uStyle.borderTopStyle} ${uStyle.borderTopWidth} ${uStyle.borderTopColor}`,
+            };
+        }""",
+        cell_key,
+    )
+    assert matrix_style_check["ok"], f"Expected 2 symmetric selected matrix cells: {matrix_style_check}"
+    assert matrix_style_check["focusedMatchesFocusVisible"], (
+        f"Expected focused selected matrix cell to match :focus-visible: {matrix_style_check}"
+    )
+    assert matrix_style_check["focusedOutline"] != matrix_style_check["unfocusedOutline"], (
+        f"Selected focused cell outline must differ from unfocused selected cell: {matrix_style_check}"
+    )
+    assert not matrix_style_check["focusedOutline"].startswith("none "), (
+        f"Focused selected matrix cell must have a visible outline: {matrix_style_check}"
+    )
+
+    if screenshots_dir is not None:
+        screenshots_dir.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(screenshots_dir / "focus-rehearsal-matrix-selected.png"), full_page=False)
+
+    # Flow 13: #agent-guardrails run rows and #agent-close-dead-btn focus handoff
+    page.goto(f"http://127.0.0.1:{port}/index.html#agent-guardrails", wait_until="load")
+    dead_run_btn = page.locator("#agent-run-list [data-agent-run]", has_text="dead").first
+    dead_run_prefix = dead_run_btn.get_attribute("data-agent-run")
+    assert dead_run_prefix, "Expected a dead agent run button in #agent-run-list"
+    info = activate_with_keyboard(page, dead_run_btn, "Enter")
+    assert not info["isBody"], f"Agent Guardrails run row dropped focus to BODY: {info}"
+    assert info["dataAgentRun"] == dead_run_prefix, (
+        f"Expected focus on dead agent run {dead_run_prefix}, got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator on agent run row: {info}"
+
+    close_dead_btn = page.locator("#agent-close-dead-btn")
+    assert not close_dead_btn.is_disabled(), "Expected #agent-close-dead-btn to be enabled for dead run"
+    info = activate_with_keyboard(page, close_dead_btn, "Enter")
+    assert close_dead_btn.is_disabled(), "Expected #agent-close-dead-btn to disable after closing dead run"
+    assert not info["isBody"], f"#agent-close-dead-btn dropped focus to BODY: {info}"
+    assert info["dataAgentRun"] is not None or info["id"] == "agent-profile-select", (
+        f"Expected focus handoff to selected run or #agent-profile-select, got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator after closing dead run: {info}"
+
+    # Flow 14: #op-diff-evolog operation rows
+    page.goto(f"http://127.0.0.1:{port}/index.html#op-diff-evolog", wait_until="load")
+    op_row = page.locator("#opdiff-op-list [data-oplog-id]").nth(1)
+    op_id = op_row.get_attribute("data-oplog-id")
+    assert op_id, "Expected operation row to have data-oplog-id"
+    info = activate_with_keyboard(page, op_row, "Enter")
+    assert not info["isBody"], f"Op Diff operation row dropped focus to BODY: {info}"
+    assert info["dataOplogId"] == op_id, f"Expected focus on operation row {op_id}, got {info}"
+    assert info["hasIndicator"], f"Missing visible focus indicator on operation row: {info}"
+
+    # Flow 15: #key-trust-blame trust toggle buttons
+    page.goto(f"http://127.0.0.1:{port}/index.html#key-trust-blame", wait_until="load")
+    key_btn = page.locator("#key-trust-list [data-toggle-key-trust]").nth(0)
+    key_id = key_btn.get_attribute("data-toggle-key-trust")
+    assert key_id, "Expected key trust button to have data-toggle-key-trust"
+    info = activate_with_keyboard(page, key_btn, "Enter")
+    assert not info["isBody"], f"Key Trust toggle button dropped focus to BODY: {info}"
+    assert info["dataToggleKeyTrust"] == key_id, f"Expected focus on key trust button {key_id}, got {info}"
+    assert info["hasIndicator"], f"Missing visible focus indicator on key trust button: {info}"
+
+    # Flow 16: #hosted-policy-gates #hosted-activate-policy-btn focus handoff
+    page.goto(f"http://127.0.0.1:{port}/index.html#hosted-policy-gates", wait_until="load")
+    activate_policy_btn = page.locator("#hosted-activate-policy-btn")
+    assert not activate_policy_btn.is_disabled(), (
+        "Expected #hosted-activate-policy-btn to be enabled for draft policy release"
+    )
+    info = activate_with_keyboard(page, activate_policy_btn, "Enter")
+    assert activate_policy_btn.is_disabled(), (
+        "Expected #hosted-activate-policy-btn to disable after activation"
+    )
+    assert not info["isBody"], f"#hosted-activate-policy-btn dropped focus to BODY: {info}"
+    assert info["id"] in {"hosted-dry-run-btn", "hosted-release-select"}, (
+        f"Expected focus handoff to #hosted-dry-run-btn or #hosted-release-select, got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator after activating policy: {info}"
+
+    # Flow 17: CLI drawer .cli-replay-btn preserves focus on exact replayed entry
+    activate_with_keyboard(page, page.locator("#toggle-cli-btn"), "Enter")
+    replay_btn = page.locator("#cli-log-entries .cli-replay-btn").first
+    entry_id = replay_btn.get_attribute("data-cli-entry-id")
+    assert entry_id, "Expected .cli-replay-btn to have data-cli-entry-id"
+    info = activate_with_keyboard(page, replay_btn, "Enter")
+    assert not info["isBody"], f"CLI drawer .cli-replay-btn dropped focus to BODY: {info}"
+    assert info["dataCliEntryId"] == entry_id and info["dataCliAction"] == "replay", (
+        f"Expected focus on replayed CLI entry {entry_id} (action=replay), got {info}"
+    )
+    assert info["hasIndicator"], f"Missing visible focus indicator on .cli-replay-btn: {info}"
+
+    if screenshots_dir is not None:
+        screenshots_dir.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(screenshots_dir / "focus-cli-drawer-replay.png"), full_page=False)
+
+    assert not console_errors, f"Extended views console errors: {console_errors}"
+    assert not page_errors, f"Extended views page errors: {page_errors}"
+    page.close()
+
+
 def run_verification(screenshots_dir: Path | None) -> None:
     handler = partial(QuietHandler, directory=str(ROOT))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -299,6 +496,7 @@ def run_verification(screenshots_dir: Path | None) -> None:
             verify_core_suite(browser, port, screenshots_dir)
             verify_home_workbench(browser, port, screenshots_dir)
             verify_action_log_workbench(browser, port, screenshots_dir)
+            verify_extended_views(browser, port, screenshots_dir)
             browser.close()
     finally:
         server.shutdown()
@@ -309,7 +507,7 @@ def main() -> int:
     parser.add_argument("--screenshots-dir", type=Path, default=None)
     args = parser.parse_args()
     run_verification(args.screenshots_dir)
-    print("PASS: all 10 keyboard focus-preservation and overlay-return flows succeeded across 3 workbenches.")
+    print("PASS: all 17 keyboard focus-preservation, focus-handoff, and matrix focus-ring flows succeeded.")
     return 0
 
 

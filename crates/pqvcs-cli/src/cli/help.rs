@@ -1,6 +1,133 @@
-//! Built-in CLI help topic text and topic lookup for `ord help <topic>`.
+//! Built-in CLI help topic text, categorized top-level help rendering, and
+//! topic lookup for `ord help <topic>`.
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
+
+use clap::Command as ClapCommand;
+
+pub(super) struct HelpCategory {
+    pub(super) heading: &'static str,
+    pub(super) commands: &'static [&'static str],
+}
+
+/// Top-level command categories matching `README.md`'s command reference.
+pub(super) const COMMAND_CATEGORIES: &[HelpCategory] = &[
+    HelpCategory {
+        heading: "Repository and everyday workflow",
+        commands: &[
+            "init",
+            "clone",
+            "pull",
+            "workspace",
+            "status",
+            "diff",
+            "save",
+            "branch",
+            "switch",
+            "stash",
+            "tag",
+            "restore",
+            "shelve",
+            "apply",
+            "undo",
+            "redo",
+            "gc",
+            "doctor",
+            "config",
+            "version",
+            "completions",
+            "bugreport",
+        ],
+    },
+    HelpCategory {
+        heading: "History editing and conflict resolution",
+        commands: &[
+            "describe",
+            "squash",
+            "split",
+            "abandon",
+            "rebase",
+            "merge",
+            "duplicate",
+            "resolve",
+        ],
+    },
+    HelpCategory {
+        heading: "Agent control, proofs, and verification",
+        commands: &["agent", "proof", "verify", "provenance", "who", "key"],
+    },
+    HelpCategory {
+        heading: "Inspection and Git colocation",
+        commands: &[
+            "show",
+            "range-diff",
+            "log",
+            "evolog",
+            "op",
+            "file",
+            "blame",
+            "bisect",
+            "git",
+            "pr",
+        ],
+    },
+];
+
+/// Applies the four-category top-level command listing to `ord`'s root
+/// `clap::Command` while keeping all subcommand definitions, aliases, hidden
+/// commands, global options, and `CLI_AFTER_HELP` topics intact.
+pub(super) fn with_categorized_help(cmd: ClapCommand) -> ClapCommand {
+    let subcommands: BTreeMap<String, (String, Vec<String>)> = cmd
+        .get_subcommands()
+        .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+        .map(|sub| {
+            let about = sub.get_about().map(|s| s.to_string()).unwrap_or_default();
+            let aliases = sub.get_visible_aliases().map(str::to_owned).collect();
+            (sub.get_name().to_owned(), (about, aliases))
+        })
+        .collect();
+
+    let name_width = COMMAND_CATEGORIES
+        .iter()
+        .flat_map(|cat| cat.commands.iter())
+        .filter(|&&name| subcommands.contains_key(name))
+        .map(|name| name.len())
+        .max()
+        .unwrap_or(0);
+
+    let mut sections = String::new();
+    for (idx, category) in COMMAND_CATEGORIES.iter().enumerate() {
+        if idx > 0 {
+            sections.push('\n');
+        }
+        let _ = writeln!(sections, "{}:", category.heading);
+        for &name in category.commands {
+            let Some((about, aliases)) = subcommands.get(name) else {
+                continue;
+            };
+            if aliases.is_empty() {
+                let _ = writeln!(sections, "  {name:<name_width$}  {about}");
+            } else {
+                let _ = writeln!(
+                    sections,
+                    "  {name:<name_width$}  {about} [aliases: {}]",
+                    aliases.join(", ")
+                );
+            }
+        }
+    }
+
+    let template = format!(
+        "{{before-help}}{{about-with-newline}}\n\
+         {{usage-heading}} {{usage}}\n\n\
+         {sections}\n\
+         Options:\n\
+         {{options}}{{after-help}}"
+    );
+    cmd.help_template(template)
+}
 
 pub(super) const CLI_AFTER_HELP: &str = "\
 Additional help topics:
@@ -119,3 +246,6 @@ pub(super) fn help_topic_text(args: &[OsString]) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

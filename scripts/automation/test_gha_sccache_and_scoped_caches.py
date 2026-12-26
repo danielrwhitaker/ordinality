@@ -43,6 +43,15 @@ def _load_prune_gha_module():
     return mod
 
 
+def _load_ci_scope_graph_module():
+    spec = importlib.util.spec_from_file_location("ci_scope_graph_test_mod", GRAPH_HELPER)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class GhaSccacheProbeAndActionTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -104,13 +113,14 @@ esac
             '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
             extra_env={
                 "SCCACHE_GHA_ENABLED": "true",
-                "SCCACHE_GHA_CACHE_FROM": "sccache-gha-Linux-X64-tc1",
+                "SCCACHE_GHA_RW_MODE": "READ_ONLY",
             },
         )
         self.assertEqual(gh_out.get("enabled"), "false")
         self.assertEqual(gh_env.get("RUSTC_WRAPPER"), "")
         self.assertEqual(gh_env.get("CARGO_BUILD_RUSTC_WRAPPER"), "")
         self.assertEqual(gh_env.get("SCCACHE_GHA_ENABLED"), "")
+        self.assertEqual(gh_env.get("SCCACHE_GHA_RW_MODE"), "")
 
     @unittest.skipUnless(shutil.which("bash"), "requires bash")
     def test_gha_mode_enables_readonly_on_pr_and_readwrite_on_main(self) -> None:
@@ -118,8 +128,7 @@ esac
             '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
             extra_env={
                 "SCCACHE_GHA_ENABLED": "true",
-                "SCCACHE_GHA_CACHE_FROM": "sccache-gha-Linux-X64-tc1",
-                "SCCACHE_GHA_CACHE_TO": "",
+                "SCCACHE_GHA_RW_MODE": "READ_ONLY",
                 "ACTIONS_RESULTS_URL": "https://results.example.invalid/",
                 "ACTIONS_RUNTIME_TOKEN": "tok",
             },
@@ -127,7 +136,8 @@ esac
         self.assertEqual(pr_out.get("enabled"), "true")
         self.assertEqual(pr_env.get("RUSTC_WRAPPER"), "sccache")
         self.assertEqual(pr_env.get("SCCACHE_GHA_ENABLED"), "true")
-        self.assertEqual(pr_env.get("SCCACHE_GHA_CACHE_FROM"), "sccache-gha-Linux-X64-tc1")
+        self.assertEqual(pr_env.get("SCCACHE_GHA_RW_MODE"), "READ_ONLY")
+        self.assertNotIn("SCCACHE_GHA_CACHE_FROM", pr_env)
         self.assertNotIn("SCCACHE_GHA_CACHE_TO", pr_env)
         self.assertNotIn("CC", pr_env)
 
@@ -135,15 +145,39 @@ esac
             '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
             extra_env={
                 "SCCACHE_GHA_ENABLED": "true",
-                "SCCACHE_GHA_CACHE_FROM": "sccache-gha-Linux-X64-tc1",
-                "SCCACHE_GHA_CACHE_TO": "sccache-gha-Linux-X64-tc1",
+                "SCCACHE_GHA_RW_MODE": "READ_WRITE",
                 "ACTIONS_CACHE_URL": "https://cache.example.invalid/",
                 "ACTIONS_RUNTIME_TOKEN": "tok",
             },
         )
         self.assertEqual(main_out.get("enabled"), "true")
         self.assertEqual(main_env.get("RUSTC_WRAPPER"), "sccache")
-        self.assertEqual(main_env.get("SCCACHE_GHA_CACHE_TO"), "sccache-gha-Linux-X64-tc1")
+        self.assertEqual(main_env.get("SCCACHE_GHA_ENABLED"), "true")
+        self.assertEqual(main_env.get("SCCACHE_GHA_RW_MODE"), "READ_WRITE")
+
+        empty_mode_env, empty_mode_out, _ = self._run_probe(
+            '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
+            extra_env={
+                "SCCACHE_GHA_ENABLED": "true",
+                "SCCACHE_GHA_RW_MODE": "",
+                "ACTIONS_RESULTS_URL": "https://results.example.invalid/",
+                "ACTIONS_RUNTIME_TOKEN": "tok",
+            },
+        )
+        self.assertEqual(empty_mode_out.get("enabled"), "true")
+        self.assertEqual(empty_mode_env.get("SCCACHE_GHA_ENABLED"), "true")
+        self.assertNotIn("SCCACHE_GHA_RW_MODE", empty_mode_env)
+
+        self_hosted_env, self_hosted_out, _ = self._run_probe(
+            '{"effective_cache_mode":"Local","stats":{"compile_requests":0}}\n',
+            extra_env={
+                "SCCACHE_GHA_ENABLED": "",
+                "SCCACHE_GHA_RW_MODE": "",
+            },
+        )
+        self.assertEqual(self_hosted_out.get("enabled"), "true")
+        self.assertNotIn("SCCACHE_GHA_ENABLED", self_hosted_env)
+        self.assertNotIn("SCCACHE_GHA_RW_MODE", self_hosted_env)
 
     @unittest.skipUnless(shutil.which("node"), "requires node")
     def test_export_gha_cache_env_action_masks_token_and_exports_urls(self) -> None:
@@ -172,10 +206,15 @@ esac
 
     def test_windows_sccache_probe_fails_open_and_clears_wrapper(self) -> None:
         ps1_text = PROBE_PS1.read_text(encoding="utf-8")
+        sh_text = PROBE_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("RUSTC_WRAPPER=", ps1_text)
         self.assertIn("CARGO_BUILD_RUSTC_WRAPPER=", ps1_text)
         self.assertIn("SCCACHE_GHA_ENABLED", ps1_text)
+        self.assertIn("SCCACHE_GHA_RW_MODE=", ps1_text)
         self.assertIn("ACTIONS_RUNTIME_TOKEN", ps1_text)
+        for obsolete in ("SCCACHE_GHA_CACHE_FROM", "SCCACHE_GHA_CACHE_TO"):
+            self.assertNotIn(obsolete, ps1_text)
+            self.assertNotIn(obsolete, sh_text)
 
 
 class SccacheGhaPruneAndWorkflowContractTest(unittest.TestCase):
@@ -189,28 +228,38 @@ class SccacheGhaPruneAndWorkflowContractTest(unittest.TestCase):
     def test_sccache_gha_uses_age_only_expiry_and_protects_sccache_tool_cache(self) -> None:
         mod = _load_prune_gha_module()
         self.assertEqual(
+            mod.classify_cache_key("sccache/0/a/b/unit1"),
+            ("sccache-gha", "sccache/"),
+        )
+        self.assertEqual(
             mod.classify_cache_key("sccache-gha-Linux-X64-tc1-obj1"),
             ("sccache-gha", "sccache-gha-Linux-X64"),
         )
         self.assertIsNone(mod.classify_cache_key("sccache-Linux-X64-0.21.0"))
         self.assertIsNone(mod.classify_cache_key("sccache-Windows-X64-0.21.0"))
+        self.assertIsNone(mod.classify_cache_key("sccache-macOS-ARM64-0.21.0"))
 
-        def entry(cid: int, key: str, ts: str, size: int) -> dict[str, object]:
+        def entry(cid: int, key: str, ts: str, size: int, *, ref: str = "refs/heads/main", accessed: str | None = None) -> dict[str, object]:
             return {
                 "id": cid,
-                "ref": "refs/heads/main",
+                "ref": ref,
                 "key": key,
                 "created_at": ts,
-                "last_accessed_at": ts,
+                "last_accessed_at": accessed or ts,
                 "size_in_bytes": size,
             }
 
+        mib = 1024 * 1024
         caches = [
-            entry(8001, "sccache-gha-Linux-X64-tc1-unitA", "2026-12-20T01:00:00Z", 5_000_000),
-            entry(8002, "sccache-gha-Linux-X64-tc1-unitB", "2026-12-20T02:00:00Z", 5_000_000),
-            entry(8003, "sccache-gha-Linux-X64-tc1-unitC", "2026-12-21T01:00:00Z", 5_000_000),
-            entry(8004, "sccache-gha-Linux-X64-oldtc-unitOld", "2026-12-10T01:00:00Z", 5_000_000),
-            entry(8005, "sccache-Linux-X64-0.21.0", "2026-11-20T00:00:00Z", 20_000_000),
+            entry(8001, "sccache/unitA", "2026-12-20T01:00:00Z", 5 * mib, accessed="2026-12-20T01:00:00Z"),
+            entry(8002, "sccache/unitB", "2026-12-20T02:00:00Z", 5 * mib, accessed="2026-12-20T02:00:00Z"),
+            entry(8003, "sccache/unitC", "2026-12-21T01:00:00Z", 5 * mib, accessed="2026-12-21T01:00:00Z"),
+            entry(8004, "sccache/unitOld", "2026-12-10T01:00:00Z", 5 * mib, accessed="2026-12-10T01:00:00Z"),
+            entry(8005, "sccache-Linux-X64-0.21.0", "2026-11-20T00:00:00Z", 20 * mib),
+            entry(8006, "sccache-Windows-X64-0.21.0", "2026-11-20T00:00:00Z", 20 * mib),
+            entry(8007, "sccache-macOS-ARM64-0.21.0", "2026-11-20T00:00:00Z", 20 * mib),
+            entry(8008, "sccache/pr-open-fresh", "2026-12-21T11:55:00Z", 5 * mib, ref="refs/pull/1887/merge"),
+            entry(8009, "sccache/pr-merged", "2026-12-21T11:00:00Z", 5 * mib, ref="refs/pull/1885/merge"),
         ]
 
         caches_file = self.tmp_root / "caches.ndjson"
@@ -231,6 +280,10 @@ if [[ "$*" == *"DELETE"* ]]; then
   done
   exit 0
 fi
+if [[ "$*" == *"/pulls/"* ]]; then
+  echo "open"
+  exit 0
+fi
 cat "{caches_file.as_posix()}"
 """,
             encoding="utf-8",
@@ -239,6 +292,8 @@ cat "{caches_file.as_posix()}"
 
         env = os.environ.copy()
         env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+        # With --sccache-max-mib 10: 8004 expires by age, 8001 is LRU-evicted to fit 10 MiB (keeping 8002, 8003),
+        # 8008 and 8009 are PR sccache/ entries deleted unconditionally, and tool caches 8005-8007 are protected.
         live = subprocess.run(
             [
                 sys.executable,
@@ -249,6 +304,8 @@ cat "{caches_file.as_posix()}"
                 "refs/heads/main",
                 "--keep",
                 "1",
+                "--sccache-max-mib",
+                "10",
                 "--now",
                 "2026-12-21T12:00:00Z",
             ],
@@ -259,20 +316,26 @@ cat "{caches_file.as_posix()}"
         )
         self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertEqual(deleted_ids, ["8004"])
+        self.assertEqual(set(deleted_ids), {"8001", "8004", "8008", "8009"})
 
     def test_check_workflow_enables_gha_sccache_and_single_pass_nextest_archive(self) -> None:
         text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         export_count = text.count("uses: ./actions/export-gha-cache-env")
-        self.assertGreaterEqual(export_count, 1)
+        self.assertGreaterEqual(export_count, 9)
         self.assertEqual(text.count("SCCACHE_GHA_ENABLED:"), export_count)
-        self.assertEqual(text.count("SCCACHE_GHA_CACHE_FROM:"), export_count)
-        self.assertEqual(text.count("SCCACHE_GHA_CACHE_TO:"), export_count)
+        self.assertEqual(text.count("SCCACHE_GHA_RW_MODE:"), export_count)
+        self.assertEqual(text.count("SCCACHE_GHA_CACHE_FROM:"), 0)
+        self.assertEqual(text.count("SCCACHE_GHA_CACHE_TO:"), 0)
+        expected_rw_expr = (
+            "SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && "
+            "((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}"
+        )
+        self.assertEqual(text.count(expected_rw_expr), export_count)
         self.assertNotIn("runner.environment != 'github-hosted' && steps.sccache.outputs.enabled", text)
         self.assertEqual(text.count("run: sccache --show-stats"), export_count)
         self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 1)
-        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 3)
-        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 3)
+        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 5)
+        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 5)
 
         self.assertGreaterEqual(
             text.count("Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue"),
@@ -289,12 +352,10 @@ cat "{caches_file.as_posix()}"
         self.assertNotIn("cargo nextest archive --archive-file \"$archive_file\" --zstd-level 1 --locked --workspace --lib --tests", check_sh)
 
     def test_lane_cache_hash_is_scoped_to_transitive_crate_closure(self) -> None:
+        graph_mod = _load_ci_scope_graph_module()
+
         def run_hash(repo_dir: Path, lane: str) -> str:
-            res = subprocess.run(
-                [sys.executable, str(GRAPH_HELPER), "--repo-root", str(repo_dir), "--lane-cache-hash", lane],
-                capture_output=True, text=True, check=True,
-            )
-            digest = res.stdout.strip()
+            digest = graph_mod.compute_lane_cache_hash(repo_dir, lane)
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
             return digest
 
@@ -331,6 +392,11 @@ cat "{caches_file.as_posix()}"
                 (crate_dir / "tests" / "it.rs").write_text("#[test] fn t() {}\n", encoding="utf-8")
 
             base_fault, base_no_default = run_hash(ws, "FaultInjection"), run_hash(ws, "NoDefaultBackend")
+            cli_res = subprocess.run(
+                [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ws), "--lane-cache-hash", "FaultInjection"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(cli_res.stdout.strip(), base_fault)
             (ws / "crates" / "pqvcs-unrelated" / "src" / "lib.rs").write_text(
                 "pub fn v() -> u32 { 2 }\n", encoding="utf-8"
             )

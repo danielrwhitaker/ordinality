@@ -25,10 +25,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
-use pqvcs_kernel::crypto::{
-    KeyId, KeyPair, Profile, PublicKey, SecretKey, SigAlgorithm, Signature,
-};
-use pqvcs_kernel::{KernelError, SigError};
+use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, SecretKey, SigAlgorithm};
+use pqvcs_kernel::KernelError;
 use pqvcs_keystore::error::{DAMAGED, NO_ATOMIC_CREATE, PERMISSIONS, WRONG_OWNER};
 use pqvcs_keystore::file::read_private_key_file;
 use pqvcs_keystore::{
@@ -37,12 +35,10 @@ use pqvcs_keystore::{
 };
 use zeroize::Zeroizing;
 
-use crate::base64::{decode_standard_whitespace, encode_standard};
 use crate::display::escape;
 use crate::error::ToolError;
-use crate::https::{https_get_utf8, https_post_json_utf8};
-use crate::json::{self, Json};
-use crate::json_parse::{parse_json, JsonValue};
+use crate::https_kms::HttpsKmsSigner;
+use crate::json;
 use crate::oidc::{self, AttestOidcArgs};
 use crate::output::OutputMode;
 use crate::revocation::{self, KeyRevokeArgs, KeyRotateArgs};
@@ -65,8 +61,6 @@ pub const KEY_DIR_VAR: &str = "PQVCS_SIGN_KEY_DIR";
 pub const KEY_DIR_NAME: &str = "pqvcs-sign";
 /// The Laptop_Key file's name inside the Key_Store.
 pub const KEY_FILE_NAME: &str = "signing-key";
-/// Maximum response size from an HTTPS KMS endpoint (64 KiB).
-const MAX_KMS_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// A `--signer-backend` value selecting which signing backend to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -231,121 +225,58 @@ pub(crate) struct SelectedSigner {
     pub source: KeySource,
 }
 
-/// HTTPS cloud KMS [`SignerBackend`] that signs payloads remotely over TLS
-/// without ever holding private key material in `pqvcs-sign` memory.
-#[derive(Debug)]
-struct HttpsKmsSigner {
-    uri: String,
-    endpoint: String,
-    provider: String,
-    key_id_path: String,
-    ca_bundle: Option<PathBuf>,
-    bearer_token: Option<Zeroizing<String>>,
-    public: PublicKey,
+fn check_profile(key: Profile, profile: Option<Profile>) -> Result<(), ToolError> {
+    if let Some(asked) = profile
+        && key != asked
+    {
+        return Err(ToolError::ProfileFixed { key, asked });
+    }
+    Ok(())
 }
 
-impl HttpsKmsSigner {
-    fn open(
-        endpoint: &str,
-        provider: &str,
-        key_id_path: &str,
-        uri: &str,
-        ca_bundle: Option<&Path>,
-        bearer_token: Option<Zeroizing<String>>,
-    ) -> Result<Self, ToolError> {
-        let base = endpoint.trim_end_matches('/');
-        let pk_url = format!("{base}/v1/keys/{provider}/{key_id_path}");
-        let resp = https_get_utf8(
-            &pk_url,
-            MAX_KMS_RESPONSE_BYTES,
-            ca_bundle,
-            bearer_token.as_deref().map(String::as_str),
-        )
-        .map_err(|e| ToolError::SignerBackend(format!("cloud-kms public key fetch failed: {e}")))?;
-        let root = parse_json(&resp).map_err(|e| {
-            ToolError::SignerBackend(format!("cloud-kms public key response invalid JSON: {e}"))
-        })?;
-        let obj = root.as_object().ok_or_else(|| {
-            ToolError::SignerBackend(
-                "cloud-kms public key response must be a JSON object".to_owned(),
-            )
-        })?;
-        let alg_str = obj
-            .get("algorithm")
-            .and_then(JsonValue::as_str)
-            .ok_or_else(|| {
-                ToolError::SignerBackend("cloud-kms response missing algorithm".to_owned())
-            })?;
-        let pk_hex = obj
-            .get("public_key")
-            .and_then(JsonValue::as_str)
-            .ok_or_else(|| {
-                ToolError::SignerBackend("cloud-kms response missing public_key".to_owned())
-            })?;
-        let alg = SigAlgorithm::from_id(alg_str.as_bytes()).ok_or_else(|| {
-            ToolError::SignerBackend(format!(
-                "cloud-kms returned unsupported algorithm '{alg_str}'"
-            ))
-        })?;
-        let pk_bytes = hex::decode(pk_hex).map_err(|_| {
-            ToolError::SignerBackend("cloud-kms returned invalid hex in public_key".to_owned())
-        })?;
-        let public = PublicKey::from_encoded(alg, &pk_bytes).map_err(|_| {
-            ToolError::SignerBackend("cloud-kms returned invalid encoded public_key".to_owned())
-        })?;
-        Ok(Self {
-            uri: uri.to_owned(),
-            endpoint: base.to_owned(),
-            provider: provider.to_owned(),
-            key_id_path: key_id_path.to_owned(),
-            ca_bundle: ca_bundle.map(Path::to_path_buf),
-            bearer_token,
-            public,
-        })
+fn resolve_effective_key_uri(
+    signer_backend: Option<SignerBackendArg>,
+    key_uri: Option<&str>,
+    key_file: Option<&Path>,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<Option<(String, KeyUri)>, ToolError> {
+    let requested_kind = signer_backend.map(SignerBackendKind::from);
+    let effective_uri: Option<String> = match key_uri {
+        Some(u) => Some(u.to_owned()),
+        None => env(SIGNING_KEY_URI_VAR)
+            .filter(|v| !v.is_empty())
+            .map(|v| {
+                v.into_string().map_err(|_| {
+                    ToolError::SignerBackend(format!("{SIGNING_KEY_URI_VAR} is not valid UTF-8"))
+                })
+            })
+            .transpose()?,
+    };
+    let Some(uri_str) = effective_uri else {
+        if let Some(want) = requested_kind
+            && want != SignerBackendKind::Software
+        {
+            return Err(ToolError::SignerBackend(format!(
+                "--signer-backend {want} requires --key-uri <URI> (or {SIGNING_KEY_URI_VAR})"
+            )));
+        }
+        return Ok(None);
+    };
+    if key_file.is_some() {
+        return Err(ToolError::SignerBackend(
+            "--key-uri cannot be combined with --key-file".to_owned(),
+        ));
     }
-}
-
-impl SignerBackend for HttpsKmsSigner {
-    fn kind(&self) -> SignerBackendKind {
-        SignerBackendKind::CloudKms
+    let parsed = KeyUri::parse(&uri_str).map_err(|e| ToolError::SignerBackend(e.to_string()))?;
+    if let Some(want) = requested_kind
+        && parsed.backend_kind() != want
+    {
+        return Err(ToolError::SignerBackend(format!(
+            "--signer-backend {want} does not match key URI '{uri_str}' (implies {})",
+            parsed.backend_kind()
+        )));
     }
-
-    fn describe(&self) -> String {
-        format!("cloud-kms {} ({})", self.uri, self.endpoint)
-    }
-
-    fn public_key(&self) -> &PublicKey {
-        &self.public
-    }
-
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
-        let sign_url = format!(
-            "{}/v1/keys/{}/{}/sign",
-            self.endpoint, self.provider, self.key_id_path
-        );
-        let req =
-            Json::Object(vec![("message_b64", Json::text(encode_standard(message)))]).render();
-        let resp = https_post_json_utf8(
-            &sign_url,
-            &req,
-            MAX_KMS_RESPONSE_BYTES,
-            self.ca_bundle.as_deref(),
-            self.bearer_token.as_deref().map(String::as_str),
-        )
-        .map_err(|_| KernelError::from(SigError::Malformed))?;
-        let root = parse_json(&resp).map_err(|_| KernelError::from(SigError::Malformed))?;
-        let obj = root
-            .as_object()
-            .ok_or_else(|| KernelError::from(SigError::Malformed))?;
-        let sig_bytes = if let Some(b64) = obj.get("signature_b64").and_then(JsonValue::as_str) {
-            decode_standard_whitespace(b64).map_err(|_| KernelError::from(SigError::Malformed))?
-        } else if let Some(hex_str) = obj.get("signature").and_then(JsonValue::as_str) {
-            hex::decode(hex_str).map_err(|_| KernelError::from(SigError::Malformed))?
-        } else {
-            return Err(SigError::Malformed.into());
-        };
-        Ok(Signature::new(self.public.alg(), sig_bytes))
-    }
+    Ok(Some((uri_str, parsed)))
 }
 
 /// Chooses a pluggable [`SelectedSigner`] using `--signer-backend`, `--key-uri`
@@ -360,35 +291,9 @@ pub(crate) fn select_signer_with_env_and_mode(
     env: impl Fn(&str) -> Option<OsString>,
     mode: OutputMode,
 ) -> Result<SelectedSigner, ToolError> {
-    let requested_kind = signer_backend.map(SignerBackendKind::from);
-    let effective_uri: Option<String> = match key_uri {
-        Some(u) => Some(u.to_owned()),
-        None => env(SIGNING_KEY_URI_VAR)
-            .filter(|v| !v.is_empty())
-            .map(|v| {
-                v.into_string().map_err(|_| {
-                    ToolError::SignerBackend(format!("{SIGNING_KEY_URI_VAR} is not valid UTF-8"))
-                })
-            })
-            .transpose()?,
-    };
-
-    let selected = if let Some(uri_str) = effective_uri {
-        if key_file.is_some() {
-            return Err(ToolError::SignerBackend(
-                "--key-uri cannot be combined with --key-file".to_owned(),
-            ));
-        }
-        let parsed =
-            KeyUri::parse(&uri_str).map_err(|e| ToolError::SignerBackend(e.to_string()))?;
-        if let Some(want) = requested_kind
-            && parsed.backend_kind() != want
-        {
-            return Err(ToolError::SignerBackend(format!(
-                "--signer-backend {want} does not match key URI '{uri_str}' (implies {})",
-                parsed.backend_kind()
-            )));
-        }
+    let selected = if let Some((_uri_str, parsed)) =
+        resolve_effective_key_uri(signer_backend, key_uri, key_file, &env)?
+    {
         match parsed {
             KeyUri::File(path) => {
                 let pair = load_key_file(&path, mode)?;
@@ -449,13 +354,6 @@ pub(crate) fn select_signer_with_env_and_mode(
             }
         }
     } else {
-        if let Some(want) = requested_kind
-            && want != SignerBackendKind::Software
-        {
-            return Err(ToolError::SignerBackend(format!(
-                "--signer-backend {want} requires --key-uri <URI> (or {SIGNING_KEY_URI_VAR})"
-            )));
-        }
         let sw = select_key_with_env_and_mode(key_file, profile, env, mode)?;
         let desc = sw.source.describe();
         SelectedSigner {
@@ -464,15 +362,79 @@ pub(crate) fn select_signer_with_env_and_mode(
         }
     };
 
-    if let Some(asked) = profile
-        && selected.signer.profile() != asked
-    {
-        return Err(ToolError::ProfileFixed {
-            key: selected.signer.profile(),
-            asked,
-        });
-    }
+    check_profile(selected.signer.profile(), profile)?;
     Ok(selected)
+}
+
+/// Resolves the [`KeyId`] of an existing signing key for read-only verification
+/// pin lookup. Software keys (`--key-file`, `file://` URI, `PQVCS_SIGNING_KEY`,
+/// or an existing Laptop_Key) use metadata-only loading without keypair
+/// expansion, durability barriers, or key creation; external signer backends
+/// query their public key handle.
+pub(crate) fn select_existing_signer_key_id_with_env_and_mode(
+    signer_backend: Option<SignerBackendArg>,
+    key_uri: Option<&str>,
+    key_file: Option<&Path>,
+    ca_bundle: Option<&Path>,
+    profile: Option<Profile>,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<KeyId, ToolError> {
+    if let Some((uri_str, parsed)) =
+        resolve_effective_key_uri(signer_backend, key_uri, key_file, &env)?
+    {
+        if let KeyUri::File(path) = parsed {
+            let (key_id, alg) = load_key_file_metadata(&path, mode)?;
+            check_profile(alg.profile(), profile)?;
+            return Ok(key_id);
+        }
+        let selected = select_signer_with_env_and_mode(
+            signer_backend,
+            Some(&uri_str),
+            None,
+            ca_bundle,
+            profile,
+            env,
+            mode,
+        )?;
+        return Ok(selected.signer.key_id());
+    }
+    let (key_id, _alg) =
+        select_existing_key_metadata_with_env_and_mode(key_file, profile, env, mode)?;
+    Ok(key_id)
+}
+
+/// Loads `(KeyId, SigAlgorithm)` metadata for an existing software key
+/// (`--key-file`, `PQVCS_SIGNING_KEY`, or existing Laptop_Key) without
+/// expanding the cryptographic keypair, running durability barriers, or
+/// creating a new Laptop_Key.
+pub(crate) fn select_existing_key_metadata_with_env_and_mode(
+    key_file: Option<&Path>,
+    profile: Option<Profile>,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<(KeyId, SigAlgorithm), ToolError> {
+    let (key_id, alg) = if let Some(path) = key_file {
+        load_key_file_metadata(path, mode)?
+    } else if let Some(text) = key_from_environment(&env)? {
+        SecretKey::metadata_from_text(&text).inspect_err(|_| {
+            if !mode.is_json() {
+                errln!("pqvcs-sign: the key in {SIGNING_KEY_VAR} can't be used");
+            }
+        })?
+    } else {
+        let store = locate_store(env, mode)?;
+        let path = store.path(KEY_FILE_NAME);
+        store
+            .load_metadata(KEY_FILE_NAME)
+            .map_err(|e| store_error(e, &path, mode))?
+            .ok_or(ToolError::KeyStore {
+                path,
+                reason: "no laptop key exists",
+            })?
+    };
+    check_profile(alg.profile(), profile)?;
+    Ok((key_id, alg))
 }
 
 /// Chooses the signing key (Requirements 3.1, 3.6, 3.8, 3.9, 4.6, 4.7),
@@ -640,6 +602,23 @@ fn load_text(text: &str) -> Result<KeyPair, KernelError> {
 /// Loads `--key-file` (Requirement 4.7). On Unix the file must be a regular
 /// file private to the current user, as a Laptop_Key must.
 fn load_key_file(path: &Path, mode: OutputMode) -> Result<KeyPair, ToolError> {
+    load_key_file_with(path, mode, load_text)
+}
+
+/// Loads `(KeyId, SigAlgorithm)` metadata from `--key-file` without keypair
+/// expansion. Enforces the same file checks as [`load_key_file`].
+fn load_key_file_metadata(
+    path: &Path,
+    mode: OutputMode,
+) -> Result<(KeyId, SigAlgorithm), ToolError> {
+    load_key_file_with(path, mode, SecretKey::metadata_from_text)
+}
+
+fn load_key_file_with<T>(
+    path: &Path,
+    mode: OutputMode,
+    decode: impl FnOnce(&str) -> Result<T, KernelError>,
+) -> Result<T, ToolError> {
     let bytes = read_private_key_file(path)
         .map_err(|e| store_error(e, path, mode))?
         .ok_or_else(|| ToolError::KeyStore {
@@ -648,7 +627,7 @@ fn load_key_file(path: &Path, mode: OutputMode) -> Result<KeyPair, ToolError> {
         })?;
     std::str::from_utf8(&bytes)
         .map_err(|_| KernelError::SecretKey("not a secret key text"))
-        .and_then(load_text)
+        .and_then(decode)
         .map_err(|e| {
             if !mode.is_json() {
                 errln!("pqvcs-sign: the key in {} can't be used", path.display());
@@ -685,15 +664,10 @@ fn laptop_key(
 ) -> Result<SelectedKey, ToolError> {
     let store = locate_store(env, mode)?;
     let path = store.path(KEY_FILE_NAME);
-    let (pair, created) = match store
-        .load_key_pair(KEY_FILE_NAME)
+    let (pair, created) = match load_confirmed_laptop_key(&store, KEY_FILE_NAME)
         .map_err(|e| store_error(e, &path, mode))?
     {
-        Some(pair) => {
-            confirm_key_durability(&store, KEY_FILE_NAME, pair.key_id())
-                .map_err(|e| store_error(e, &path, mode))?;
-            (pair, Created::Existing)
-        }
+        Some(pair) => (pair, Created::Existing),
         None if ci => return Err(ToolError::CiNeedsKey),
         None => store
             .load_or_create_key_pair(KEY_FILE_NAME, profile)
@@ -768,20 +742,18 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
 }
 
 #[cfg(not(all(test, unix)))]
-fn confirm_key_durability(
+fn load_confirmed_laptop_key(
     store: &KeyStore,
     entry: &str,
-    key_id: KeyId,
-) -> Result<(), KeyStoreError> {
-    store.confirm_durability_for(entry, key_id)
+) -> Result<Option<KeyPair>, KeyStoreError> {
+    store.load_confirmed_key_pair(entry)
 }
 
 #[cfg(all(test, unix))]
-fn confirm_key_durability(
+fn load_confirmed_laptop_key(
     store: &KeyStore,
     entry: &str,
-    key_id: KeyId,
-) -> Result<(), KeyStoreError> {
+) -> Result<Option<KeyPair>, KeyStoreError> {
     if tests::take_confirm_durability_fault(store.dir()) {
         return Err(KeyStoreError::PublicationUncertain {
             entry: entry.to_owned(),
@@ -789,7 +761,7 @@ fn confirm_key_durability(
             source: io::Error::other("injected directory flush failure"),
         });
     }
-    store.confirm_durability_for(entry, key_id)
+    store.load_confirmed_key_pair(entry)
 }
 
 #[cfg(all(test, unix))]
@@ -879,6 +851,41 @@ mod tests {
             updated.contains(&hex::encode(created.key_id().as_bytes())),
             "expected updated marker for loaded KeyId, got: {updated:?}"
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn metadata_selection_skips_durability_and_never_creates_laptop_key() {
+        let dir = std::env::temp_dir().join(format!(
+            "pqvcs-sign-key-meta-readonly-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
+        let err =
+            select_existing_key_metadata_with_env_and_mode(None, None, env, OutputMode::Quiet)
+                .unwrap_err();
+        assert!(matches!(err, ToolError::KeyStore { .. }), "{err:?}");
+        assert!(!dir.exists());
+
+        let store = KeyStore::file(&dir);
+        let (created, _) = store
+            .load_or_create(KEY_FILE_NAME, Profile::Strict)
+            .unwrap();
+        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
+        fs::remove_file(&marker_path).unwrap();
+        fail_next_confirm_durability(&dir);
+        let (key_id, alg) = select_existing_key_metadata_with_env_and_mode(
+            None,
+            Some(Profile::Strict),
+            env,
+            OutputMode::Quiet,
+        )
+        .unwrap();
+        assert_eq!(key_id, created.key_id());
+        assert_eq!(alg.profile(), Profile::Strict);
+        assert!(!marker_path.exists());
+        assert!(take_confirm_durability_fault(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

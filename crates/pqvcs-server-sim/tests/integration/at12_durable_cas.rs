@@ -4,7 +4,7 @@ use pqvcs_server_foundation::storage::{StorageFs, StoragePath};
 use pqvcs_server_ops::cas::{CasError, CasLimits, CasNonce, CasStore, ObjectHasher};
 use pqvcs_server_sim::{SimStorageFs, SimStorageOperation};
 
-use crate::common::FoldHasher;
+use pqvcs_server_sim_test_support::FoldHasher;
 /// resistant and must never be used as production evidence.
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
@@ -439,7 +439,7 @@ fn at12_default_cas_rereads_large_objects_in_at_most_two_calls_and_clamps_to_sma
         BoundedStorageFs, StorageBounds, DEFAULT_MAX_OBJECT_BYTES, MAX_STORAGE_PATH_BYTES,
     };
 
-    use crate::common::prepare::Sha384;
+    use pqvcs_server_sim_test_support::prepare::Sha384;
 
     // 4 MiB and 16 MiB objects with default CasStore limits use at most 2 read_at calls per reread.
     let mut wide_store = CasStore::new(SimStorageFs::new(), Sha384);

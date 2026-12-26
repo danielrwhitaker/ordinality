@@ -156,6 +156,13 @@ regexes = [
   '''^4301bceb374d2535ca45091ab77830c7e0a0a472aa49d2bf9c1ef410e57d7339e8fb8fd3b9c04f56a8fa36e575a3fa9e$''',
 ]
 
+[[rules.allowlists]]
+description = "Allowlist historical synthetic HTTP 4xx redaction test literal in commit c56f1250"
+condition = "AND"
+commits = ["c56f125057a58d6d73be6785a70f859c978211aa"]
+paths = ['''^scripts/automation/test_stitch_loop_sync\.py$''']
+regexes = ['''^non-retryable-4xx-secret$''']
+
 [[rules]]
 id = "private-key"
 

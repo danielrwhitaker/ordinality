@@ -1,7 +1,6 @@
 //! Importing Git commits and managed refs before the working-copy snapshot.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use pqvcs_kernel::chunk::{store_file, ChunkerParams};
 use pqvcs_kernel::clock::{Clock, SystemClock};
@@ -54,7 +53,7 @@ use self::lazy::{
     record_latest_revisions_load, record_reachable_from_sync_call, record_shallow_commits_call,
 };
 use self::lazy::{ImportCaches, LazyCatFile, LazyParkedNumbering};
-pub use self::overlay_tree::{convert_git_tree, Converted};
+pub use self::overlay_tree::{convert_git_tree, Converted, OverlayTreeCaches};
 #[cfg(debug_assertions)]
 use self::probe::record_conversion_dir_enter;
 use self::probe::{
@@ -85,7 +84,7 @@ use fast_files::{
 pub use stale::has_pending_import_with_mapping;
 pub use stale::{
     has_pending_import, stale_git_warning_with_mapping, warn_if_git_stale,
-    warn_if_git_stale_with_mapping,
+    warn_if_git_stale_with_bridge, warn_if_git_stale_with_mapping,
 };
 
 #[doc(hidden)]
@@ -658,7 +657,7 @@ use move_checkout::{checkout_tree_for_move, CheckoutMove};
 
 #[doc(hidden)]
 pub mod import_tree;
-use import_tree::*;
+use import_tree::flatten_tree;
 
 fn latest_revisions(
     object_store: &dyn ObjectStore,
