@@ -7,8 +7,8 @@ use clap::error::ErrorKind;
 use clap::CommandFactory;
 
 use super::{
-    color, dispatch, expand_cli_aliases_from, fast_path_is_json, finish_exit_code, help_topic_text,
-    json_command, match_fast_path, run_fast_path, run_with_sinks, write_cli_error, Cli, Command,
+    color, dispatch, expand_cli_aliases_from, finish_exit_code, help_topic_text, json_command,
+    match_fast_path, run_fast_path, run_with_sinks, write_cli_error, Cli, Command,
 };
 use crate::commands::proof_show::ProofCommand;
 use crate::commands::{OutputBuffer, RunContext};
@@ -63,7 +63,7 @@ where
             };
         }
         if let Some(fast) = match_fast_path(rest) {
-            let is_json = fast_path_is_json(fast);
+            let is_json = fast.is_json();
             let presentation = Presentation::resolve_with_tty_probes(
                 ColorChoice::Auto,
                 false,
@@ -74,9 +74,14 @@ where
                 || base_ctx.stderr_is_terminal(),
             );
             let _stderr_color_guard = helpers::set_stderr_color_guard(presentation.stderr_color);
-            let fast_ctx = base_ctx.clone().with_presentation(presentation);
-            let (result, json_cmd) = run_fast_path(fast, &fast_ctx);
-            let code = finish_exit_code(result, json_cmd, false, &fast_ctx);
+            let result = run_fast_path(
+                &fast,
+                Some(caller_cwd),
+                Some((stdout_buf.clone(), stderr_buf.clone())),
+                presentation,
+            );
+            let finish_ctx = base_ctx.with_presentation(presentation);
+            let code = finish_exit_code(result, fast.json_command(), false, &finish_ctx);
             return InProcessOutput {
                 exit_code: i32::from(code),
                 stdout: stdout_buf.take_bytes(),
