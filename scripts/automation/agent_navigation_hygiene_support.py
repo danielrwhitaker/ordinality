@@ -1,13 +1,23 @@
-"""Pure-stdlib hook and Entire-guide hygiene helpers for test_agent_navigation_hygiene."""
+"""Pure-stdlib helpers for agent navigation hygiene checks (hooks, .ignore, and guides)."""
 
 from __future__ import annotations
 
-from typing import Any
+import fnmatch
+import re
+from pathlib import Path
+from typing import Any, Sequence
+
+HYGIENE_SCAN_DIRS: tuple[str, ...] = ("docs", "artifacts", "supply-chain")
+DATA_PAYLOAD_EXTENSIONS = frozenset({".json", ".toml"})
+SPANNERCG_IGNORE_FILE_RE = re.compile(r"^\s*SPANNERCG_IGNORE_FILE\s*:\s*(.*?)\s*$")
 
 TOOL_HOOK_EVENTS = frozenset({"pretooluse", "posttooluse", "preinvocation"})
 UNSCOPED_MATCHERS = frozenset({"", "*", ".*"})
 WINDOWS_ONLY_SHELL_TOKENS = ("cmd.exe", "where.exe", "%systemroot%")
 HOOK_COMMAND_KEYS = ("command", "bash")
+MAX_UNIGNORED_DOCS_BYTES = 200 * 1024
+MAX_UNIGNORED_DOCS_DIR_BYTES = 640 * 1024
+MAX_UNIGNORED_DATA_PAYLOAD_BYTES = 16 * 1024
 
 REQUIRED_COPILOT_LIFECYCLE_HOOKS = (
     "agentStop",
@@ -128,6 +138,177 @@ def find_windows_only_hook_commands(payload: dict[str, Any], source: str) -> lis
     return violations
 
 
+def parse_ignore_patterns(text: str) -> list[str]:
+    """Parse non-empty, non-comment patterns from a .ignore file."""
+    patterns: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        patterns.append(line)
+    return patterns
+
+
+def _glob_to_regex(pattern: str) -> re.Pattern[str]:
+    """Translate a gitignore/ripgrep glob pattern to an anchored regex."""
+    parts: list[str] = ["^"]
+    idx = 0
+    length = len(pattern)
+    while idx < length:
+        if pattern.startswith("**/", idx):
+            parts.append("(?:.*/)?")
+            idx += 3
+        elif pattern.startswith("**", idx):
+            parts.append(".*")
+            idx += 2
+        elif pattern[idx] == "*":
+            parts.append("[^/]*")
+            idx += 1
+        elif pattern[idx] == "?":
+            parts.append("[^/]")
+            idx += 1
+        else:
+            parts.append(re.escape(pattern[idx]))
+            idx += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def _match_single_pattern(rel_path: str, pattern: str) -> bool:
+    normalized_path = rel_path.replace("\\", "/").lstrip("/")
+    pat = pattern.strip().lstrip("/")
+    if not pat:
+        return False
+
+    if pat.endswith("/**"):
+        prefix = pat[:-3].rstrip("/")
+        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
+
+    if pat.endswith("/"):
+        prefix = pat.rstrip("/")
+        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
+
+    if "/" not in pat:
+        basename = normalized_path.rsplit("/", 1)[-1]
+        return fnmatch.fnmatchcase(normalized_path, pat) or fnmatch.fnmatchcase(basename, pat)
+
+    return _glob_to_regex(pat).match(normalized_path) is not None
+
+
+def is_ignored_by_patterns(rel_path: str, patterns: Sequence[str]) -> bool:
+    """Evaluate .ignore patterns in order (gitignore/ripgrep last-match-wins semantics)."""
+    ignored = False
+    for raw_pattern in patterns:
+        negated = raw_pattern.startswith("!")
+        pattern = raw_pattern[1:] if negated else raw_pattern
+        if _match_single_pattern(rel_path, pattern):
+            ignored = not negated
+    return ignored
+
+
+def find_missing_spannercg_patterns(
+    ignore_patterns: Sequence[str],
+    spannercg_patterns: Sequence[str],
+) -> list[str]:
+    """Return patterns from .ignore that are absent from the SpannerCG exclusion file."""
+    spannercg_set = set(spannercg_patterns)
+    return [pattern for pattern in ignore_patterns if pattern not in spannercg_set]
+
+
+def parse_esc_spannercg_ignore_file(esc_text: str) -> str | None:
+    """Extract SPANNERCG_IGNORE_FILE from Pulumi ESC YAML without external dependencies."""
+    for raw_line in esc_text.splitlines():
+        stripped = raw_line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = SPANNERCG_IGNORE_FILE_RE.match(raw_line)
+        if match:
+            value = match.group(1).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                value = value[1:-1].strip()
+            else:
+                value = value.split("#", 1)[0].strip()
+            return value
+    return None
+
+
+def find_large_unignored_data_files(
+    repo_root: Path,
+    patterns: Sequence[str],
+    *,
+    scan_dirs: Sequence[str] = HYGIENE_SCAN_DIRS,
+    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
+    max_data_bytes: int = MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
+) -> list[tuple[str, int]]:
+    """Return sorted (rel_path, size_bytes) for unignored files exceeding size thresholds.
+
+    Files under scan_dirs with .json or .toml extensions are checked against
+    max_data_bytes; all other files are checked against max_bytes.
+    """
+    offenders: list[tuple[str, int]] = []
+    for scan_dir in scan_dirs:
+        root_dir = repo_root / scan_dir
+        if not root_dir.is_dir():
+            continue
+        for path in sorted(root_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            rel_path = path.relative_to(repo_root).as_posix()
+            if is_ignored_by_patterns(rel_path, patterns):
+                continue
+            size = path.stat().st_size
+            limit = max_data_bytes if path.suffix.lower() in DATA_PAYLOAD_EXTENSIONS else max_bytes
+            if size > limit:
+                offenders.append((rel_path, size))
+    return sorted(offenders)
+
+
+def find_large_unignored_docs(
+    repo_root: Path,
+    patterns: Sequence[str],
+    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
+) -> list[tuple[str, int]]:
+    """Return sorted (rel_path, size_bytes) pairs for docs/ files exceeding max_bytes."""
+    return find_large_unignored_data_files(
+        repo_root,
+        patterns,
+        scan_dirs=("docs",),
+        max_bytes=max_bytes,
+        max_data_bytes=max_bytes,
+    )
+
+
+def find_large_unignored_docs_dirs(
+    repo_root: Path,
+    patterns: Sequence[str],
+    max_dir_bytes: int = MAX_UNIGNORED_DOCS_DIR_BYTES,
+) -> list[tuple[str, int]]:
+    """Return sorted (dir_rel_path, total_bytes) for docs/ subtrees exceeding max_dir_bytes.
+
+    Aggregates all unignored files under each immediate docs/<subdir> subtree (and
+    files directly under docs/) so static asset trees cannot slip past the per-file
+    threshold by splitting across many files under MAX_UNIGNORED_DOCS_BYTES.
+    """
+    docs_dir = repo_root / "docs"
+    if not docs_dir.is_dir():
+        return []
+    dir_totals: dict[str, int] = {}
+    for path in sorted(docs_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel_path = path.relative_to(repo_root).as_posix()
+        if is_ignored_by_patterns(rel_path, patterns):
+            continue
+        parts = rel_path.split("/")
+        bucket = "/".join(parts[:2]) if len(parts) > 2 else "docs"
+        dir_totals[bucket] = dir_totals.get(bucket, 0) + path.stat().st_size
+    return sorted(
+        (dir_path, total)
+        for dir_path, total in dir_totals.items()
+        if total > max_dir_bytes
+    )
+
+
 def _is_valid_bounded_timeout(value: Any, max_seconds: int) -> bool:
     return (
         isinstance(value, (int, float))
@@ -236,5 +417,54 @@ def find_entire_guide_hygiene_violations(guide_texts: dict[str, str]) -> list[st
         if "path" not in normalized or "retire" not in normalized:
             violations.append(
                 f"{rel_path}: must document PATH capability gating and session retirement on failure"
+            )
+    return violations
+
+
+def _extract_markdown_section(text: str, heading: str) -> str:
+    """Return the body lines under an exact `## ...` Markdown heading."""
+    in_section = False
+    collected: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            if in_section:
+                break
+            in_section = stripped == heading
+            continue
+        if in_section:
+            collected.append(line)
+    return "\n".join(collected)
+
+
+def find_zero_download_orientation_violations(agents_text: str) -> list[str]:
+    """Validate AGENTS.md retains the zero-download orientation rule under `## Hard rules`."""
+    hard_rules = _extract_markdown_section(agents_text, "## Hard rules")
+    if not hard_rules.strip():
+        return ["AGENTS.md: missing '## Hard rules' section"]
+
+    normalized = " ".join(hard_rules.lower().split())
+    violations: list[str] = []
+    required_snippets = (
+        ("bare `cargo`", "warning against bare `cargo` commands during read-only orientation"),
+        ("rust-toolchain.toml", "reference to pinned toolchain in rust-toolchain.toml"),
+        ("cargo.toml", "zero-download primary path via Cargo.toml"),
+        (
+            "docs/agent-context/architecture.md",
+            "zero-download primary path via docs/agent-context/architecture.md",
+        ),
+        (
+            "scripts/automation/stitch_snapshot.py workspace-map",
+            "offline workspace-map fast path",
+        ),
+        (
+            "rustup_toolchain=stable cargo metadata --no-deps --format-version 1",
+            "optional RUSTUP_TOOLCHAIN=stable cargo metadata fallback",
+        ),
+    )
+    for snippet, description in required_snippets:
+        if snippet not in normalized:
+            violations.append(
+                f"AGENTS.md (## Hard rules): missing {description} (expected {snippet!r})"
             )
     return violations

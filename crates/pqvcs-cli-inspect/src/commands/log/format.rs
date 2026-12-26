@@ -388,6 +388,7 @@ pub(super) fn revision_patch_lines(
     changes: &mut HashMap<ObjectId, Change>,
     path_filters: &[Vec<u8>],
     style: Style,
+    patch_mode: super::super::diff::PatchRenderMode,
 ) -> Result<Vec<String>, CliError> {
     let parent_tree = if let Some(parent_id) = change.parents.first() {
         let tree = if let Some(parent) = changes.get(parent_id) {
@@ -419,7 +420,7 @@ pub(super) fn revision_patch_lines(
         return Ok(Vec::new());
     }
     let mut rendered = String::new();
-    super::super::diff::render_patches_styled(&mut rendered, &diffs, style);
+    super::super::diff::render_patches_styled(&mut rendered, &diffs, style, patch_mode);
     Ok(rendered.lines().map(str::to_owned).collect())
 }
 
