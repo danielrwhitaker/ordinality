@@ -864,13 +864,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertEqual(proc_empty.returncode, 0, proc_empty.stdout + proc_empty.stderr)
         self.assertEqual([c for c in calls_empty if "--message-format=json-render-diagnostics" in c], [])
 
-        # 3. --ci-static honors CARGO_ACTIVE_UNITS_FILE for firewall, 3 clippy passes, sign, and adapter crates.
+        # 3. --ci-static honors CARGO_ACTIVE_UNITS_FILE for firewall, 4 clippy passes, sign, and adapter crates.
         units_static = root / "units-static.jsonl"
         proc_st, calls_st = run_sh(["--ci-static"], {"CARGO_ACTIVE_UNITS_FILE": str(units_static)})
         self.assertEqual(proc_st.returncode, 0, proc_st.stdout + proc_st.stderr)
         st_json = [c for c in calls_st if "--message-format=json-render-diagnostics" in c]
-        self.assertEqual(len(st_json), 6, st_json)
-        self.assertEqual(len(units_static.read_text(encoding="utf-8").splitlines()), 6)
+        self.assertEqual(len(st_json), 7, st_json)
+        self.assertEqual(len(units_static.read_text(encoding="utf-8").splitlines()), 7)
 
         # 4. Non-zero exit code and stderr diagnostics are preserved on failure.
         proc_fail, _ = run_sh(["--ci-static", "--active-units-file", str(root / "units-fail.jsonl")], {"STUB_FAIL_CLIPPY": "1"})

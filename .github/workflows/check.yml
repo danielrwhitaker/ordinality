@@ -1199,6 +1199,11 @@ jobs:
             fi
             "$pqvcs_sign_bin" verify --key "$EXPECTED_KEY_ID" -- "$file"
           done
+      - name: Test pqvcs-sign (--features https-transport)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p pqvcs-sign --features https-transport --lib --test integration
       - name: Package test preview archive for cold-runner verification
         shell: bash
         run: |
@@ -3866,6 +3871,13 @@ jobs:
           cargo nextest run --locked --profile ci -p pqvcs-cli --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
             cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli --features fault-injection --test fault_integration >> "$CARGO_ACTIVE_UNITS_FILE"
+          fi
+      - name: Test pqvcs-sign (--features https-transport)
+        run: |
+          cargo clippy --locked -p pqvcs-sign --features https-transport --all-targets -- -D warnings
+          cargo nextest run --locked --profile ci -p pqvcs-sign --features https-transport --lib --test integration
+          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
+            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-sign --features https-transport --lib --test integration >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
       - name: Ensure Bash 4+ and jq for macOS smoke tests
         run: |

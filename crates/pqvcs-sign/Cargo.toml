@@ -19,6 +19,10 @@ test = false
 # --no-default-features gives the Interim_Build (interim algorithm ID).
 default = ["mldsa-context"]
 mldsa-context = ["pqvcs-kernel/mldsa-context", "pqvcs-keystore/mldsa-context"]
+# Opt-in HTTPS transport over rustls (with aws-lc-rs) for cloud KMS signing,
+# online OIDC JWKS discovery, and transparency log submission. Off by default
+# so default pqvcs-sign builds remain strictly zero-network.
+https-transport = ["dep:rustls"]
 
 [dependencies]
 # A path dependency, not the workspace entry: that one keeps the kernel's
@@ -28,7 +32,7 @@ pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
 pqvcs-keystore = { path = "../pqvcs-keystore", default-features = false }
 clap.workspace = true
 hex.workspace = true
-rustls.workspace = true
+rustls = { workspace = true, optional = true }
 thiserror.workspace = true
 zeroize.workspace = true
 
