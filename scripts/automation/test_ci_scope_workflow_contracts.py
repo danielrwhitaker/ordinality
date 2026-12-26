@@ -5,6 +5,11 @@ import subprocess
 import sys
 import unittest
 
+try:
+    from scripts.automation.ci_scope_toolchain_contracts_test import CiScopeToolchainContractsMixin
+except ModuleNotFoundError:
+    from ci_scope_toolchain_contracts_test import CiScopeToolchainContractsMixin
+
 from ci_scope_test_support import (
     BASH,
     CHECK_WORKFLOW,
@@ -18,7 +23,7 @@ from ci_scope_test_support import (
 from ci_scope_workflow_actions_test import CiScopeWorkflowActionsMixin
 
 
-class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase):
+class CiScopeWorkflowContractsTest(CiScopeToolchainContractsMixin, CiScopeWorkflowActionsMixin, CiScopeTestBase):
     def test_classify_stdin_cache_pruning_scope(self) -> None:
         trigger_paths = (
             ".github/workflows/check.yml",
@@ -70,7 +75,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
             "windows_static",
             "windows_e5",
             "windows_secondary_fault_build",
-            "windows_secondary_no_default_build",
+            "windows_secondary_no_default",
             "macos_build",
             "macos_clippy",
             "macos_secondary",
@@ -131,7 +136,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                     expected_save_if = (
                         "if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'"
                     )
-                if job_name in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
+                if job_name in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default"):
                     expected_save_if += " && steps.prune_target_cache.outputs.should_save == 'true'"
                 self.assertEqual(save_if, expected_save_if)
 
@@ -864,37 +869,6 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         self.assertIn("aarch64-apple-darwin", toolchain_action)
         self.assertIn("x86_64-apple-darwin", toolchain_action)
 
-    def test_compile_jobs_disable_debuginfo(self) -> None:
-        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        compile_jobs = (
-            "linux_build", "linux_static", "linux_secondary", "linux_sentry_sidecar",
-            "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
-            "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_sentry_sidecar",
-            "macos_build", "macos_clippy", "macos_secondary",
-        )
-        for job_name in compile_jobs:
-            with self.subTest(job=job_name):
-                job_body = self._extract_check_workflow_job_body(workflow_text, job_name)
-                env_match = re.search(r"^    env:\n((?:      [^\n]*\n)*)", job_body, flags=re.MULTILINE)
-                self.assertIsNotNone(env_match, f"missing env block in job {job_name}")
-                assert env_match is not None
-                env_lines = {line.strip() for line in env_match.group(1).splitlines()}
-                self.assertIn("CARGO_PROFILE_DEV_DEBUG: 0", env_lines)
-                self.assertIn("CARGO_PROFILE_TEST_DEBUG: 0", env_lines)
-
-    def test_prebuilt_shards_skip_toolchain_and_probe_cargo_nextest_directly(self) -> None:
-        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "windows_pr_core_shard", "macos_shard"):
-            with self.subTest(job=job_name):
-                job_body = self._extract_check_workflow_job_body(workflow_text, job_name)
-                self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
-                self.assertNotIn("Swatinem/rust-cache", job_body)
-                self.assertIn('if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ', job_body)
-                self.assertNotIn("cargo nextest --version", job_body)
-
-    def test_secondary_jobs_restore_cargo_nextest_cache_before_probing(self) -> None:
-        import test_workflow_cache_keys  # noqa: E402
-        test_workflow_cache_keys.assert_secondary_jobs_restore_cargo_nextest_cache(self)
 
 if __name__ == "__main__":
     unittest.main()

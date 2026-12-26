@@ -12,7 +12,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
     windows_jobs = {
         "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
-        "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        "windows_secondary_fault_build", "windows_secondary_no_default",
     }
     target_cache_jobs = (
         "linux_build",
@@ -24,7 +24,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_e5",
         "windows_pr_core_build",
         "windows_secondary_fault_build",
-        "windows_secondary_no_default_build",
+        "windows_secondary_no_default",
         "macos_build",
         "macos_clippy",
         "macos_secondary",
@@ -100,7 +100,7 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "      - name: Check preinstalled cargo-nextest\n"
     )
     for job_name in (
-        "linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        "linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default",
     ):
         with test_case.subTest(nextest_restore_job=job_name):
             match = re.search(

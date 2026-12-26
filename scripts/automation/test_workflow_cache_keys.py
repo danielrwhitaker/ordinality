@@ -432,7 +432,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
 
         for job_name in (
             "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
-            "windows_secondary_fault_build", "windows_secondary_no_default_build",
+            "windows_secondary_fault_build", "windows_secondary_no_default",
         ):
             with self.subTest(job=job_name):
                 job_match = re.search(
@@ -546,7 +546,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             windows_build,
         )
         self.assertIn("${{ runner.temp }}/windows-nextest-list.json", windows_build)
-        for guarded_job in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
+        for guarded_job in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default"):
             body = job_body(guarded_job)
             self.assertIn("id: prune_target_cache", body)
             self.assertIn(
