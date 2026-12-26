@@ -25,19 +25,20 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::Args;
+use pqvcs_cli_git::git::colocate;
 use pqvcs_cli_git::git::mapping::{self, Mapping};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::{default_composite_algorithm, KeyId, Profile, SigAlgorithm};
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::git::{parse_commit_body, GitCommitRecord, GitSyncRecord, Origin};
+use pqvcs_kernel::git::{parse_commit_body, GitCommitRecord, GitSyncRecord, ObjectFormat, Origin};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, EntryKind, View};
-use pqvcs_kernel::record::{op_type, DelegationRecord, StoredRecord};
-use pqvcs_kernel::regular_file::{self, BoundedFile};
+use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::{device_entry_name, KeyStore, KeyStoreError};
 
+use super::diff::PatchRenderMode;
 #[cfg(test)]
 use super::log_graph::GraphStyle;
 use super::log_graph::{self, GraphNode, RenderOptions};
@@ -46,7 +47,6 @@ use super::RunContext;
 use crate::diff_search::DiffFilter;
 use crate::display::{escape, utf8_or_escape};
 use crate::error::CliError;
-use crate::keys::delegation_path;
 use crate::ops::{IndexedOp, OpIndex};
 use crate::prefs::{LayeredPreferences, LogTemplate, PrefKey};
 use crate::repo::{LockMode, Repo};
@@ -65,11 +65,11 @@ mod topo;
 
 use template::LOG_AFTER_HELP;
 
-pub(crate) use format::format_stat_bar;
 pub(super) use format::{
     classify_node, collect_conflicts, empty_format_output, render_export_format,
     render_git_operation, resolve_render_options, ExportInput, GitOperationInfo,
 };
+pub(crate) use format::{format_stat_bar, read_workload};
 use format::{
     load_git_operations, normalize_op_type, render_local_operation, revision_patch_lines,
     CachedReadStore, ObservedIdentity,
@@ -82,8 +82,6 @@ use topo::{
 };
 
 pub(crate) use crate::term::{CHANGE_PREFIX, HEX_PREFIX, RUN_PREFIX};
-/// Largest Delegation file read. A composite Delegation is about 6 KB.
-const MAX_DELEGATION_FILE_LEN: u64 = 64 * 1024;
 /// Largest blob read for line-level `--stat` diffing before reporting `Bin`.
 const MAX_STAT_BLOB_BYTES: usize = 1024 * 1024;
 
@@ -213,9 +211,16 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         })
         .transpose()?;
     let idx = super::open_index_read_only(&repo)?;
-    crate::git::import::warn_if_git_stale(&repo, &idx);
     let warn = |r: &Repo| warn_unreadable_key(r, ctx);
     let mut listing = Listing::open_with_presentation(&repo, &idx, warn, ctx.presentation())?;
+    // Share `.ord/git/config` and (for revision listings) the read-only Git
+    // mapping across the staleness check and rendering; skip decoding for `--ops`.
+    if let Ok(Some(bridge)) = colocate::read_config(&repo) {
+        let mapping = (!args.ops && !idx.git_sync_entries().is_empty())
+            .then(|| listing.ensure_git_mapping_with_format(Some(bridge.object_format)))
+            .transpose()?;
+        crate::git::import::warn_if_git_stale_with_bridge(&repo, &idx, mapping, bridge);
+    }
     let limit = args
         .count
         .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -235,13 +240,19 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
     } else {
         let prefs = LayeredPreferences::load(Some(repo.dir()))?;
-        let is_terminal = ctx.stdout_is_terminal();
-        let render_options = resolve_render_options(
-            args.graph_style,
-            ctx.presentation().color,
-            is_terminal,
-            crate::env::var_os("NO_COLOR").is_none(),
-        );
+        let (render_options, patch_mode) = if ctx.is_json() {
+            (RenderOptions::ascii_plain(), PatchRenderMode::Raw)
+        } else {
+            let is_terminal = ctx.stdout_is_terminal();
+            let mode = PatchRenderMode::from_presentation(is_terminal, ctx.presentation());
+            let opts = resolve_render_options(
+                args.graph_style,
+                ctx.presentation().color,
+                is_terminal,
+                crate::env::var_os("NO_COLOR").is_none(),
+            );
+            (opts, mode)
+        };
         let configured_revset = prefs
             .configured_get(&PrefKey::LogDefaultRevset)
             .map(|(v, _)| v.to_owned());
@@ -277,10 +288,7 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
             stat: args.stat,
             name_status: args.name_status,
             patch: args.patch,
-            patch_mode: super::diff::PatchRenderMode::from_presentation(
-                is_terminal,
-                ctx.presentation(),
-            ),
+            patch_mode,
             reverse: args.reverse,
             json: ctx.is_json(),
             paths: &paths,
@@ -307,7 +315,7 @@ struct RevisionQuery<'a> {
     stat: bool,
     name_status: bool,
     patch: bool,
-    patch_mode: super::diff::PatchRenderMode,
+    patch_mode: PatchRenderMode,
     reverse: bool,
     json: bool,
     paths: &'a [Vec<Vec<u8>>],
@@ -539,9 +547,33 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
     /// Loads the Git revision-to-commit mapping read-only, reusing
     /// `.ord/git/mapping-cache` in O(1) when current.
     fn ensure_git_mapping(&mut self) -> Result<&Mapping, CliError> {
+        self.ensure_git_mapping_inner(None)
+    }
+
+    /// Like [`Self::ensure_git_mapping`], reusing a pre-read `.ord/git/config`
+    /// [`ObjectFormat`] so `.ord/git/config` is not read again.
+    fn ensure_git_mapping_with_format(
+        &mut self,
+        config_format: Option<ObjectFormat>,
+    ) -> Result<&Mapping, CliError> {
+        self.ensure_git_mapping_inner(Some(config_format))
+    }
+
+    fn ensure_git_mapping_inner(
+        &mut self,
+        config_format: Option<Option<ObjectFormat>>,
+    ) -> Result<&Mapping, CliError> {
         if self.git_mapping.is_none() {
             let cached_store = CachedReadStore::new(self.store, &mut self.git_object_cache);
-            let loaded = mapping::load_read_only_with_store(self.repo, &cached_store, self.idx)?;
+            let loaded = match config_format {
+                Some(fmt) => mapping::load_read_only_with_store_and_format(
+                    self.repo,
+                    &cached_store,
+                    self.idx,
+                    fmt,
+                )?,
+                None => mapping::load_read_only_with_store(self.repo, &cached_store, self.idx)?,
+            };
             self.git_mapping = Some(loaded);
         }
         self.git_mapping
@@ -1745,38 +1777,6 @@ fn revision_file_details(
     }
 
     Ok(lines)
-}
-
-/// The decoded [`DelegationRecord`] in `.ord/runs/<run>/delegation`, only if
-/// its Entry_ID is `named`, the Delegation the Operation says it ran under.
-pub(crate) fn read_delegation_record(
-    repo: &Repo,
-    run: &[u8],
-    named: &[u8],
-) -> Option<DelegationRecord> {
-    let run: [u8; 16] = run.try_into().ok()?;
-    let BoundedFile::Bytes(bytes) = regular_file::read_bounded_following_symlinks(
-        &delegation_path(repo, &run),
-        MAX_DELEGATION_FILE_LEN,
-    )
-    .ok()?
-    else {
-        return None;
-    };
-    let signed = StoredRecord::decode(&bytes)
-        .ok()?
-        .to_signed::<DelegationRecord>()
-        .ok()?;
-    if signed.entry_id(repo.config().hash) != named {
-        return None;
-    }
-    signed.decode_record().ok()
-}
-
-/// The workload ID in `.ord/runs/<run>/delegation`, only if its Entry_ID is
-/// `named`, the Delegation the Operation says it ran under.
-pub(crate) fn read_workload(repo: &Repo, run: &[u8], named: &[u8]) -> Option<Vec<u8>> {
-    Some(read_delegation_record(repo, run, named)?.workload)
 }
 
 /// A time in milliseconds since the Unix epoch as `YYYY-MM-DDTHH:MM:SSZ`
