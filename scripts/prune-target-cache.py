@@ -84,9 +84,11 @@ HEX_HASH_RE = _units.HEX_HASH_RE
 ActiveCargoUnits = _units.ActiveCargoUnits
 extract_unit_hashes_from_path = _units.extract_unit_hashes_from_path
 _is_dir_unit_retained = _units.is_dir_unit_retained
+_is_file_unit_retained = _units.is_file_unit_retained
 load_active_unit_hashes = _units.load_active_unit_hashes
 load_active_units = _units.load_active_units
 parse_package_name_from_id = _units.parse_package_name_from_id
+_prune_profile_top_level_artifacts = _units.prune_profile_top_level_artifacts
 _select_retained_unhashed_units = _units.select_retained_unhashed_units
 unit_timestamps = _units.unit_timestamps
 
@@ -458,7 +460,10 @@ def prune_classic_units(
 
     if deps_dir.is_dir():
         for entry in sorted(deps_dir.iterdir()):
-            if entry.is_symlink() or not entry.is_file():
+            if entry.is_symlink():
+                continue
+            is_dir = entry.is_dir()
+            if (is_dir and not entry.name.lower().endswith(".dsym")) or (not is_dir and not entry.is_file()):
                 continue
             match = CLASSIC_HASH_SUFFIX_RE.search(entry.name.lower())
             if not match:
@@ -466,36 +471,25 @@ def prune_classic_units(
             unit_hash = match.group(1)
             if unit_hash in active_hashes:
                 continue
-            if use_cargo_units:
-                if active_unit_hashes and unit_hash in active_unit_hashes:
+            remove_fn = remove_tree if is_dir else remove_file
+            if not use_cargo_units and unit_hash in stale_hashes:
+                remove_fn(entry, stats, dry_run=dry_run)
+                continue
+            retained = (_is_dir_unit_retained if is_dir else _is_file_unit_retained)(
+                entry,
+                unit_hash,
+                active_unit_hashes=active_unit_hashes,
+                use_cargo_units=use_cargo_units,
+                use_atime=use_atime,
+                build_start=build_start,
+                mtime_cutoff=mtime_cutoff,
+            )
+            if retained:
+                if use_cargo_units:
                     active_hashes.add(unit_hash)
                     stats.units_retained += 1
-                    continue
-                if build_start is not None:
-                    try:
-                        st = entry.stat()
-                    except OSError:
-                        continue
-                    if st.st_mtime >= build_start:
-                        active_hashes.add(unit_hash)
-                        stats.units_retained += 1
-                        continue
-                remove_file(entry, stats, dry_run=dry_run)
-                continue
-            if unit_hash in stale_hashes:
-                remove_file(entry, stats, dry_run=dry_run)
-                continue
-            try:
-                st = entry.stat()
-            except OSError:
-                continue
-            is_stale = (
-                max(st.st_atime, st.st_mtime) < build_start
-                if (use_atime and build_start is not None)
-                else st.st_mtime < mtime_cutoff
-            )
-            if is_stale:
-                remove_file(entry, stats, dry_run=dry_run)
+            else:
+                remove_fn(entry, stats, dry_run=dry_run)
 
 
 def remove_empty_dirs(target_dir: Path, stats: PruneStats) -> None:
@@ -803,13 +797,11 @@ def prune(
     dry_run: bool = False,
 ) -> int:
     start = time.monotonic()
-    active_unit_hashes: set[str] | None = None
-    active_unhashed_targets: set[tuple[str, str]] | None = None
+    loaded_units: ActiveCargoUnits | None = None
     if active_units_paths:
         loaded = load_active_units(active_units_paths)
         if loaded:
-            active_unit_hashes = loaded.hashes
-            active_unhashed_targets = loaded.unhashed_targets
+            loaded_units = loaded
         else:
             joined = ", ".join(str(p) for p in active_units_paths)
             if dry_run:
@@ -832,7 +824,9 @@ def prune(
     stats = PruneStats()
     build_start, atime_supported = load_marker(marker_path)
 
-    use_cargo_units = active_unit_hashes is not None or active_unhashed_targets is not None
+    active_unit_hashes = loaded_units.hashes if loaded_units is not None else None
+    active_unhashed_targets = loaded_units.unhashed_targets if loaded_units is not None else None
+    use_cargo_units = loaded_units is not None
     use_atime = (not use_cargo_units) and atime_supported and build_start is not None
     mtime_cutoff = time.time() - (max_age_days * 86400.0)
 
@@ -867,6 +861,11 @@ def prune(
             mtime_cutoff=mtime_cutoff,
             stats=stats,
             dry_run=dry_run,
+        )
+        _prune_profile_top_level_artifacts(
+            profile_dir, active_units=loaded_units, use_atime=use_atime,
+            build_start=build_start, mtime_cutoff=mtime_cutoff, stats=stats,
+            remove_file_fn=remove_file, remove_tree_fn=remove_tree, dry_run=dry_run,
         )
 
     # 3. Clean up empty directories left behind.
