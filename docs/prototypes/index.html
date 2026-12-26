@@ -105,15 +105,15 @@
       </div>
       <div class="cli-quick-chips" id="cli-quick-chips" role="group" aria-label="Quick ord commands">
         <button type="button" class="cli-chip-btn" data-quick-cmd="ord status">ord status</button>
-        <button type="button" class="cli-chip-btn" data-quick-cmd="ord log --actor agent">ord log --actor agent</button>
+        <button type="button" class="cli-chip-btn" data-quick-cmd="ord log --author agent">ord log --author agent</button>
         <button type="button" class="cli-chip-btn" data-quick-cmd="ord undo --dry-run">ord undo --dry-run</button>
-        <button type="button" class="cli-chip-btn" data-quick-cmd="ord proof verify --offline">ord proof verify --offline</button>
+        <button type="button" class="cli-chip-btn" data-quick-cmd="ord proof verify .ord/proofs/pcc_8f2a9c41.ocp">ord proof verify .ord/proofs/pcc_8f2a9c41.ocp</button>
       </div>
       <div class="cli-drawer-body" id="cli-log-entries" tabindex="0" role="region" aria-label="ord CLI command log output"></div>
       <form class="cli-command-form" id="cli-command-form" autocomplete="off">
         <span class="cli-prompt" aria-hidden="true">$</span>
         <label class="sr-only" for="cli-command-input">Run ord command</label>
-        <input type="text" class="cli-command-input" id="cli-command-input" placeholder="Run ord command (e.g. ord status, ord log --actor agent, ord undo op_91f4c2)...">
+        <input type="text" class="cli-command-input" id="cli-command-input" placeholder="Run ord command (e.g. ord status, ord log --author agent, ord undo --op op_91f4c2)...">
         <button type="submit" class="btn btn-sm btn-primary" id="cli-run-btn">Run</button>
       </form>
     </aside>

@@ -65,8 +65,9 @@ fn color_always_emits_ansi_and_never_or_no_color_emits_zero_escapes() {
     let list_plain = ord.run_in_process(["--color=never", "agent", "list"]);
     assert_eq!(list_plain.status.code(), Some(0), "{}", stderr(&list_plain));
     let run_prefix = stdout(&list_plain)
-        .split_whitespace()
-        .next()
+        .lines()
+        .nth(1)
+        .and_then(|line| line.split_whitespace().next())
         .unwrap()
         .to_owned();
 
