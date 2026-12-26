@@ -365,7 +365,7 @@ fn undo_never_removes_operations_revisions_or_objects() {
     let second = snapshot(&ord);
     let (operations_before, revisions_before, objects_before) = inspect(&ord, |repo, idx| {
         let operations: Vec<ObjectId> = idx.ops().iter().map(|op| op.op_id.clone()).collect();
-        let revisions = idx.revisions().to_vec();
+        let revisions = idx.revisions().unwrap().to_vec();
         let objects = [
             root_target(repo, &first.view, b"a.txt").unwrap(),
             root_target(repo, &second.view, b"a.txt").unwrap(),
@@ -381,7 +381,7 @@ fn undo_never_removes_operations_revisions_or_objects() {
         for op in operations_before {
             assert!(idx.by_id(&op).is_some(), "operation {op} remains");
         }
-        assert_eq!(idx.revisions(), revisions_before.as_slice());
+        assert_eq!(idx.revisions().unwrap(), revisions_before.as_slice());
         for revision in revisions_before {
             assert!(repo.store().contains(&revision).unwrap());
         }

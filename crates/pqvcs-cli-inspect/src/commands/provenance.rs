@@ -194,7 +194,7 @@ fn collect_report(
 
     for rev_id in selected {
         let change = load_change_cached(repo, rev_id, &mut change_cache)?;
-        let Some(op) = idx.creator(rev_id) else {
+        let Some(op) = idx.creator(rev_id)? else {
             return Err(KernelError::Corrupt { index: 0 }.into());
         };
 

@@ -665,7 +665,7 @@ fn latest_revisions(
     idx: &OpIndex,
 ) -> Result<HashMap<ChangeId, ObjectId>, CliError> {
     let mut latest = HashMap::new();
-    for revision in idx.revisions() {
+    for revision in idx.revisions()? {
         #[cfg(debug_assertions)]
         record_latest_revisions_load();
         let change: Change = load(object_store, revision)?;

@@ -71,7 +71,7 @@ fn mapping_lacks_exportable_revision(
             continue;
         }
         if idx
-            .creator(&revision)
+            .creator(&revision)?
             .is_some_and(|operation| operation.undone)
         {
             continue;

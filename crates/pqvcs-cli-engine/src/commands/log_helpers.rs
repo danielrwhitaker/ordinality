@@ -346,18 +346,18 @@ impl<'a> RepoRevsetContext<'a> {
         }
     }
 
-    fn revision_signer(&mut self, id: &ObjectId) -> String {
-        match self.idx.creator(id) {
+    fn revision_signer(&mut self, id: &ObjectId) -> Result<String, CliError> {
+        Ok(match self.idx.creator(id)? {
             Some(op) => self.signer(op),
             None => "unknown".to_owned(),
-        }
+        })
     }
 
     fn observed_author(&mut self, id: &ObjectId) -> Result<Option<Vec<u8>>, CliError> {
         if let Some(cached) = self.observed_authors.get(id) {
             return Ok(cached.clone());
         }
-        let Some(op) = self.idx.creator(id) else {
+        let Some(op) = self.idx.creator(id)? else {
             self.observed_authors.insert(id.clone(), None);
             return Ok(None);
         };
@@ -417,7 +417,7 @@ impl<'a> RepoRevsetContext<'a> {
 
 impl RevsetContext for RepoRevsetContext<'_> {
     fn author_fields(&mut self, id: &ObjectId) -> Result<Vec<String>, CliError> {
-        let signer = self.revision_signer(id);
+        let signer = self.revision_signer(id)?;
         let mut fields = vec![signer];
         if let Some(author) = self.observed_author(id)? {
             fields.push(utf8_or_escape(&author).into_owned());
@@ -426,14 +426,14 @@ impl RevsetContext for RepoRevsetContext<'_> {
     }
 
     fn is_mine(&mut self, id: &ObjectId) -> Result<bool, CliError> {
-        let Some(op) = self.idx.creator(id) else {
+        let Some(op) = self.idx.creator(id)? else {
             return Ok(false);
         };
         Ok(op.run.is_none() && self.you.as_ref() == Some(&op.signer))
     }
 
     fn agent_fields(&mut self, id: &ObjectId) -> Result<Option<Vec<String>>, CliError> {
-        let Some(op) = self.idx.creator(id) else {
+        let Some(op) = self.idx.creator(id)? else {
             return Ok(None);
         };
         let Some(run) = op.run.clone() else {

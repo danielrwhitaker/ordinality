@@ -16,7 +16,9 @@
 //! signature bytes (Requirement 5.7; E1).
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+#[cfg(any(test, debug_assertions))]
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Mutex, OnceLock};
 
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::KeyId;
@@ -34,7 +36,11 @@ use crate::keys::{ensure_signer_file, Signer};
 use crate::repo::{LockMode, Repo};
 use crate::wc::tree::TreeCache;
 
+mod lazy_git_sync;
 mod scope;
+pub(crate) use lazy_git_sync::{
+    read_git_sync, validate_git_sync_shape, GitSyncApply, LazyCreatorCache, LazyGitImport,
+};
 pub use scope::{
     collect_operation_changed_paths, delegation_scope_patterns, enforce_agent_scope,
     enforce_agent_scope_unrecorded, take_reported_scope_violation, uncovered_paths,
@@ -67,16 +73,6 @@ pub struct IndexedOp {
     pub undone: bool,
 }
 
-/// How a Git sync operation's `GitSyncRecord` is supplied to [`IndexData::apply`].
-pub(crate) enum GitSyncApply {
-    /// Not a `GIT_IMPORT` or `GIT_EXPORT` operation.
-    None,
-    /// Already decoded (e.g. validated by `record_batch` before append).
-    Hydrated(ObjectId, GitSyncRecord),
-    /// Deferred during oplog replay; hydrated on demand if revisions/creators are queried.
-    Deferred(ObjectId),
-}
-
 /// The index built by replaying Operations, before the open log that owns
 /// their stored bytes is attached.
 #[derive(Debug, Default)]
@@ -84,17 +80,16 @@ pub(crate) struct IndexData {
     pub(crate) ops: Vec<IndexedOp>,
     /// Op_Log_Head_Hash per signer.
     pub(crate) heads: HashMap<KeyId, Vec<u8>>,
-    /// Which Operation created each Revision.
+    /// Which Operation created each Revision (eagerly populated for non-deferred ops).
     pub(crate) revision_creator: HashMap<ObjectId, usize>,
-    /// Every created Revision, in the order created.
+    /// Every created Revision for non-deferred ops, in the order created.
     pub(crate) revisions: Vec<ObjectId>,
     /// Git_Sync_Record outputs, in log order (including undone imports).
     pub(crate) git_syncs: Vec<ObjectId>,
     /// `(operation_type, Git_Sync_Record Object_ID)` pairs, in log order.
     pub(crate) git_sync_entries: Vec<(u64, ObjectId)>,
-    /// `(position, Git_Sync_Record Object_ID)` pairs whose `GitSyncRecord`
-    /// has not been decoded yet.
-    pub(crate) unhydrated_git_syncs: Vec<(usize, ObjectId)>,
+    /// Replayed `GIT_IMPORT` `(position, sync_id)` pairs deferred for lazy decoding.
+    pub(crate) pending_git_imports: Vec<(usize, ObjectId)>,
     /// Position of each Op_ID.
     pub(crate) positions: HashMap<ObjectId, usize>,
     /// For each Operation, the undo Operations whose marks make it undone.
@@ -103,29 +98,34 @@ pub(crate) struct IndexData {
     pub(crate) marks_set_by: HashMap<usize, Vec<usize>>,
 }
 
-use crate::ops_checkpoint::HydratedGitSyncs;
-
 /// The replayed Operation_Log, and the open log that [`record`] appends to.
 #[derive(Debug)]
 pub struct OpIndex {
     pub(crate) log: OpLogFile,
     pub(crate) index: IndexData,
-    /// Object store handle used for on-demand `GitSyncRecord` hydration.
+    /// Object store used for on-demand `GIT_IMPORT` sync-record decoding.
     pub(crate) store: FsStore,
-    /// Cached hydrated view populated at most once when `index.unhydrated_git_syncs`
-    /// is non-empty and a caller queries `revisions()`, `creator()`, or
-    /// `created_revisions()` for a Git sync operation.
-    pub(crate) hydrated: OnceLock<HydratedGitSyncs>,
+    /// Replayed `GIT_IMPORT` operations awaiting or caching lazy decode, in ascending position order.
+    pub(crate) lazy_git_imports: Vec<LazyGitImport>,
+    /// Operation position -> index in `lazy_git_imports`.
+    pub(crate) lazy_git_import_positions: HashMap<usize, usize>,
+    /// Lazily populated revision -> creator position map for deferred `GIT_IMPORT`s.
+    pub(crate) lazy_revision_creator: Mutex<LazyCreatorCache>,
+    /// Lazily built full revision list in log order when `lazy_git_imports` is non-empty.
+    pub(crate) all_revisions: OnceLock<Vec<ObjectId>>,
     /// Byte length of `.ord/oplog` when this index was last synced.
     pub(crate) log_file_len: u64,
     /// Process-local notice that export recovery just preserved Git-side
     /// interference. Never persisted; a crash or a new command clears it.
     pub(crate) git_recovery_interference: bool,
+    /// Count of lazy `GitSyncRecord` object-store reads performed by this `OpIndex`.
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) lazy_git_sync_reads: AtomicUsize,
 }
 
 impl IndexData {
-    /// Adds the next Operation to the index, either with an already-decoded
-    /// `GitSyncRecord` or with a deferred `GitSyncRecord` ID to hydrate lazily.
+    /// Adds the next Operation to the index, applying any Git sync metadata
+    /// without eagerly decoding `GIT_EXPORT` or replayed `GIT_IMPORT` objects.
     pub(crate) fn apply(&mut self, id: ObjectId, op: LocalOperationRecord, git_sync: GitSyncApply) {
         let position = self.ops.len();
         let mut outputs = op.outputs.into_iter();
@@ -133,17 +133,23 @@ impl IndexData {
             return;
         };
         let created = match git_sync {
-            GitSyncApply::Hydrated(sync_id, sync) => {
+            GitSyncApply::Export(sync_id) => {
                 self.git_sync_entries
                     .push((op.operation_type, sync_id.clone()));
                 self.git_syncs.push(sync_id);
-                sync.revisions
+                Vec::new()
             }
-            GitSyncApply::Deferred(sync_id) => {
+            GitSyncApply::DecodedImport(sync_id, revisions) => {
+                self.git_sync_entries
+                    .push((op.operation_type, sync_id.clone()));
+                self.git_syncs.push(sync_id);
+                revisions
+            }
+            GitSyncApply::DeferredImport(sync_id) => {
                 self.git_sync_entries
                     .push((op.operation_type, sync_id.clone()));
                 self.git_syncs.push(sync_id.clone());
-                self.unhydrated_git_syncs.push((position, sync_id));
+                self.pending_git_imports.push((position, sync_id));
                 Vec::new()
             }
             GitSyncApply::None => outputs.collect(),
@@ -247,19 +253,22 @@ impl OpIndex {
     }
 
     /// Adds the next Operation to the index, using its decoded Git_Sync_Record
-    /// for the created Revisions of a git import or git export.
+    /// for the created Revisions of a git import.
     fn apply(
         &mut self,
         id: ObjectId,
         op: LocalOperationRecord,
         git_sync: Option<(ObjectId, GitSyncRecord)>,
     ) {
-        self.hydrated.take();
-        let sync_apply = match git_sync {
-            Some((sync_id, sync)) => GitSyncApply::Hydrated(sync_id, sync),
+        let apply = match git_sync {
+            Some((sync_id, _)) if op.operation_type == op_type::GIT_EXPORT => {
+                GitSyncApply::Export(sync_id)
+            }
+            Some((sync_id, sync)) => GitSyncApply::DecodedImport(sync_id, sync.revisions),
             None => GitSyncApply::None,
         };
-        self.index.apply(id, op, sync_apply);
+        self.index.apply(id, op, apply);
+        self.all_revisions = OnceLock::new();
     }
 
     /// Reads the single [`StoredRecord`] at `position` from `.ord/oplog` on demand.
@@ -295,51 +304,6 @@ impl OpIndex {
     /// The signer's Op_Log_Head_Hash, or `None` before its first Operation.
     pub fn head(&self, signer: &KeyId) -> Option<&[u8]> {
         self.index.heads.get(signer).map(Vec::as_slice)
-    }
-
-    /// The Operation that created `revision`.
-    pub fn creator(&self, revision: &ObjectId) -> Option<&IndexedOp> {
-        if self.index.unhydrated_git_syncs.is_empty() {
-            self.index
-                .revision_creator
-                .get(revision)
-                .and_then(|&p| self.index.ops.get(p))
-        } else {
-            let hydrated = self.get_or_hydrate();
-            hydrated
-                .revision_creator
-                .get(revision)
-                .and_then(|&p| hydrated.ops.get(p))
-        }
-    }
-
-    /// Every Revision the Operation_Log names as created, Rescue_Revisions
-    /// included, in the order created.
-    pub fn revisions(&self) -> &[ObjectId] {
-        if self.index.unhydrated_git_syncs.is_empty() {
-            &self.index.revisions
-        } else {
-            &self.get_or_hydrate().revisions
-        }
-    }
-
-    /// Created Revisions for the Operation at `position`, hydrating uncached
-    /// `GitSyncRecord` objects on demand only when `position` is a Git sync
-    /// operation with deferred revisions.
-    /// Non-Git-sync operations return their stored `created` slice directly.
-    pub fn created_revisions(&self, position: usize) -> &[ObjectId] {
-        let Some(op) = self.index.ops.get(position) else {
-            return &[];
-        };
-        if self.index.unhydrated_git_syncs.is_empty()
-            || !matches!(op.op_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT)
-        {
-            return op.created.as_slice();
-        }
-        self.get_or_hydrate()
-            .ops
-            .get(position)
-            .map_or(&[], |hydrated_op| hydrated_op.created.as_slice())
     }
 
     /// Git_Sync_Record IDs named by git import and git export Operations.
@@ -427,40 +391,6 @@ fn is_undoable_op(op: &IndexedOp) -> bool {
         op_type::GIT_IMPORT => op.input_view.as_ref() != Some(&op.output_view),
         _ => false,
     }
-}
-
-/// Validates the input/output counts and `GIT_EXPORT` same-view rule for a
-/// Git sync Operation without reading its `GitSyncRecord` from `.ord/objects`.
-pub(crate) fn validate_git_sync_shape(
-    op: &LocalOperationRecord,
-) -> Result<Option<ObjectId>, KernelError> {
-    if !matches!(op.operation_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
-        return Ok(None);
-    }
-    let inputs_and_outputs = (op.inputs.as_slice(), op.outputs.as_slice());
-    let ([input_view], [output_view, sync_id]) = inputs_and_outputs else {
-        return Err(KernelError::InvalidParams(
-            "Git sync operations require one input and two outputs",
-        ));
-    };
-    if op.operation_type == op_type::GIT_EXPORT && input_view != output_view {
-        return Err(KernelError::InvalidParams(
-            "this operation type keeps the view unchanged",
-        ));
-    }
-    Ok(Some(sync_id.clone()))
-}
-
-/// Reads a Git sync output before appending the Operation.
-pub(crate) fn read_git_sync(
-    repo: &Repo,
-    op: &LocalOperationRecord,
-) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
-    let Some(sync_id) = validate_git_sync_shape(op)? else {
-        return Ok(None);
-    };
-    let sync = GitSyncRecord::decode(&repo.store().get(&sync_id)?)?;
-    Ok(Some((sync_id, sync)))
 }
 
 /// Allowed number of outputs after the View.

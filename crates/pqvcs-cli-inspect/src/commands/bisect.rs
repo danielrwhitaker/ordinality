@@ -687,7 +687,7 @@ fn build_culprit_report(
 
     let verified = verify::verify_repo(repo).is_ok();
     let (signer_key_id, signer_key_prefix, run_id, run_id_prefix, workload, undo_hint) =
-        if let Some(op) = idx.creator(rev) {
+        if let Some(op) = idx.creator(rev)? {
             let key_full = hex::encode(op.signer.as_bytes());
             let key_pref = hex_prefix(op.signer.as_bytes(), HEX_PREFIX);
             if let Some(run_bytes) = &op.run {

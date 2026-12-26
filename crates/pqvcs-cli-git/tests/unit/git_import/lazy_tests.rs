@@ -37,7 +37,7 @@ fn ref_only_import_without_head_move_skips_cat_file_revisions_and_parked_numberi
     let c3 = commit_empty(&f, "c3");
     import_now(&mut f);
     assert!(
-        f.idx.revisions().len() >= 3,
+        f.idx.revisions().unwrap().len() >= 3,
         "test fixture should have historical revisions"
     );
 

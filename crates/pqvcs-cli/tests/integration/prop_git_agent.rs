@@ -539,7 +539,10 @@ fn validate_agent_run(
             assert_eq!(import.signer, agent_key, "git import not agent-signed");
             assert_eq!(import.run.as_deref(), Some(run));
             let sync: GitSyncRecord = load(repo, sync_id);
-            assert_eq!(import.created.len(), sync.commits.len());
+            assert_eq!(
+                idx.created_revisions(import.position).unwrap().len(),
+                sync.commits.len()
+            );
             assert!(!sync.commits.is_empty());
             for commit_object in &sync.commits {
                 let commit: GitCommitRecord = load(repo, commit_object);

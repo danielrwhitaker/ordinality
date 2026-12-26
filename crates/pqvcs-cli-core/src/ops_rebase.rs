@@ -6,7 +6,7 @@ use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::OpLogFile;
-use pqvcs_kernel::record::LocalOperationRecord;
+use pqvcs_kernel::record::{op_type, LocalOperationRecord};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
@@ -28,18 +28,18 @@ pub(crate) fn apply_streamed_op(
         return Err(corrupt().into());
     }
     let id = ObjectId::of_encoded(alg, payload);
-    let git_sync = validate_git_sync_shape(&op).map_err(|e| match e {
-        KernelError::Decode(_)
-        | KernelError::NotFound(_)
-        | KernelError::Integrity(_)
-        | KernelError::InvalidParams(_) => corrupt(),
-        other => other,
-    })?;
-    let sync_apply = match git_sync {
-        Some(sync_id) => GitSyncApply::Deferred(sync_id),
+    let sync_id = validate_git_sync_shape(&op)
+        .map_err(|e| match e {
+            KernelError::InvalidParams(_) => corrupt(),
+            other => other,
+        })?
+        .cloned();
+    let git_sync = match sync_id {
+        Some(sync_id) if op.operation_type == op_type::GIT_EXPORT => GitSyncApply::Export(sync_id),
+        Some(sync_id) => GitSyncApply::DeferredImport(sync_id),
         None => GitSyncApply::None,
     };
-    index.apply(id, op, sync_apply);
+    index.apply(id, op, git_sync);
     Ok(())
 }
 
@@ -111,14 +111,17 @@ impl OpIndex {
                     return Err(CliError::from(corrupt()));
                 }
                 let id = ObjectId::of_encoded(alg, payload);
-                let sync_apply = match validate_git_sync_shape(&op).map_err(|e| match e {
-                    KernelError::Decode(_)
-                    | KernelError::NotFound(_)
-                    | KernelError::Integrity(_)
-                    | KernelError::InvalidParams(_) => corrupt(),
-                    other => other,
-                })? {
-                    Some(sync_id) => GitSyncApply::Deferred(sync_id),
+                let sync_id = validate_git_sync_shape(&op)
+                    .map_err(|e| match e {
+                        KernelError::InvalidParams(_) => corrupt(),
+                        other => other,
+                    })?
+                    .cloned();
+                let sync_apply = match sync_id {
+                    Some(sync_id) if op.operation_type == op_type::GIT_EXPORT => {
+                        GitSyncApply::Export(sync_id)
+                    }
+                    Some(sync_id) => GitSyncApply::DeferredImport(sync_id),
                     None => GitSyncApply::None,
                 };
                 staged.push((id, op, sync_apply));
@@ -131,7 +134,7 @@ impl OpIndex {
             for (id, op, sync_apply) in staged {
                 self.index.apply(id, op, sync_apply);
             }
-            self.hydrated.take();
+            self.reset_lazy_git_imports(repo.store().clone());
             self.log_file_len = self.log.end_offset();
             crate::ops_checkpoint::write_checkpoint(repo, &self.log, &self.index);
             return Ok(true);
@@ -149,7 +152,7 @@ impl OpIndex {
         }
         self.log = log;
         self.index = index;
-        self.hydrated.take();
+        self.reset_lazy_git_imports(repo.store().clone());
         self.log_file_len = self.log.end_offset();
         crate::ops_checkpoint::write_checkpoint(repo, &self.log, &self.index);
         Ok(true)

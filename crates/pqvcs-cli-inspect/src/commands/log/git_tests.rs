@@ -829,6 +829,8 @@ fn warm_cache_bounded_log_skips_historical_git_records() {
     assert_eq!(std::fs::read(&cache_path).unwrap(), cache_before);
 }
 
+mod lazy_sync;
+
 #[test]
 fn colocated_log_json_shares_mapping_cache_and_ops_json_skips_full_load() {
     let mut f = fixture();

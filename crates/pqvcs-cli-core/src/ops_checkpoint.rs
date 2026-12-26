@@ -10,18 +10,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use pqvcs_kernel::atomic_rename::rename_with_retry;
 use pqvcs_kernel::crypto::KeyId;
-use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::error::KernelError;
-use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::log::frames::{frame_size, Frame};
 use pqvcs_kernel::log::{OpLogFile, OpenReport, ReadReport};
 use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
-use pqvcs_kernel::store::ObjectStore;
 
 use crate::error::CliError;
 use crate::ops::{IndexData, IndexedOp, OpIndex};
@@ -186,10 +182,10 @@ fn encode_checkpoint(repo: &Repo, log: &OpLogFile, index: &IndexData) -> Option<
         encode_object_id(&mut out, sync_id);
     }
 
-    // Unhydrated git sync positions.
-    let unhydrated_count = u32::try_from(index.unhydrated_git_syncs.len()).ok()?;
-    out.extend_from_slice(&unhydrated_count.to_le_bytes());
-    for (pos, sync_id) in &index.unhydrated_git_syncs {
+    // Pending (deferred) GIT_IMPORT positions.
+    let pending_count = u32::try_from(index.pending_git_imports.len()).ok()?;
+    out.extend_from_slice(&pending_count.to_le_bytes());
+    for (pos, sync_id) in &index.pending_git_imports {
         let pos_u64 = u64::try_from(*pos).ok()?;
         out.extend_from_slice(&pos_u64.to_le_bytes());
         encode_object_id(&mut out, sync_id);
@@ -357,19 +353,17 @@ fn decode_checkpoint(repo: &Repo, bytes: &[u8]) -> Option<LoadedCheckpoint> {
         git_sync_entries.push((op_t, sync_id));
     }
 
-    // Unhydrated git syncs.
-    let unhydrated_count = usize::try_from(take_u32(&mut cursor)?).ok()?;
-    let mut unhydrated_git_syncs = Vec::new();
-    unhydrated_git_syncs
-        .try_reserve_exact(unhydrated_count)
-        .ok()?;
-    for _ in 0..unhydrated_count {
+    // Pending (deferred) GIT_IMPORT positions.
+    let pending_count = usize::try_from(take_u32(&mut cursor)?).ok()?;
+    let mut pending_git_imports = Vec::new();
+    pending_git_imports.try_reserve_exact(pending_count).ok()?;
+    for _ in 0..pending_count {
         let pos = usize::try_from(take_u64(&mut cursor)?).ok()?;
         if pos >= op_count {
             return None;
         }
         let sync_id = take_object_id(&mut cursor)?;
-        unhydrated_git_syncs.push((pos, sync_id));
+        pending_git_imports.push((pos, sync_id));
     }
 
     // Active undo marks.
@@ -398,7 +392,7 @@ fn decode_checkpoint(repo: &Repo, bytes: &[u8]) -> Option<LoadedCheckpoint> {
     }
 
     let index =
-        IndexData::from_checkpoint(ops, git_sync_entries, unhydrated_git_syncs, marks_set_by);
+        IndexData::from_checkpoint(ops, git_sync_entries, pending_git_imports, marks_set_by);
     Some(LoadedCheckpoint {
         oplog_offset,
         last_op_id,
@@ -407,22 +401,12 @@ fn decode_checkpoint(repo: &Repo, bytes: &[u8]) -> Option<LoadedCheckpoint> {
     })
 }
 
-/// Lazily hydrated revision/creator tables built on demand when an [`OpIndex`]
-/// contains deferred `GitSyncRecord` entries.
-#[derive(Debug)]
-pub(crate) struct HydratedGitSyncs {
-    pub(crate) ops: Vec<IndexedOp>,
-    pub(crate) revisions: Vec<ObjectId>,
-    pub(crate) revision_creator: HashMap<ObjectId, usize>,
-    pub(crate) error: Option<u64>,
-}
-
 impl IndexData {
     /// Reconstructs secondary lookup tables from verified checkpoint state.
     pub(crate) fn from_checkpoint(
         ops: Vec<IndexedOp>,
         git_sync_entries: Vec<(u64, ObjectId)>,
-        unhydrated_git_syncs: Vec<(usize, ObjectId)>,
+        pending_git_imports: Vec<(usize, ObjectId)>,
         marks_set_by: HashMap<usize, Vec<usize>>,
     ) -> Self {
         let mut heads = HashMap::new();
@@ -461,7 +445,7 @@ impl IndexData {
             revisions,
             git_syncs,
             git_sync_entries,
-            unhydrated_git_syncs,
+            pending_git_imports,
             positions,
             marked_by,
             marks_set_by,
@@ -512,14 +496,7 @@ impl OpIndex {
                     write_checkpoint(repo, &log, &index);
                 }
                 return Ok((
-                    Self {
-                        log,
-                        index,
-                        store: repo.store().clone(),
-                        hydrated: OnceLock::new(),
-                        log_file_len,
-                        git_recovery_interference: false,
-                    },
+                    Self::from_replayed(log, index, repo.store().clone(), log_file_len),
                     report,
                 ));
             }
@@ -536,14 +513,7 @@ impl OpIndex {
         let log_file_len = log.end_offset();
         write_checkpoint(repo, &log, &index);
         Ok((
-            Self {
-                log,
-                index,
-                store: repo.store().clone(),
-                hydrated: OnceLock::new(),
-                log_file_len,
-                git_recovery_interference: false,
-            },
+            Self::from_replayed(log, index, repo.store().clone(), log_file_len),
             report,
         ))
     }
@@ -593,14 +563,7 @@ impl OpIndex {
                     .unrecovered_tail_offset
                     .saturating_add(report.unrecovered_tail_bytes);
                 return Ok((
-                    Self {
-                        log,
-                        index,
-                        store: repo.store().clone(),
-                        hydrated: OnceLock::new(),
-                        log_file_len,
-                        git_recovery_interference: false,
-                    },
+                    Self::from_replayed(log, index, repo.store().clone(), log_file_len),
                     report,
                 ));
             }
@@ -619,69 +582,16 @@ impl OpIndex {
             .unrecovered_tail_offset
             .saturating_add(report.unrecovered_tail_bytes);
         Ok((
-            Self {
-                log,
-                index,
-                store: repo.store().clone(),
-                hydrated: OnceLock::new(),
-                log_file_len,
-                git_recovery_interference: false,
-            },
+            Self::from_replayed(log, index, repo.store().clone(), log_file_len),
             report,
         ))
     }
 
-    pub(crate) fn get_or_hydrate(&self) -> &HydratedGitSyncs {
-        self.hydrated.get_or_init(|| {
-            let mut ops = self.index.ops.clone();
-            let mut first_error: Option<u64> = None;
-            for (pos, sync_id) in &self.index.unhydrated_git_syncs {
-                let decoded = self
-                    .store
-                    .get(sync_id)
-                    .and_then(|bytes| GitSyncRecord::decode(&bytes).map_err(KernelError::from));
-                match decoded {
-                    Ok(sync) => {
-                        if let Some(op) = ops.get_mut(*pos) {
-                            op.created = sync.revisions;
-                        }
-                    }
-                    Err(_) => {
-                        if first_error.is_none() {
-                            first_error = Some(u64::try_from(*pos).unwrap_or(u64::MAX));
-                        }
-                    }
-                }
-            }
-            let mut revisions = Vec::new();
-            let mut revision_creator = HashMap::new();
-            for op in &ops {
-                for rev in &op.created {
-                    if !revision_creator.contains_key(rev) {
-                        revision_creator.insert(rev.clone(), op.position);
-                        revisions.push(rev.clone());
-                    }
-                }
-            }
-            HydratedGitSyncs {
-                ops,
-                revisions,
-                revision_creator,
-                error: first_error,
-            }
-        })
-    }
-
-    /// Hydrates any deferred `GitSyncRecord` objects and returns
+    /// Hydrates any deferred `GIT_IMPORT` `GitSyncRecord` objects and returns
     /// [`KernelError::Corrupt`] at the first operation position whose
     /// `GitSyncRecord` is missing, unreadable, hash-mismatched, or undecodable.
     pub fn ensure_git_syncs_hydrated(&self) -> Result<(), CliError> {
-        if self.index.unhydrated_git_syncs.is_empty() {
-            return Ok(());
-        }
-        if let Some(index) = self.get_or_hydrate().error {
-            return Err(KernelError::Corrupt { index }.into());
-        }
+        let _ = self.revisions()?;
         Ok(())
     }
 }

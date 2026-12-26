@@ -794,7 +794,7 @@ fn verify_mapping_commit(
     );
     if let Some(revision) = revision {
         prop_assert!(
-            state.idx.creator(&revision).is_some(),
+            state.idx.creator(&revision).unwrap().is_some(),
             "the Revision for commit {hash} is named by no Operation in {:?}",
             ctx.case
         );
