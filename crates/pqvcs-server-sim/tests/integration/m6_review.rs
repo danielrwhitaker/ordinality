@@ -2,10 +2,6 @@
 
 use std::sync::LazyLock;
 
-use crate::common::m6_signed_proof::{
-    forge_zeroed_expired_proof, scope_from_proof, signed_agent_proof_for_scope, SignedM6Proof,
-    POSITIVE_PROOF as RAW_POSITIVE_PROOF,
-};
 use pqvcs_evidence_gate_adapter::portable::{
     parse_review_contract, PortablePolicyPin, PortableReviewExpectation, PortableReviewSubjectKind,
     PortableScope, REVIEW_CONTRACT_SCHEMA,
@@ -19,6 +15,10 @@ use pqvcs_server_hosted::hosted_review::{
 use pqvcs_server_proofs::change_proof::{
     authorization_digest, decode, encode, evaluate, publication_digest, sha384, PccValue,
     ProofVerdict, RecordKind, RefusalCode,
+};
+use pqvcs_server_sim_test_support::m6_signed_proof::{
+    forge_zeroed_expired_proof, scope_from_proof, signed_agent_proof_for_scope, SignedM6Proof,
+    POSITIVE_PROOF as RAW_POSITIVE_PROOF,
 };
 use pqvcs_wire::hosted_enrollment::HostedScope;
 use serde_json::{json, Value};
@@ -43,7 +43,7 @@ fn new_queue(scope: &HostedScope) -> SharedExceptionQueue {
     queue
 }
 
-use crate::common::encoding::hex;
+use pqvcs_server_sim_test_support::encoding::hex;
 
 fn arr48(bytes: &[u8]) -> [u8; 48] {
     bytes.try_into().expect("48-byte proof field")

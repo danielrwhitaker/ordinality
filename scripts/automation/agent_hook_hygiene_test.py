@@ -25,17 +25,27 @@ TRACKED_HOOK_FILES: tuple[tuple[str, Path], ...] = (
     (".cursor/hooks.json", CURSOR_HOOKS_PATH),
 )
 
-HOOK_COMMAND_KEYS = ("command", "bash")
-REQUIRED_CLAUDE_LIFECYCLE_HOOKS = (
-    "SessionStart",
-    "SessionEnd",
-    "Stop",
-    "PostToolUse",
-)
-CLAUDE_EDIT_MATCHER_TOKENS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
-MAX_CLAUDE_EDIT_HOOK_TIMEOUT = 10
-MAX_CLAUDE_SESSION_START_TIMEOUT = 10
-MAX_CLAUDE_COMMAND_HOOK_TIMEOUT = 120
+try:
+    from scripts.automation.agent_navigation_hygiene_support import (
+        CLAUDE_EDIT_MATCHER_TOKENS,
+        HOOK_COMMAND_KEYS,
+        MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
+        MAX_CLAUDE_EDIT_HOOK_TIMEOUT,
+        MAX_CLAUDE_SESSION_START_TIMEOUT,
+        _is_valid_bounded_timeout,
+        _iter_hook_maps,
+    )
+except ModuleNotFoundError:
+    from agent_navigation_hygiene_support import (
+        CLAUDE_EDIT_MATCHER_TOKENS,
+        HOOK_COMMAND_KEYS,
+        MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
+        MAX_CLAUDE_EDIT_HOOK_TIMEOUT,
+        MAX_CLAUDE_SESSION_START_TIMEOUT,
+        _is_valid_bounded_timeout,
+        _iter_hook_maps,
+    )
+
 MAX_TOOL_HOOK_TIMEOUT = 10
 MAX_NON_CLAUDE_HOOK_TIMEOUT = 30
 MISSING_CLI_WARNING_MARKERS: tuple[str, ...] = (
@@ -45,103 +55,6 @@ MISSING_CLI_WARNING_MARKERS: tuple[str, ...] = (
     "installation guide:",
     "systemmessage",
 )
-
-
-def _iter_hook_maps(payload: Any) -> list[dict[str, Any]]:
-    maps: list[dict[str, Any]] = []
-    if not isinstance(payload, dict):
-        return maps
-    for key in ("hooks", "entire"):
-        candidate = payload.get(key)
-        if isinstance(candidate, dict):
-            maps.append(candidate)
-    if not maps:
-        maps.append(payload)
-    return maps
-
-
-def _is_valid_bounded_timeout(value: Any, max_seconds: int) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and 0 < value <= max_seconds
-    )
-
-
-def find_claude_hook_hygiene_violations(payload: dict[str, Any], source: str) -> list[str]:
-    """Validate .claude/settings.json edit hooks are async and every command hook is bounded."""
-    violations: list[str] = []
-    hooks_map = payload.get("hooks")
-    if not isinstance(hooks_map, dict):
-        return [f"{source}: top-level 'hooks' must be an object"]
-
-    for event in REQUIRED_CLAUDE_LIFECYCLE_HOOKS:
-        entries = hooks_map.get(event)
-        if not isinstance(entries, list) or not entries:
-            violations.append(f"{source}: missing required lifecycle hook event {event!r}")
-
-    saw_edit_pretool_hook = False
-    for event_name, entries in hooks_map.items():
-        if not isinstance(event_name, str) or not isinstance(entries, list):
-            continue
-        for idx, entry in enumerate(entries):
-            if not isinstance(entry, dict):
-                continue
-            matcher = entry.get("matcher")
-            matcher_tokens = (
-                {tok.strip() for tok in matcher.split("|") if tok.strip()}
-                if isinstance(matcher, str)
-                else set()
-            )
-            is_edit_pretool = event_name == "PreToolUse" and bool(
-                matcher_tokens & CLAUDE_EDIT_MATCHER_TOKENS
-            )
-            nested = entry.get("hooks")
-            hook_items: list[tuple[str, dict[str, Any]]] = []
-            if isinstance(nested, list):
-                for n_idx, nested_entry in enumerate(nested):
-                    if isinstance(nested_entry, dict):
-                        hook_items.append((f"{event_name}[{idx}].hooks[{n_idx}]", nested_entry))
-            elif entry.get("type") == "command" or any(k in entry for k in HOOK_COMMAND_KEYS):
-                hook_items.append((f"{event_name}[{idx}]", entry))
-
-            for loc, hook in hook_items:
-                is_command = hook.get("type") == "command" or any(
-                    isinstance(hook.get(k), str) for k in HOOK_COMMAND_KEYS
-                )
-                if not is_command:
-                    continue
-                timeout = hook.get("timeout")
-                if not _is_valid_bounded_timeout(timeout, MAX_CLAUDE_COMMAND_HOOK_TIMEOUT):
-                    violations.append(
-                        f"{source}: {loc} must set a bounded positive numeric 'timeout' "
-                        f"<= {MAX_CLAUDE_COMMAND_HOOK_TIMEOUT}s (got {timeout!r})"
-                    )
-                if event_name == "SessionStart" and not _is_valid_bounded_timeout(
-                    timeout, MAX_CLAUDE_SESSION_START_TIMEOUT
-                ):
-                    violations.append(
-                        f"{source}: {loc} SessionStart timeout must be <= "
-                        f"{MAX_CLAUDE_SESSION_START_TIMEOUT}s (got {timeout!r})"
-                    )
-                if is_edit_pretool:
-                    saw_edit_pretool_hook = True
-                    if hook.get("async") is not True:
-                        violations.append(
-                            f"{source}: {loc} edit PreToolUse hook must set 'async': true "
-                            f"(got {hook.get('async')!r})"
-                        )
-                    if not _is_valid_bounded_timeout(timeout, MAX_CLAUDE_EDIT_HOOK_TIMEOUT):
-                        violations.append(
-                            f"{source}: {loc} edit PreToolUse timeout must be <= "
-                            f"{MAX_CLAUDE_EDIT_HOOK_TIMEOUT}s (got {timeout!r})"
-                        )
-
-    if not saw_edit_pretool_hook:
-        violations.append(
-            f"{source}: expected a PreToolUse hook matching Edit|Write|MultiEdit|NotebookEdit"
-        )
-    return violations
 
 
 def find_hook_hygiene_violations(payload: dict[str, Any], source: str) -> list[str]:
