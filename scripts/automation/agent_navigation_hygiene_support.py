@@ -1,4 +1,4 @@
-"""Pure-stdlib helpers for agent navigation hygiene checks (tool hooks and .ignore rules)."""
+"""Pure-stdlib helpers for agent navigation hygiene checks (hooks, .ignore, and guides)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,18 @@ UNSCOPED_MATCHERS = frozenset({"", "*", ".*"})
 WINDOWS_ONLY_SHELL_TOKENS = ("cmd.exe", "where.exe", "%systemroot%")
 HOOK_COMMAND_KEYS = ("command", "bash")
 MAX_UNIGNORED_DOCS_BYTES = 200 * 1024
+MAX_UNIGNORED_DOCS_DIR_BYTES = 640 * 1024
 MAX_UNIGNORED_DATA_PAYLOAD_BYTES = 16 * 1024
+
+REQUIRED_COPILOT_LIFECYCLE_HOOKS = (
+    "agentStop",
+    "errorOccurred",
+    "sessionEnd",
+    "sessionStart",
+    "subagentStart",
+    "subagentStop",
+    "userPromptSubmitted",
+)
 
 REQUIRED_CLAUDE_LIFECYCLE_HOOKS = (
     "SessionStart",
@@ -28,6 +39,21 @@ CLAUDE_EDIT_MATCHER_TOKENS = frozenset({"Edit", "Write", "MultiEdit", "NotebookE
 MAX_CLAUDE_EDIT_HOOK_TIMEOUT = 10
 MAX_CLAUDE_SESSION_START_TIMEOUT = 10
 MAX_CLAUDE_COMMAND_HOOK_TIMEOUT = 120
+
+FORBIDDEN_STREAM_GUIDE_PHRASES: tuple[str, ...] = (
+    "ask to run them outside it",
+    "ask to run it outside the sandbox",
+    "don't try it there first",
+    "proposing the prefix",
+    "proposing the command prefix",
+    "at the start of a task, run `entire stream list",
+    "before editing files, run `entire stream list",
+)
+FORBIDDEN_AGENT_GUIDE_PHRASES: tuple[str, ...] = (
+    "for that query only",
+    "one failure does not retire the tool",
+    "run it before deciding the task does not need it",
+)
 
 
 def _iter_hook_maps(payload: Any) -> list[dict[str, Any]]:
@@ -237,6 +263,52 @@ def find_large_unignored_data_files(
     return sorted(offenders)
 
 
+def find_large_unignored_docs(
+    repo_root: Path,
+    patterns: Sequence[str],
+    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
+) -> list[tuple[str, int]]:
+    """Return sorted (rel_path, size_bytes) pairs for docs/ files exceeding max_bytes."""
+    return find_large_unignored_data_files(
+        repo_root,
+        patterns,
+        scan_dirs=("docs",),
+        max_bytes=max_bytes,
+        max_data_bytes=max_bytes,
+    )
+
+
+def find_large_unignored_docs_dirs(
+    repo_root: Path,
+    patterns: Sequence[str],
+    max_dir_bytes: int = MAX_UNIGNORED_DOCS_DIR_BYTES,
+) -> list[tuple[str, int]]:
+    """Return sorted (dir_rel_path, total_bytes) for docs/ subtrees exceeding max_dir_bytes.
+
+    Aggregates all unignored files under each immediate docs/<subdir> subtree (and
+    files directly under docs/) so static asset trees cannot slip past the per-file
+    threshold by splitting across many files under MAX_UNIGNORED_DOCS_BYTES.
+    """
+    docs_dir = repo_root / "docs"
+    if not docs_dir.is_dir():
+        return []
+    dir_totals: dict[str, int] = {}
+    for path in sorted(docs_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel_path = path.relative_to(repo_root).as_posix()
+        if is_ignored_by_patterns(rel_path, patterns):
+            continue
+        parts = rel_path.split("/")
+        bucket = "/".join(parts[:2]) if len(parts) > 2 else "docs"
+        dir_totals[bucket] = dir_totals.get(bucket, 0) + path.stat().st_size
+    return sorted(
+        (dir_path, total)
+        for dir_path, total in dir_totals.items()
+        if total > max_dir_bytes
+    )
+
+
 def _is_valid_bounded_timeout(value: Any, max_seconds: int) -> bool:
     return (
         isinstance(value, (int, float))
@@ -318,4 +390,81 @@ def find_claude_hook_hygiene_violations(payload: dict[str, Any], source: str) ->
         violations.append(
             f"{source}: expected a PreToolUse hook matching Edit|Write|MultiEdit|NotebookEdit"
         )
+    return violations
+
+
+def find_entire_guide_hygiene_violations(guide_texts: dict[str, str]) -> list[str]:
+    """Validate Entire guides are capability-gated and allow session retirement on failure."""
+    violations: list[str] = []
+    for rel_path, text in guide_texts.items():
+        normalized = " ".join(text.lower().split())
+        if rel_path == ".entire/agent-guide.md":
+            forbidden = FORBIDDEN_AGENT_GUIDE_PHRASES
+        else:
+            forbidden = FORBIDDEN_STREAM_GUIDE_PHRASES
+        for phrase in forbidden:
+            if phrase in normalized:
+                violations.append(
+                    f"{rel_path}: contains forbidden sandbox-blocking or no-retire phrase {phrase!r}"
+                )
+        if (
+            rel_path == "CLAUDE.md"
+            and "@agents.md" in normalized
+            and "entire-stream" not in normalized
+            and "entire stream" not in normalized
+        ):
+            continue
+        if "path" not in normalized or "retire" not in normalized:
+            violations.append(
+                f"{rel_path}: must document PATH capability gating and session retirement on failure"
+            )
+    return violations
+
+
+def _extract_markdown_section(text: str, heading: str) -> str:
+    """Return the body lines under an exact `## ...` Markdown heading."""
+    in_section = False
+    collected: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            if in_section:
+                break
+            in_section = stripped == heading
+            continue
+        if in_section:
+            collected.append(line)
+    return "\n".join(collected)
+
+
+def find_zero_download_orientation_violations(agents_text: str) -> list[str]:
+    """Validate AGENTS.md retains the zero-download orientation rule under `## Hard rules`."""
+    hard_rules = _extract_markdown_section(agents_text, "## Hard rules")
+    if not hard_rules.strip():
+        return ["AGENTS.md: missing '## Hard rules' section"]
+
+    normalized = " ".join(hard_rules.lower().split())
+    violations: list[str] = []
+    required_snippets = (
+        ("bare `cargo`", "warning against bare `cargo` commands during read-only orientation"),
+        ("rust-toolchain.toml", "reference to pinned toolchain in rust-toolchain.toml"),
+        ("cargo.toml", "zero-download primary path via Cargo.toml"),
+        (
+            "docs/agent-context/architecture.md",
+            "zero-download primary path via docs/agent-context/architecture.md",
+        ),
+        (
+            "scripts/automation/stitch_snapshot.py workspace-map",
+            "offline workspace-map fast path",
+        ),
+        (
+            "rustup_toolchain=stable cargo metadata --no-deps --format-version 1",
+            "optional RUSTUP_TOOLCHAIN=stable cargo metadata fallback",
+        ),
+    )
+    for snippet, description in required_snippets:
+        if snippet not in normalized:
+            violations.append(
+                f"AGENTS.md (## Hard rules): missing {description} (expected {snippet!r})"
+            )
     return violations

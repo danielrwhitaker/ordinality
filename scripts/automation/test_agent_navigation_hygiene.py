@@ -10,12 +10,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 try:
     from scripts.automation.agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
         DATA_PAYLOAD_EXTENSIONS,
+        FORBIDDEN_AGENT_GUIDE_PHRASES,
+        FORBIDDEN_STREAM_GUIDE_PHRASES,
         HOOK_COMMAND_KEYS,
         HYGIENE_SCAN_DIRS,
         MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
@@ -23,16 +25,22 @@ try:
         MAX_CLAUDE_SESSION_START_TIMEOUT,
         MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
         MAX_UNIGNORED_DOCS_BYTES,
+        MAX_UNIGNORED_DOCS_DIR_BYTES,
         REQUIRED_CLAUDE_LIFECYCLE_HOOKS,
+        REQUIRED_COPILOT_LIFECYCLE_HOOKS,
         SPANNERCG_IGNORE_FILE_RE,
         TOOL_HOOK_EVENTS,
         UNSCOPED_MATCHERS,
         WINDOWS_ONLY_SHELL_TOKENS,
         find_claude_hook_hygiene_violations,
+        find_entire_guide_hygiene_violations,
         find_large_unignored_data_files,
+        find_large_unignored_docs,
+        find_large_unignored_docs_dirs,
         find_missing_spannercg_patterns,
         find_unscoped_tool_hooks,
         find_windows_only_hook_commands,
+        find_zero_download_orientation_violations,
         is_ignored_by_patterns,
         parse_esc_spannercg_ignore_file,
         parse_ignore_patterns,
@@ -41,6 +49,8 @@ except ModuleNotFoundError:
     from agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
         DATA_PAYLOAD_EXTENSIONS,
+        FORBIDDEN_AGENT_GUIDE_PHRASES,
+        FORBIDDEN_STREAM_GUIDE_PHRASES,
         HOOK_COMMAND_KEYS,
         HYGIENE_SCAN_DIRS,
         MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
@@ -48,16 +58,22 @@ except ModuleNotFoundError:
         MAX_CLAUDE_SESSION_START_TIMEOUT,
         MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
         MAX_UNIGNORED_DOCS_BYTES,
+        MAX_UNIGNORED_DOCS_DIR_BYTES,
         REQUIRED_CLAUDE_LIFECYCLE_HOOKS,
+        REQUIRED_COPILOT_LIFECYCLE_HOOKS,
         SPANNERCG_IGNORE_FILE_RE,
         TOOL_HOOK_EVENTS,
         UNSCOPED_MATCHERS,
         WINDOWS_ONLY_SHELL_TOKENS,
         find_claude_hook_hygiene_violations,
+        find_entire_guide_hygiene_violations,
         find_large_unignored_data_files,
+        find_large_unignored_docs,
+        find_large_unignored_docs_dirs,
         find_missing_spannercg_patterns,
         find_unscoped_tool_hooks,
         find_windows_only_hook_commands,
+        find_zero_download_orientation_violations,
         is_ignored_by_patterns,
         parse_esc_spannercg_ignore_file,
         parse_ignore_patterns,
@@ -86,34 +102,10 @@ TRACKED_HOOK_FILES: tuple[tuple[str, Path], ...] = (
     (".cursor/hooks.json", CURSOR_HOOKS_PATH),
 )
 
-REQUIRED_COPILOT_LIFECYCLE_HOOKS = (
-    "agentStop",
-    "errorOccurred",
-    "sessionEnd",
-    "sessionStart",
-    "subagentStart",
-    "subagentStop",
-    "userPromptSubmitted",
-)
-
 ENTIRE_STREAM_GUIDE_FILES: tuple[tuple[str, Path], ...] = (
     ("AGENTS.md", AGENTS_MD_PATH),
     ("CLAUDE.md", CLAUDE_MD_PATH),
     (".entire/stream-guide.md", ENTIRE_STREAM_GUIDE_PATH),
-)
-FORBIDDEN_STREAM_GUIDE_PHRASES: tuple[str, ...] = (
-    "ask to run them outside it",
-    "ask to run it outside the sandbox",
-    "don't try it there first",
-    "proposing the prefix",
-    "proposing the command prefix",
-    "at the start of a task, run `entire stream list",
-    "before editing files, run `entire stream list",
-)
-FORBIDDEN_AGENT_GUIDE_PHRASES: tuple[str, ...] = (
-    "for that query only",
-    "one failure does not retire the tool",
-    "run it before deciding the task does not need it",
 )
 
 REQUIRED_IGNORE_ENTRIES = (
@@ -135,99 +127,13 @@ REQUIRED_IGNORE_ENTRIES = (
     "docs/**/*.json",
     "artifacts/**/*.schema.json",
     "supply-chain/approved-graph.toml",
+    "docs/prototypes/**",
+    ".opencode/**",
+    ".pi/**",
+    "docs/m8/audit-wire-evidence/*.log",
+    "docs/m8/audit-wire-evidence/*.exit",
+    ".github/badges/**",
 )
-
-
-def _extract_markdown_section(text: str, heading: str) -> str:
-    """Return the body lines under an exact `## ...` Markdown heading."""
-    in_section = False
-    collected: list[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("## "):
-            if in_section:
-                break
-            in_section = stripped == heading
-            continue
-        if in_section:
-            collected.append(line)
-    return "\n".join(collected)
-
-
-def find_zero_download_orientation_violations(agents_text: str) -> list[str]:
-    """Validate AGENTS.md retains the zero-download orientation rule under `## Hard rules`."""
-    hard_rules = _extract_markdown_section(agents_text, "## Hard rules")
-    if not hard_rules.strip():
-        return ["AGENTS.md: missing '## Hard rules' section"]
-
-    normalized = " ".join(hard_rules.lower().split())
-    violations: list[str] = []
-    required_snippets = (
-        ("bare `cargo`", "warning against bare `cargo` commands during read-only orientation"),
-        ("rust-toolchain.toml", "reference to pinned toolchain in rust-toolchain.toml"),
-        ("cargo.toml", "zero-download primary path via Cargo.toml"),
-        (
-            "docs/agent-context/architecture.md",
-            "zero-download primary path via docs/agent-context/architecture.md",
-        ),
-        (
-            "scripts/automation/stitch_snapshot.py workspace-map",
-            "offline workspace-map fast path",
-        ),
-        (
-            "rustup_toolchain=stable cargo metadata --no-deps --format-version 1",
-            "optional RUSTUP_TOOLCHAIN=stable cargo metadata fallback",
-        ),
-    )
-    for snippet, description in required_snippets:
-        if snippet not in normalized:
-            violations.append(
-                f"AGENTS.md (## Hard rules): missing {description} (expected {snippet!r})"
-            )
-    return violations
-
-
-def find_entire_guide_hygiene_violations(guide_texts: dict[str, str]) -> list[str]:
-    """Validate Entire guides are capability-gated and allow session retirement on failure."""
-    violations: list[str] = []
-    for rel_path, text in guide_texts.items():
-        normalized = " ".join(text.lower().split())
-        if rel_path == ".entire/agent-guide.md":
-            forbidden = FORBIDDEN_AGENT_GUIDE_PHRASES
-        else:
-            forbidden = FORBIDDEN_STREAM_GUIDE_PHRASES
-        for phrase in forbidden:
-            if phrase in normalized:
-                violations.append(
-                    f"{rel_path}: contains forbidden sandbox-blocking or no-retire phrase {phrase!r}"
-                )
-        if (
-            rel_path == "CLAUDE.md"
-            and "@agents.md" in normalized
-            and "entire-stream" not in normalized
-            and "entire stream" not in normalized
-        ):
-            continue
-        if "path" not in normalized or "retire" not in normalized:
-            violations.append(
-                f"{rel_path}: must document PATH capability gating and session retirement on failure"
-            )
-    return violations
-
-
-def find_large_unignored_docs(
-    repo_root: Path,
-    patterns: Sequence[str],
-    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
-) -> list[tuple[str, int]]:
-    """Return sorted (rel_path, size_bytes) pairs for docs/ files exceeding max_bytes."""
-    return find_large_unignored_data_files(
-        repo_root,
-        patterns,
-        scan_dirs=("docs",),
-        max_bytes=max_bytes,
-        max_data_bytes=max_bytes,
-    )
 
 
 class AgentNavigationHygieneTest(unittest.TestCase):
@@ -450,6 +356,12 @@ class AgentNavigationHygieneTest(unittest.TestCase):
             "sidecars/sentry-telemetry/Cargo.lock",
             "infra/pulumi/package-lock.json",
             "infra/pulumi/policy/package-lock.json",
+            "docs/prototypes/app.js",
+            ".opencode/plugin/entire.ts",
+            ".pi/extensions/entire/index.ts",
+            "docs/m8/audit-wire-evidence/matrix.log",
+            "docs/m8/audit-wire-evidence/matrix.exit",
+            ".github/badges/coverage.svg",
         )
         for rel_path in expected_ignored_paths:
             with self.subTest(ignored_path=rel_path):
@@ -464,6 +376,9 @@ class AgentNavigationHygieneTest(unittest.TestCase):
             "docs/m8/independent_reader.py",
             "artifacts/independent-acceptance/README.md",
             "scripts/automation/run_tests.py",
+            "infra/pulumi/index.ts",
+            "infra/pulumi/policy/index.ts",
+            "actions/export-gha-cache-env/index.js",
         )
         for rel_path in expected_searchable_paths:
             with self.subTest(searchable_path=rel_path):
@@ -471,6 +386,42 @@ class AgentNavigationHygieneTest(unittest.TestCase):
                     is_ignored_by_patterns(rel_path, patterns),
                     f"expected {rel_path!r} to remain searchable by default",
                 )
+
+    def test_ignore_and_spannercgignore_exclude_prototypes_and_vendored_plugins(self) -> None:
+        excluded_non_product_js_ts = (
+            "docs/prototypes/app.js",
+            "docs/prototypes/aria-state.js",
+            "docs/prototypes/fixtures.js",
+            "docs/prototypes/focus-manager.js",
+            "docs/prototypes/home-fixtures.js",
+            "docs/prototypes/home-workbench.js",
+            "docs/prototypes/keyboard-widgets.js",
+            "docs/prototypes/live-announcer.js",
+            ".opencode/plugin/entire.ts",
+            ".pi/extensions/entire/index.ts",
+        )
+        included_product_js_ts = (
+            "infra/pulumi/index.ts",
+            "infra/pulumi/policy/index.ts",
+            "actions/export-gha-cache-env/index.js",
+        )
+        for label, ignore_file in (
+            (".ignore", IGNORE_PATH),
+            (".spannercgignore", SPANNERCG_IGNORE_PATH),
+        ):
+            patterns = parse_ignore_patterns(ignore_file.read_text(encoding="utf-8"))
+            for rel_path in excluded_non_product_js_ts:
+                with self.subTest(ignore_file=label, excluded_path=rel_path):
+                    self.assertTrue(
+                        is_ignored_by_patterns(rel_path, patterns),
+                        f"expected {rel_path!r} to be excluded by {label}",
+                    )
+            for rel_path in included_product_js_ts:
+                with self.subTest(ignore_file=label, included_path=rel_path):
+                    self.assertFalse(
+                        is_ignored_by_patterns(rel_path, patterns),
+                        f"expected {rel_path!r} to remain indexed/searchable by {label}",
+                    )
 
     def test_spannercgignore_mirrors_all_ignore_patterns(self) -> None:
         self.assertTrue(
@@ -531,6 +482,17 @@ class AgentNavigationHygieneTest(unittest.TestCase):
             offenders,
             [],
             "found unignored files over 200 KiB under docs/:\n"
+            + "\n".join(f"  {path} ({size} bytes)" for path, size in offenders),
+        )
+
+    def test_no_large_unignored_docs_directories(self) -> None:
+        self.assertTrue(DOCS_DIR.is_dir(), "expected docs/ directory to exist")
+        patterns = parse_ignore_patterns(IGNORE_PATH.read_text(encoding="utf-8"))
+        offenders = find_large_unignored_docs_dirs(ROOT, patterns)
+        self.assertEqual(
+            offenders,
+            [],
+            f"found unignored docs/ subtrees over {MAX_UNIGNORED_DOCS_DIR_BYTES // 1024} KiB:\n"
             + "\n".join(f"  {path} ({size} bytes)" for path, size in offenders),
         )
 
@@ -618,6 +580,42 @@ class AgentNavigationHygieneTest(unittest.TestCase):
 
             self.assertEqual(
                 find_large_unignored_docs(tmp_root, ["docs/m10/corpus/**"]),
+                [],
+            )
+
+    def test_large_unignored_docs_dirs_flags_aggregate_subtree_bloat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            chunk_size = 150 * 1024
+            self.assertLess(chunk_size, MAX_UNIGNORED_DOCS_BYTES)
+            file_paths = (
+                "docs/static-site/part-1.js",
+                "docs/static-site/part-2.js",
+                "docs/static-site/part-3.html",
+                "docs/static-site/part-4.css",
+                "docs/static-site/nested/part-5.js",
+            )
+            for rel in file_paths:
+                target = tmp_root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"x" * chunk_size)
+
+            small_doc = tmp_root / "docs" / "guides" / "intro.md"
+            small_doc.parent.mkdir(parents=True, exist_ok=True)
+            small_doc.write_bytes(b"a" * (10 * 1024))
+
+            # Per-file check alone allows every file under 200 KiB.
+            self.assertEqual(find_large_unignored_docs(tmp_root, []), [])
+
+            # Directory-level aggregate cap catches the 750 KiB subtree.
+            self.assertEqual(
+                find_large_unignored_docs_dirs(tmp_root, []),
+                [("docs/static-site", len(file_paths) * chunk_size)],
+            )
+
+            # Ignoring the subtree clears the violation.
+            self.assertEqual(
+                find_large_unignored_docs_dirs(tmp_root, ["docs/static-site/**"]),
                 [],
             )
 
