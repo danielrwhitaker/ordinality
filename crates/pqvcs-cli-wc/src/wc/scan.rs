@@ -41,7 +41,10 @@ use helpers::{build_watch_seen, list_dir};
 pub use helpers::{file_open_count, reset_file_open_count};
 pub use helpers::{record_scan, record_scan_returning_state, scan_revision};
 pub use helpers::{scan_revision_with_rules, scan_revision_with_store};
-pub use helpers::{scan_revision_with_store_and_rules, scan_revision_with_store_at};
+pub use helpers::{
+    scan_revision_with_store_and_rules, scan_revision_with_store_at,
+    scan_revision_with_store_scoped,
+};
 pub use helpers::{snapshot, snapshot_preserving_conflicts, snapshot_with};
 pub use helpers::{snapshot_with_rules, snapshot_with_rules_and_options};
 #[cfg(test)]
@@ -54,6 +57,7 @@ fn scan_revision_with_store_and_rules_inner(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
+    path_scope: &[Vec<u8>],
     preserve_conflicts: &[Vec<u8>],
     scan_store: &dyn ObjectStore,
     change_time: Option<u64>,
@@ -117,6 +121,20 @@ fn scan_revision_with_store_and_rules_inner(
             }
         }
     }
+    let normalized_scope: Vec<Vec<u8>> =
+        if path_scope.is_empty() || path_scope.iter().any(|p| p.is_empty()) {
+            Vec::new()
+        } else {
+            path_scope.to_vec()
+        };
+    let scope_folded: Vec<Vec<u8>> = if folding.any() {
+        normalized_scope
+            .iter()
+            .map(|p| folded_path_key(folding, p))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let watch_seen = build_watch_seen(&opaque, &old, &old_state);
     let mut scan = Scan {
         batch: scan_store,
@@ -124,6 +142,8 @@ fn scan_revision_with_store_and_rules_inner(
         params: ChunkerParams::default(),
         max_new: repo.config().max_new_file_size,
         include: &resolved_include,
+        path_scope: normalized_scope,
+        scope_folded,
         old: &old,
         old_state: &old_state,
         started,
@@ -148,10 +168,12 @@ fn scan_revision_with_store_and_rules_inner(
     // exclude files, below every `.gitignore`.
     let excludes_read = scan.add_excludes(repo.root(), repo.dir(), git_rules.excludes.as_deref());
     // Steps 1 to 3.
+    let initial_in_scope = !scan.has_path_scope();
     if excludes_read {
-        scan.walk(repo.root(), b"", false)?;
+        scan.walk(repo.root(), b"", false, initial_in_scope)?;
         scan.flush_small_batch()?;
     }
+    scan.preserve_unscoped();
     // Step 4.
     scan.add_back(&opaque);
     // Step 5.
@@ -243,6 +265,17 @@ use batch::PendingSmallFile;
 use batch::SMALL_BATCH_MAX_FILES;
 use paths::*;
 
+/// Relationship of a candidate path to [`Scan::path_scope`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ScopeMatch {
+    /// Outside `path_scope` and not an ancestor of any scoped path.
+    Outside,
+    /// Proper ancestor of at least one scoped path (descend only if directory).
+    AncestorOnly,
+    /// Matches or lies beneath at least one scoped path (scan normally).
+    InScope,
+}
+
 /// One Snapshot's working state.
 struct Scan<'a> {
     batch: &'a dyn ObjectStore,
@@ -250,6 +283,12 @@ struct Scan<'a> {
     params: ChunkerParams,
     max_new: u64,
     include: &'a [Vec<u8>],
+    /// Optional walk scope limiting filesystem traversal to matching paths and
+    /// their ancestor directories (empty means walk the entire repository).
+    /// Separate from `include` so `max_new_file_size` is never bypassed.
+    path_scope: Vec<Vec<u8>>,
+    /// Folded keys of `path_scope` when `folding.any()` is true.
+    scope_folded: Vec<Vec<u8>>,
     /// The Working_Copy_Change's Tree, by path.
     old: &'a BTreeMap<Vec<u8>, Entry>,
     old_state: &'a WcState,
@@ -291,6 +330,72 @@ struct Scan<'a> {
 }
 
 impl<'a> Scan<'a> {
+    pub(super) fn has_path_scope(&self) -> bool {
+        !self.path_scope.is_empty()
+    }
+
+    pub(super) fn scope_match(&self, path: &[u8]) -> ScopeMatch {
+        if self.path_scope.is_empty() {
+            return ScopeMatch::InScope;
+        }
+        if self.folding.any() {
+            let folded = folded_path_key(self.folding, path);
+            let mut ancestor = false;
+            for scope in &self.scope_folded {
+                if under(&folded, scope) {
+                    return ScopeMatch::InScope;
+                }
+                if under(scope, &folded) {
+                    ancestor = true;
+                }
+            }
+            if ancestor {
+                ScopeMatch::AncestorOnly
+            } else {
+                ScopeMatch::Outside
+            }
+        } else {
+            let mut ancestor = false;
+            for scope in &self.path_scope {
+                if under(path, scope) {
+                    return ScopeMatch::InScope;
+                }
+                if under(scope, path) {
+                    ancestor = true;
+                }
+            }
+            if ancestor {
+                ScopeMatch::AncestorOnly
+            } else {
+                ScopeMatch::Outside
+            }
+        }
+    }
+
+    pub(super) fn in_path_scope(&self, path: &[u8]) -> bool {
+        self.scope_match(path) == ScopeMatch::InScope
+    }
+
+    /// Preserves tracked entries and `WcState` records outside `path_scope`
+    /// untouched from `old` / `old_state`.
+    fn preserve_unscoped(&mut self) {
+        if !self.has_path_scope() {
+            return;
+        }
+        for (k, e) in self.old {
+            if !self.in_path_scope(k) && !self.overlaps_new_entry(k) {
+                self.new.insert(k.clone(), e.clone());
+            }
+        }
+        for (idx, (path, _)) in self.old_state.records.as_slice().iter().enumerate() {
+            if !self.in_path_scope(path)
+                && let Some(slot) = self.visited_records.get_mut(idx)
+            {
+                *slot = true;
+            }
+        }
+    }
+
     fn warn(&mut self, w: Warning) {
         self.report.warnings.push(w);
     }
@@ -448,6 +553,9 @@ impl<'a> Scan<'a> {
             }
         }
         for path in opaque {
+            if self.has_path_scope() && !self.in_path_scope(path) {
+                continue;
+            }
             let Some(e) = old.get(path) else {
                 continue;
             };

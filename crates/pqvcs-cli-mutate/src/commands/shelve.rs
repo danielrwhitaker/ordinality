@@ -16,7 +16,7 @@ use pqvcs_kernel::KernelError;
 
 use super::diff::{
     compute_tree_diffs, render_patches_styled_with_options, render_stat_entries_styled,
-    render_stat_summary_styled, write_diff_files, write_diff_summary, DiffOptions,
+    render_stat_summary_styled, write_diff_files, write_diff_summary, DiffDetail, DiffOptions,
 };
 use super::dry_run::{render_dry_run_preview, run_dry_run};
 use super::file_diff::DEFAULT_CONTEXT_LINES;
@@ -445,7 +445,11 @@ fn show(args: &ShelveShowArgs, ctx: &RunContext) -> Result<(), CliError> {
     let include_patch = !args.stat;
     let options = DiffOptions {
         context: args.context,
-        include_patch,
+        detail: if include_patch {
+            DiffDetail::FullPatch
+        } else {
+            DiffDetail::StatsOnly
+        },
         word_diff: false,
         find_renames: None,
         find_copies: None,

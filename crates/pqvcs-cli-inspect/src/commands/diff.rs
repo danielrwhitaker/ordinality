@@ -28,7 +28,7 @@ use crate::json;
 use crate::repo::{LockMode, Repo};
 use crate::revset;
 use crate::wc::overlay::ScanOverlayStore;
-use crate::wc::scan::scan_revision_with_store;
+use crate::wc::scan::scan_revision_with_store_scoped;
 
 /// Arguments of `ord diff`.
 #[derive(Debug, Default, Args)]
@@ -105,7 +105,7 @@ pub(crate) use pqvcs_cli_engine::commands::diff_core::{
     compute_tree_diffs, diff_path_entries, is_regular_file, plan_tree_diffs, render_name_only,
     render_name_status_styled, render_patches_styled, render_patches_styled_with_options,
     render_stat_entries_styled, render_stat_summary_styled, write_diff_files, write_diff_summary,
-    DiffOptions, FileDiff,
+    DiffDetail, DiffOptions, FileDiff,
 };
 
 /// Shows unified diffs or file stats for the working copy or between revisions
@@ -126,28 +126,33 @@ pub fn diff(args: &DiffArgs, ctx: &RunContext) -> Result<(), CliError> {
     let include = paths_for_repo(&repo, ctx.work_dir(), &args.paths)?;
 
     let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
-    let simulated_view = if should_scan_wc(args) && idx.current_view().is_some() {
-        let scan = scan_revision_with_store(&repo, &idx, &[], &overlay)?;
+    let view_id = idx.current_view().ok_or(KernelError::InvalidParams(
+        "diff needs the init operation first",
+    ))?;
+    let persisted_view = View::decode(&overlay.get(view_id)?).map_err(KernelError::from)?;
+
+    let mut endpoints = resolve_endpoints(&repo, &overlay, &idx, &persisted_view, args)?;
+    if endpoints.from_is_wc || endpoints.to_is_wc {
+        let path_scope: &[Vec<u8>] = if args.find_renames.is_none() && args.find_copies.is_none() {
+            &include
+        } else {
+            &[]
+        };
+        let scan = scan_revision_with_store_scoped(&repo, &idx, &[], path_scope, &overlay)?;
         if !ctx.is_json() {
             print_snapshot_warnings(ctx, &scan.report);
         }
-        scan.changed.map(|(view, _)| view)
-    } else {
-        None
-    };
-
-    let effective_view = match simulated_view {
-        Some(view) => view,
-        None => {
-            let view_id = idx.current_view().ok_or(KernelError::InvalidParams(
-                "diff needs the init operation first",
-            ))?;
-            let bytes = overlay.get(view_id)?;
-            View::decode(&bytes).map_err(KernelError::from)?
+        if let Some((_, new_wc_id)) = scan.changed {
+            if endpoints.from_is_wc {
+                endpoints.from_id = Some(new_wc_id.clone());
+            }
+            if endpoints.to_is_wc {
+                endpoints.to_id = new_wc_id;
+            }
         }
-    };
+    }
 
-    let (from_id, to_id) = resolve_endpoints(&repo, &overlay, &idx, &effective_view, args)?;
+    let (from_id, to_id) = (endpoints.from_id, endpoints.to_id);
     let to_change = load_change(&overlay, &to_id)?;
     let from_tree = match &from_id {
         Some(id) => Some(load_change(&overlay, id)?.tree),
@@ -168,10 +173,17 @@ pub fn diff(args: &DiffArgs, ctx: &RunContext) -> Result<(), CliError> {
         );
     }
 
-    let include_patch = !(args.stat || args.name_only || args.name_status);
+    let detail = if !ctx.is_json() && (args.name_only || args.name_status) {
+        DiffDetail::MetadataOnly
+    } else if args.stat || args.name_only || args.name_status {
+        DiffDetail::StatsOnly
+    } else {
+        DiffDetail::FullPatch
+    };
+    let include_patch = detail == DiffDetail::FullPatch;
     let options = DiffOptions {
         context: args.context,
-        include_patch,
+        detail,
         word_diff: args.word_diff,
         find_renames: args.find_renames,
         find_copies: args.find_copies,
@@ -250,21 +262,11 @@ fn launch_external_difftool(
     Ok(())
 }
 
-/// Returns `true` when the requested diff may read `@` (default arguments, an
-/// omitted endpoint that defaults to `@`, or an explicit revset referencing
-/// `@`) and therefore needs an ephemeral working-copy scan.
-fn should_scan_wc(args: &DiffArgs) -> bool {
-    if args.revision.is_none() && args.from.is_none() && args.to.is_none() {
-        return true;
-    }
-    if let Some(rev) = &args.revision {
-        return rev.contains('@');
-    }
-    if args.from.is_none() || args.to.is_none() {
-        return true;
-    }
-    args.from.as_deref().is_some_and(|expr| expr.contains('@'))
-        || args.to.as_deref().is_some_and(|expr| expr.contains('@'))
+struct ResolvedEndpoints {
+    from_id: Option<ObjectId>,
+    to_id: ObjectId,
+    from_is_wc: bool,
+    to_is_wc: bool,
 }
 
 fn resolve_endpoints(
@@ -273,28 +275,49 @@ fn resolve_endpoints(
     idx: &crate::ops::OpIndex,
     view: &View,
     args: &DiffArgs,
-) -> Result<(Option<ObjectId>, ObjectId), CliError> {
+) -> Result<ResolvedEndpoints, CliError> {
     if let Some(rev_expr) = &args.revision {
-        let to_id = revset::resolve_with(repo, store, idx, Some(view), rev_expr)?;
-        let to_change = load_change(store, &to_id)?;
+        let to = revset::resolve_with_metadata(repo, store, idx, Some(view), rev_expr)?;
+        let to_change = load_change(store, &to.id)?;
         let from_id = to_change.parents.first().cloned();
-        return Ok((from_id, to_id));
+        return Ok(ResolvedEndpoints {
+            from_id,
+            to_id: to.id,
+            from_is_wc: false,
+            to_is_wc: to.targets_working_copy,
+        });
     }
 
     if args.from.is_none() && args.to.is_none() {
         let to_id = repo.workspace_working_copy(view)?.clone();
         let to_change = load_change(store, &to_id)?;
         let from_id = to_change.parents.first().cloned();
-        return Ok((from_id, to_id));
+        return Ok(ResolvedEndpoints {
+            from_id,
+            to_id,
+            from_is_wc: false,
+            to_is_wc: true,
+        });
     }
 
-    let from_id = match &args.from {
-        Some(expr) => revset::resolve_with(repo, store, idx, Some(view), expr)?,
-        None => repo.workspace_working_copy(view)?.clone(),
+    let (from_id, from_is_wc) = match &args.from {
+        Some(expr) => {
+            let resolved = revset::resolve_with_metadata(repo, store, idx, Some(view), expr)?;
+            (resolved.id, resolved.targets_working_copy)
+        }
+        None => (repo.workspace_working_copy(view)?.clone(), true),
     };
-    let to_id = match &args.to {
-        Some(expr) => revset::resolve_with(repo, store, idx, Some(view), expr)?,
-        None => repo.workspace_working_copy(view)?.clone(),
+    let (to_id, to_is_wc) = match &args.to {
+        Some(expr) => {
+            let resolved = revset::resolve_with_metadata(repo, store, idx, Some(view), expr)?;
+            (resolved.id, resolved.targets_working_copy)
+        }
+        None => (repo.workspace_working_copy(view)?.clone(), true),
     };
-    Ok((Some(from_id), to_id))
+    Ok(ResolvedEndpoints {
+        from_id: Some(from_id),
+        to_id,
+        from_is_wc,
+        to_is_wc,
+    })
 }
