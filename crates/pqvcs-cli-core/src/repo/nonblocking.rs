@@ -109,6 +109,7 @@ impl Repo {
                 store: FsStore::new(&dir, config.hash),
                 config,
                 mode: LockMode::Read,
+                lock_info: None,
                 _lock: lock,
                 oplog_owner_checked: AtomicBool::new(true),
             };
