@@ -889,6 +889,21 @@ pub fn run_binary() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if let Some(fast) = match_fast_path(rest) {
+            if let FastPath::Version { json } = fast {
+                let presentation = if json {
+                    Presentation::json()
+                } else {
+                    Presentation::plain()
+                };
+                let ctx = RunContext::without_directory(presentation);
+                let result = version::version(&VersionArgs {}, &ctx);
+                return ExitCode::from(finish_exit_code(
+                    result,
+                    json.then_some("version"),
+                    false,
+                    &ctx,
+                ));
+            }
             let is_json = fast_path_is_json(fast);
             let presentation =
                 Presentation::resolve(ColorChoice::Auto, false, None, is_json, Verbosity::Normal);
@@ -957,7 +972,7 @@ pub fn run_binary() -> ExitCode {
         Ok(ctx) => {
             let ctx = ctx.with_presentation(presentation);
             ExitCode::from(finish_exit_code(
-                run_with_sinks(&cli, None, None, presentation),
+                run_with_sinks(&cli, Some(ctx.repo_dir()), None, presentation),
                 json_cmd,
                 is_proof_verify,
                 &ctx,
