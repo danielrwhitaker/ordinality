@@ -885,9 +885,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         ),
         "validate": (
             {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
-            {"--repo-root": ("repo_root", Path)},
-            {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"},
-            "snapshot",
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
         ),
     }
     if cmd not in specs:
@@ -897,9 +895,8 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
     while idx < len(rest):
         tok = rest[idx]
         if tok in bool_flags:
-            ns[bool_flags[tok]] = True
-            idx += 1
-        elif tok in val_flags or ("=" in tok and tok.startswith("--")):
+            ns[bool_flags[tok]], idx = True, idx + 1
+        elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
             if "=" in tok and tok.startswith("--"):
                 flag, raw_val, step = *tok.split("=", 1), 1
             else:
@@ -915,8 +912,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
                 return None
             idx += step
         elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
-            ns[pos_key] = Path(tok)
-            idx += 1
+            ns[pos_key], idx = Path(tok), idx + 1
         else:
             return None
     return None if pos_key is not None and ns[pos_key] is None else _ParsedArgs(**ns)
@@ -951,12 +947,15 @@ def _parse_args_argparse(argv: list[str] | None) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
+    args = _fast_parse_args(raw_argv)
+    if args is None:
+        args = _parse_args_argparse(raw_argv)
 
     if args.command == "check":
         errors = run_offline_check(args.repo_root.resolve())
         if errors:
-            sys.stderr.writelines(f"error: {err}\n" for err in errors)
+            for err in errors:
+                print(f"error: {err}", file=sys.stderr)
             return 1
         print("OK: workspace crates, context docs, and snapshot schema checks passed.")
         return 0
@@ -971,8 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -988,7 +986,8 @@ def main(argv: list[str] | None = None) -> int:
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
         errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
         if errors:
-            sys.stderr.writelines(f"error: {err}\n" for err in errors)
+            for err in errors:
+                print(f"error: {err}", file=sys.stderr)
             return 1
         print("OK: snapshot payload is valid.")
         return 0
