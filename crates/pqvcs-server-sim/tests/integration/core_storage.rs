@@ -1,4 +1,3 @@
-use crate::common::{self, digest, validated_config};
 use pqvcs_server_error::error::{DomainError, RefusalReason, StorageFailure};
 use pqvcs_server_foundation::config::AuthorityEra;
 use pqvcs_server_foundation::id::{OperationId, SignRequestId};
@@ -15,6 +14,7 @@ use pqvcs_server_ops::unpublished_work::{
     WorkReservation,
 };
 use pqvcs_server_sim::{SimLogSigner, SimStorageFs};
+use pqvcs_server_sim_test_support::{self as common, digest, validated_config};
 
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")

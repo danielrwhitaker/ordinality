@@ -15,10 +15,10 @@ use pqvcs_kernel::record::op_type;
 use proptest::prelude::*;
 
 #[cfg(feature = "fault-injection")]
-use crate::git_common::isolate_git;
-use crate::git_common::{git, init_git, RepoTemplate};
-#[cfg(feature = "fault-injection")]
 use pqvcs_cli_test_support::checked;
+#[cfg(feature = "fault-injection")]
+use pqvcs_cli_test_support::git::isolate_git;
+use pqvcs_cli_test_support::git::{git, init_git, RepoTemplate};
 use pqvcs_cli_test_support::git::{git_ok, ord_ok};
 use pqvcs_cli_test_support::{self as common, inspect_read_only_clean, load, OrdHarness};
 
@@ -518,7 +518,7 @@ fn rescue_order_child() {
             "-t",
             "-z",
         ];
-        let output = std::process::Command::new(crate::git_common::git_executable())
+        let output = std::process::Command::new(pqvcs_cli_test_support::git::git_executable())
             .args(args)
             .output()
             .unwrap();
