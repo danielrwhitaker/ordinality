@@ -705,6 +705,17 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
 
+    def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
+        self.assertNotIn("find Cargo.toml crates -type f", text)
+        for token in (
+            "crates/pqvcs-sign", "crates/pqvcs-keystore", "crates/pqvcs-kernel", "crates/pqvcs-path-guard",
+            "local-bin-hit=", "steps.cache_keys.outputs.local-bin-hit != 'true'",
+            "pqvcs-sign.cache-stamp", "key: pqvcs-sign-build-", "restore-keys: |\n          pqvcs-sign-build-",
+        ):
+            self.assertIn(token, text)
+
     def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         action_path = by_rel["actions/verify-proof/action.yml"]
@@ -738,11 +749,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
         for job_name in ("linux_sign_action", "linux_verify_proof_action"):
-            match = re.search(
-                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                check_text,
-                flags=re.MULTILINE | re.DOTALL,
-            )
+            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", check_text, flags=re.MULTILINE | re.DOTALL)
             self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             body = match.group(1)
@@ -752,12 +759,15 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
-            self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-            self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-            self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
+                self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+            else:
+                self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
+                self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
 
         sign_action_text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         cache_block = re.search(r"  cache:\n(?:    .*\n)+", sign_action_text)
