@@ -4333,6 +4333,7 @@ jobs:
             -p pqvcs-cli-wc \
             -p pqvcs-cli-git \
             -p pqvcs-cli \
+            -p pqvcs-test-git-shim \
             -p pqvcs-wire \
             -p pqvcs-wire-proofs \
             -p pqvcs-proof-verifier \
