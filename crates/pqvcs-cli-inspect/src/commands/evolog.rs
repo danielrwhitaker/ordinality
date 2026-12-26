@@ -16,7 +16,7 @@ use pqvcs_kernel::store::ObjectStore;
 
 use super::diff::{
     diff_path_entries, render_patches_styled, render_stat_entries_styled,
-    render_stat_summary_styled, FileDiff,
+    render_stat_summary_styled, FileDiff, PatchRenderMode,
 };
 use super::file_diff::DEFAULT_CONTEXT_LINES;
 use super::log::{
@@ -340,7 +340,12 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
                 }
                 if args.patch {
                     let mut patch_buf = String::new();
-                    render_patches_styled(&mut patch_buf, diffs, style);
+                    render_patches_styled(
+                        &mut patch_buf,
+                        diffs,
+                        style,
+                        PatchRenderMode::from_context(ctx),
+                    );
                     for line in patch_buf.lines() {
                         let _ = writeln!(out, "    {line}");
                     }
@@ -406,7 +411,12 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
             }
             if args.patch {
                 let mut patch_buf = String::new();
-                render_patches_styled(&mut patch_buf, diffs, style);
+                render_patches_styled(
+                    &mut patch_buf,
+                    diffs,
+                    style,
+                    PatchRenderMode::from_presentation(is_terminal, ctx.presentation()),
+                );
                 for line in patch_buf.lines() {
                     details.push(format!("  {line}"));
                 }

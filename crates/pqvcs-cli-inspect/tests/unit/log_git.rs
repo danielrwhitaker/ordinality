@@ -77,6 +77,7 @@ fn base_query<'a>(limit: usize) -> RevisionQuery<'a> {
         stat: false,
         name_status: false,
         patch: false,
+        patch_mode: pqvcs_cli_engine::commands::diff_core::PatchRenderMode::Raw,
         reverse: false,
         json: false,
         paths: &[],

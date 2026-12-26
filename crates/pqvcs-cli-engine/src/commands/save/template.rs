@@ -8,7 +8,7 @@ use pqvcs_kernel::history::{Change, Tree};
 use pqvcs_kernel::store::ObjectStore;
 
 use super::CHANGE_PREFIX_CHARS;
-use crate::commands::diff_core::{diff_path_entries, render_patches_styled};
+use crate::commands::diff_core::{diff_path_entries, render_patches_styled, PatchRenderMode};
 use crate::commands::editor;
 use crate::commands::file_diff::DEFAULT_CONTEXT_LINES;
 use crate::display::escape;
@@ -216,7 +216,12 @@ pub fn build_verbose_diff(
         )?);
     }
     let mut out = String::new();
-    render_patches_styled(&mut out, &patches, Style::plain());
+    render_patches_styled(
+        &mut out,
+        &patches,
+        Style::plain(),
+        PatchRenderMode::TerminalSanitized,
+    );
     Ok(out)
 }
 

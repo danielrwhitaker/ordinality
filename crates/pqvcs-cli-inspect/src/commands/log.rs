@@ -38,6 +38,7 @@ use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::{device_entry_name, KeyStore, KeyStoreError};
 
+use super::diff::PatchRenderMode;
 use super::log_graph::{self, GraphNode, RenderOptions};
 use super::tree_path::{self, TreeEntry};
 use super::RunContext;
@@ -238,17 +239,18 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
     } else {
         let prefs = LayeredPreferences::load(Some(repo.dir()))?;
-        let render_options = if ctx.is_json() {
-            RenderOptions::ascii_plain()
+        let (render_options, patch_mode) = if ctx.is_json() {
+            (RenderOptions::ascii_plain(), PatchRenderMode::Raw)
         } else {
             let is_terminal = ctx.stdout_is_terminal();
-            let no_color_unset = crate::env::var_os("NO_COLOR").is_none();
-            resolve_render_options(
+            let mode = PatchRenderMode::from_presentation(is_terminal, ctx.presentation());
+            let opts = resolve_render_options(
                 args.graph_style,
                 ctx.presentation().color,
                 is_terminal,
-                no_color_unset,
-            )
+                crate::env::var_os("NO_COLOR").is_none(),
+            );
+            (opts, mode)
         };
         let configured_revset = prefs
             .configured_get(&PrefKey::LogDefaultRevset)
@@ -261,17 +263,12 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         let revset_aliases = effective_revision.is_some().then(|| prefs.revset_aliases());
         let template = if ctx.is_json() {
             None
+        } else if let Some(raw) = args.template.as_deref() {
+            Some(LogTemplate::parse_cli(raw)?)
+        } else if let Some((raw, _)) = prefs.configured_get(&PrefKey::LogTemplate) {
+            Some(LogTemplate::parse(raw)?)
         } else {
-            let configured_template = prefs
-                .configured_get(&PrefKey::LogTemplate)
-                .map(|(v, _)| v.to_owned());
-            match args.template.as_deref() {
-                Some(raw) => Some(LogTemplate::parse_cli(raw)?),
-                None => match configured_template.as_deref() {
-                    Some(raw) => Some(LogTemplate::parse(raw)?),
-                    None => None,
-                },
-            }
+            None
         };
         let query = RevisionQuery {
             limit,
@@ -290,6 +287,7 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
             stat: args.stat,
             name_status: args.name_status,
             patch: args.patch,
+            patch_mode,
             reverse: args.reverse,
             json: ctx.is_json(),
             paths: &paths,
@@ -318,6 +316,7 @@ pub struct RevisionQuery<'a> {
     pub stat: bool,
     pub name_status: bool,
     pub patch: bool,
+    pub patch_mode: PatchRenderMode,
     pub reverse: bool,
     pub json: bool,
     pub paths: &'a [Vec<Vec<u8>>],
@@ -1030,6 +1029,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                         changes,
                         &patch_filters,
                         style,
+                        query.patch_mode,
                     )?;
                     details.extend(patch_lines);
                 }

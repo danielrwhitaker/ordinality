@@ -14,7 +14,7 @@ pub use hunks::diff_text_hunks;
 
 use std::fmt::Write as _;
 
-use crate::display::{escape, escape_preserving_tabs};
+use crate::display::escape;
 use crate::wc::merge::split_lines;
 use crate::wc::myers::collect_matches;
 
@@ -509,10 +509,10 @@ pub fn compute_similarity(before: &[u8], after: &[u8]) -> u8 {
 fn push_diff_line(out: &mut String, prefix: char, line: &[u8]) {
     out.push(prefix);
     if let Some(stripped) = line.strip_suffix(b"\n") {
-        out.push_str(&escape_preserving_tabs(stripped));
+        out.push_str(&String::from_utf8_lossy(stripped));
         out.push('\n');
     } else {
-        out.push_str(&escape_preserving_tabs(line));
+        out.push_str(&String::from_utf8_lossy(line));
         out.push('\n');
         out.push_str("\\ No newline at end of file\n");
     }

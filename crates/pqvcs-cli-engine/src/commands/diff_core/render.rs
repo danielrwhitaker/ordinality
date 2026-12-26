@@ -10,10 +10,11 @@ use pqvcs_kernel::KernelError;
 
 use super::{entry_kind_str, DiffChangeKind, FileDiff};
 use crate::commands::log_helpers::format_stat_bar;
-use crate::display::{escape, escape_cow};
+use crate::commands::RunContext;
+use crate::display::{escape, escape_cow, escape_preserving_tabs};
 use crate::error::CliError;
 use crate::json::{JsonArray, JsonObject, JsonSink};
-use crate::term::Style;
+use crate::term::{Presentation, Style};
 use crate::wc::myers::collect_matches;
 use crate::wc::portable::fold_key;
 
@@ -191,25 +192,88 @@ pub fn render_patches(out: &mut String, diffs: &[FileDiff]) {
     }
 }
 
+/// Controls whether unified patch rendering emits verbatim bytes for pipes and
+/// file redirections or sanitizes hunk body lines for interactive terminal and
+/// pager display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatchRenderMode {
+    /// Emit raw unified patch bytes verbatim without styling or escaping so
+    /// redirected and piped output applies cleanly with `ord apply` or `git apply`.
+    Raw,
+    /// Escape control bytes, ANSI escapes, and bidirectional overrides in hunk
+    /// body lines via [`escape_preserving_tabs`] before applying ANSI styling.
+    TerminalSanitized,
+}
+
+impl PatchRenderMode {
+    /// Resolves the patch rendering mode from whether stdout is an interactive
+    /// terminal and the resolved [`Presentation`] settings.
+    ///
+    /// Returns [`Self::TerminalSanitized`] whenever output targets an
+    /// interactive terminal, a pager, or forced ANSI color (`--color=always`);
+    /// returns [`Self::Raw`] for plain pipes and file redirections.
+    pub const fn from_presentation(stdout_is_terminal: bool, presentation: Presentation) -> Self {
+        if stdout_is_terminal || presentation.pager || presentation.color {
+            Self::TerminalSanitized
+        } else {
+            Self::Raw
+        }
+    }
+
+    /// Resolves the patch rendering mode for `ctx`.
+    pub fn from_context(ctx: &RunContext) -> Self {
+        Self::from_presentation(ctx.stdout_is_terminal(), ctx.presentation())
+    }
+}
+
+/// Iterates over `\n`-terminated lines in `text` without stripping `\r` before
+/// `\n` (unlike [`str::lines`], which silently drops `\r` in CRLF lines).
+fn split_lf_lines(text: &str) -> impl Iterator<Item = &str> {
+    let trimmed = text.strip_suffix('\n').unwrap_or(text);
+    if text.is_empty() {
+        None
+    } else {
+        Some(trimmed.split('\n'))
+    }
+    .into_iter()
+    .flatten()
+}
+
 struct BufferedDiffLine<'a> {
-    body: &'a str,
+    body: String,
     trailing_markers: Vec<&'a str>,
 }
 
-/// Renders unified patches for human-readable terminal output by applying
-/// semantic [`Style`] to already-escaped patch lines (hunk body lines are
-/// escaped by `push_diff_line`, and headers/symlinks by `escape`).
-pub fn render_patches_styled(out: &mut String, diffs: &[FileDiff], style: Style) {
-    render_patches_styled_with_options(out, diffs, style, false);
+/// Renders unified patches according to `mode`: [`PatchRenderMode::Raw`] writes
+/// verbatim patch bytes for pipes/files, while
+/// [`PatchRenderMode::TerminalSanitized`] escapes hunk body lines via
+/// [`escape_preserving_tabs`] before applying semantic [`Style`].
+pub fn render_patches_styled(
+    out: &mut String,
+    diffs: &[FileDiff],
+    style: Style,
+    mode: PatchRenderMode,
+) {
+    render_patches_styled_with_options(out, diffs, style, false, mode);
 }
 
-/// Renders unified or word-level patches for human-readable terminal output.
+/// Renders unified or word-level patches according to `mode` and `style`.
 pub fn render_patches_styled_with_options(
     out: &mut String,
     diffs: &[FileDiff],
     style: Style,
     word_diff: bool,
+    mode: PatchRenderMode,
 ) {
+    if mode == PatchRenderMode::Raw && !word_diff {
+        for entry in diffs {
+            if let Some(patch) = &entry.patch {
+                out.push_str(patch);
+            }
+        }
+        return;
+    }
+
     for entry in diffs {
         let Some(patch) = &entry.patch else {
             continue;
@@ -218,7 +282,7 @@ pub fn render_patches_styled_with_options(
         let mut deleted: Vec<BufferedDiffLine<'_>> = Vec::new();
         let mut added: Vec<BufferedDiffLine<'_>> = Vec::new();
 
-        for line in patch.lines() {
+        for line in split_lf_lines(patch) {
             if !in_hunk {
                 if line.starts_with("@@ ") {
                     in_hunk = true;
@@ -275,17 +339,17 @@ pub fn render_patches_styled_with_options(
                     flush_diff_run(out, &mut deleted, &mut added, style);
                 }
                 deleted.push(BufferedDiffLine {
-                    body: rest,
+                    body: escape_preserving_tabs(rest.as_bytes()),
                     trailing_markers: Vec::new(),
                 });
             } else if let Some(rest) = line.strip_prefix('+') {
                 added.push(BufferedDiffLine {
-                    body: rest,
+                    body: escape_preserving_tabs(rest.as_bytes()),
                     trailing_markers: Vec::new(),
                 });
-            } else if line.starts_with(' ') {
+            } else if let Some(rest) = line.strip_prefix(' ') {
                 flush_diff_run(out, &mut deleted, &mut added, style);
-                let _ = writeln!(out, "{line}");
+                let _ = writeln!(out, " {}", escape_preserving_tabs(rest.as_bytes()));
             } else {
                 flush_diff_run(out, &mut deleted, &mut added, style);
                 let _ = writeln!(out, "{}", escape(line.as_bytes()));
@@ -335,7 +399,7 @@ fn flush_diff_run(
         if old_item.body.len() <= MAX_INTRALINE_LINE_BYTES
             && new_item.body.len() <= MAX_INTRALINE_LINE_BYTES
         {
-            let (del_line, add_line) = render_intraline_pair(old_item.body, new_item.body, style);
+            let (del_line, add_line) = render_intraline_pair(&old_item.body, &new_item.body, style);
             paired_del.push(del_line);
             paired_add.push(add_line);
         } else {

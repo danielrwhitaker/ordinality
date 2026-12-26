@@ -22,7 +22,7 @@ pub use self::plan::{plan_tree_diffs, PlannedDiffEntry};
 pub use self::render::{
     collect_matching_paths, render_name_only, render_name_status_styled, render_patches_styled,
     render_patches_styled_with_options, render_stat_entries_styled, render_stat_summary_styled,
-    resolve_changed_filter, write_diff_files, write_diff_summary,
+    resolve_changed_filter, write_diff_files, write_diff_summary, PatchRenderMode,
 };
 
 /// Maximum blob size considered for fuzzy rename/copy similarity scoring.
