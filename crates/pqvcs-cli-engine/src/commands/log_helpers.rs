@@ -63,6 +63,7 @@ pub fn type_name(t: u64) -> String {
         op_type::STASH_PUSH => "stash push",
         op_type::STASH_POP => "stash pop",
         op_type::STASH_DROP => "stash drop",
+        op_type::CHECKPOINT => "checkpoint",
         other => return format!("type {other}"),
     }
     .to_owned()

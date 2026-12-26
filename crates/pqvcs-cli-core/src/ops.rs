@@ -25,7 +25,9 @@ use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::OpLogFile;
-use pqvcs_kernel::record::{op_id, op_type, LocalOperationRecord, SignedRecord, StoredRecord};
+use pqvcs_kernel::record::{
+    op_id, op_type, LocalOperationRecord, OpLogCheckpoint, SignedRecord, StoredRecord,
+};
 use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 
@@ -125,8 +127,20 @@ pub struct OpIndex {
 
 impl IndexData {
     /// Adds the next Operation to the index, either with an already-decoded
-    /// `GitSyncRecord` or with a deferred `GitSyncRecord` ID to hydrate lazily.
-    pub(crate) fn apply(&mut self, id: ObjectId, op: LocalOperationRecord, git_sync: GitSyncApply) {
+    /// `GitSyncRecord` or with a deferred `GitSyncRecord` ID to hydrate lazily,
+    /// or its decoded [`OpLogCheckpoint`] when seeding from a compacted log
+    /// checkpoint.
+    pub(crate) fn apply(
+        &mut self,
+        id: ObjectId,
+        op: LocalOperationRecord,
+        git_sync: GitSyncApply,
+        checkpoint: Option<OpLogCheckpoint>,
+    ) {
+        if op.operation_type == op_type::CHECKPOINT {
+            crate::ops_rebase::apply_checkpoint_op(self, id, op, checkpoint);
+            return;
+        }
         let position = self.ops.len();
         let mut outputs = op.outputs.into_iter();
         let Some(output_view) = outputs.next() else {
@@ -259,7 +273,7 @@ impl OpIndex {
             Some((sync_id, sync)) => GitSyncApply::Hydrated(sync_id, sync),
             None => GitSyncApply::None,
         };
-        self.index.apply(id, op, sync_apply);
+        self.index.apply(id, op, sync_apply, None);
     }
 
     /// Reads the single [`StoredRecord`] at `position` from `.ord/oplog` on demand.
@@ -429,40 +443,6 @@ fn is_undoable_op(op: &IndexedOp) -> bool {
     }
 }
 
-/// Validates the input/output counts and `GIT_EXPORT` same-view rule for a
-/// Git sync Operation without reading its `GitSyncRecord` from `.ord/objects`.
-pub(crate) fn validate_git_sync_shape(
-    op: &LocalOperationRecord,
-) -> Result<Option<ObjectId>, KernelError> {
-    if !matches!(op.operation_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
-        return Ok(None);
-    }
-    let inputs_and_outputs = (op.inputs.as_slice(), op.outputs.as_slice());
-    let ([input_view], [output_view, sync_id]) = inputs_and_outputs else {
-        return Err(KernelError::InvalidParams(
-            "Git sync operations require one input and two outputs",
-        ));
-    };
-    if op.operation_type == op_type::GIT_EXPORT && input_view != output_view {
-        return Err(KernelError::InvalidParams(
-            "this operation type keeps the view unchanged",
-        ));
-    }
-    Ok(Some(sync_id.clone()))
-}
-
-/// Reads a Git sync output before appending the Operation.
-pub(crate) fn read_git_sync(
-    repo: &Repo,
-    op: &LocalOperationRecord,
-) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
-    let Some(sync_id) = validate_git_sync_shape(op)? else {
-        return Ok(None);
-    };
-    let sync = GitSyncRecord::decode(&repo.store().get(&sync_id)?)?;
-    Ok(Some((sync_id, sync)))
-}
-
 /// Allowed number of outputs after the View.
 enum OutputCount {
     Exact(&'static [usize]),
@@ -498,7 +478,9 @@ fn shape(t: u64) -> Option<Shape> {
         agent,
     };
     Some(match t {
-        op_type::INIT => s(OutputCount::Exact(&[1]), false, false, Some(false)),
+        op_type::INIT | op_type::CHECKPOINT => {
+            s(OutputCount::Exact(&[1]), false, false, Some(false))
+        }
         op_type::SNAPSHOT | op_type::RESTORE | op_type::GIT_IMPORT | op_type::SWITCH => {
             s(OutputCount::Exact(&[1]), false, false, None)
         }
@@ -677,6 +659,9 @@ pub fn record_batch_coalesced(
         if shape.agent.is_some_and(|a| a != is_agent) {
             return Err(bad("this operation type can't be signed by this signer"));
         }
+        if spec.op_type == op_type::CHECKPOINT {
+            return Err(bad("checkpoint operations cannot be appended via record"));
+        }
         if (spec.op_type == op_type::INIT) != previous_view.is_none() {
             return Err(bad("init must be the first operation, and only init"));
         }
@@ -731,7 +716,7 @@ pub fn record_batch_coalesced(
             outputs: outputs.clone(),
             client_time: 0,
         };
-        let git_sync = read_git_sync(repo, &probe_op)?;
+        let git_sync = crate::ops_rebase::read_git_sync(repo, &probe_op)?;
         if let Some((_, sync)) = &git_sync {
             for id in sync.commits.iter().chain(&sync.revisions) {
                 if !store.contains(id)? {

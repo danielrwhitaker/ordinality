@@ -305,20 +305,19 @@ fn op_show_and_op_diff_stat_patch_color_binary_and_json() {
     fs::write(ord.work().join("img.bin"), [0u8, 2, 4, 6]).unwrap();
     ok(ord.run(["save", "-m", "second"]), "save second");
 
-    let (op_init, op_second_snapshot, op_second_save) = {
+    let (op_init, op_second_save) = {
         let repo = Repo::open(&ord.work(), LockMode::Read).unwrap();
         let (idx, _) = OpIndex::open_read_only(&repo).unwrap();
         let ops = idx.ops();
         let first = hex::encode(ops[0].op_id.digest())[..12].to_owned();
-        // `save` records a `snapshot` op (which captures the file edits) followed by `save`.
-        let snapshot = hex::encode(ops[ops.len() - 2].op_id.digest())[..12].to_owned();
+        // Full-tree `save` folds the file edits directly into the `save` op.
         let save = hex::encode(ops[ops.len() - 1].op_id.digest())[..12].to_owned();
-        (first, snapshot, save)
+        (first, save)
     };
 
-    // 1. `ord op show <snapshot> --stat -p` (plain and colored).
+    // 1. `ord op show <second_save> --stat -p` (plain and colored).
     let show_plain = ok(
-        ord.run(["op", "show", &op_second_snapshot, "--stat", "-p"]),
+        ord.run(["op", "show", &op_second_save, "--stat", "-p"]),
         "op show --stat -p",
     );
     assert!(
@@ -348,7 +347,7 @@ fn op_show_and_op_diff_stat_patch_color_binary_and_json() {
             "always",
             "op",
             "show",
-            &op_second_snapshot,
+            &op_second_save,
             "--stat",
             "-p",
         ]),
@@ -361,14 +360,14 @@ fn op_show_and_op_diff_stat_patch_color_binary_and_json() {
         "{show_colored}"
     );
 
-    // 2. `ord op show <snapshot> -p --json` (uncolored, includes patch).
+    // 2. `ord op show <second_save> -p --json` (uncolored, includes patch).
     let show_json = ok(
         ord.run([
             "--color",
             "always",
             "op",
             "show",
-            &op_second_snapshot,
+            &op_second_save,
             "-p",
             "--json",
         ]),

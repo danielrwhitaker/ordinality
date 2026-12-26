@@ -159,6 +159,11 @@ impl RevisionScan {
     pub fn persist_state(&mut self, repo: &Repo) -> Result<(), CliError> {
         self.state.save_with_delta(repo, self.state_delta.as_ref())
     }
+
+    /// Returns the working-copy [`pqvcs_kernel::history::Change`] produced by this scan, if retained.
+    pub fn working_copy_change(&self) -> Option<&pqvcs_kernel::history::Change> {
+        self.snapshot_tree.as_ref().map(|tree| &tree.working_copy)
+    }
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -637,6 +642,7 @@ fn scan_revision_with_rules_options(
         git_rules,
         cached_wc_state,
         check_portability,
+        true,
     )?;
     batch.finish()?;
     Ok(scan)
@@ -680,7 +686,7 @@ pub fn scan_revision_with_store_at(
 
 /// Full working-copy scan over a caller-supplied object store and [`GitWcRules`].
 #[allow(clippy::too_many_arguments)]
-pub fn scan_revision_with_store_and_rules(
+pub(crate) fn scan_revision_with_store_and_rules(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
@@ -700,6 +706,35 @@ pub fn scan_revision_with_store_and_rules(
         git_rules,
         cached_wc_state,
         true,
+        true,
+    )
+}
+
+/// Like [`scan_revision_with_store_and_rules`], with control over whether the
+/// intermediate snapshot `Change` and `View` objects are written to `scan_store`.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_revision_with_store_and_rules_options(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    preserve_conflicts: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
+    change_time: Option<u64>,
+    git_rules: GitWcRules,
+    cached_wc_state: Option<WcState>,
+    persist_snapshot_records: bool,
+) -> Result<RevisionScan, CliError> {
+    scan_revision_with_store_and_rules_inner(
+        repo,
+        idx,
+        include,
+        preserve_conflicts,
+        scan_store,
+        change_time,
+        git_rules,
+        cached_wc_state,
+        true,
+        persist_snapshot_records,
     )
 }
 

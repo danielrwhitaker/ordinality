@@ -82,7 +82,7 @@ Every hashed or signed record starts with a tag of the form
 Tags are ASCII, contain no `0x00` before the terminator, and are permanent:
 a new layout gets a new version number, never a reused tag.
 
-The kernel defines 32 tags in `DomainTag::ALL` (`crates/pqvcs-kernel/src/encoding.rs`):
+The kernel defines 33 tags in `DomainTag::ALL` (`crates/pqvcs-kernel/src/encoding.rs`):
 
 | Tag (then `0x00`) | Hex of tag bytes, terminator included | Used for |
 | --- | --- | --- |
@@ -118,6 +118,7 @@ The kernel defines 32 tags in `DomainTag::ALL` (`crates/pqvcs-kernel/src/encodin
 | `pqvcs/agent-change-warrant/v1` | `70717663732f6167656e742d6368616e67652d77617272616e742f763100` | [Agent change warrant](04-signed-records.md#410-agent-change-warrant) (M5) |
 | `pqvcs/hosted-policy-release/v2` | `70717663732f686f737465642d706f6c6963792d72656c656173652f763200` | [Hosted policy release](04-signed-records.md#411-hosted-policy-release) (M5) |
 | `pqvcs/hosted-policy-decision/v1` | `70717663732f686f737465642d706f6c6963792d6465636973696f6e2f763100` | [Hosted policy decision](04-signed-records.md#412-hosted-policy-decision) (M5) |
+| `pqvcs/oplog-checkpoint/v1` | `70717663732f6f706c6f672d636865636b706f696e742f763100` | OpLog compaction checkpoint (`crates/pqvcs-kernel/src/record/localop.rs`) |
 
 Because every hash input starts with a distinct tag, an encoding of one record
 type can never be read as, or collide by construction with, another record

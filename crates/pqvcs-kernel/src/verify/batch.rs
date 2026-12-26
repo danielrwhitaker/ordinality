@@ -25,6 +25,10 @@ pub struct BorrowedLocalOp<'a> {
     pub record: &'a LocalOperationRecord,
 }
 
+/// A per-signer slice of borrowed local operations paired with its signer
+/// [`PublicKey`] and an optional checkpoint-anchored initial `Op_Log_Head_Hash`.
+type SeededLocalOpBatch<'a, 'b> = (&'a [BorrowedLocalOp<'b>], &'a PublicKey, Option<&'a [u8]>);
+
 struct PendingLocalOp<'a> {
     batch_idx: usize,
     position: u64,
@@ -170,16 +174,16 @@ impl Verifier {
             .collect()
     }
 
-    fn check_local_op_phase1(
+    fn check_local_op_phase1_with_expected_prev(
         &self,
         signed: &SignedRecord<LocalOperationRecord>,
         header: &SignedHeader,
         record: &LocalOperationRecord,
-        previous: Option<&SignedRecord<LocalOperationRecord>>,
+        expected_prev: &[u8],
         position: u64,
         parsed_key: &ParsedVerifyKey,
     ) -> Result<(), KernelError> {
-        if record.previous != previous_operation_hash(previous, self.alg) {
+        if record.previous != expected_prev {
             return Err(KernelError::BrokenChain { position });
         }
         if record.signer != parsed_key.key_id() {
@@ -192,6 +196,26 @@ impl Verifier {
             });
         }
         check_header_binding(header, parsed_key, &signed.signature)
+    }
+
+    fn check_local_op_phase1(
+        &self,
+        signed: &SignedRecord<LocalOperationRecord>,
+        header: &SignedHeader,
+        record: &LocalOperationRecord,
+        previous: Option<&SignedRecord<LocalOperationRecord>>,
+        position: u64,
+        parsed_key: &ParsedVerifyKey,
+    ) -> Result<(), KernelError> {
+        let expected_prev = previous_operation_hash(previous, self.alg);
+        self.check_local_op_phase1_with_expected_prev(
+            signed,
+            header,
+            record,
+            &expected_prev,
+            position,
+            parsed_key,
+        )
     }
 
     /// Checks multiple signers' local operation chains in parallel, pooling
@@ -288,6 +312,20 @@ impl Verifier {
         &self,
         batches: &[(&[BorrowedLocalOp<'_>], &PublicKey)],
     ) -> Vec<Result<(), (u64, KernelError)>> {
+        let seeded: Vec<SeededLocalOpBatch<'_, '_>> =
+            batches.iter().map(|&(ops, key)| (ops, key, None)).collect();
+        self.verify_local_ops_batches_decoded_with_heads(&seeded)
+    }
+
+    /// Like [`verify_local_ops_batches_decoded`](Self::verify_local_ops_batches_decoded),
+    /// but allows each signer batch to start from an optional prior
+    /// `Op_Log_Head_Hash` anchored by a verified `CHECKPOINT` (defaulting to
+    /// the all-zero hash when `None`).
+    #[allow(clippy::type_complexity)]
+    pub fn verify_local_ops_batches_decoded_with_heads(
+        &self,
+        batches: &[(&[BorrowedLocalOp<'_>], &PublicKey, Option<&[u8]>)],
+    ) -> Vec<Result<(), (u64, KernelError)>> {
         if batches.is_empty() {
             return Vec::new();
         }
@@ -297,8 +335,9 @@ impl Verifier {
         let mut key_cache: HashMap<KeyId, Arc<ParsedVerifyKey>> = HashMap::new();
         let mut pending: Vec<PendingLocalOp<'_>> = Vec::with_capacity(batch_size);
         let mut phase1_errs: Vec<(usize, u64, KernelError)> = Vec::new();
+        let zero_head = self.alg.zero();
 
-        for (batch_idx, &(ops, signer_key)) in batches.iter().enumerate() {
+        for (batch_idx, &(ops, signer_key, initial_head)) in batches.iter().enumerate() {
             if ops.is_empty() {
                 continue;
             }
@@ -311,11 +350,19 @@ impl Verifier {
             let mut position: u64 = 0;
 
             for op in ops {
-                if let Err(err) = self.check_local_op_phase1(
+                let expected_prev_owned;
+                let expected_prev: &[u8] = match previous {
+                    Some(prev) => {
+                        expected_prev_owned = self.alg.digest(&prev.payload);
+                        &expected_prev_owned
+                    }
+                    None => initial_head.unwrap_or(&zero_head),
+                };
+                if let Err(err) = self.check_local_op_phase1_with_expected_prev(
                     op.signed,
                     op.header,
                     op.record,
-                    previous,
+                    expected_prev,
                     position,
                     &parsed_key,
                 ) {

@@ -3,18 +3,112 @@
 use std::collections::BTreeMap;
 
 use pqvcs_kernel::encoding::Canonical;
+use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::OpLogFile;
-use pqvcs_kernel::record::LocalOperationRecord;
+use pqvcs_kernel::record::{op_type, LocalOperationRecord, OpLogCheckpoint};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
-use crate::ops::{validate_git_sync_shape, GitSyncApply, IndexData, OpIndex, PendingOp};
+use crate::ops::{GitSyncApply, IndexData, IndexedOp, OpIndex, PendingOp};
 use crate::repo::Repo;
 
+pub(crate) fn apply_checkpoint_op(
+    index: &mut IndexData,
+    id: ObjectId,
+    op: LocalOperationRecord,
+    checkpoint: Option<OpLogCheckpoint>,
+) {
+    let Some(output_view) = op.outputs.into_iter().next() else {
+        return;
+    };
+    let position = index.ops.len();
+    if let Some(cp) = checkpoint {
+        for (signer, head) in cp.signer_heads {
+            index.heads.insert(signer, head);
+        }
+        for (sync_op_type, sync_id) in cp.git_sync_entries {
+            index.git_syncs.push(sync_id.clone());
+            index.git_sync_entries.push((sync_op_type, sync_id));
+        }
+    }
+    index.positions.insert(id.clone(), position);
+    index.marked_by.push(Vec::new());
+    index.ops.push(IndexedOp {
+        position,
+        op_id: id,
+        signer: op.signer,
+        op_type: op.operation_type,
+        run: op.agent_run,
+        input_view: None,
+        second_input: None,
+        output_view,
+        created: Vec::new(),
+        client_time: op.client_time,
+        undone: false,
+    });
+}
+
+/// Validates the input/output shape and same-view invariant of a single
+/// Git sync Operation without reading its `GitSyncRecord` from `.ord/objects`.
+pub(crate) fn validate_git_sync_shape(
+    op: &LocalOperationRecord,
+) -> Result<Option<ObjectId>, KernelError> {
+    if !matches!(op.operation_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
+        return Ok(None);
+    }
+    let inputs_and_outputs = (op.inputs.as_slice(), op.outputs.as_slice());
+    let ([input_view], [output_view, sync_id]) = inputs_and_outputs else {
+        return Err(KernelError::InvalidParams(
+            "Git sync operations require one input and two outputs",
+        ));
+    };
+    if op.operation_type == op_type::GIT_EXPORT && input_view != output_view {
+        return Err(KernelError::InvalidParams(
+            "this operation type keeps the view unchanged",
+        ));
+    }
+    Ok(Some(sync_id.clone()))
+}
+
+/// Reads a Git sync output before appending the Operation.
+pub(crate) fn read_git_sync(
+    repo: &Repo,
+    op: &LocalOperationRecord,
+) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
+    let Some(sync_id) = validate_git_sync_shape(op)? else {
+        return Ok(None);
+    };
+    let sync = GitSyncRecord::decode(&repo.store().get(&sync_id)?)?;
+    Ok(Some((sync_id, sync)))
+}
+
+/// Reads an [`OpLogCheckpoint`] output when replaying a `CHECKPOINT` operation.
+pub(crate) fn read_checkpoint(
+    repo: &Repo,
+    op: &LocalOperationRecord,
+) -> Result<Option<OpLogCheckpoint>, KernelError> {
+    if op.operation_type != op_type::CHECKPOINT {
+        return Ok(None);
+    }
+    let ([], [output_view, cp_id]) = (op.inputs.as_slice(), op.outputs.as_slice()) else {
+        return Err(KernelError::InvalidParams(
+            "checkpoint operations require zero inputs and two outputs",
+        ));
+    };
+    let cp = OpLogCheckpoint::decode(&repo.store().get(cp_id)?)?;
+    if &cp.view != output_view {
+        return Err(KernelError::InvalidParams(
+            "checkpoint view does not match operation output view",
+        ));
+    }
+    Ok(Some(cp))
+}
+
 pub(crate) fn apply_streamed_op(
+    repo: &Repo,
     alg: HashAlgorithm,
     index: &mut IndexData,
     position: usize,
@@ -27,19 +121,24 @@ pub(crate) fn apply_streamed_op(
     if op.outputs.is_empty() {
         return Err(corrupt().into());
     }
+    if op.operation_type == op_type::CHECKPOINT && position != 0 {
+        return Err(corrupt().into());
+    }
     let id = ObjectId::of_encoded(alg, payload);
-    let git_sync = validate_git_sync_shape(&op).map_err(|e| match e {
+    let map_replay_err = |e: KernelError| match e {
         KernelError::Decode(_)
         | KernelError::NotFound(_)
         | KernelError::Integrity(_)
         | KernelError::InvalidParams(_) => corrupt(),
         other => other,
-    })?;
+    };
+    let git_sync = validate_git_sync_shape(&op).map_err(map_replay_err)?;
+    let checkpoint = read_checkpoint(repo, &op).map_err(map_replay_err)?;
     let sync_apply = match git_sync {
         Some(sync_id) => GitSyncApply::Deferred(sync_id),
         None => GitSyncApply::None,
     };
-    index.apply(id, op, sync_apply);
+    index.apply(id, op, sync_apply, checkpoint);
     Ok(())
 }
 
@@ -107,7 +206,7 @@ impl OpIndex {
                 let corrupt = || KernelError::Corrupt {
                     index: u64::try_from(position).unwrap_or(u64::MAX),
                 };
-                if op.outputs.is_empty() {
+                if op.outputs.is_empty() || op.operation_type == op_type::CHECKPOINT {
                     return Err(CliError::from(corrupt()));
                 }
                 let id = ObjectId::of_encoded(alg, payload);
@@ -129,7 +228,7 @@ impl OpIndex {
                 return Err(err);
             }
             for (id, op, sync_apply) in staged {
-                self.index.apply(id, op, sync_apply);
+                self.index.apply(id, op, sync_apply, None);
             }
             self.hydrated.take();
             self.log_file_len = self.log.end_offset();
@@ -142,7 +241,7 @@ impl OpIndex {
         let mut index = IndexData::default();
         let (log, _report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
-                apply_streamed_op(alg, &mut index, position, payload, op)
+                apply_streamed_op(repo, alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
             return Err(err);

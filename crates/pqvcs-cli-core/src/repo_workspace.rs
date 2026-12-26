@@ -54,8 +54,10 @@ pub(crate) struct OpenedRepoFiles {
 }
 
 /// Holds the short-lived shared oplog lock (`.ord/oplog.lock`) until dropped.
+/// Guard holding the per-oplog lock.
+#[doc(hidden)]
 #[derive(Debug)]
-pub(crate) struct OplogLockGuard {
+pub struct OplogLockGuard {
     _file: File,
 }
 
@@ -613,7 +615,9 @@ impl Repo {
     /// Acquires the short-lived shared oplog lock (`.ord/oplog.lock`) in the
     /// primary `.ord` directory so concurrent workspaces can scan independently
     /// and serialize only around oplog reads/appends.
-    pub(crate) fn lock_oplog(&self, mode: LockMode) -> Result<OplogLockGuard, CliError> {
+    /// Acquires the per-oplog lock for writing or reading.
+    #[doc(hidden)]
+    pub fn lock_oplog(&self, mode: LockMode) -> Result<OplogLockGuard, CliError> {
         let path = self.dir.join(OPLOG_LOCK_FILE);
         let access = match mode {
             LockMode::Write => FileAccess::ReadWrite,

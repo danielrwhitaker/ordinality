@@ -36,6 +36,10 @@ pub const GIT_EXPORT_PENDING_TEMP_PREFIX: &str = "export-pending.tmp-";
 pub const GIT_MAPPING_CACHE_TEMP_PREFIX: &str = "mapping-cache.tmp-";
 /// Prefix for atomic `.ord/runs/<run_id>/metadata` staging files.
 pub const RUN_METADATA_TEMP_PREFIX: &str = "metadata.tmp-";
+/// Prefix for atomic `.ord/oplog` compaction staging files.
+pub const OPLOG_COMPACT_TEMP_PREFIX: &str = "oplog.compact.tmp-";
+/// Prefix for atomic `.ord/oplog-archive/<hash>.oplog.lz4` staging files.
+pub const OPLOG_ARCHIVE_TEMP_PREFIX: &str = "archive.tmp-";
 
 /// Directory scope inside `.ord/` where a registered temporary-file pattern lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +104,14 @@ pub const REPO_TEMP_PATTERNS: &[RepoTempPattern] = &[
     RepoTempPattern {
         scope: RepoTempScope::ChildDirsOf("runs"),
         prefix: RUN_METADATA_TEMP_PREFIX,
+    },
+    RepoTempPattern {
+        scope: RepoTempScope::RepoRoot,
+        prefix: OPLOG_COMPACT_TEMP_PREFIX,
+    },
+    RepoTempPattern {
+        scope: RepoTempScope::Subdir("oplog-archive"),
+        prefix: OPLOG_ARCHIVE_TEMP_PREFIX,
     },
 ];
 

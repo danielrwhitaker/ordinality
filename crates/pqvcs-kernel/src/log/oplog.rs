@@ -739,6 +739,31 @@ impl OpLogFile {
         &self.frames
     }
 
+    /// Validates and encodes a single `StoredRecord` into a framed oplog byte
+    /// sequence (`u32 BE len || body || u32 BE CRC32C`), suitable for writing
+    /// a compacted oplog file starting with a `CHECKPOINT` frame.
+    #[doc(hidden)]
+    pub fn encode_frame_record(record: &StoredRecord) -> Result<Vec<u8>, KernelError> {
+        let body = record.encode()?;
+        if body.len() > MAX_OP_RECORD {
+            return Err(KernelError::InvalidParams(
+                "operation record is longer than 64 KiB",
+            ));
+        }
+        if validate_operation(&body).is_none() {
+            return Err(KernelError::InvalidParams(
+                "not a stored local operation record",
+            ));
+        }
+        frames::encode_frame(&body).map(|(frame, _)| frame)
+    }
+
+    /// Decodes an in-memory sequence of complete oplog frames (such as a
+    /// decompressed archived oplog prefix) into [`DecodedOpLogEntry`] values.
+    #[doc(hidden)]
+    pub fn scan_bytes_decoded(bytes: &[u8]) -> Result<Vec<DecodedOpLogEntry>, KernelError> {
+        super::frames_resume::scan_slice(bytes, decode_signed_operation_entry)
+    }
     fn read_frame_body<'a>(
         &self,
         position: usize,
@@ -829,4 +854,65 @@ impl<F: FnMut(&File) -> io::Result<()>> frames::AppendIo for CustomSyncFile<'_, 
         self.rolling_back = true;
         frames::AppendIo::truncate(self.file, len)
     }
+}
+
+/// Magic header for compressed `.ord/oplog-archive/*.oplog.lz4` segments.
+const OPLOG_ARCHIVE_MAGIC: &[u8; 8] = b"ORDARC\x00\x01";
+
+/// Maximum uncompressed size of a single archived oplog segment (512 MiB).
+const MAX_OPLOG_ARCHIVE_UNCOMPRESSED: usize = 512 * 1024 * 1024;
+
+/// Compresses raw framed oplog prefix bytes into a checksummed LZ4 archive
+/// (`ORDARC\0\x01 || u64 LE raw_len || u32 LE crc32c(raw) || lz4_block`).
+#[doc(hidden)]
+pub fn encode_oplog_archive(raw_prefix: &[u8]) -> Result<Vec<u8>, KernelError> {
+    if raw_prefix.len() > MAX_OPLOG_ARCHIVE_UNCOMPRESSED {
+        return Err(KernelError::InvalidParams(
+            "oplog archive prefix exceeds maximum size",
+        ));
+    }
+    let raw_len = u64::try_from(raw_prefix.len())
+        .map_err(|_| KernelError::InvalidParams("oplog archive length overflow"))?;
+    let crc = crc32c::crc32c(raw_prefix);
+    let compressed = lz4_flex::block::compress(raw_prefix);
+    let mut out = Vec::with_capacity(
+        OPLOG_ARCHIVE_MAGIC
+            .len()
+            .saturating_add(12)
+            .saturating_add(compressed.len()),
+    );
+    out.extend_from_slice(OPLOG_ARCHIVE_MAGIC);
+    out.extend_from_slice(&raw_len.to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&compressed);
+    Ok(out)
+}
+
+/// Decompresses and CRC32C-verifies an archive created by [`encode_oplog_archive`].
+#[doc(hidden)]
+pub fn decode_oplog_archive(archive: &[u8]) -> Result<Vec<u8>, KernelError> {
+    let Some((magic, rest)) = archive.split_first_chunk::<8>() else {
+        return Err(KernelError::Corrupt { index: 0 });
+    };
+    if magic != OPLOG_ARCHIVE_MAGIC {
+        return Err(KernelError::Corrupt { index: 0 });
+    }
+    let Some((len_bytes, rest)) = rest.split_first_chunk::<8>() else {
+        return Err(KernelError::Corrupt { index: 0 });
+    };
+    let Some((crc_bytes, compressed)) = rest.split_first_chunk::<4>() else {
+        return Err(KernelError::Corrupt { index: 0 });
+    };
+    let raw_len = usize::try_from(u64::from_le_bytes(*len_bytes))
+        .map_err(|_| KernelError::Corrupt { index: 0 })?;
+    if raw_len > MAX_OPLOG_ARCHIVE_UNCOMPRESSED {
+        return Err(KernelError::Corrupt { index: 0 });
+    }
+    let expected_crc = u32::from_le_bytes(*crc_bytes);
+    let raw = lz4_flex::block::decompress(compressed, raw_len)
+        .map_err(|_| KernelError::Corrupt { index: 0 })?;
+    if raw.len() != raw_len || crc32c::crc32c(&raw) != expected_crc {
+        return Err(KernelError::Corrupt { index: 0 });
+    }
+    Ok(raw)
 }

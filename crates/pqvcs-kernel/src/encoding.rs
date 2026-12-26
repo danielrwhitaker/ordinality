@@ -95,9 +95,11 @@ impl DomainTag {
     pub const HOSTED_POLICY_RELEASE: Self = Self("pqvcs/hosted-policy-release/v2");
     /// `pqvcs/hosted-policy-decision/v1`: signed portable policy decision frames for the M5 hosted-policy boundary.
     pub const HOSTED_POLICY_DECISION: Self = Self("pqvcs/hosted-policy-decision/v1");
+    /// `pqvcs/oplog-checkpoint/v1`: a local operation-log compaction checkpoint manifest.
+    pub const OPLOG_CHECKPOINT: Self = Self("pqvcs/oplog-checkpoint/v1");
 
     /// Every tag the kernel defines.
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::BLOB,
         Self::CHUNK,
         Self::FILE_MANIFEST,
@@ -130,6 +132,7 @@ impl DomainTag {
         Self::AGENT_CHANGE_WARRANT,
         Self::HOSTED_POLICY_RELEASE,
         Self::HOSTED_POLICY_DECISION,
+        Self::OPLOG_CHECKPOINT,
     ];
 
     /// The tag text without the terminating zero byte, for example `pqvcs/blob/v1`.

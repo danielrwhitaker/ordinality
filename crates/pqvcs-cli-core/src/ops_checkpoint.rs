@@ -32,7 +32,7 @@ use crate::temp_name::{create_prefixed_temp_file, OPINDEX_CACHE_TEMP_PREFIX};
 pub(crate) const CHECKPOINT_FILE: &str = "opindex.cache";
 
 /// Magic header and schema version for `.ord/opindex.cache`.
-const CHECKPOINT_MAGIC: &[u8; 8] = b"ORDIDX\x00\x01";
+const CHECKPOINT_MAGIC: &[u8; 8] = b"ORDIDX\x00\x02";
 
 /// Upper bound on checkpoint file size read into memory (64 MiB).
 const MAX_CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
@@ -176,6 +176,18 @@ fn encode_checkpoint(repo: &Repo, log: &OpLogFile, index: &IndexData) -> Option<
         }
         out.extend_from_slice(&op.client_time.to_le_bytes());
         out.push(u8::from(op.undone));
+    }
+
+    // Per-signer head hashes (preserved verbatim so CHECKPOINT-seeded heads survive reload).
+    let mut heads: Vec<(&KeyId, &Vec<u8>)> = index.heads.iter().collect();
+    heads.sort_unstable_by_key(|(signer, _)| signer.0);
+    let heads_count = u32::try_from(heads.len()).ok()?;
+    out.extend_from_slice(&heads_count.to_le_bytes());
+    for (signer, head) in heads {
+        out.extend_from_slice(&signer.0);
+        let head_len = u32::try_from(head.len()).ok()?;
+        out.extend_from_slice(&head_len.to_le_bytes());
+        out.extend_from_slice(head);
     }
 
     // Git sync entries (git_syncs is derived from this on load).
@@ -347,6 +359,16 @@ fn decode_checkpoint(repo: &Repo, bytes: &[u8]) -> Option<LoadedCheckpoint> {
         return None;
     }
 
+    // Per-signer head hashes.
+    let heads_count = usize::try_from(take_u32(&mut cursor)?).ok()?;
+    let mut heads = HashMap::with_capacity(heads_count);
+    for _ in 0..heads_count {
+        let signer = KeyId::from_slice(take_bytes(&mut cursor, KeyId::LEN)?)?;
+        let head_len = usize::try_from(take_u32(&mut cursor)?).ok()?;
+        let head = take_bytes(&mut cursor, head_len)?.to_vec();
+        heads.insert(signer, head);
+    }
+
     // Git sync entries.
     let sync_count = usize::try_from(take_u32(&mut cursor)?).ok()?;
     let mut git_sync_entries = Vec::new();
@@ -397,8 +419,13 @@ fn decode_checkpoint(repo: &Repo, bytes: &[u8]) -> Option<LoadedCheckpoint> {
         return None;
     }
 
-    let index =
-        IndexData::from_checkpoint(ops, git_sync_entries, unhydrated_git_syncs, marks_set_by);
+    let index = IndexData::from_checkpoint(
+        ops,
+        heads,
+        git_sync_entries,
+        unhydrated_git_syncs,
+        marks_set_by,
+    );
     Some(LoadedCheckpoint {
         oplog_offset,
         last_op_id,
@@ -421,16 +448,15 @@ impl IndexData {
     /// Reconstructs secondary lookup tables from verified checkpoint state.
     pub(crate) fn from_checkpoint(
         ops: Vec<IndexedOp>,
+        heads: HashMap<KeyId, Vec<u8>>,
         git_sync_entries: Vec<(u64, ObjectId)>,
         unhydrated_git_syncs: Vec<(usize, ObjectId)>,
         marks_set_by: HashMap<usize, Vec<usize>>,
     ) -> Self {
-        let mut heads = HashMap::new();
         let mut positions = HashMap::with_capacity(ops.len());
         let mut revision_creator = HashMap::new();
         let mut revisions = Vec::new();
         for op in &ops {
-            heads.insert(op.signer, op.op_id.digest().to_vec());
             positions.insert(op.op_id.clone(), op.position);
             for rev in &op.created {
                 if !revision_creator.contains_key(rev) {
@@ -501,7 +527,9 @@ impl OpIndex {
                 },
                 |position, payload, op| {
                     streamed_tail = true;
-                    crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                    crate::ops_rebase::apply_streamed_op(
+                        repo, alg, &mut index, position, payload, op,
+                    )
                 },
             )? {
                 if let Some(err) = replay_err {
@@ -528,7 +556,7 @@ impl OpIndex {
         let mut index = IndexData::default();
         let (log, report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
             return Err(err);
@@ -581,7 +609,9 @@ impl OpIndex {
                             .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
                     },
                     |position, payload, op| {
-                        crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                        crate::ops_rebase::apply_streamed_op(
+                            repo, alg, &mut index, position, payload, op,
+                        )
                     },
                 )
                 .map_err(map_io)?
@@ -609,7 +639,7 @@ impl OpIndex {
         let mut index = IndexData::default();
         let (log, report, replay_err) =
             OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
             })
             .map_err(map_io)?;
         if let Some(err) = replay_err {
@@ -629,6 +659,12 @@ impl OpIndex {
             },
             report,
         ))
+    }
+
+    /// Removes `.ord/opindex.cache` if present (best effort, e.g. after
+    /// `ord gc` compacts `.ord/oplog`).
+    pub fn invalidate_cache(repo: &Repo) {
+        let _ = fs::remove_file(checkpoint_path(repo));
     }
 
     pub(crate) fn get_or_hydrate(&self) -> &HydratedGitSyncs {

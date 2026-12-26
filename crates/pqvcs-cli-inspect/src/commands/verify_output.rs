@@ -36,6 +36,8 @@ pub struct ObjectKindCounts {
     pub git_links: u64,
     /// Decoded `AgentChangeWarrant` objects.
     pub agent_change_warrants: u64,
+    /// Decoded `OpLogCheckpoint` objects.
+    pub oplog_checkpoints: u64,
 }
 
 impl ObjectKindCounts {
@@ -62,6 +64,9 @@ impl ObjectKindCounts {
                 Some(ObjectKind::AgentChangeWarrant) => {
                     counts.agent_change_warrants = counts.agent_change_warrants.saturating_add(1);
                 }
+                Some(ObjectKind::OpLogCheckpoint) => {
+                    counts.oplog_checkpoints = counts.oplog_checkpoints.saturating_add(1);
+                }
                 None => {}
             }
         }
@@ -81,6 +86,7 @@ impl ObjectKindCounts {
             (self.git_syncs, "git sync", "git syncs"),
             (self.git_links, "git link", "git links"),
             (self.agent_change_warrants, "warrant", "warrants"),
+            (self.oplog_checkpoints, "checkpoint", "checkpoints"),
         ];
         entries
             .into_iter()

@@ -22,7 +22,7 @@ use crate::error::{DecodeError, KernelError};
 use crate::git::{GitCommitRecord, GitLink, GitSyncRecord};
 use crate::hash::ObjectId;
 use crate::history::{Change, Conflict, MultiConflict, Tree, View};
-use crate::record::{AgentChangeWarrant, Payload, Signable};
+use crate::record::{AgentChangeWarrant, OpLogCheckpoint, Payload, Signable};
 
 /// A whole small file (under the 1 MiB chunking threshold).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +268,8 @@ pub enum ObjectKind {
     GitLink,
     /// An M5 device-signed agent change warrant.
     AgentChangeWarrant,
+    /// A local operation-log compaction checkpoint manifest.
+    OpLogCheckpoint,
 }
 
 /// The result of validating and inspecting a canonical stored object in one pass.
@@ -306,11 +308,15 @@ pub enum InspectedObject {
     GitLink(GitLink),
     /// A decoded [`AgentChangeWarrant`] payload.
     AgentChangeWarrant(Box<Payload<AgentChangeWarrant>>),
+    /// A decoded [`OpLogCheckpoint`].
+    OpLogCheckpoint(OpLogCheckpoint),
 }
 
 /// Expected target kind for a child reference emitted by [`InspectedObject::child_refs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChildExpect {
+    /// Target must be a [`View`].
+    View,
     /// Target must be a [`Change`].
     Change,
     /// Target must be a [`Tree`].
@@ -322,6 +328,8 @@ pub enum ChildExpect {
     },
     /// Target must be a [`GitCommitRecord`].
     GitCommit,
+    /// Target must be a [`GitSyncRecord`].
+    GitSync,
     /// Target may be any object kind (including an unknown future kind).
     Any,
 }
@@ -350,6 +358,7 @@ impl InspectedObject {
             Self::GitSync(_) => ObjectKind::GitSync,
             Self::GitLink(_) => ObjectKind::GitLink,
             Self::AgentChangeWarrant(_) => ObjectKind::AgentChangeWarrant,
+            Self::OpLogCheckpoint(_) => ObjectKind::OpLogCheckpoint,
         }
     }
 
@@ -470,6 +479,21 @@ impl InspectedObject {
                 id: commit.revision.clone(),
                 expect: ChildExpect::Change,
             }],
+            Self::OpLogCheckpoint(checkpoint) => {
+                let mut out =
+                    Vec::with_capacity(1usize.saturating_add(checkpoint.git_sync_entries.len()));
+                out.push(ChildRef {
+                    id: checkpoint.view.clone(),
+                    expect: ChildExpect::View,
+                });
+                for (_, sync_id) in &checkpoint.git_sync_entries {
+                    out.push(ChildRef {
+                        id: sync_id.clone(),
+                        expect: ChildExpect::GitSync,
+                    });
+                }
+                out
+            }
             Self::Blob { .. }
             | Self::Chunk { .. }
             | Self::GitLink(_)
@@ -510,6 +534,8 @@ pub fn inspect_object(encoded: &[u8]) -> Result<InspectedObject, DecodeError> {
     } else if has_tag(AgentChangeWarrant::TAG) {
         Payload::<AgentChangeWarrant>::decode(encoded)
             .map(|p| InspectedObject::AgentChangeWarrant(Box::new(p)))
+    } else if has_tag(OpLogCheckpoint::TAG) {
+        OpLogCheckpoint::decode(encoded).map(InspectedObject::OpLogCheckpoint)
     } else {
         inspect_content_len(encoded, Blob::TAG).map(|len| InspectedObject::Blob { len })
     }

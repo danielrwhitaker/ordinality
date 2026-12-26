@@ -218,11 +218,12 @@ fn provenance_fails_on_tampered_operation_log() {
     let save = ord.run_in_process(["save", "-m", "initial"]);
     assert_eq!(save.status.code(), Some(0), "{}", stderr(&save));
 
-    // Tamper with a byte inside `.ord/oplog` so signature/frame verification fails.
+    // Tamper with a byte inside the first frame of `.ord/oplog` (not the final
+    // frame, which strict-tail recovery treats as a torn tail) so verification fails.
     let oplog_path = ord.work().join(".ord/oplog");
     let mut bytes = fs::read(&oplog_path).unwrap();
-    assert!(bytes.len() > 32);
-    let idx = bytes.len() / 2;
+    assert!(bytes.len() > 64);
+    let idx = bytes.len() / 4;
     bytes[idx] ^= 0xff;
     fs::write(&oplog_path, &bytes).unwrap();
 

@@ -20,9 +20,13 @@ use pqvcs_kernel::store::{
 };
 use pqvcs_kernel::{DecodeError, KernelError};
 
+mod compact;
 mod guard;
 mod render;
+#[cfg(test)]
+mod tests;
 
+pub(crate) use compact::{archive_filename, DEFAULT_KEEP_OPS, OPLOG_ARCHIVE_DIR};
 pub(crate) use render::write_summary_json;
 pub use render::{render, summary_json};
 
@@ -78,6 +82,16 @@ pub struct GcArgs {
     /// unsaved working-copy files before pruning).
     #[arg(long)]
     pub force: bool,
+    /// Number of recent operations to keep in `.ord/oplog` after checkpoint compaction.
+    #[arg(
+        long = "keep-ops",
+        value_name = "N",
+        default_value_t = DEFAULT_KEEP_OPS
+    )]
+    pub keep_ops: usize,
+    /// Remove archived oplog prefix files under `.ord/oplog-archive/`.
+    #[arg(long = "prune-archive")]
+    pub prune_archive: bool,
 }
 
 /// Summary of what `ord gc` did (or would do under `--dry-run`).
@@ -129,6 +143,18 @@ pub struct GcSummary {
     pub(crate) blocking_orphans: Vec<OrphanItem>,
     /// Revision ID prefix of the `RESCUE` (9) operation recorded under `--force`, if any.
     pub rescued_revision: Option<String>,
+    /// Number of operations compacted into a `CHECKPOINT` (or that would be compacted on `--dry-run`).
+    pub oplog_ops_compacted: u64,
+    /// Size of `.ord/oplog` in bytes before compaction.
+    pub oplog_bytes_before: u64,
+    /// Size of `.ord/oplog` in bytes after compaction (same as before on `--dry-run`).
+    pub oplog_bytes_after: u64,
+    /// Bytes reclaimed from `.ord/oplog` by compaction (0 on `--dry-run`).
+    pub oplog_bytes_reclaimed: u64,
+    /// Number of archived oplog prefix files removed (or to be removed) by `--prune-archive`.
+    pub archives_pruned: u64,
+    /// Bytes of archived oplog prefix files removed (or to be removed) by `--prune-archive`.
+    pub archive_bytes_pruned: u64,
 }
 
 /// Runs `ord gc` on the repository around `ctx.repo_dir()`.
@@ -168,6 +194,10 @@ fn gc_repo_with_key_store(
         rescued_revision,
     } = guard::evaluate_guard(repo, args, now_ms, key_store_dir)?;
 
+    let (metadata_bytes_before, metadata_files_before) = dir_usage(repo.dir())?;
+    let compaction =
+        compact::compact_oplog(repo, args.keep_ops, args.dry_run, now_ms, key_store_dir)?;
+
     let oplog_path = repo.dir().join("oplog");
     let ops: Vec<LocalOperationRecord> = if args.dry_run {
         let (_log, _report, operations) = OpLogFile::open_read_only_with_operations(&oplog_path)
@@ -184,7 +214,6 @@ fn gc_repo_with_key_store(
         operations
     };
 
-    let (metadata_bytes_before, metadata_files_before) = dir_usage(repo.dir())?;
     let store = repo.store();
     let loose = store.list_loose_objects()?;
     let pack_snapshot = store.pack_index_snapshot()?;
@@ -202,6 +231,7 @@ fn gc_repo_with_key_store(
         &pack_snapshot,
         args.verify,
         !args.dry_run,
+        !args.prune_archive,
     )?;
 
     let mut to_pack: Vec<ObjectId> = Vec::new();
@@ -267,6 +297,15 @@ fn gc_repo_with_key_store(
         .iter()
         .fold(0u64, |acc, (_, len)| acc.saturating_add(*len));
 
+    let archives_to_prune = if args.prune_archive {
+        compact::list_oplog_archives(repo.dir())?
+    } else {
+        Vec::new()
+    };
+    let archive_bytes_planned: u64 = archives_to_prune
+        .iter()
+        .fold(0u64, |acc, (_, len)| acc.saturating_add(*len));
+
     if args.dry_run {
         let (
             planned_packed_objects,
@@ -317,6 +356,12 @@ fn gc_repo_with_key_store(
             guard_blocked,
             blocking_orphans,
             rescued_revision: None,
+            oplog_ops_compacted: compaction.ops_compacted,
+            oplog_bytes_before: compaction.bytes_before,
+            oplog_bytes_after: compaction.bytes_after,
+            oplog_bytes_reclaimed: compaction.bytes_reclaimed,
+            archives_pruned: to_u64(archives_to_prune.len()),
+            archive_bytes_pruned: archive_bytes_planned,
         });
     }
 
@@ -391,6 +436,13 @@ fn gc_repo_with_key_store(
         store.remove_files(&discarded_paths)?
     };
 
+    let archive_paths: Vec<PathBuf> = archives_to_prune.into_iter().map(|(p, _)| p).collect();
+    let archive_stats = if archive_paths.is_empty() {
+        Default::default()
+    } else {
+        store.remove_files(&archive_paths)?
+    };
+
     let (metadata_bytes_after, metadata_files_after) = dir_usage(repo.dir())?;
 
     Ok(GcSummary {
@@ -419,6 +471,12 @@ fn gc_repo_with_key_store(
         guard_blocked,
         blocking_orphans,
         rescued_revision,
+        oplog_ops_compacted: compaction.ops_compacted,
+        oplog_bytes_before: compaction.bytes_before,
+        oplog_bytes_after: compaction.bytes_after,
+        oplog_bytes_reclaimed: compaction.bytes_reclaimed,
+        archives_pruned: archive_stats.files_removed,
+        archive_bytes_pruned: archive_stats.bytes_removed,
     })
 }
 
@@ -443,6 +501,7 @@ fn collect_reachable(
     pack_snapshot: &PackIndexSnapshot,
     verify: bool,
     retain_loose: bool,
+    retain_archived_checkpoints: bool,
 ) -> Result<(HashSet<ObjectId>, Vec<PreparedObject>), CliError> {
     let store = repo.store();
     let pool = BatchWorkerPool::new(MAX_OBJECT_WALK_WORKERS);
@@ -469,6 +528,12 @@ fn collect_reachable(
 
     for root in super::shelve_store::collect_gc_roots(repo)? {
         stack.push(root);
+    }
+
+    if retain_archived_checkpoints {
+        for cp_id in compact::collect_archived_checkpoint_objects(repo, ops) {
+            seen.insert(cp_id);
+        }
     }
 
     let mut batch: Vec<ObjectId> = Vec::with_capacity(OBJECT_WALK_BATCH_SIZE);
@@ -708,87 +773,4 @@ fn dir_usage(root: &Path) -> Result<(u64, u64), CliError> {
 
 fn to_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_discarded_sidecar_timestamps() {
-        assert_eq!(
-            parse_discarded_sidecar_ms("oplog.discarded-1700000000000-4096"),
-            Some(1_700_000_000_000)
-        );
-        assert_eq!(parse_discarded_sidecar_ms("oplog"), None);
-        assert_eq!(parse_discarded_sidecar_ms("oplog.discarded-abc-0"), None);
-        assert_eq!(parse_discarded_sidecar_ms("oplog.discarded-123-"), None);
-    }
-
-    #[test]
-    fn split_child_refs_separates_chunks_and_preserves_view_tags_and_multi_conflict() {
-        use pqvcs_kernel::encoding::Canonical;
-        use pqvcs_kernel::hash::HashAlgorithm;
-        use pqvcs_kernel::history::{ConflictOrigin, ConflictSide, EntryKind, MultiConflict, View};
-        use pqvcs_kernel::object::{Blob, FileManifest, InspectedObject};
-
-        let id = |tag: &[u8]| {
-            let bytes = Blob {
-                content: tag.to_vec(),
-            }
-            .encode()
-            .unwrap();
-            ObjectId::of_encoded(HashAlgorithm::Sha384, &bytes)
-        };
-
-        let wc = id(b"wc");
-        let branch = id(b"branch");
-        let tag = id(b"tag");
-        let view = View::new_with_tags(
-            wc.clone(),
-            vec![(b"main".to_vec(), branch.clone())],
-            vec![(b"v1.0".to_vec(), tag.clone())],
-        )
-        .unwrap();
-        let (children, chunks) = split_child_refs(InspectedObject::View(view).child_refs());
-        assert!(chunks.is_empty());
-        assert!(children.contains(&wc));
-        assert!(children.contains(&branch));
-        assert!(children.contains(&tag));
-
-        let base = id(b"base");
-        let add1 = id(b"add1");
-        let add2 = id(b"add2");
-        let mc = MultiConflict {
-            origin: ConflictOrigin::Merge,
-            bases: vec![ConflictSide::entry(EntryKind::File, base.clone())],
-            adds: vec![
-                ConflictSide::entry(EntryKind::File, add1.clone()),
-                ConflictSide::entry(EntryKind::File, add2.clone()),
-            ],
-        };
-        let (children, chunks) = split_child_refs(InspectedObject::MultiConflict(mc).child_refs());
-        assert!(chunks.is_empty());
-        assert!(children.contains(&base));
-        assert!(children.contains(&add1));
-        assert!(children.contains(&add2));
-
-        let chunk1 = id(b"chunk1");
-        let chunk2 = id(b"chunk2");
-        let manifest = FileManifest {
-            chunker_id: "fastcdc-2020".to_owned(),
-            params: pqvcs_kernel::chunk::ChunkerParams {
-                min: 65_536,
-                avg: 262_144,
-                max: 1_048_576,
-                normalization: 2,
-            },
-            total_length: 30,
-            chunks: vec![(chunk1.clone(), 10), (chunk2.clone(), 20)],
-        };
-        let (children, chunks) =
-            split_child_refs(InspectedObject::FileManifest(manifest).child_refs());
-        assert!(children.is_empty());
-        assert_eq!(chunks, vec![chunk1, chunk2]);
-    }
 }

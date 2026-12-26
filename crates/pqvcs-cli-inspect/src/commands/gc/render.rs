@@ -34,6 +34,20 @@ pub fn render(summary: &GcSummary) -> String {
             total_removable_files,
             total_removable_bytes,
         );
+        if summary.oplog_ops_compacted > 0 {
+            let _ = writeln!(
+                out,
+                "oplog: would compact {} operations into a checkpoint ({} bytes currently)",
+                summary.oplog_ops_compacted, summary.oplog_bytes_before,
+            );
+        }
+        if summary.archives_pruned > 0 {
+            let _ = writeln!(
+                out,
+                "oplog-archive: would prune {} archived prefix(es) ({} bytes)",
+                summary.archives_pruned, summary.archive_bytes_pruned,
+            );
+        }
         if summary.guard_blocked {
             let _ = writeln!(
                 out,
@@ -68,6 +82,23 @@ pub fn render(summary: &GcSummary) -> String {
             summary.metadata_files_before,
             summary.metadata_files_after,
         );
+        if summary.oplog_ops_compacted > 0 {
+            let _ = writeln!(
+                out,
+                "oplog: compacted {} operations ({} -> {} bytes, reclaimed {} bytes)",
+                summary.oplog_ops_compacted,
+                summary.oplog_bytes_before,
+                summary.oplog_bytes_after,
+                summary.oplog_bytes_reclaimed,
+            );
+        }
+        if summary.archives_pruned > 0 {
+            let _ = writeln!(
+                out,
+                "oplog-archive: pruned {} archived prefix(es) ({} bytes)",
+                summary.archives_pruned, summary.archive_bytes_pruned,
+            );
+        }
         if let Some(rev) = &summary.rescued_revision {
             let _ = writeln!(
                 out,
@@ -136,6 +167,12 @@ pub(crate) fn write_summary_json<S: json::JsonSink>(
             }
         });
         obj.field_opt_str("rescued_revision", summary.rescued_revision.as_deref());
+        obj.field_u64("oplog_ops_compacted", summary.oplog_ops_compacted);
+        obj.field_u64("oplog_bytes_before", summary.oplog_bytes_before);
+        obj.field_u64("oplog_bytes_after", summary.oplog_bytes_after);
+        obj.field_u64("oplog_bytes_reclaimed", summary.oplog_bytes_reclaimed);
+        obj.field_u64("archives_pruned", summary.archives_pruned);
+        obj.field_u64("archive_bytes_pruned", summary.archive_bytes_pruned);
     });
 }
 
@@ -224,6 +261,24 @@ pub fn summary_json(summary: &GcSummary) -> Json {
                 Some(rev) => Json::text(rev),
                 None => Json::Null,
             },
+        ),
+        (
+            "oplog_ops_compacted",
+            Json::Number(summary.oplog_ops_compacted),
+        ),
+        (
+            "oplog_bytes_before",
+            Json::Number(summary.oplog_bytes_before),
+        ),
+        ("oplog_bytes_after", Json::Number(summary.oplog_bytes_after)),
+        (
+            "oplog_bytes_reclaimed",
+            Json::Number(summary.oplog_bytes_reclaimed),
+        ),
+        ("archives_pruned", Json::Number(summary.archives_pruned)),
+        (
+            "archive_bytes_pruned",
+            Json::Number(summary.archive_bytes_pruned),
         ),
     ])
 }

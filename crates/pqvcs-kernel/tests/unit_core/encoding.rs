@@ -53,6 +53,7 @@ fn tag_table_matches_design() {
             DomainTag::HOSTED_POLICY_DECISION,
             "pqvcs/hosted-policy-decision/v1",
         ),
+        (DomainTag::OPLOG_CHECKPOINT, "pqvcs/oplog-checkpoint/v1"),
     ];
     assert_eq!(DomainTag::ALL.len(), expected.len());
     for ((tag, name), listed) in expected.iter().zip(DomainTag::ALL) {

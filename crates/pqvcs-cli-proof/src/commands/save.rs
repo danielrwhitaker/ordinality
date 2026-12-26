@@ -200,13 +200,25 @@ fn save_with_terminal_and_input(
             let wc_journal_stamp = file_stamp(&crate::wc::state::journal_path(&repo));
             let include = paths_for_repo(&repo, ctx.work_dir(), &args.include)?;
             let save_paths = paths_for_repo(&repo, ctx.work_dir(), &args.paths)?;
+            let needs_snapshot_op =
+                args.amend || !save_paths.is_empty() || hunk_selection.is_some();
             let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
-            let scan = crate::wc::scan::scan_revision_with_store(&repo, &idx, &include, &overlay)?;
+            let scan = crate::wc::scan::scan_revision_for_save_read_only(
+                &repo,
+                &idx,
+                &include,
+                &overlay,
+                needs_snapshot_op,
+            )?;
 
             let (view, current) = match &scan.changed {
-                Some((snap_view, snap_rev)) => {
-                    (snap_view.clone(), load_change(&overlay, snap_rev)?)
-                }
+                Some((snap_view, snap_rev)) => (
+                    snap_view.clone(),
+                    match scan.working_copy_change() {
+                        Some(change) => change.clone(),
+                        None => load_change(&overlay, snap_rev)?,
+                    },
+                ),
                 None => {
                     let view_id = view_id.clone().ok_or(KernelError::InvalidParams(
                         "save needs the init operation first",
@@ -382,6 +394,7 @@ fn save_with_terminal_and_input(
     let include = paths_for_repo(&repo, ctx.work_dir(), &args.include)?;
     let save_paths = paths_for_repo(&repo, ctx.work_dir(), &args.paths)?;
     let mut bridge = super::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
+    let needs_snapshot_op = args.amend || !save_paths.is_empty() || hunk_selection.is_some();
     let batch = repo.store().batch();
     let scan = if let Some(pre) = pre_editor_scan {
         let can_reuse = pre.scan.report.warnings.is_empty()
@@ -410,30 +423,43 @@ fn save_with_terminal_and_input(
             )?
         } else {
             drop(pre);
-            crate::wc::scan::scan_revision_with_store_and_context(
+            crate::wc::scan::scan_revision_for_save_with_context(
                 &repo,
                 &idx,
                 &include,
                 &batch,
                 Some(&mut bridge),
+                needs_snapshot_op,
             )?
         }
     } else {
-        crate::wc::scan::scan_revision_with_store_and_context(
+        crate::wc::scan::scan_revision_for_save_with_context(
             &repo,
             &idx,
             &include,
             &batch,
             Some(&mut bridge),
+            needs_snapshot_op,
         )?
     };
     print_snapshot_warnings(ctx, &scan.report);
+
+    let pre_scan_wc_rev = idx
+        .current_view()
+        .map(|view_id| -> Result<ObjectId, CliError> {
+            let v = load_view(repo.store(), view_id)?;
+            Ok(repo.workspace_working_copy(&v)?.clone())
+        })
+        .transpose()?;
 
     let (view, working_copy_rev, current) = match &scan.changed {
         Some((snap_view, snap_rev)) => (
             snap_view.clone(),
             snap_rev.clone(),
-            load_change(&batch, snap_rev)?,
+            match scan.working_copy_change() {
+                Some(change) => change.clone(),
+                None => load_change(&batch, snap_rev)?,
+            },
         ),
         None => {
             let view_id = idx
@@ -533,12 +559,17 @@ fn save_with_terminal_and_input(
         }
         let diff = diff_trees(&batch, Some(base_tree), &saved_tree, &empty_tree)?;
         let description = message.as_deref().unwrap_or("").as_bytes().to_vec();
+        let save_base_rev = if !needs_snapshot_op {
+            pre_scan_wc_rev.as_ref().unwrap_or(&working_copy_rev)
+        } else {
+            &working_copy_rev
+        };
         let (described, next, next_view) = stage_save_objects_with_trees_in_batch(
             &repo,
             &idx,
             &batch,
             &view,
-            &working_copy_rev,
+            save_base_rev,
             &current,
             &saved_tree,
             &current.tree,
@@ -568,7 +599,11 @@ fn save_with_terminal_and_input(
             signer: resolved,
             intent,
         };
-        let snapshot = if !args.amend && save_paths.is_empty() && scan.changed.is_some() {
+        let snapshot = if needs_snapshot_op
+            && !args.amend
+            && save_paths.is_empty()
+            && scan.changed.is_some()
+        {
             proof::capture_scan_with_store(&repo, &idx, &scan, capture_input, &batch)
         } else {
             let saved_changed = scan.changed.replace((next_view.clone(), described.clone()));
@@ -617,8 +652,8 @@ fn save_with_terminal_and_input(
 
     let save_created = [described, next];
     let snap_changed = scan.changed.clone();
-    let mut pending_ops = Vec::with_capacity(2);
-    if let Some((ref snap_view, ref snap_rev)) = snap_changed {
+    let mut pending_ops = Vec::with_capacity(if needs_snapshot_op { 2 } else { 1 });
+    if needs_snapshot_op && let Some((ref snap_view, ref snap_rev)) = snap_changed {
         pending_ops.push(PendingOp {
             op_type: op_type::SNAPSHOT,
             view: snap_view,

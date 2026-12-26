@@ -38,7 +38,7 @@ pub use hosted_policy::{
     MAX_HOSTED_POLICY_DECISION_FRAME_BYTES, MAX_HOSTED_POLICY_TARGET_BYTES,
 };
 pub use identity::{ApprovalRecord, ApproverRole, IdentityChange, IdentityRecord};
-pub use localop::{op_id, op_type, previous_operation_hash, LocalOperationRecord};
+pub use localop::{op_id, op_type, previous_operation_hash, LocalOperationRecord, OpLogCheckpoint};
 pub use stored::{PublicKeyFile, StoredRecord};
 pub use warrant_enforcement::{
     enforce_warrant, enforce_warrant_with_verified_delegation, AcceptedWarrantUse,
