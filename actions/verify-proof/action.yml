@@ -183,7 +183,11 @@ runs:
             | awk '{print $1}'
         )"
         target="$RUNNER_TEMP/ord-verify-proof-target"
-        bin="$target/release-dist/ord"
+        bin_name="ord"
+        if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+          bin_name="ord.exe"
+        fi
+        bin="$target/release-dist/$bin_name"
         stamp_file="$target/release-dist/ord.cache-stamp"
         build_stamp="${toolchain_hash}:${cargo_lock_hash}:${source_hash}"
         local_bin_hit="false"
@@ -191,6 +195,7 @@ runs:
           local_bin_hit="true"
         fi
         {
+          echo "bin-name=$bin_name"
           echo "toolchain-dir=$toolchain_dir"
           echo "toolchain-installed=$toolchain_installed"
           echo "toolchain-hash=$toolchain_hash"

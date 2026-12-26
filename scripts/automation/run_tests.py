@@ -207,6 +207,10 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/githooks_binary_replay_test.py": ("test_githooks",),
     "scripts/automation/githooks_parallel_test.py": ("test_githooks",),
     "scripts/automation/githooks_test_support.py": ("test_githooks",),
+    "scripts/automation/workflow_cache_keys_support.py": (
+        "test_ci_scope_workflow_contracts",
+        "test_workflow_cache_keys",
+    ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
         "test_check_debuginfo",
