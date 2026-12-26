@@ -2,9 +2,8 @@
 //! `pqvcs-cli-bridge-api`.
 
 use pqvcs_cli_bridge_api::{BridgeContext, ExportSummary, GitUnavailablePolicy};
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 
-use super::DynSignerAdapter;
 use crate::error::CliError;
 use crate::ops::OpIndex;
 use crate::repo::Repo;
@@ -33,7 +32,7 @@ pub fn finish_with_context(
     signer: &(impl SignerProvider + ?Sized),
     ctx: Option<&mut BridgeContext>,
 ) -> Result<(), CliError> {
-    pqvcs_cli_bridge_api::finish_with_context(repo, idx, &DynSignerAdapter(signer), ctx)
+    pqvcs_cli_bridge_api::finish_with_context(repo, idx, &DynSignerRef(signer), ctx)
 }
 
 /// Runs an explicit Git export for `ord git sync`, bypassing the fast-path
@@ -49,7 +48,7 @@ pub fn finish_sync_with_context(
     pqvcs_cli_bridge_api::finish_sync_with_context(
         repo,
         idx,
-        &DynSignerAdapter(signer),
+        &DynSignerRef(signer),
         ctx,
         unavailable_policy,
     )

@@ -34,7 +34,7 @@ use super::refs::{self, GitState, HeadUpdate, RefUpdate};
 use super::{GitUnavailablePolicy, MAX_EXPORT_MARKER_BYTES};
 use crate::bridge_context::{BridgeContext, BridgeContextGitExt, DesiredHead};
 use pqvcs_cli_core::display::escape;
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::{record, record_batch_coalesced, OpIndex, PendingOp};
 use pqvcs_cli_core::repo::{flush_dir, Repo};
 use pqvcs_cli_core::wc::portable::fold_key;
@@ -877,7 +877,7 @@ pub fn head_matches_plan(
 fn perform_index_update_with_barrier(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     git: &Git,
     cfg: &GitConfig,
     old_commit: Option<&GitId>,
@@ -1409,7 +1409,7 @@ fn apply_carried_deletions(
 fn import_interference_if_needed(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     cfg: &GitConfig,
     source: Option<&GitState>,
     actual: &GitState,
@@ -1445,7 +1445,7 @@ fn export_sync_already_recorded(idx: &OpIndex, sync_id: &ObjectId, cursor: usize
 fn record_export_operation(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     format: pqvcs_kernel::git::ObjectFormat,
     state: GitState,
     commits: &[ObjectId],
@@ -1467,7 +1467,7 @@ fn record_export_operation(
 fn record_export_operation_with_barrier(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     format: pqvcs_kernel::git::ObjectFormat,
     state: GitState,
     commits: &[ObjectId],
@@ -1572,7 +1572,7 @@ pub fn export_with_context_and_policy(
     match export_once(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         mapping,
         expected.as_ref(),
         ctx.as_deref_mut(),
@@ -1603,7 +1603,7 @@ pub fn export_with_context_and_policy(
             reimport_and_export(
                 repo,
                 idx,
-                signer,
+                &DynSignerRef(signer),
                 3,
                 format,
                 expected,
@@ -1630,7 +1630,7 @@ pub fn export_with_context_and_policy(
 fn reimport_and_export(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     imports_left: usize,
     format: pqvcs_kernel::git::ObjectFormat,
     mut expected: Option<GitState>,
@@ -1741,7 +1741,7 @@ fn reimport_and_export(
 fn restore_sync_point(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     sync_id: Option<&ObjectId>,
 ) -> Result<(), CliError> {
     let Some(sync_id) = sync_id.filter(|id| idx.git_syncs().last() != Some(*id)) else {

@@ -119,6 +119,12 @@ strip = "symbols"
 lto = "thin"
 codegen-units = 1
 
+[profile.release.package.clap_builder]
+opt-level = "s"
+
+[profile.release.package.clap_complete]
+opt-level = "s"
+
 [profile.release-debug]
 inherits = "release"
 debug = "line-tables-only"
@@ -174,6 +180,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release-dist.package.clap]
+opt-level = "s"
+
+[profile.release-dist.package.clap_builder]
 opt-level = "s"
 
 [profile.release-dist.package.clap_complete]

@@ -27,7 +27,7 @@ use super::{
     RESCUE_DESCRIPTION,
 };
 use pqvcs_cli_core::display::escape;
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::{record, OpIndex};
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::wc::portable::is_hfs_repository_alias;
@@ -390,7 +390,7 @@ fn rescue_parent(store: &dyn ObjectStore, idx: &OpIndex) -> Result<ObjectId, Cli
 pub(super) fn record_rescue_operation(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     revision: &ObjectId,
 ) -> Result<(), CliError> {
     if idx.creator(revision).is_some() {
@@ -415,6 +415,29 @@ pub fn ensure_rescue(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
+    git: &Git,
+    cfg: &GitConfig,
+    staged_tree: &GitId,
+    base: Option<(&GitId, &ObjectId)>,
+    marker: &mut Marker,
+) -> Result<(), CliError> {
+    ensure_rescue_dyn(
+        repo,
+        idx,
+        &DynSignerRef(signer),
+        git,
+        cfg,
+        staged_tree,
+        base,
+        marker,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ensure_rescue_dyn(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &dyn SignerProvider,
     git: &Git,
     cfg: &GitConfig,
     staged_tree: &GitId,

@@ -4,7 +4,7 @@ use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::record::op_type;
 
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::CliError;
@@ -44,7 +44,7 @@ pub fn resume_export(
     resume_export_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         false,
         GitUnavailablePolicy::WarnAndContinue,
         None,
@@ -59,7 +59,14 @@ pub fn resume_export_with_unavailable_policy(
     signer: &(impl SignerProvider + ?Sized),
     unavailable_policy: GitUnavailablePolicy,
 ) -> Result<(), CliError> {
-    resume_export_with_policy(repo, idx, signer, false, unavailable_policy, None)
+    resume_export_with_policy(
+        repo,
+        idx,
+        &DynSignerRef(signer),
+        false,
+        unavailable_policy,
+        None,
+    )
 }
 
 /// Same as [`resume_export`], reusing and invalidating cached colocated probe
@@ -73,7 +80,7 @@ pub fn resume_export_with_context(
     resume_export_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         false,
         GitUnavailablePolicy::WarnAndContinue,
         Some(ctx),
@@ -89,7 +96,14 @@ pub fn resume_export_with_context_and_unavailable_policy(
     ctx: &mut crate::bridge_context::BridgeContext,
     unavailable_policy: GitUnavailablePolicy,
 ) -> Result<(), CliError> {
-    resume_export_with_policy(repo, idx, signer, false, unavailable_policy, Some(ctx))
+    resume_export_with_policy(
+        repo,
+        idx,
+        &DynSignerRef(signer),
+        false,
+        unavailable_policy,
+        Some(ctx),
+    )
 }
 
 /// Resumes an interrupted export for a recovery command (`ord undo`,
@@ -104,7 +118,7 @@ pub fn resume_export_for_recovery(
     resume_export_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         true,
         GitUnavailablePolicy::WarnAndContinue,
         None,
@@ -122,7 +136,7 @@ pub fn resume_export_for_recovery_with_context(
     resume_export_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         true,
         GitUnavailablePolicy::WarnAndContinue,
         Some(ctx),
@@ -132,7 +146,7 @@ pub fn resume_export_for_recovery_with_context(
 fn resume_export_with_policy(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     allow_supersede_ref_conflict: bool,
     unavailable_policy: GitUnavailablePolicy,
     mut ctx: Option<&mut crate::bridge_context::BridgeContext>,

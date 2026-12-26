@@ -67,7 +67,7 @@ impl Json {
         out
     }
 
-    fn write_to<S: JsonSink>(&self, out: &mut S) {
+    fn write_to(&self, out: &mut dyn JsonSink) {
         match self {
             Self::Null => out.push_str("null"),
             Self::Bool(true) => out.push_str("true"),
@@ -322,77 +322,63 @@ pub struct JsonObject<'a, S = String> {
 }
 
 impl<S: JsonSink> JsonObject<'_, S> {
+    #[inline]
     fn begin_field(&mut self, key: &str) {
-        if self.has_entries {
-            self.out.push_char(',');
-        } else {
-            self.has_entries = true;
-        }
-        write_json_string_to(key, self.out);
-        self.out.push_char(':');
+        begin_field_dyn(self.out, &mut self.has_entries, key);
     }
 
     /// Write a `null` object member.
+    #[inline]
     pub fn field_null(&mut self, key: &str) {
-        self.begin_field(key);
-        self.out.push_str("null");
+        field_null_dyn(self.out, &mut self.has_entries, key);
     }
 
     /// Write a boolean object member.
+    #[inline]
     pub fn field_bool(&mut self, key: &str, value: bool) {
-        self.begin_field(key);
-        self.out.push_str(if value { "true" } else { "false" });
+        field_bool_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a nonnegative integer object member.
+    #[inline]
     pub fn field_u64(&mut self, key: &str, value: u64) {
-        self.begin_field(key);
-        write_json_u64_to(value, self.out);
+        field_u64_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a nullable nonnegative integer object member (`null` when `None`).
+    #[inline]
     pub fn field_opt_u64(&mut self, key: &str, value: Option<u64>) {
-        self.begin_field(key);
-        match value {
-            Some(n) => write_json_u64_to(n, self.out),
-            None => self.out.push_str("null"),
-        }
+        field_opt_u64_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a signed integer object member.
+    #[inline]
     pub fn field_i64(&mut self, key: &str, value: i64) {
-        self.begin_field(key);
-        write_json_i64_to(value, self.out);
+        field_i64_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a nullable signed integer object member (`null` when `None`).
+    #[inline]
     pub fn field_opt_i64(&mut self, key: &str, value: Option<i64>) {
-        self.begin_field(key);
-        match value {
-            Some(n) => write_json_i64_to(n, self.out),
-            None => self.out.push_str("null"),
-        }
+        field_opt_i64_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a string object member.
+    #[inline]
     pub fn field_str(&mut self, key: &str, value: &str) {
-        self.begin_field(key);
-        write_json_string_to(value, self.out);
+        field_str_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a nullable string object member (`null` when `None`).
+    #[inline]
     pub fn field_opt_str(&mut self, key: &str, value: Option<&str>) {
-        self.begin_field(key);
-        match value {
-            Some(text) => write_json_string_to(text, self.out),
-            None => self.out.push_str("null"),
-        }
+        field_opt_str_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a [`Json`] value object member.
+    #[inline]
     pub fn field_value(&mut self, key: &str, value: &Json) {
-        self.begin_field(key);
-        value.write_to(self.out);
+        field_value_dyn(self.out, &mut self.has_entries, key, value);
     }
 
     /// Write a nested object member.
@@ -430,57 +416,51 @@ pub struct JsonArray<'a, S = String> {
 }
 
 impl<S: JsonSink> JsonArray<'_, S> {
+    #[inline]
     fn begin_item(&mut self) {
-        if self.has_items {
-            self.out.push_char(',');
-        } else {
-            self.has_items = true;
-        }
+        begin_item_dyn(self.out, &mut self.has_items);
     }
 
     /// Write a `null` array element.
+    #[inline]
     pub fn null(&mut self) {
-        self.begin_item();
-        self.out.push_str("null");
+        item_null_dyn(self.out, &mut self.has_items);
     }
 
     /// Write a boolean array element.
+    #[inline]
     pub fn bool(&mut self, value: bool) {
-        self.begin_item();
-        self.out.push_str(if value { "true" } else { "false" });
+        item_bool_dyn(self.out, &mut self.has_items, value);
     }
 
     /// Write a nonnegative integer array element.
+    #[inline]
     pub fn u64(&mut self, value: u64) {
-        self.begin_item();
-        write_json_u64_to(value, self.out);
+        item_u64_dyn(self.out, &mut self.has_items, value);
     }
 
     /// Write a signed integer array element.
+    #[inline]
     pub fn i64(&mut self, value: i64) {
-        self.begin_item();
-        write_json_i64_to(value, self.out);
+        item_i64_dyn(self.out, &mut self.has_items, value);
     }
 
     /// Write a string array element.
+    #[inline]
     pub fn str(&mut self, value: &str) {
-        self.begin_item();
-        write_json_string_to(value, self.out);
+        item_str_dyn(self.out, &mut self.has_items, value);
     }
 
     /// Write a nullable string array element (`null` when `None`).
+    #[inline]
     pub fn opt_str(&mut self, value: Option<&str>) {
-        self.begin_item();
-        match value {
-            Some(text) => write_json_string_to(text, self.out),
-            None => self.out.push_str("null"),
-        }
+        item_opt_str_dyn(self.out, &mut self.has_items, value);
     }
 
     /// Write a [`Json`] value array element.
+    #[inline]
     pub fn value(&mut self, value: &Json) {
-        self.begin_item();
-        value.write_to(self.out);
+        item_value_dyn(self.out, &mut self.has_items, value);
     }
 
     /// Write a nested object array element.
@@ -510,12 +490,137 @@ impl<S: JsonSink> JsonArray<'_, S> {
     }
 }
 
+fn begin_field_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str) {
+    if *has_entries {
+        out.push_char(',');
+    } else {
+        *has_entries = true;
+    }
+    write_json_string_to(key, out);
+    out.push_char(':');
+}
+
+fn field_null_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str) {
+    begin_field_dyn(out, has_entries, key);
+    out.push_str("null");
+}
+
+fn field_bool_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str, value: bool) {
+    begin_field_dyn(out, has_entries, key);
+    out.push_str(if value { "true" } else { "false" });
+}
+
+fn field_u64_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str, value: u64) {
+    begin_field_dyn(out, has_entries, key);
+    write_json_u64_to(value, out);
+}
+
+fn field_opt_u64_dyn(
+    out: &mut dyn JsonSink,
+    has_entries: &mut bool,
+    key: &str,
+    value: Option<u64>,
+) {
+    begin_field_dyn(out, has_entries, key);
+    match value {
+        Some(n) => write_json_u64_to(n, out),
+        None => out.push_str("null"),
+    }
+}
+
+fn field_i64_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str, value: i64) {
+    begin_field_dyn(out, has_entries, key);
+    write_json_i64_to(value, out);
+}
+
+fn field_opt_i64_dyn(
+    out: &mut dyn JsonSink,
+    has_entries: &mut bool,
+    key: &str,
+    value: Option<i64>,
+) {
+    begin_field_dyn(out, has_entries, key);
+    match value {
+        Some(n) => write_json_i64_to(n, out),
+        None => out.push_str("null"),
+    }
+}
+
+fn field_str_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str, value: &str) {
+    begin_field_dyn(out, has_entries, key);
+    write_json_string_to(value, out);
+}
+
+fn field_opt_str_dyn(
+    out: &mut dyn JsonSink,
+    has_entries: &mut bool,
+    key: &str,
+    value: Option<&str>,
+) {
+    begin_field_dyn(out, has_entries, key);
+    match value {
+        Some(text) => write_json_string_to(text, out),
+        None => out.push_str("null"),
+    }
+}
+
+fn field_value_dyn(out: &mut dyn JsonSink, has_entries: &mut bool, key: &str, value: &Json) {
+    begin_field_dyn(out, has_entries, key);
+    value.write_to(out);
+}
+
+fn begin_item_dyn(out: &mut dyn JsonSink, has_items: &mut bool) {
+    if *has_items {
+        out.push_char(',');
+    } else {
+        *has_items = true;
+    }
+}
+
+fn item_null_dyn(out: &mut dyn JsonSink, has_items: &mut bool) {
+    begin_item_dyn(out, has_items);
+    out.push_str("null");
+}
+
+fn item_bool_dyn(out: &mut dyn JsonSink, has_items: &mut bool, value: bool) {
+    begin_item_dyn(out, has_items);
+    out.push_str(if value { "true" } else { "false" });
+}
+
+fn item_u64_dyn(out: &mut dyn JsonSink, has_items: &mut bool, value: u64) {
+    begin_item_dyn(out, has_items);
+    write_json_u64_to(value, out);
+}
+
+fn item_i64_dyn(out: &mut dyn JsonSink, has_items: &mut bool, value: i64) {
+    begin_item_dyn(out, has_items);
+    write_json_i64_to(value, out);
+}
+
+fn item_str_dyn(out: &mut dyn JsonSink, has_items: &mut bool, value: &str) {
+    begin_item_dyn(out, has_items);
+    write_json_string_to(value, out);
+}
+
+fn item_opt_str_dyn(out: &mut dyn JsonSink, has_items: &mut bool, value: Option<&str>) {
+    begin_item_dyn(out, has_items);
+    match value {
+        Some(text) => write_json_string_to(text, out),
+        None => out.push_str("null"),
+    }
+}
+
+fn item_value_dyn(out: &mut dyn JsonSink, has_items: &mut bool, value: &Json) {
+    begin_item_dyn(out, has_items);
+    value.write_to(out);
+}
+
 /// Write a nonnegative integer into `out` in base 10 without heap allocation.
 pub fn write_json_u64(value: u64, out: &mut String) {
     write_json_u64_to(value, out);
 }
 
-fn write_json_u64_to<S: JsonSink>(mut value: u64, out: &mut S) {
+fn write_json_u64_to(mut value: u64, out: &mut dyn JsonSink) {
     if value == 0 {
         out.push_char('0');
         return;
@@ -542,14 +647,14 @@ pub fn write_json_i64(value: i64, out: &mut String) {
     write_json_i64_to(value, out);
 }
 
-fn write_json_i64_to<S: JsonSink>(value: i64, out: &mut S) {
+fn write_json_i64_to(value: i64, out: &mut dyn JsonSink) {
     if value < 0 {
         out.push_char('-');
     }
     write_json_u64_to(value.unsigned_abs(), out);
 }
 
-fn write_control_escape_to<S: JsonSink>(byte: u8, out: &mut S) {
+fn write_control_escape_to(byte: u8, out: &mut dyn JsonSink) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let hi = usize::from(byte >> 4);
     let lo = usize::from(byte & 0x0f);
@@ -565,7 +670,7 @@ pub fn write_json_string(value: &str, out: &mut String) {
     write_json_string_to(value, out);
 }
 
-fn write_json_string_to<S: JsonSink>(value: &str, out: &mut S) {
+fn write_json_string_to(value: &str, out: &mut dyn JsonSink) {
     out.push_char('"');
     let bytes = value.as_bytes();
     let mut start = 0usize;
@@ -599,17 +704,38 @@ fn write_json_string_to<S: JsonSink>(value: &str, out: &mut S) {
     out.push_char('"');
 }
 
+fn write_success_envelope_prefix(out: &mut dyn JsonSink, schema: &str, command: &str) {
+    out.push_str("{\"schema\":");
+    write_json_string_to(schema, out);
+    out.push_str(",\"command\":");
+    write_json_string_to(command, out);
+    out.push_str(",\"ok\":true,\"data\":");
+}
+
+fn write_error_envelope_prefix(
+    out: &mut dyn JsonSink,
+    schema: &str,
+    command: &str,
+    kind: &str,
+    message: &str,
+) {
+    out.push_str("{\"schema\":");
+    write_json_string_to(schema, out);
+    out.push_str(",\"command\":");
+    write_json_string_to(command, out);
+    out.push_str(",\"ok\":false,\"error\":{");
+    let mut has_entries = false;
+    field_str_dyn(out, &mut has_entries, "kind", kind);
+    field_str_dyn(out, &mut has_entries, "message", message);
+}
+
 fn write_success_envelope_into<S: JsonSink>(
     writer: &mut JsonWriter<S>,
     schema: &str,
     command: &str,
     write_data: impl FnOnce(&mut JsonWriter<S>),
 ) {
-    writer.out.push_str("{\"schema\":");
-    write_json_string_to(schema, &mut writer.out);
-    writer.out.push_str(",\"command\":");
-    write_json_string_to(command, &mut writer.out);
-    writer.out.push_str(",\"ok\":true,\"data\":");
+    write_success_envelope_prefix(&mut writer.out, schema, command);
     write_data(writer);
     writer.out.push_str("}\n");
 }
@@ -622,17 +748,11 @@ fn write_error_envelope_into<S: JsonSink>(
     message: &str,
     write_extra: impl FnOnce(&mut JsonObject<'_, S>),
 ) {
-    writer.out.push_str("{\"schema\":");
-    write_json_string_to(schema, &mut writer.out);
-    writer.out.push_str(",\"command\":");
-    write_json_string_to(command, &mut writer.out);
-    writer.out.push_str(",\"ok\":false,\"error\":{");
+    write_error_envelope_prefix(&mut writer.out, schema, command, kind, message);
     let mut err_obj = JsonObject {
         out: &mut writer.out,
-        has_entries: false,
+        has_entries: true,
     };
-    err_obj.field_str("kind", kind);
-    err_obj.field_str("message", message);
     write_extra(&mut err_obj);
     writer.out.push_str("}}\n");
 }
@@ -685,11 +805,7 @@ pub fn try_success_envelope_stream<E>(
     write_data: impl FnOnce(&mut JsonWriter) -> Result<(), E>,
 ) -> Result<String, E> {
     let mut writer = JsonWriter::with_capacity(capacity);
-    writer.out.push_str("{\"schema\":");
-    write_json_string_to(schema, &mut writer.out);
-    writer.out.push_str(",\"command\":");
-    write_json_string_to(command, &mut writer.out);
-    writer.out.push_str(",\"ok\":true,\"data\":");
+    write_success_envelope_prefix(&mut writer.out, schema, command);
     write_data(&mut writer)?;
     writer.out.push_str("}\n");
     Ok(writer.into_string())

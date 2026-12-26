@@ -491,6 +491,35 @@ def _parse_rust_structs_and_enums(
     return structs, enums
 
 
+def _extract_dispatch_metadata(dispatch_rs: Path) -> tuple[set[str], dict[str, list[str]]]:
+    """Extract (group_cmd_names, cmd_name -> aliases) from `crates/pqvcs-cli/src/cli/dispatch.rs`."""
+    if not dispatch_rs.is_file():
+        return set(), {}
+    text = _strip_rust_comments(dispatch_rs.read_text(encoding="utf-8"))
+    group_cmds: set[str] = set()
+    aliases: dict[str, list[str]] = {}
+
+    group_match = re.search(r"\bfn\s+is_group\b[^{]*\{", text)
+    if group_match:
+        group_body = _extract_brace_block(text, group_match.end() - 1)
+        for ident in re.findall(r"\bSelf::([A-Z][A-Za-z0-9_]*)\b", group_body):
+            group_cmds.add(_pascal_to_kebab(ident))
+
+    about_match = re.search(r"\bfn\s+apply_about\b[^{]*\{", text)
+    if about_match:
+        about_body = _extract_brace_block(text, about_match.end() - 1)
+        for arm in re.split(r"\bSelf::", about_body)[1:]:
+            ident_match = re.match(r"([A-Z][A-Za-z0-9_]*)\s*=>", arm)
+            if not ident_match:
+                continue
+            cmd_name = _pascal_to_kebab(ident_match.group(1))
+            found = re.findall(r'\.(?:visible_)?alias\(\s*"([^"]+)"\s*\)', arm)
+            if found:
+                aliases[cmd_name] = found
+
+    return group_cmds, aliases
+
+
 def load_ord_cli_schema(
     cli_rs: Path = CLI_RS,
     commands_dir: Path | Sequence[Path] = CLI_COMMAND_DIRS,
@@ -499,6 +528,7 @@ def load_ord_cli_schema(
     if not cli_rs.exists():
         raise FileNotFoundError(f"CLI definition not found: {cli_rs}")
     structs, enums = _parse_rust_structs_and_enums(cli_rs, commands_dir)
+    dispatch_groups, dispatch_aliases = _extract_dispatch_metadata(cli_rs.parent / "cli" / "dispatch.rs")
 
     def resolve_struct(
         struct_name: str, seen: set[str] | None = None
@@ -526,6 +556,9 @@ def load_ord_cli_schema(
     if "Cli" in structs:
         cli_flags, _, _, _ = resolve_struct("Cli")
         global_flags.update(cli_flags)
+    if "GlobalArgs" in structs:
+        global_arg_flags, _, _, _ = resolve_struct("GlobalArgs")
+        global_flags.update(global_arg_flags)
 
     def build_enum_commands(enum_name: str, seen_enums: set[str] | None = None) -> dict[str, CommandSpec]:
         visited = set() if seen_enums is None else set(seen_enums)
@@ -533,13 +566,15 @@ def load_ord_cli_schema(
             return {}
         visited.add(enum_name)
         result: dict[str, CommandSpec] = {}
+        is_top_command = enum_name == "Command"
         for cmd_name, (payload_type, is_subcmd) in enums[enum_name].items():
+            effective_subcmd = is_subcmd or (is_top_command and cmd_name in dispatch_groups)
             if payload_type is None:
-                result[cmd_name] = CommandSpec(
+                spec = CommandSpec(
                     name=cmd_name, flags={}, has_positional=False, positional_requires=None, subcommands={}
                 )
-            elif is_subcmd and payload_type in enums:
-                result[cmd_name] = CommandSpec(
+            elif effective_subcmd and payload_type in enums:
+                spec = CommandSpec(
                     name=cmd_name,
                     flags={},
                     has_positional=False,
@@ -549,7 +584,7 @@ def load_ord_cli_schema(
             elif payload_type in structs:
                 sflags, spos, spos_req, ssub = resolve_struct(payload_type)
                 subcmds = build_enum_commands(ssub, visited) if ssub else {}
-                result[cmd_name] = CommandSpec(
+                spec = CommandSpec(
                     name=cmd_name,
                     flags=sflags,
                     has_positional=spos,
@@ -557,9 +592,13 @@ def load_ord_cli_schema(
                     subcommands=subcmds,
                 )
             else:
-                result[cmd_name] = CommandSpec(
+                spec = CommandSpec(
                     name=cmd_name, flags={}, has_positional=True, positional_requires=None, subcommands={}
                 )
+            result[cmd_name] = spec
+            if is_top_command:
+                for alias in dispatch_aliases.get(cmd_name, ()):
+                    result[alias] = spec
         return result
 
     return global_flags, build_enum_commands("Command")

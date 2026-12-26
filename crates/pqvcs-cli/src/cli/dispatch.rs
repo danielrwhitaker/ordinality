@@ -422,7 +422,8 @@ impl TopCommand {
                 .long_about(None),
             Self::Hosted => cmd
                 .about("Manage local-only enrollment pins, signed policies, and sync gates (no remote server)")
-                .long_about("Manage local-only enrollment pins, signed policies, and sync gates (no remote server).\n\nThese subcommands manage local pins and policy state and never contact a remote host."),
+                .long_about("Manage local-only enrollment pins, signed policies, and sync gates (no remote server).\n\nThese subcommands manage local pins and policy state and never contact a remote host.")
+                .hide(true),
             Self::Git => cmd
                 .about("Set up, sync, fetch, push, or inspect commit mappings for a colocated Git repository")
                 .long_about(None),
@@ -443,7 +444,8 @@ impl TopCommand {
                 .long_about(None),
             Self::Rehearse => cmd
                 .about("Rehearse integrating several candidates without changing anything")
-                .long_about(None),
+                .long_about(None)
+                .hide(true),
             Self::Bisect => cmd
                 .about("Binary-search revision history to isolate a regression without recording operations")
                 .long_about(None),
@@ -812,6 +814,46 @@ pub(super) fn targets_proof_verify(args: &[OsString]) -> bool {
     )
 }
 
+pub(super) fn build_full_command() -> ClapCommand {
+    let mut root = GlobalArgs::augment_args(ClapCommand::new("ord"))
+        .version(version::CLAP_VERSION)
+        .about("Local-first signed, undoable version control with Git colocation, coding-agent attribution, and offline proof verification")
+        .long_about(
+            "Local-first signed, undoable version control with Git colocation, coding-agent attribution, and offline proof verification.\n\nEarly developer preview: runs locally with no remote server or daemon, contacting the network only for `ord git fetch`, `ord git push`, and `ord rehearse --github`. Every change is recorded as a signed operation, and `ord undo` takes it back.",
+        )
+        .arg_required_else_help(true)
+        .subcommand_required(true)
+        .after_help(CLI_AFTER_HELP);
+    for top in TopCommand::ALL {
+        root = root.subcommand(build_top_subcommand(top, None));
+    }
+    root
+}
+
+pub(super) fn extract_full_cli(matches: &clap::ArgMatches) -> Result<Cli, clap::Error> {
+    let global = GlobalArgs::from_arg_matches(matches)?;
+    let Some((sub_name, sub_matches)) = matches.subcommand() else {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::MissingSubcommand,
+            "missing subcommand",
+        ));
+    };
+    let Some(top) = TopCommand::from_name(sub_name) else {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::InvalidSubcommand,
+            format!("unrecognized subcommand '{sub_name}'"),
+        ));
+    };
+    let Some(command) = extract_top_command(StageOneMatch { top, child: None }, sub_matches)?
+    else {
+        return Err(clap::Error::raw(
+            clap::error::ErrorKind::MissingSubcommand,
+            "missing subcommand",
+        ));
+    };
+    Ok(Cli { global, command })
+}
+
 pub(super) fn parse_cli_from(args: &[OsString]) -> Result<Cli, clap::Error> {
     let clap_color = resolve_clap_color_choice(args);
     if let Some(stage_one) = scan_stage_one(args) {
@@ -830,5 +872,5 @@ pub(super) fn parse_cli_from(args: &[OsString]) -> Result<Cli, clap::Error> {
     }
     let matches =
         apply_clap_color(super::build_cli_command(), clap_color).try_get_matches_from(args)?;
-    Cli::from_arg_matches(&matches)
+    extract_full_cli(&matches)
 }

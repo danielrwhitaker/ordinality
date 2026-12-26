@@ -32,7 +32,7 @@ use super::{
 };
 use crate::bridge_context::{set_mapping_or_sync_point, BridgeContextGitExt};
 use pqvcs_cli_core::display::escape;
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::{record, OpIndex};
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::wc::state::{Entry, PathState, WcState};
@@ -1389,7 +1389,7 @@ enum ImportOutcome {
 fn import_impl(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     baseline: Option<&GitSyncRecord>,
     publish: Option<&GitSyncRecord>,
     mut ctx: Option<&mut crate::bridge_context::BridgeContext>,
@@ -1650,7 +1650,7 @@ pub fn import(
     import_impl(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         None,
         None,
         None,
@@ -1669,7 +1669,7 @@ pub fn import_with_summary(
     Ok(outcome_to_summary(import_impl(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         None,
         None,
         None,
@@ -1689,7 +1689,7 @@ pub fn import_with_context_and_policy(
     Ok(outcome_to_summary(import_impl(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         None,
         None,
         Some(ctx),
@@ -1703,7 +1703,7 @@ pub fn import_with_context_and_policy(
 pub(crate) fn import_with_baseline(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     baseline: Option<&GitSyncRecord>,
 ) -> Result<(), CliError> {
     import_impl(
@@ -1726,7 +1726,7 @@ pub(crate) fn import_with_baseline(
 pub(crate) fn import_transient(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     baseline: Option<&GitSyncRecord>,
     publish: Option<&GitSyncRecord>,
     policy: GitUnavailablePolicy,

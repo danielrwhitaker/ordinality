@@ -146,6 +146,15 @@ jobs:
             fi
           done
 
+      - name: Check ord binary size and ELF budget (Linux x86_64)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          python3 scripts/check-ord-binary-budget.py --dist-bin "target/${TARGET}/release-dist/ord"
+
       - name: Package Unix release archives
         if: matrix.archive_ext == 'tar.gz'
         shell: bash

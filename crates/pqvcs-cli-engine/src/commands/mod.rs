@@ -48,7 +48,7 @@ pub use self::bridge_finish::{
     finish, finish_sync_with_context, finish_with_context, has_colocated_git,
 };
 use crate::error::CliError;
-use crate::keys::{KeyStoreProvider, SignerProvider, VerifiedKeyStore};
+use crate::keys::{DynSignerRef, KeyStoreProvider, SignerProvider, VerifiedKeyStore};
 use crate::ops::OpIndex;
 pub use crate::ops::{open_index_read_only, open_index_write};
 use crate::repo::Repo;
@@ -75,16 +75,11 @@ pub fn register_dead_run_closer(closer: DeadRunCloser) {
 fn close_dead_runs_via_hook(
     repo: &Repo,
     idx: &mut OpIndex,
-    key_store: &(impl KeyStoreProvider + ?Sized),
-    signer: &(impl SignerProvider + ?Sized),
+    key_store: &dyn KeyStoreProvider,
+    signer: &dyn SignerProvider,
 ) -> Result<(), CliError> {
     if let Some(closer) = DEAD_RUN_CLOSER.get() {
-        closer(
-            repo,
-            idx,
-            &DynKeyStoreAdapter(key_store),
-            &DynSignerAdapter(signer),
-        )?;
+        closer(repo, idx, key_store, signer)?;
     }
     Ok(())
 }
@@ -94,18 +89,6 @@ struct DynKeyStoreAdapter<'a, K: KeyStoreProvider + ?Sized>(&'a K);
 impl<K: KeyStoreProvider + ?Sized> KeyStoreProvider for DynKeyStoreAdapter<'_, K> {
     fn verify_for_repo(&self, repo_root: &Path) -> Result<VerifiedKeyStore<'_>, CliError> {
         self.0.verify_for_repo(repo_root)
-    }
-}
-
-pub(super) struct DynSignerAdapter<'a, S: SignerProvider + ?Sized>(pub(super) &'a S);
-
-impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerAdapter<'_, S> {
-    fn resolve(&self) -> Result<&crate::keys::Signer, CliError> {
-        self.0.resolve()
-    }
-
-    fn verified_key_store(&self) -> Option<&VerifiedKeyStore<'_>> {
-        self.0.verified_key_store()
     }
 }
 
@@ -124,8 +107,8 @@ pub fn prepare_before_snapshot(
     prepare_before_snapshot_with_policy(
         repo,
         idx,
-        signer,
-        key_store,
+        &DynSignerRef(signer),
+        &DynKeyStoreAdapter(key_store),
         ExportResumePolicy::Strict,
         GitUnavailablePolicy::WarnAndContinue,
         close_dead_runs_via_hook,
@@ -133,33 +116,27 @@ pub fn prepare_before_snapshot(
     .map(|(_, ctx)| ctx)
 }
 
-fn prepare_before_snapshot_with_policy<S, K, F>(
+fn prepare_before_snapshot_with_policy(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &S,
-    key_store: &K,
+    signer: &dyn SignerProvider,
+    key_store: &dyn KeyStoreProvider,
     resume_policy: ExportResumePolicy,
     unavailable_policy: GitUnavailablePolicy,
-    close_dead_runs: F,
-) -> Result<(ImportSummary, BridgeContext), CliError>
-where
-    S: SignerProvider + ?Sized,
-    K: KeyStoreProvider + ?Sized,
-    F: FnOnce(&Repo, &mut OpIndex, &K, &S) -> Result<(), CliError>,
-{
+    close_dead_runs: DeadRunCloser,
+) -> Result<(ImportSummary, BridgeContext), CliError> {
     let (_, mut cached_state) = wc::checkout::retry_pending_with_state(repo, idx, signer)?;
     if wc::checkout::resume_report(repo, idx, signer)?.is_some() {
         cached_state = None;
     }
     let mut ctx = BridgeContext::default();
     let colocated = pqvcs_cli_bridge_api::is_colocated(repo, Some(&mut ctx));
-    let dyn_signer = DynSignerAdapter(signer);
     if colocated {
         let ops_before = idx.ops().len();
         pqvcs_cli_bridge_api::resume_export(
             repo,
             idx,
-            &dyn_signer,
+            signer,
             &mut ctx,
             resume_policy,
             unavailable_policy,
@@ -181,7 +158,7 @@ where
         let summary = pqvcs_cli_bridge_api::import_before_snapshot(
             repo,
             idx,
-            &dyn_signer,
+            signer,
             &mut ctx,
             unavailable_policy,
         )?;
@@ -242,8 +219,8 @@ pub fn prepare_for_recovery(
     let (_, mut ctx) = prepare_before_snapshot_with_policy(
         repo,
         idx,
-        signer,
-        key_store,
+        &DynSignerRef(signer),
+        &DynKeyStoreAdapter(key_store),
         ExportResumePolicy::AllowRecoverySupersede,
         GitUnavailablePolicy::WarnAndContinue,
         close_dead_runs_via_hook,
@@ -264,8 +241,8 @@ pub fn prepare_sync(
     let (import_summary, mut ctx) = prepare_before_snapshot_with_policy(
         repo,
         idx,
-        signer,
-        key_store,
+        &DynSignerRef(signer),
+        &DynKeyStoreAdapter(key_store),
         ExportResumePolicy::Strict,
         unavailable_policy,
         close_dead_runs_via_hook,
