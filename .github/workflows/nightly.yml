@@ -32,6 +32,10 @@ jobs:
         run: |
           cargo test --workspace --locked -- atc12_at09_
           cargo test --workspace --locked -- df02_storage_performance
+      - name: Build release ord and run live prototype CLI audit
+        run: |
+          cargo build --locked --release -p pqvcs-cli --bin ord
+          python3 docs/prototypes/prototype_audit.py --exec-ord-bin target/release/ord
 
   tier4_milestone_python:
     name: nightly (docs/m4..m8 python suites)

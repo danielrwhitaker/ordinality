@@ -1,15 +1,17 @@
 //! Repository lock acquisition with jittered exponential backoff and
 //! best-effort `.ord/lock.info` holder metadata.
 
-use std::fs::{self, File, TryLockError};
-use std::io::{Read, Write};
+use std::fs::{File, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::CliError;
-use crate::temp_name;
 
-use super::{open_file_nofollow, parse_size, FileAccess, LockMode};
+use super::{
+    check_file_owner, flush_dir, open_file_nofollow, parse_size, FileAccess, LockMode,
+    OwnerCheckSubject, Repo,
+};
 
 /// How long a command waits for the lock by default (Requirement 6.8).
 pub(super) const LOCK_WAIT: Duration = Duration::from_secs(30);
@@ -58,11 +60,73 @@ pub(super) mod lock_would_block_hook {
 }
 
 /// Best-effort lock-holder metadata parsed from `.ord/lock.info`.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct LockHolderInfo {
-    pid: Option<u32>,
-    command: Option<String>,
-    timestamp: Option<u64>,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LockHolderInfo {
+    /// Process ID of the active write-lock holder, when recorded.
+    pub pid: Option<u32>,
+    /// Command label of the active write-lock holder, when recorded.
+    pub command: Option<String>,
+    /// Unix timestamp (seconds) when the write lock was acquired, when recorded.
+    pub timestamp: Option<u64>,
+}
+
+impl Repo {
+    /// Reads best-effort write-lock holder metadata from this workspace's
+    /// `.ord/lock.info` without following symlinks and with a strict 512-byte
+    /// cap. Returns an empty [`LockHolderInfo`] when absent or unreadable.
+    pub fn read_lock_info(&self) -> LockHolderInfo {
+        read_lock_info(&self.workspace_dir.join(LOCK_INFO_FILE))
+    }
+}
+
+/// Opens `lock_path` without following symlinks, recreating it safely via
+/// `File::create_new` when missing, and verifies ownership via `check_owner`.
+pub(crate) fn open_or_create_lock_file(
+    workspace_dir: &Path,
+    lock_path: &Path,
+    access: FileAccess,
+    check_owner: &mut impl FnMut(&Path, &OwnerCheckSubject) -> Result<(), CliError>,
+) -> Result<File, CliError> {
+    let (file, meta) = match open_file_nofollow(lock_path, access) {
+        Ok(opened) => opened,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            match File::create_new(lock_path) {
+                Ok(created) => {
+                    created
+                        .sync_all()
+                        .map_err(|se| CliError::io(lock_path, se))?;
+                    flush_dir(workspace_dir)?;
+                }
+                Err(ce) if ce.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(ce) => return Err(CliError::io(lock_path, ce)),
+            }
+            open_file_nofollow(lock_path, access).map_err(|oe| CliError::io(lock_path, oe))?
+        }
+        Err(e) => return Err(CliError::io(lock_path, e)),
+    };
+    check_file_owner(lock_path, &file, &meta, check_owner)?;
+    Ok(file)
+}
+
+/// Like [`open_or_create_lock_file`], verifying ownership against the current
+/// process owner.
+pub(crate) fn open_or_create_lock_file_current_owner(
+    workspace_dir: &Path,
+    lock_path: &Path,
+    access: FileAccess,
+) -> Result<File, CliError> {
+    #[cfg(unix)]
+    let uid = rustix::process::geteuid().as_raw();
+    #[cfg(unix)]
+    let mut check_owner =
+        |path: &Path, metadata: &std::fs::Metadata| super::require_owner(path, metadata, uid);
+    #[cfg(windows)]
+    let checker = super::WindowsOwnerChecker::current_process();
+    #[cfg(windows)]
+    let mut check_owner = |path: &Path, file: &File| checker.check_handle(path, file);
+    #[cfg(not(any(unix, windows)))]
+    let mut check_owner = |_: &Path, _: &std::fs::Metadata| Ok(());
+    open_or_create_lock_file(workspace_dir, lock_path, access, &mut check_owner)
 }
 
 /// Computes the jittered backoff sleep duration and the next base interval (ms).
@@ -81,8 +145,10 @@ fn next_backoff_sleep(base_ms: u64, rand_u64: u64, remaining: Duration) -> (Dura
     (sleep, next_base)
 }
 
-/// Atomically writes write-lock holder metadata to `.ord/lock.info` (best-effort).
-pub(crate) fn write_lock_info(repo_dir: &Path, lock_info_path: &Path, command: Option<&str>) {
+/// Overwrites write-lock holder metadata in `.ord/lock.info` in place
+/// (best-effort) and returns the open handle so [`super::Repo`] can truncate
+/// and close it on drop without unlinking.
+pub(crate) fn write_lock_info(lock_info_path: &Path, command: Option<&str>) -> Option<File> {
     let mut payload = format!("pid = {}\n", std::process::id());
     if let Some(cmd) = command {
         let sanitized: String = cmd
@@ -98,23 +164,25 @@ pub(crate) fn write_lock_info(repo_dir: &Path, lock_info_path: &Path, command: O
     if let Ok(since_epoch) = SystemTime::now().duration_since(UNIX_EPOCH) {
         payload.push_str(&format!("timestamp = {}\n", since_epoch.as_secs()));
     }
-    if payload.len() as u64 > MAX_LOCK_INFO_LEN {
-        return;
+    let len = u64::try_from(payload.len()).ok()?;
+    if len > MAX_LOCK_INFO_LEN {
+        return None;
     }
-    let Ok((temp_path, mut file)) =
-        temp_name::create_temp_file(repo_dir, |suffix| format!("lock.info.tmp-{suffix}"))
-    else {
-        return;
+    let mut file = match open_file_nofollow(lock_info_path, FileAccess::ReadWrite) {
+        Ok((file, _)) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            File::create_new(lock_info_path).ok()?
+        }
+        Err(_) => return None,
     };
-    if file.write_all(payload.as_bytes()).is_err() {
-        drop(file);
-        let _ = fs::remove_file(&temp_path);
-        return;
+    if file.seek(SeekFrom::Start(0)).is_err()
+        || file.write_all(payload.as_bytes()).is_err()
+        || file.set_len(len).is_err()
+    {
+        let _ = file.set_len(0);
+        return None;
     }
-    drop(file);
-    if pqvcs_kernel::atomic_rename::rename_with_retry(&temp_path, lock_info_path).is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
+    Some(file)
 }
 
 /// Reads and parses `.ord/lock.info` without following symlinks and with a

@@ -86,7 +86,8 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
             build_body,
         )
         self.assertIn("uses: ./actions/setup-rust-toolchain", build_body)
-        self.assertIn("- name: Cache sccache", build_body)
+        self.assertIn("- name: Restore sccache cache", build_body)
+        self.assertIn("- name: Save sccache cache", build_body)
         self.assertIn("- name: Restore packed Cargo registry cache", build_body)
         self.assertIn("- name: Restore AWS-LC static prefix cache", build_body)
         self.assertIn("- name: Restore target cache", build_body)
@@ -119,7 +120,8 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
         )
         for forbidden_in_shard in (
             "setup-rust-toolchain",
-            "Cache sccache",
+            "Restore sccache cache",
+            "Save sccache cache",
             "Configure sccache",
             "sccache-probe.ps1",
             "sccache --show-stats",
@@ -142,6 +144,7 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
 
     def test_check_ps1_pr_core_archive_and_weighted_sharding_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
+        pr_core_text = (ROOT / "scripts" / "check-pr-core.ps1").read_text(encoding="utf-8")
         self.assertIn("$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore)", text)
         self.assertIn(
             "if (-not $isDeferred8WayArchiveShard -and -not $CiPrCore) {",
@@ -153,19 +156,19 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
         )
         self.assertIn(
             'Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }',
-            text,
+            pr_core_text,
         )
         self.assertIn(
             'Step "cargo nextest list (precomputed Windows PR core shard list)" {',
-            text,
+            pr_core_text,
         )
         self.assertIn(
-            "Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot",
-            text,
+            "Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot -runnerThreads $shardRunnerThreads",
+            pr_core_text,
         )
         self.assertNotIn(
             '$prCorePartitionArgs = @("--partition", "count:${CiShard}/${CiShardCount}")',
-            text,
+            text + pr_core_text,
         )
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")

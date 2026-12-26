@@ -25,3 +25,6 @@ clap.workspace = true
 name = "pqvcs-bench-compare"
 path = "src/compare_main.rs"
 test = false
+
+[lints]
+workspace = true
