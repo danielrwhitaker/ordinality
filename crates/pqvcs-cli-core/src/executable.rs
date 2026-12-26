@@ -130,7 +130,7 @@ pub fn command_for(program: &OsStr, current_dir: Option<&Path>) -> Command {
 
 /// Finds a PowerShell interpreter on `PATH`, preferring `pwsh` over
 /// `powershell` and honoring thread-local environment overrides.
-pub fn find_powershell() -> Option<PathBuf> {
+fn find_powershell() -> Option<PathBuf> {
     find_on_path(OsStr::new("pwsh")).or_else(|| find_on_path(OsStr::new("powershell")))
 }
 

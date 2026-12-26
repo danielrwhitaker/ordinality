@@ -394,8 +394,12 @@ fn update_stale(_args: &WorkspaceUpdateStaleArgs, ctx: &RunContext) -> Result<()
     let mut idx = super::open_index_write(&repo)?;
     let key_store = crate::keys::device_key_store()?;
     let mut notice = ctx.stderr_writer();
-    let signer =
-        crate::keys::current_signer_with_notice(&repo, &key_store, SystemClock.now(), &mut notice)?;
+    let signer = pqvcs_cli_core::keys::current_signer_with_notice(
+        &repo,
+        &key_store,
+        SystemClock.now(),
+        &mut notice,
+    )?;
 
     let view_id = idx
         .current_view()
