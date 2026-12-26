@@ -17,6 +17,7 @@ pub mod objects;
 pub mod refs;
 pub mod submodule;
 pub mod sync;
+pub mod upstream;
 pub mod validate;
 
 /// How colocated Git import, export, and recovery handle a missing/unsupported

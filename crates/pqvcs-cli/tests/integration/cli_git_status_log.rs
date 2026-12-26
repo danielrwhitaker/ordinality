@@ -463,4 +463,108 @@ mod tests {
             lines.join("\n")
         );
     }
+
+    #[test]
+    fn clean_tracked_status_spawns_zero_git_children_when_synced_and_ahead() {
+        let (ord, _bare, _peer) =
+            crate::git_commands::setup_colocated_with_bare_remote("git-status-zero-spawn");
+
+        // Warm config-cache with an initial status run.
+        let warm = String::from_utf8(
+            pqvcs_cli_test_support::git::ok_ord_in_process(&ord, &["status"]).stdout,
+        )
+        .unwrap();
+        assert!(warm.contains("tracking origin/main, up to date"), "{warm}");
+
+        let log_path = ord.work().parent().unwrap().join("status-git-spawns.log");
+        let real_git_path = pqvcs_cli_git::git::binary::find_on_path().unwrap();
+        let bin_dir =
+            pqvcs_cli_git::git::binary::test_support::TestDir::new_executable("status-zero-spawn");
+        #[cfg(not(windows))]
+        let unix = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&log_path),
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&real_git_path),
+        );
+        #[cfg(not(windows))]
+        let windows = String::new();
+        #[cfg(windows)]
+        let unix = String::new();
+        #[cfg(windows)]
+        let windows = {
+            let batch_path = |path: &std::path::Path| {
+                let text = path.to_string_lossy().into_owned();
+                text.strip_prefix(r"\\?\")
+                    .map_or_else(|| text.clone(), str::to_owned)
+            };
+            format!(
+                "@echo off\r\necho %* >> \"{}\"\r\n\"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+                batch_path(&log_path),
+                batch_path(&real_git_path),
+            )
+        };
+        let wrapper = pqvcs_cli_git::git::binary::test_support::fake_git(
+            bin_dir.path(),
+            "git-status-log",
+            &unix,
+            &windows,
+        );
+        let mut env = pqvcs_cli_git::git::binary::test_support::EnvGuard::new();
+        env.set("ORD_GIT", &wrapper);
+
+        // Refresh config-cache once for the wrapper executable path.
+        let _ = pqvcs_cli_test_support::git::ok_ord_in_process(&ord, &["status"]);
+
+        // 1. Clean synced tracked `ord status` and `ord status --no-snapshot` spawn zero Git children.
+        fs::write(&log_path, b"").unwrap();
+        let synced = String::from_utf8(
+            pqvcs_cli_test_support::git::ok_ord_in_process(&ord, &["status"]).stdout,
+        )
+        .unwrap();
+        assert!(
+            synced.contains("tracking origin/main, up to date"),
+            "{synced}"
+        );
+        let spawns = fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(
+            spawns.trim().is_empty(),
+            "clean synced tracked `ord status` must spawn zero git children, got:\n{spawns}"
+        );
+
+        fs::write(&log_path, b"").unwrap();
+        let synced_ro = String::from_utf8(
+            pqvcs_cli_test_support::git::ok_ord_in_process(&ord, &["status", "--no-snapshot"])
+                .stdout,
+        )
+        .unwrap();
+        assert!(
+            synced_ro.contains("tracking origin/main, up to date"),
+            "{synced_ro}"
+        );
+        let spawns_ro = fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(
+            spawns_ro.trim().is_empty(),
+            "clean synced tracked `ord status --no-snapshot` must spawn zero git children, got:\n{spawns_ro}"
+        );
+
+        // 2. Advance local branch by 2 loose commits; clean tracked `ord status` spawns zero Git children.
+        for i in 1..=2 {
+            fs::write(ord.work().join(format!("ahead-{i}.txt")), format!("{i}\n")).unwrap();
+            pqvcs_cli_test_support::git::ok_ord_in_process(
+                &ord,
+                &["save", "-m", &format!("ahead {i}")],
+            );
+        }
+        fs::write(&log_path, b"").unwrap();
+        let ahead = String::from_utf8(
+            pqvcs_cli_test_support::git::ok_ord_in_process(&ord, &["status"]).stdout,
+        )
+        .unwrap();
+        assert!(ahead.contains("tracking origin/main, ahead 2)"), "{ahead}");
+        let spawns_ahead = fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(
+            spawns_ahead.trim().is_empty(),
+            "clean ahead tracked `ord status` must spawn zero git children, got:\n{spawns_ahead}"
+        );
+    }
 }

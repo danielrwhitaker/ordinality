@@ -326,15 +326,39 @@ pub struct BridgeConfig {
     pub object_format: ObjectFormat,
 }
 
+#[cfg(debug_assertions)]
+std::thread_local! {
+    static BRIDGE_CONFIG_ACCESSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Resets the thread-local `.ord/git/config` access counter for tests.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn reset_config_access_count() {
+    BRIDGE_CONFIG_ACCESSES.with(|c| c.set(0));
+}
+
+/// Returns the number of `.ord/git/config` stat/read accesses (`is_colocated`
+/// and `read_config`) recorded on the current thread.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn config_access_count() -> usize {
+    BRIDGE_CONFIG_ACCESSES.with(std::cell::Cell::get)
+}
+
 /// Whether the Repository was colocated: `.ord/git/config` is present
 /// (Requirement 4.8). It is written last, so a setup that stopped early
 /// leaves the Bridge off.
 pub fn is_colocated(repo: &Repo) -> bool {
+    #[cfg(debug_assertions)]
+    BRIDGE_CONFIG_ACCESSES.with(|c| c.set(c.get().saturating_add(1)));
     is_real_file(&config_path(repo))
 }
 
 /// Reads `.ord/git/config`, or `None` when the Repository isn't colocated.
 pub fn read_config(repo: &Repo) -> Result<Option<BridgeConfig>, CliError> {
+    #[cfg(debug_assertions)]
+    BRIDGE_CONFIG_ACCESSES.with(|c| c.set(c.get().saturating_add(1)));
     let path = config_path(repo);
     match read_bounded(&path, MAX_BRIDGE_CONFIG_BYTES) {
         Ok(BoundedFile::Bytes(bytes)) => parse_config(&bytes).map(Some),

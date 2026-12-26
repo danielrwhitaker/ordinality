@@ -1,7 +1,6 @@
 //! `ord status` (Requirements 8.11, 10.8, 11.4).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::OsStr;
 use std::io::Write;
 
 use clap::Args;
@@ -25,6 +24,7 @@ use crate::error::CliError;
 use crate::git::binary::Git;
 use crate::git::config::{self, FoundGitConfig, GitConfig};
 use crate::git::refs::{self, GitState};
+use crate::git::upstream::{self, UpstreamStatus};
 use crate::git::{index, submodule, MAX_EXPORT_MARKER_BYTES};
 use crate::helpers::load_view;
 use crate::ops::OpIndex;
@@ -467,16 +467,6 @@ mod attributes;
 use self::attributes::status_attributes;
 use self::attributes::LazyStatusAttributes;
 
-/// Upstream tracking status for the attached Git branch.
-struct UpstreamStatus {
-    /// Upstream ref name (with `refs/remotes/` stripped when applicable).
-    name: Vec<u8>,
-    /// Commits reachable from local branch but not upstream.
-    ahead: u64,
-    /// Commits reachable from upstream but not local branch.
-    behind: u64,
-}
-
 /// What `ord status` learned about the colocated Git repository.
 enum GitObservation {
     /// The Bridge can read Git.
@@ -563,7 +553,7 @@ fn observe_git(
             state
         }
     };
-    let upstream = observe_upstream(&git, &state);
+    let upstream = upstream::observe_upstream(&git, &config, &state);
     let operation = index::in_progress(git.git_dir())?;
     let sparse_file = bridge.sparse_checkout_exists(&dot_git);
     let sparse = if !config.sparse_checkout && !sparse_file {
@@ -602,97 +592,6 @@ fn observe_git(
         sparse,
         pending_index,
     }))
-}
-
-#[cfg(unix)]
-fn os_ref_name(name: &[u8]) -> Option<&OsStr> {
-    use std::os::unix::ffi::OsStrExt;
-    Some(OsStr::from_bytes(name))
-}
-
-#[cfg(not(unix))]
-fn os_ref_name(name: &[u8]) -> Option<&OsStr> {
-    std::str::from_utf8(name).ok().map(OsStr::new)
-}
-
-/// Computes ahead/behind commit counts for the attached local branch against
-/// its configured Git upstream ref, returning `None` when no upstream is set
-/// or the upstream ref does not exist locally yet.
-fn observe_upstream(git: &Git, state: &GitState) -> Option<UpstreamStatus> {
-    let HeadState::Attached(local_ref) = &state.head else {
-        return None;
-    };
-    let local_oid = state.refs.get(local_ref)?;
-    // Fast path: avoid spawning `git` on repositories with no branch upstream
-    // tracking configured (preserves zero-child `ord status` on the no-change path).
-    if let Ok(BoundedFile::Bytes(cfg)) = read_bounded(
-        &git.git_dir().join("config"),
-        crate::git::MAX_GIT_CONFIG_BYTES,
-    ) {
-        let lower = cfg.to_ascii_lowercase();
-        let has_branch_section = lower.windows(b"[branch ".len()).any(|w| w == b"[branch ");
-        let has_merge_key = lower.windows(b"merge".len()).any(|w| w == b"merge");
-        if !has_branch_section || !has_merge_key {
-            return None;
-        }
-    }
-    let local_ref_os = os_ref_name(local_ref)?;
-    let upstream_out = git
-        .run(
-            &[
-                OsStr::new("for-each-ref"),
-                OsStr::new("--format=%(upstream)"),
-                OsStr::new("--"),
-                local_ref_os,
-            ],
-            b"",
-        )
-        .ok()?;
-    let upstream_ref = upstream_out
-        .split(|&b| b == b'\n')
-        .next()
-        .unwrap_or_default();
-    if upstream_ref.is_empty() {
-        return None;
-    }
-    let upstream_oid = state.refs.get(upstream_ref)?;
-    let display_name = upstream_ref
-        .strip_prefix(b"refs/remotes/")
-        .or_else(|| upstream_ref.strip_prefix(b"refs/heads/"))
-        .unwrap_or(upstream_ref)
-        .to_vec();
-    if local_oid == upstream_oid {
-        return Some(UpstreamStatus {
-            name: display_name,
-            ahead: 0,
-            behind: 0,
-        });
-    }
-    let range = format!(
-        "{}...{}",
-        hex::encode(local_oid.bytes()),
-        hex::encode(upstream_oid.bytes())
-    );
-    let counts_out = git
-        .run(
-            &[
-                OsStr::new("rev-list"),
-                OsStr::new("--left-right"),
-                OsStr::new("--count"),
-                OsStr::new(&range),
-            ],
-            b"",
-        )
-        .ok()?;
-    let line = std::str::from_utf8(&counts_out).ok()?.trim();
-    let mut parts = line.split_ascii_whitespace();
-    let ahead: u64 = parts.next()?.parse().ok()?;
-    let behind: u64 = parts.next()?.parse().ok()?;
-    Some(UpstreamStatus {
-        name: display_name,
-        ahead,
-        behind,
-    })
 }
 
 /// Whether `.ord/git/export-pending` records a pending Git index update.

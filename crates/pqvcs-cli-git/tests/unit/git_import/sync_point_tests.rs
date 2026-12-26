@@ -69,9 +69,12 @@ fn steady_state_drift_checks_and_import_skip_full_mapping_decode_with_10000_comm
     let cache_len = fs::metadata(&cache_path).unwrap().len() as usize;
     assert!(cache_len > 1_500_000);
 
-    // 1. Steady-state has_pending_import reads only the header prefix.
+    // 1. Steady-state has_pending_import reads only the header prefix and accesses
+    //    .ord/git/config at most once.
     mapping::reset_cache_read_counts();
+    colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
     assert_eq!(mapping::header_cache_read_count(), 1);
     assert_eq!(mapping::full_cache_read_count(), 0);
     assert!(mapping::last_header_read_bytes() < 1024);
@@ -170,7 +173,9 @@ fn packed_lightweight_tag_verifies_from_sync_point_without_loading_full_mapping(
     v1[7] = 1;
     fs::write(&cache_path, &v1).unwrap();
     mapping::reset_cache_read_counts();
+    colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
     assert_eq!(fs::read(&cache_path).unwrap(), v1);
 }
 
@@ -186,40 +191,56 @@ fn has_pending_import_handles_missing_corrupt_and_non_regular_bridge_config() {
     git(&repo_root, &["commit", "-qm", "one"]);
 
     init(&mut f);
-    // 1. Missing .ord/git/config -> not colocated, returns Ok(false).
+    // 1. Missing .ord/git/config -> not colocated, returns Ok(false) with 1 access.
+    colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
 
-    // 2. Valid colocated repo -> Ok(false) when synced, Ok(true) after drift.
+    // 2. Valid colocated repo -> Ok(false) when synced (cached and cache miss), 1 access each.
     colocate::colocate(&f.repo).unwrap();
     import(&f.repo, &mut f.idx, &f.device).unwrap();
     let _ = mapping::load(&f.repo, &f.idx).unwrap();
     mapping::reset_cache_read_counts();
+    colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
     assert_eq!(mapping::header_cache_read_count(), 1);
     assert_eq!(mapping::full_cache_read_count(), 0);
 
-    // 3. Malformed .ord/git/config -> returns Err(CliError::GitData(_)).
+    let cache_path = f.repo.dir().join("git").join("mapping-cache");
+    let _ = fs::remove_file(&cache_path);
+    colocate::reset_config_access_count();
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
+
+    // 3. Malformed .ord/git/config -> returns Err(CliError::GitData(_)) with 1 access.
     let cfg_path = colocate::config_path(&f.repo);
     let original_cfg = fs::read(&cfg_path).unwrap();
     fs::write(&cfg_path, b"not valid bridge config\n").unwrap();
+    colocate::reset_config_access_count();
     assert!(matches!(
         has_pending_import(&f.repo, &f.idx),
         Err(pqvcs_cli_core::CliError::GitData(_))
     ));
+    assert_eq!(colocate::config_access_count(), 1);
 
-    // 4. Non-regular .ord/git/config (directory) -> returns Err(CliError::GitData(_)).
+    // 4. Non-regular .ord/git/config (directory) -> returns Err(CliError::GitData(_)) with 1 access.
     fs::remove_file(&cfg_path).unwrap();
     fs::create_dir(&cfg_path).unwrap();
+    colocate::reset_config_access_count();
     assert!(matches!(
         has_pending_import(&f.repo, &f.idx),
         Err(pqvcs_cli_core::CliError::GitData(_))
     ));
+    assert_eq!(colocate::config_access_count(), 1);
 
-    // Restore valid config and verify drift detection still works.
+    // Restore valid config and verify drift detection still works with 1 access.
     fs::remove_dir(&cfg_path).unwrap();
     fs::write(&cfg_path, &original_cfg).unwrap();
     fs::write(repo_root.join("file.txt"), "two\n").unwrap();
     git(&repo_root, &["add", "file.txt"]);
     git(&repo_root, &["commit", "-qm", "two"]);
+    colocate::reset_config_access_count();
     assert!(has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
 }
