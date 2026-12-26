@@ -42,7 +42,7 @@ use crate::repo::{flush_dir, LockMode, Repo};
 use crate::wc::checkout;
 use crate::wc::overlay::ScanOverlayStore;
 use crate::wc::scan::scan_revision_with_store;
-use crate::wc::state::{self as wc_state, Entry, WcRecords, WcState};
+use crate::wc::state::{self as wc_state, Entry, WcState};
 use crate::wc::tree::{build_tree, EmptyDirs, TreeCache};
 
 const MAX_BACKUP_ATTEMPTS: u32 = 1000;
@@ -520,8 +520,8 @@ fn sync_working_copy_to_view(
         Ok(state) if !state.records.is_empty() => {
             let flat: BTreeMap<Vec<u8>, Entry> = state
                 .records
-                .into_iter()
-                .filter_map(|(path, rec)| rec.state.entry().map(|entry| (path, entry)))
+                .iter()
+                .filter_map(|(path, rec)| rec.state.entry().map(|entry| (path.to_vec(), entry)))
                 .collect();
             repo.with_store_batch(|batch| build_tree(batch, &flat))?
         }
@@ -758,11 +758,7 @@ fn rebuild_wc_state_from_view_and_disk(
 
     let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
     let scan = scan_revision_with_store(repo, idx, &[], &overlay)?;
-    let mut kept_records = WcRecords::new();
-    for (path, rec) in scan.state.records.into_iter() {
-        if old_entries.get(path.as_slice()) == rec.state.entry().as_ref() {
-            kept_records.insert(path, rec);
-        }
-    }
+    let mut kept_records = scan.state.records;
+    kept_records.retain(|path, rec| old_entries.get(path) == rec.state.entry().as_ref());
     WcState::from_parts(scan.state.written_ms, kept_records).save(repo)
 }

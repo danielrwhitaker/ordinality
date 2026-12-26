@@ -11,9 +11,9 @@ use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
 use pqvcs_kernel::store::ObjectStore;
 
 use crate::error::CliError;
-use crate::wc::state::Entry;
+use crate::wc::state::{Entry, FlatEntries};
 
-use super::{TreeBudget, TreeCache, TreeStats};
+use super::{tree_entry_to_entry, EmptyDirs, TreeBudget, TreeCache, TreeStats};
 
 #[derive(Default)]
 struct TreePatchNode<'a> {
@@ -22,6 +22,114 @@ struct TreePatchNode<'a> {
 }
 
 impl TreeCache<'_> {
+    /// Flattens `root_id` into arena-backed [`FlatEntries`] while populating
+    /// this [`TreeCache`] with every decoded [`Tree`] and post-order
+    /// [`TreeStats`] encountered, using a single reusable path buffer.
+    pub fn flatten_entries(
+        &mut self,
+        root_id: &ObjectId,
+        out: &mut FlatEntries,
+        opaque: Option<&mut Vec<Vec<u8>>>,
+        empty_dirs: EmptyDirs,
+    ) -> Result<(), CliError> {
+        let root = self.load(root_id)?;
+        let mut path_buf = Vec::new();
+        let _ = self.flatten_entries_at(
+            root_id,
+            &root,
+            &mut path_buf,
+            out,
+            opaque,
+            empty_dirs,
+            &mut TreeBudget::default(),
+        )?;
+        out.finish_unsorted();
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn flatten_entries_at(
+        &mut self,
+        tree_id: &ObjectId,
+        tree: &Tree,
+        path_buf: &mut Vec<u8>,
+        out: &mut FlatEntries,
+        mut opaque: Option<&mut Vec<Vec<u8>>>,
+        empty_dirs: EmptyDirs,
+        budget: &mut TreeBudget,
+    ) -> Result<Option<TreeStats>, CliError> {
+        budget.enter(tree, path_buf)?;
+        let mut stats = Some(TreeStats::default());
+        let prev_len = path_buf.len();
+        for entry in tree.entries() {
+            if prev_len > 0 {
+                path_buf.push(b'/');
+            }
+            path_buf.extend_from_slice(&entry.name);
+            if entry.kind == EntryKind::Directory {
+                if let Some(sub) = self.try_load(&entry.target)? {
+                    if !matches!(empty_dirs, EmptyDirs::Keep) || !sub.entries().is_empty() {
+                        let child_stats = self.flatten_entries_at(
+                            &entry.target,
+                            &sub,
+                            path_buf,
+                            out,
+                            opaque.as_deref_mut(),
+                            empty_dirs,
+                            budget,
+                        )?;
+                        match (stats.as_mut(), child_stats) {
+                            (Some(parent_stats), Some(child_stats)) => {
+                                if parent_stats
+                                    .add_entry(entry.name.len(), Some(child_stats))
+                                    .is_err()
+                                {
+                                    stats = None;
+                                }
+                            }
+                            _ => {
+                                stats = None;
+                            }
+                        }
+                        path_buf.truncate(prev_len);
+                        continue;
+                    }
+                    let empty_stats = TreeStats::default();
+                    self.stats.insert(entry.target.clone(), Some(empty_stats));
+                    if let Some(parent_stats) = stats.as_mut()
+                        && parent_stats
+                            .add_entry(entry.name.len(), Some(empty_stats))
+                            .is_err()
+                    {
+                        stats = None;
+                    }
+                } else {
+                    self.stats.insert(entry.target.clone(), None);
+                    if let Some(parent_stats) = stats.as_mut()
+                        && parent_stats.add_entry(entry.name.len(), None).is_err()
+                    {
+                        stats = None;
+                    }
+                }
+            } else if let Some(parent_stats) = stats.as_mut()
+                && parent_stats.add_entry(entry.name.len(), None).is_err()
+            {
+                stats = None;
+            }
+            if matches!(entry.kind, EntryKind::Directory | EntryKind::Submodule)
+                && let Some(opaque) = opaque.as_deref_mut()
+            {
+                opaque.push(path_buf.clone());
+            }
+            out.push_unsorted(path_buf, tree_entry_to_entry(entry));
+            path_buf.truncate(prev_len);
+        }
+        if let Some(tree_stats) = stats {
+            self.stats.insert(tree_id.clone(), Some(tree_stats));
+        }
+        Ok(stats)
+    }
+
     /// Incrementally patches `old_root` with a sorted map of inserted, updated
     /// (`Some(entry)`), and deleted (`None`) leaf paths, writing only affected
     /// ancestor [`Tree`] objects to `write_store` and enforcing [`TreeBudget`]

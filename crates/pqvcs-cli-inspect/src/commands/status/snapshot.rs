@@ -1,7 +1,5 @@
 //! Snapshot tree state reuse for `ord status`.
 
-use std::collections::BTreeMap;
-
 use pqvcs_kernel::history::{Change, EntryKind, View};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
@@ -12,14 +10,14 @@ use crate::error::CliError;
 use crate::helpers::load_view;
 use crate::ops::OpIndex;
 use crate::repo::Repo;
-use crate::wc::state::Entry;
+use crate::wc::state::FlatEntries;
 use crate::wc::tree::{EmptyDirs, TreeCache};
 
 pub(super) struct ResolvedStatusSnapshot<'a> {
     pub(super) view: View,
     pub(super) change: Change,
     pub(super) cache: TreeCache<'a>,
-    pub(super) current_entries: BTreeMap<Vec<u8>, Entry>,
+    pub(super) current_entries: FlatEntries,
 }
 
 pub(super) fn resolve_status_snapshot<'a>(
@@ -44,13 +42,13 @@ pub(super) fn resolve_status_snapshot<'a>(
                 // Preserve EmptyDirs::Omit semantics: filter out empty-directory
                 // markers that the snapshot scan retained under EmptyDirs::Keep.
                 let mut empty_dir_paths = Vec::new();
-                for (path, entry) in &entries {
+                for (path, entry) in entries.iter() {
                     if entry.kind == EntryKind::Directory && cache.is_empty_dir_entry(entry)? {
-                        empty_dir_paths.push(path.clone());
+                        empty_dir_paths.push(path.to_vec());
                     }
                 }
-                for path in empty_dir_paths {
-                    entries.remove(&path);
+                for path in &empty_dir_paths {
+                    entries.remove(path);
                 }
                 return Ok(ResolvedStatusSnapshot {
                     view: snapshot.view,
@@ -64,8 +62,8 @@ pub(super) fn resolve_status_snapshot<'a>(
     };
     let change = load_change(store, repo.workspace_working_copy(&view)?)?;
     let mut cache = TreeCache::new(store);
-    let mut current_entries = BTreeMap::new();
-    cache.flatten(&change.tree, &mut current_entries, None, EmptyDirs::Omit)?;
+    let mut current_entries = FlatEntries::new();
+    cache.flatten_entries(&change.tree, &mut current_entries, None, EmptyDirs::Omit)?;
     Ok(ResolvedStatusSnapshot {
         view,
         change,

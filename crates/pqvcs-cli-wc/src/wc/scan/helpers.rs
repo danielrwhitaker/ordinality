@@ -15,7 +15,7 @@ use pqvcs_kernel::store::ObjectStore;
 
 use crate::wc::ignore::{git_excludes, ExcludeSource, IgnoreRules};
 use crate::wc::portable::Problem;
-use crate::wc::state::{Entry, PathState, WcRecord, WcState, WcStateDelta};
+use crate::wc::state::{FlatEntries, PathState, WcRecord, WcState, WcStateDelta};
 use crate::wc::tree::SnapshotTreeState;
 use pqvcs_cli_core::display::escape;
 use pqvcs_cli_core::error::CliError;
@@ -326,7 +326,7 @@ impl<R: io::Read> io::Read for ReusableBufReader<'_, R> {
 
 pub(super) fn build_watch_seen<'a>(
     opaque: &'a [Vec<u8>],
-    old: &'a BTreeMap<Vec<u8>, Entry>,
+    old: &'a FlatEntries,
     old_state: &'a WcState,
 ) -> HashSet<&'a [u8]> {
     let mut watch_seen: HashSet<&'a [u8]> = HashSet::new();
@@ -338,14 +338,14 @@ pub(super) fn build_watch_seen<'a>(
             watch_seen.insert(path.as_slice());
         }
     }
-    for (path, rec) in old_state.records.as_slice() {
+    for (path, rec) in old_state.records.iter() {
         if matches!(
             rec.state,
             PathState::Unmaterialized { .. }
                 | PathState::Pending { .. }
                 | PathState::ConflictWritten { written: None, .. }
         ) {
-            watch_seen.insert(path.as_slice());
+            watch_seen.insert(path);
         }
     }
     watch_seen
@@ -386,11 +386,10 @@ pub(super) fn finalize_state_delta(
 ) -> (bool, Option<WcStateDelta>) {
     let deletes: Vec<Vec<u8>> = old_state
         .records
-        .as_slice()
         .iter()
         .zip(visited_records.iter())
         .filter(|&(_, &visited)| !visited)
-        .map(|((path, _), _)| path.clone())
+        .map(|((path, _), _)| path.to_vec())
         .collect();
     let records_changed = !upserts.is_empty() || !deletes.is_empty();
     let gains_freshness = !records_changed && gains_freshness;
@@ -476,14 +475,15 @@ pub fn snapshot_with_rules(
         git_rules,
         cached_wc_state,
         true,
+        false,
     )?;
     Ok((report, state))
 }
 
-/// Same as [`snapshot_with_rules`], also returning the retained
-/// [`SnapshotTreeState`] and allowing callers (such as `ord status`) that
-/// perform their own full-repository portability pass to skip Step 6's
-/// duplicate `portability_warnings` scan.
+/// Same as [`snapshot_with_rules`], optionally returning the retained
+/// [`SnapshotTreeState`] (for callers such as `ord status` that reuse it) and
+/// allowing callers that perform their own full-repository portability pass to
+/// skip Step 6's duplicate `portability_warnings` scan.
 #[allow(clippy::too_many_arguments)]
 pub fn snapshot_with_rules_and_options(
     repo: &Repo,
@@ -494,6 +494,7 @@ pub fn snapshot_with_rules_and_options(
     git_rules: GitWcRules,
     cached_wc_state: Option<WcState>,
     check_portability: bool,
+    retain_snapshot_tree: bool,
 ) -> Result<(SnapshotReport, WcState, Option<SnapshotTreeState>), CliError> {
     let scan = scan_revision_with_rules_options(
         repo,
@@ -503,6 +504,7 @@ pub fn snapshot_with_rules_and_options(
         git_rules,
         cached_wc_state,
         check_portability,
+        retain_snapshot_tree,
     )?;
     record_scan_returning_context(repo, idx, signer, scan)
 }
@@ -614,9 +616,11 @@ pub fn scan_revision_with_rules(
         git_rules,
         cached_wc_state,
         true,
+        false,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_revision_with_rules_options(
     repo: &Repo,
     idx: &OpIndex,
@@ -625,6 +629,7 @@ fn scan_revision_with_rules_options(
     git_rules: GitWcRules,
     cached_wc_state: Option<WcState>,
     check_portability: bool,
+    retain_snapshot_tree: bool,
 ) -> Result<RevisionScan, CliError> {
     let batch = repo.store().batch();
     let scan = scan_revision_with_store_and_rules_inner(
@@ -637,6 +642,7 @@ fn scan_revision_with_rules_options(
         git_rules,
         cached_wc_state,
         check_portability,
+        retain_snapshot_tree,
     )?;
     batch.finish()?;
     Ok(scan)
@@ -700,6 +706,7 @@ pub fn scan_revision_with_store_and_rules(
         git_rules,
         cached_wc_state,
         true,
+        false,
     )
 }
 

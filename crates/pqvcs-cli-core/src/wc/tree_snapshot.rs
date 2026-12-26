@@ -1,14 +1,14 @@
 //! Owned snapshot tree-state handoff types shared between working-copy scan
 //! and downstream command phases (such as `ord status`).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, Tree, View};
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::wc::state::Entry;
+use crate::wc::state::FlatEntries;
 use crate::wc::tree::TreeCache;
 
 /// Pure-Rust, zero-panic amortized-O(1) entry-capped LRU map.
@@ -172,7 +172,7 @@ pub struct SnapshotTreeState {
     /// Decoded working-copy [`Change`] (`view.working_copy`).
     pub working_copy: Change,
     /// Flattened working-copy entries under [`super::tree::EmptyDirs::Keep`].
-    pub entries: BTreeMap<Vec<u8>, Entry>,
+    pub entries: FlatEntries,
     /// Bounded decoded [`Tree`] cache populated during the snapshot scan.
     pub cached_trees: CachedTrees,
 }

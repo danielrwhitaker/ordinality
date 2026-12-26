@@ -319,7 +319,7 @@ fn collect_status_with_store_and_view(
         None => current_entries
             .keys()
             .map(|path| PathChange {
-                path: path.clone(),
+                path: path.to_vec(),
                 kind: PathChangeKind::Added,
             })
             .collect(),
@@ -334,7 +334,7 @@ fn collect_status_with_store_and_view(
         let summary = conflict::summarize_multi(store, &conflict)?;
         let (current_label, base_label, other_label) = conflict::side_labels(summary.origin);
         conflicts.push(ConflictItem {
-            path: path.clone(),
+            path: path.to_vec(),
             kind: summary.kind.as_str(),
             origin: conflict::origin_label(summary.origin),
             is_multi_sided: summary.is_multi_sided(),
@@ -348,7 +348,7 @@ fn collect_status_with_store_and_view(
             other_kind: summary.before.kind_name,
         });
     }
-    let tree_paths: Vec<&[u8]> = current_entries.keys().map(Vec::as_slice).collect();
+    let tree_paths: Vec<&[u8]> = current_entries.keys().collect();
     let portability = portability_warnings(repo.root(), &tree_paths)
         .into_iter()
         .map(|(path, problem)| PortabilityItem {
@@ -362,7 +362,7 @@ fn collect_status_with_store_and_view(
         .iter()
         .filter_map(|(path, record)| match &record.state {
             PathState::Unmaterialized { reason, .. } => Some(PathReason {
-                path: path.clone(),
+                path: path.to_vec(),
                 reason: reason.clone(),
             }),
             _ => None,
@@ -373,7 +373,7 @@ fn collect_status_with_store_and_view(
         .iter()
         .filter_map(|(path, record)| match &record.state {
             PathState::Pending { reason, .. } => Some(PathReason {
-                path: path.clone(),
+                path: path.to_vec(),
                 reason: reason.clone(),
             }),
             _ => None,
@@ -387,7 +387,7 @@ fn collect_status_with_store_and_view(
             bytes: *bytes,
         })
         .collect();
-    let submodules = submodule::report(store, repo.root(), &current_entries)?
+    let submodules = submodule::report(store, repo.root(), current_entries.iter())?
         .into_iter()
         .filter(|state| {
             !matches!(&state.worktree, submodule::SubmoduleWorktree::At(head) if *head == state.recorded)
@@ -405,7 +405,7 @@ fn collect_status_with_store_and_view(
                     .unwrap_or_else(|_| repo.root().join(".git"));
                 let storage_dir =
                     lfs::storage_dir(&lfs_git_dir, repo.root(), config.lfs_storage.as_deref());
-                lfs::missing_objects_in(store, &storage_dir, &current_entries, attrs)?
+                lfs::missing_objects_in(store, &storage_dir, current_entries.iter(), attrs)?
                     .into_iter()
                     .map(|item| LfsMissingItem {
                         oid_prefix: prefix(&item.pointer.oid, 12).to_owned(),

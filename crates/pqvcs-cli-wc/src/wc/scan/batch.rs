@@ -224,7 +224,7 @@ impl<'a> Scan<'a> {
                     },
                 );
                 if let Some(w) = wanted {
-                    self.new.insert(path, w.clone());
+                    self.set_logical_entry(path, w.clone());
                 }
             }
             // Untouched since Checkout wrote it (Requirement 8.10).

@@ -12,7 +12,6 @@ use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::GitLink;
 use pqvcs_kernel::history::EntryKind;
 use pqvcs_kernel::store::ObjectStore;
-use std::collections::BTreeMap;
 
 use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::wc::state::Entry;
@@ -77,20 +76,25 @@ impl SubmoduleState {
 
 /// Reports every `Submodule` entry of `entries` against the work tree at
 /// `root`. Reads only; never writes under a submodule path.
-pub fn report(
+pub fn report<'a, I, P>(
     store: &dyn ObjectStore,
     root: &Path,
-    entries: &BTreeMap<Vec<u8>, Entry>,
-) -> Result<Vec<SubmoduleState>, CliError> {
+    entries: I,
+) -> Result<Vec<SubmoduleState>, CliError>
+where
+    I: IntoIterator<Item = (P, &'a Entry)>,
+    P: AsRef<[u8]>,
+{
     let mut out = Vec::new();
     for (path, entry) in entries {
         if entry.kind != EntryKind::Submodule {
             continue;
         }
+        let path = path.as_ref();
         let link =
             GitLink::decode(&store.get(&entry.target)?).map_err(pqvcs_kernel::KernelError::from)?;
         out.push(SubmoduleState {
-            path: path.clone(),
+            path: path.to_vec(),
             recorded: hex::encode(link.id.bytes()),
             worktree: observe(&join_tree_path(root, path)),
         });

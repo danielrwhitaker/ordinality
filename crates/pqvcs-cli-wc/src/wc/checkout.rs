@@ -469,8 +469,8 @@ pub fn retry_pending_with_state(
     for (p, r) in &old.records {
         if let PathState::Pending { wanted, disk, .. } = &r.state {
             match wanted {
-                None => pending_removals.push((p.clone(), disk.clone())),
-                Some(entry) => pending_writes.push((p.clone(), entry.clone(), disk.clone())),
+                None => pending_removals.push((p.to_vec(), disk.clone())),
+                Some(entry) => pending_writes.push((p.to_vec(), entry.clone(), disk.clone())),
             }
         }
     }
@@ -492,7 +492,7 @@ pub fn retry_pending_with_state(
         .records
         .iter()
         .filter(|(_, r)| matches!(r.state, PathState::Unmaterialized { .. }))
-        .map(|(p, _)| p.clone())
+        .map(|(p, _)| p.to_vec())
         .collect();
     let cache = TreeCache::new(store);
     let mut ctx = Ctx::new(
@@ -800,9 +800,9 @@ mod legacy_drop {
             .keys()
             .filter(|k| {
                 super::note_key_scan();
-                k.as_slice() == path || is_below(k, path)
+                *k == path || is_below(k, path)
             })
-            .cloned()
+            .map(<[u8]>::to_vec)
             .collect();
         for k in below {
             super::note_key_probe();
@@ -823,9 +823,9 @@ mod legacy_drop {
             .iter()
             .filter(|(k, r)| {
                 super::note_key_scan();
-                k.as_slice() == path || (is_below(k, path) && !keep(r))
+                *k == path || (is_below(k, path) && !keep(r))
             })
-            .map(|(k, _)| k.clone())
+            .map(|(k, _)| k.to_vec())
             .collect();
         for k in below {
             super::note_key_probe();
@@ -1920,8 +1920,7 @@ impl<'a> Ctx<'a> {
             .old
             .records
             .iter()
-            .filter(|(k, _)| !self.next_delta.contains_key(*k))
-            .map(|(k, v)| (k.as_slice(), v));
+            .filter(|(k, _)| !self.next_delta.contains_key(*k));
         let delta_present = self
             .next_delta
             .iter()
@@ -1970,12 +1969,12 @@ impl<'a> Ctx<'a> {
             let mut new_delta = BTreeMap::new();
             for k in self.old.records.keys() {
                 if !merged.contains_key(k) {
-                    new_delta.insert(k.clone(), None);
+                    new_delta.insert(k.to_vec(), None);
                 }
             }
-            for (k, v) in merged {
-                if self.old.records.get(&k) != Some(&v) {
-                    new_delta.insert(k, Some(v));
+            for (k, v) in &merged {
+                if self.old.records.get(k) != Some(v) {
+                    new_delta.insert(k.to_vec(), Some(v.clone()));
                 }
             }
             self.next_delta = new_delta;
@@ -1997,7 +1996,7 @@ impl<'a> Ctx<'a> {
             .range((Included(start.as_slice()), Excluded(end.as_slice())))
             .inspect(|_| note_key_scan())
             .filter(|(k, r)| !self.next_delta.contains_key(*k) && !keep(r))
-            .map(|(k, _)| k.clone())
+            .map(|(k, _)| k.to_vec())
             .collect();
         for k in delta_below {
             note_key_probe();
@@ -3093,7 +3092,7 @@ fn run(
         .records
         .iter()
         .filter(|(_, r)| matches!(r.state, PathState::Unmaterialized { .. }))
-        .map(|(p, _)| p.clone())
+        .map(|(p, _)| p.to_vec())
         .collect();
     let parent = rescue_parent(repo, idx)?;
     let (blob_budget, max_blob_bytes) = dir_cache::configured_blob_cache_budget();

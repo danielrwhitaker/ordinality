@@ -601,7 +601,7 @@ fn special_state_paths(state: &WcState) -> BTreeSet<Vec<u8>> {
                     | PathState::ConflictWritten { .. }
             )
         })
-        .map(|(path, _)| path.clone())
+        .map(|(path, _)| path.to_vec())
         .collect()
 }
 

@@ -1,4 +1,3 @@
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -6,46 +5,9 @@ use std::ops::Bound;
 use std::path::Path;
 
 use super::{
-    is_hfs_repository_alias, join, list_dir, CliError, DomainTag, Encoder, Entry, NameFolding,
-    ObjectId, ObjectStore,
+    is_hfs_repository_alias, join, list_dir, CliError, DomainTag, Encoder, NameFolding, ObjectId,
+    ObjectStore,
 };
-
-pub(super) fn diff_flat_entries(
-    old: &BTreeMap<Vec<u8>, Entry>,
-    new: &BTreeMap<Vec<u8>, Entry>,
-) -> BTreeMap<Vec<u8>, Option<Entry>> {
-    let mut delta = BTreeMap::new();
-    let mut old_iter = old.iter().peekable();
-    let mut new_iter = new.iter().peekable();
-    while let (Some(&(old_path, old_entry)), Some(&(new_path, new_entry))) =
-        (old_iter.peek(), new_iter.peek())
-    {
-        match old_path.cmp(new_path) {
-            Ordering::Less => {
-                old_iter.next();
-                delta.insert(old_path.clone(), None);
-            }
-            Ordering::Greater => {
-                new_iter.next();
-                delta.insert(new_path.clone(), Some(new_entry.clone()));
-            }
-            Ordering::Equal => {
-                old_iter.next();
-                new_iter.next();
-                if old_entry != new_entry {
-                    delta.insert(new_path.clone(), Some(new_entry.clone()));
-                }
-            }
-        }
-    }
-    for (old_path, _) in old_iter {
-        delta.insert(old_path.clone(), None);
-    }
-    for (new_path, new_entry) in new_iter {
-        delta.insert(new_path.clone(), Some(new_entry.clone()));
-    }
-    delta
-}
 
 /// `path` as a warning names it: relative to the root when it is inside it,
 /// `/`-separated.

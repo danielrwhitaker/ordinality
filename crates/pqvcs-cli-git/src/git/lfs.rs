@@ -105,23 +105,31 @@ pub struct MissingObject {
 
 /// Lists `filter=lfs` pointer files in `entries` whose object is not in
 /// `<git_dir>/lfs/objects`. The pointer stays in the Tree untouched.
-pub fn missing_objects(
+pub fn missing_objects<'a, I, P>(
     store: &dyn ObjectStore,
     git_dir: &Path,
-    entries: &BTreeMap<Vec<u8>, Entry>,
+    entries: I,
     attrs: &Attributes,
-) -> Result<Vec<MissingObject>, CliError> {
+) -> Result<Vec<MissingObject>, CliError>
+where
+    I: IntoIterator<Item = (P, &'a Entry)>,
+    P: AsRef<[u8]>,
+{
     missing_objects_in(store, &git_dir.join("lfs"), entries, attrs)
 }
 
 /// Lists `filter=lfs` pointer files in `entries` whose object is not in
 /// `<storage_dir>/objects`. The pointer stays in the Tree untouched.
-pub fn missing_objects_in(
+pub fn missing_objects_in<'a, I, P>(
     store: &dyn ObjectStore,
     storage_dir: &Path,
-    entries: &BTreeMap<Vec<u8>, Entry>,
+    entries: I,
     attrs: &Attributes,
-) -> Result<Vec<MissingObject>, CliError> {
+) -> Result<Vec<MissingObject>, CliError>
+where
+    I: IntoIterator<Item = (P, &'a Entry)>,
+    P: AsRef<[u8]>,
+{
     if !attrs.has_lfs_filter() {
         return Ok(Vec::new());
     }
@@ -130,6 +138,7 @@ pub fn missing_objects_in(
         if !matches!(entry.kind, EntryKind::File | EntryKind::Executable) {
             continue;
         }
+        let path = path.as_ref();
         if attrs.for_path(path)?.filter.as_deref() != Some(b"lfs") {
             continue;
         }
@@ -138,7 +147,7 @@ pub fn missing_objects_in(
         };
         if !object_path_in(storage_dir, &pointer.oid).is_file() {
             out.push(MissingObject {
-                path: path.clone(),
+                path: path.to_vec(),
                 pointer,
             });
         }

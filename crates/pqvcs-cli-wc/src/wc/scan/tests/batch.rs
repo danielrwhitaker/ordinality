@@ -330,7 +330,7 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
     // 2. File vanishes between symlink_metadata and open_read_only.
     let vanished_path = root(&f).join("vanished.txt");
 
-    let old = BTreeMap::new();
+    let old = FlatEntries::new();
     let old_state = WcState::default();
     let include: Vec<Vec<u8>> = Vec::new();
     let mut scan = Scan {
@@ -347,7 +347,8 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
         folding: NameFolding::default(),
         skip_paths: BTreeSet::new(),
         skip_folded: BTreeSet::new(),
-        new: BTreeMap::new(),
+        visited_old: Vec::new(),
+        entry_delta: BTreeMap::new(),
         visited_records: Vec::new(),
         upserts: BTreeMap::new(),
         gains_freshness: false,
@@ -371,7 +372,10 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
     )
     .unwrap();
     scan.flush_small_batch().unwrap();
-    assert_eq!(scan.new[b"grown.bin".as_slice()].target, expected_grown_id);
+    assert_eq!(
+        scan.logical_get(b"grown.bin").unwrap().target,
+        expected_grown_id
+    );
     assert_eq!(
         scan.upserts[b"grown.bin".as_slice()].size,
         grown_bytes.len() as u64
@@ -389,7 +393,7 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
     )
     .unwrap();
     assert!(!scan.seen.contains(b"vanished.txt".as_slice()));
-    assert!(!scan.new.contains_key(b"vanished.txt".as_slice()));
+    assert!(!scan.logical_contains(b"vanished.txt"));
     assert!(scan.report.warnings.is_empty());
 
     // Simulate symlink and FIFO replacement races on Unix.
@@ -408,7 +412,7 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
             None,
         )
         .unwrap();
-        assert!(!scan.new.contains_key(b"replaced_by_symlink".as_slice()));
+        assert!(!scan.logical_contains(b"replaced_by_symlink"));
         assert!(scan.kept.contains(&b"replaced_by_symlink".to_vec()));
         assert!(scan.report.warnings.iter().any(|w| matches!(
             w,
@@ -429,7 +433,7 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
                 None,
             )
             .unwrap();
-            assert!(!scan.new.contains_key(b"replaced_by_fifo".as_slice()));
+            assert!(!scan.logical_contains(b"replaced_by_fifo"));
             assert!(scan.kept.contains(&b"replaced_by_fifo".to_vec()));
             assert!(scan.report.warnings.iter().any(|w| matches!(
                 w,

@@ -168,7 +168,7 @@ impl Verifier<'_> {
         *slot = true;
         self.visited_count = self.visited_count.saturating_add(1);
 
-        let Some((_, rec)) = self.state.records.as_slice().get(idx) else {
+        let Some((_, rec)) = self.state.records.get_index(idx) else {
             return false;
         };
         let PathState::Normal(entry) = &rec.state else {

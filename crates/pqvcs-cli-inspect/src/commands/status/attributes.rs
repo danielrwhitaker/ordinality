@@ -1,30 +1,24 @@
 //! Lazy Git attributes loader for `ord status` using flattened snapshot entries.
 
-use std::collections::BTreeMap;
-
 use pqvcs_kernel::store::ObjectStore;
 
 use crate::error::CliError;
 use crate::git::attributes::Attributes;
 use crate::git::config::GitConfig;
 use crate::repo::Repo;
-use crate::wc::state::Entry;
+use crate::wc::state::FlatEntries;
 
 /// Lazily loads Git attributes from already-flattened working-copy entries
 /// without walking directory [`Tree`](pqvcs_kernel::history::Tree) objects.
 pub(super) struct LazyStatusAttributes<'a> {
     repo: &'a Repo,
-    entries: &'a BTreeMap<Vec<u8>, Entry>,
+    entries: &'a FlatEntries,
     config: &'a GitConfig,
     pub(super) loaded: Option<Option<Attributes>>,
 }
 
 impl<'a> LazyStatusAttributes<'a> {
-    pub(super) fn new(
-        repo: &'a Repo,
-        entries: &'a BTreeMap<Vec<u8>, Entry>,
-        config: &'a GitConfig,
-    ) -> Self {
+    pub(super) fn new(repo: &'a Repo, entries: &'a FlatEntries, config: &'a GitConfig) -> Self {
         Self {
             repo,
             entries,
@@ -60,10 +54,10 @@ impl<'a> LazyStatusAttributes<'a> {
 pub(super) fn status_attributes(
     repo: &Repo,
     store: &dyn ObjectStore,
-    entries: &BTreeMap<Vec<u8>, Entry>,
+    entries: &FlatEntries,
     config: &GitConfig,
 ) -> Result<Option<Attributes>, CliError> {
-    match Attributes::from_entries_in(repo, store, entries, config) {
+    match Attributes::from_entries_in(repo, store, entries.iter(), config) {
         Ok(attrs) => Ok(Some(attrs)),
         Err(CliError::Io { .. }) => Ok(None),
         Err(other) => Err(other),
