@@ -32,8 +32,8 @@ use pqvcs_keystore::KeyStore;
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 
-use crate::git_common::git_executable;
 use pqvcs_cli_test_support::fixture::copy_dir_linking_objects;
+use pqvcs_cli_test_support::git::git_executable;
 use pqvcs_cli_test_support::{checked, load, TestDir};
 
 const CASES: u32 = 100;

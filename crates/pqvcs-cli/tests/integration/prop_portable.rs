@@ -11,7 +11,9 @@ use pqvcs_cli::wc::portable::{
 };
 use proptest::prelude::*;
 
-use crate::reference::windows_names::{clash_losers, warning, windows_problem, Why};
+use pqvcs_cli_test_support::reference::windows_names::{
+    clash_losers, warning, windows_problem, Why,
+};
 
 fn why(p: Problem) -> Why {
     match p {
