@@ -676,6 +676,35 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
         self.assertIn("ord.cache-stamp", text)
 
+    def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        action_path = by_rel["actions/verify-proof/action.yml"]
+        steps = {step.name: step for step in extract_steps(action_path.read_text(encoding="utf-8"))}
+
+        cache_keys_step = steps.get("Resolve cache keys and toolchain path")
+        self.assertIsNotNone(cache_keys_step)
+        assert cache_keys_step is not None and cache_keys_step.run is not None
+        self.assertIn('bin_name="ord"', cache_keys_step.run)
+        self.assertIn('if [[ "${RUNNER_OS:-}" == "Windows" ]]; then', cache_keys_step.run)
+        self.assertIn('bin_name="ord.exe"', cache_keys_step.run)
+        self.assertIn('bin="$target/release-dist/$bin_name"', cache_keys_step.run)
+        self.assertIn('echo "bin-name=$bin_name"', cache_keys_step.run)
+
+        expected_cache_path = (
+            "${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}"
+        )
+        for step_name in ("Restore pqvcs-cli build cache", "Save pqvcs-cli build cache"):
+            step = steps.get(step_name)
+            self.assertIsNotNone(step, f"missing step {step_name!r}")
+            assert step is not None
+            self.assertEqual(step.with_inputs.get("path"), expected_cache_path)
+            self.assertNotIn("*", step.with_inputs.get("path", ""))
+
+        build_step = steps.get("Build ord (pqvcs-cli, from source)")
+        self.assertIsNotNone(build_step)
+        assert build_step is not None and build_step.run is not None
+        self.assertIn('if [[ ! -x "$bin" && -x "${bin}.exe" ]]; then', build_step.run)
+
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
