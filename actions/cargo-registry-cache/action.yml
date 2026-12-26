@@ -10,7 +10,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Cache packed Cargo registry
+    - name: Restore and save packed Cargo registry cache
       if: runner.environment == 'github-hosted' && inputs.save == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -22,7 +22,8 @@ runs:
         restore-keys: |
           cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
           cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-
-    - name: Restore packed Cargo registry
+
+    - name: Restore packed Cargo registry cache
       if: runner.environment == 'github-hosted' && inputs.save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
