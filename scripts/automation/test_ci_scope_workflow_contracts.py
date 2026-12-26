@@ -853,8 +853,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         compile_jobs = (
             "linux_build", "linux_static", "linux_secondary", "linux_sentry_sidecar",
             "windows_build", "windows_static", "windows_e5", "windows_pr_core",
-            "windows_secondary_fault_build", "windows_secondary_no_default_build",
-            "windows_sentry_sidecar",
+            "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_sentry_sidecar",
             "macos_build", "macos_clippy", "macos_secondary",
         )
         for job_name in compile_jobs:
