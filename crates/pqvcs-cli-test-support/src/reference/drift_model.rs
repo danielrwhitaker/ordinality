@@ -183,7 +183,7 @@ pub fn branch_for_ref(name: &[u8]) -> Option<Name> {
 }
 
 /// The Managed_Ref for a View branch.
-pub fn ref_for_branch(branch: &[u8]) -> Name {
+fn ref_for_branch(branch: &[u8]) -> Name {
     if let Some((base, number)) = parked_branch_parts(branch) {
         return [b"refs/ord/parked/", base, b"/", number].concat();
     }

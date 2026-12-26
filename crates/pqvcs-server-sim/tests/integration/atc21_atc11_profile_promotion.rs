@@ -17,7 +17,7 @@ const TASKS: [&str; 10] = [
 ];
 const ROOTS: [&str; 1] = ["90.10"];
 
-use crate::common::encoding::sha256_hex;
+use pqvcs_server_sim_test_support::encoding::sha256_hex;
 
 fn task_hash(task: &str, producer: CapabilityProducer) -> &'static str {
     sha256_hex(format!("m4-task-pin\n{task}\n{}\n", producer.id()).as_bytes())
@@ -237,7 +237,7 @@ fn failure_report(
 }
 
 fn task_index(task: &str) -> usize {
-    crate::common::operations::task_index(&TASKS, task)
+    pqvcs_server_sim_test_support::operations::task_index(&TASKS, task)
 }
 
 // Feature: m4-server-core, Property AT-C11/AT-C21: a signed capability DAG with exact task/evidence hashes and artifact-consumption edges qualifies the production profile without enabling production by completion
