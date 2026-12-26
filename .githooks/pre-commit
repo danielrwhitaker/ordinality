@@ -1013,7 +1013,7 @@ if [ "$deps" = "true" ]; then
     pid_deps_metadata=$!
     pre_commit_bg_pids="$pid_deps_metadata"
 
-    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
 
     rc_deps_metadata=0
     wait "$pid_deps_metadata" || rc_deps_metadata=$?
@@ -1052,15 +1052,15 @@ if [ "$rust" = "true" ]; then
             set -- "$@" -p "$crate"
         done
         if [ "$deps" = "true" ]; then
-            step_rc "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings || clippy_rc=$?
+            step_rc "cargo clippy (changed crates)" cargo clippy --locked "$@" --lib --bins --tests --examples -- -D warnings || clippy_rc=$?
         else
-            step "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings
+            step "cargo clippy (changed crates)" cargo clippy --locked "$@" --lib --bins --tests --examples -- -D warnings
         fi
     else
         if [ "$deps" = "true" ]; then
-            step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings || clippy_rc=$?
+            step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings || clippy_rc=$?
         else
-            step "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+            step "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings
         fi
     fi
 fi

@@ -45,7 +45,7 @@ fn init_builds_the_layout_init_operation_and_first_snapshot() {
     assert!(out_text.contains("device key: "), "{out_text}");
     assert!(out_text.contains("tracked files: 1\n"), "{out_text}");
     assert!(
-        out_text.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+        out_text.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
         "{out_text}"
     );
     assert!(
@@ -253,7 +253,7 @@ fn init_imports_existing_git_history_before_the_first_snapshot() {
     assert!(out_text.contains("git colocation: active\n"), "{out_text}");
     assert!(out_text.contains("tracked files: 1\n"), "{out_text}");
     assert!(
-        out_text.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+        out_text.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
         "{out_text}"
     );
     assert!(ord.work().join(".ord").is_dir());
@@ -309,7 +309,7 @@ fn init_colocated_reports_active_status_and_next_steps() {
     assert!(out_text.contains("device key: "), "{out_text}");
     assert!(out_text.contains("tracked files: 0\n"), "{out_text}");
     assert!(
-        out_text.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+        out_text.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
         "{out_text}"
     );
     assert!(ord.work().join(".ord/git/config").is_file());
