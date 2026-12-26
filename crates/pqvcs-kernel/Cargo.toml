@@ -43,7 +43,6 @@ syn.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-rand.workspace = true
 
 [[test]]
 name = "integration"
