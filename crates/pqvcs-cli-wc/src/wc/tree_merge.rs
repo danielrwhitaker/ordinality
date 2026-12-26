@@ -26,7 +26,8 @@ use crate::wc::state::Entry;
 use crate::wc::tree::{join, EntryClass, TreeBudget, TreeCache, TreeStats};
 use pqvcs_cli_core::error::CliError;
 
-mod conflicts;
+#[doc(hidden)]
+pub mod conflicts;
 
 use conflicts::collect_conflict_paths_in_tree;
 pub use conflicts::{conflict_paths, first_conflict_path, first_conflict_path_with_cache};
@@ -225,12 +226,17 @@ enum Classified<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ConflictExpr {
-    bases: Vec<ConflictSide>,
-    adds: Vec<ConflictSide>,
+#[doc(hidden)]
+pub struct ConflictExpr {
+    #[doc(hidden)]
+    pub bases: Vec<ConflictSide>,
+    #[doc(hidden)]
+    pub adds: Vec<ConflictSide>,
 }
 
-enum MergedPath {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub enum MergedPath {
     Absent,
     Clean(Entry),
     Conflict(Entry),
@@ -754,7 +760,8 @@ fn entry_to_expr(
     }
 }
 
-fn compose_exprs(base: ConflictExpr, ours: ConflictExpr, theirs: ConflictExpr) -> ConflictExpr {
+#[doc(hidden)]
+pub fn compose_exprs(base: ConflictExpr, ours: ConflictExpr, theirs: ConflictExpr) -> ConflictExpr {
     let mut bases = ours.bases;
     bases.extend(theirs.bases);
     bases.extend(base.adds);
@@ -790,7 +797,8 @@ fn side_to_merged_path(side: &ConflictSide) -> Result<MergedPath, CliError> {
     }
 }
 
-fn resolve_expr(
+#[doc(hidden)]
+pub fn resolve_expr(
     store: &dyn ObjectStore,
     hash_alg: HashAlgorithm,
     expr: ConflictExpr,
@@ -890,8 +898,3 @@ fn try_merge_text_sides(
         MergeOutcome::Conflict { .. } => Ok(None),
     }
 }
-
-#[cfg(test)]
-mod conflict_memo_tests;
-#[cfg(test)]
-mod tests;

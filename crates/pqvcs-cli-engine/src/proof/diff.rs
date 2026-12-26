@@ -1,11 +1,35 @@
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap};
 
+use pqvcs_cli_core::wc::tree::TreeBudget;
 use pqvcs_kernel::history::Tree;
+use pqvcs_kernel::store::ObjectStore;
 
 use super::{join, ChangedTargets, DiffContext, EntryClass, ProofSnapshotError};
 
+impl std::fmt::Debug for DiffContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DiffContext")
+            .field("budget", &self.budget)
+            .field("tree_cache_len", &self.tree_cache.len())
+            .field("changed_len", &self.changed.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> DiffContext<'a> {
-    pub(super) fn diff_trees(
+    #[doc(hidden)]
+    pub fn new(store: &'a dyn ObjectStore) -> Self {
+        Self {
+            store,
+            budget: TreeBudget::default(),
+            tree_cache: HashMap::new(),
+            changed: BTreeMap::new(),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn diff_trees(
         &mut self,
         old: &Tree,
         new: &Tree,

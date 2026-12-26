@@ -341,7 +341,8 @@ fn path_report(
     path_report_with_listing(repo, &idx, &mut listing, &names, revision, limit)
 }
 
-pub(crate) fn path_report_with_listing<S: ObjectStore>(
+#[doc(hidden)]
+pub fn path_report_with_listing<S: ObjectStore>(
     repo: &Repo,
     idx: &crate::ops::OpIndex,
     listing: &mut Listing<'_, S>,

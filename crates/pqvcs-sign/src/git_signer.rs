@@ -26,8 +26,10 @@ use crate::output::OutputMode;
 use crate::revocation::{load_revocation_manifest, RevocationManifest};
 use crate::verify::{load_key_file_public, parse_key_id};
 
-const PGP_BEGIN: &str = "-----BEGIN PGP SIGNATURE-----";
-const PGP_END: &str = "-----END PGP SIGNATURE-----";
+#[doc(hidden)]
+pub const PGP_BEGIN: &str = "-----BEGIN PGP SIGNATURE-----";
+#[doc(hidden)]
+pub const PGP_END: &str = "-----END PGP SIGNATURE-----";
 const GIT_OBJECT_CLAIM_NAME: &[u8] = b"git-object";
 const ALLOWED_KEYS_VAR: &str = "PQVCS_GIT_ALLOWED_KEYS";
 const ALLOWED_KEYS_FILE_VAR: &str = "PQVCS_GIT_ALLOWED_KEYS_FILE";
@@ -167,13 +169,15 @@ fn open_extra_fd(fd: u32) -> Result<StatusSink, ToolError> {
 }
 
 /// Armors raw `.pqsig` bytes into a PGP signature block recognized by Git.
-pub(crate) fn armor_signature(sig_bytes: &[u8]) -> String {
+#[doc(hidden)]
+pub fn armor_signature(sig_bytes: &[u8]) -> String {
     let body = encode_standard_wrapped(sig_bytes, 64);
     format!("{PGP_BEGIN}\nVersion: pqvcs-sign\n\n{body}\n{PGP_END}\n")
 }
 
 /// Extracts raw `.pqsig` bytes from a PGP-armored signature block.
-pub(crate) fn dearmor_signature(armored: &str) -> Result<Vec<u8>, String> {
+#[doc(hidden)]
+pub fn dearmor_signature(armored: &str) -> Result<Vec<u8>, String> {
     let mut in_block = false;
     let mut in_body = false;
     let mut b64 = String::new();
@@ -500,25 +504,5 @@ pub fn git_signer_with_mode(args: &GitSignerArgs, _mode: OutputMode) -> Result<(
         Err(ToolError::GitSigner(
             "expected signing flags (-bsau) or --verify".to_owned(),
         ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn armor_and_dearmor_round_trip() {
-        let raw = vec![0x42u8; 256];
-        let armored = armor_signature(&raw);
-        assert!(armored.starts_with(PGP_BEGIN));
-        assert!(armored.trim_end().ends_with(PGP_END));
-        let decoded = dearmor_signature(&armored).unwrap();
-        assert_eq!(decoded, raw);
-    }
-
-    #[test]
-    fn dearmor_rejects_missing_block() {
-        assert!(dearmor_signature("not a signature").is_err());
     }
 }

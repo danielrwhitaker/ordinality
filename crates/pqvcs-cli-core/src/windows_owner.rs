@@ -20,11 +20,11 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::ptr::{self, NonNull};
-#[cfg(test)]
+#[cfg(debug_assertions)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(test)]
+#[cfg(debug_assertions)]
 use windows_sys::core::PCWSTR;
 use windows_sys::core::{BOOL, PCSTR};
 use windows_sys::Win32::Foundation::{
@@ -85,7 +85,7 @@ type SetSecurityInfoFn = unsafe extern "system" fn(
 ) -> WIN32_ERROR;
 type GetSecurityDescriptorOwnerFn =
     unsafe extern "system" fn(PSECURITY_DESCRIPTOR, *mut PSID, *mut BOOL) -> BOOL;
-#[cfg(test)]
+#[cfg(debug_assertions)]
 type ConvertStringSidToSidWFn = unsafe extern "system" fn(PCWSTR, *mut PSID) -> BOOL;
 
 /// Dynamically resolved `ADVAPI32.dll` function table.
@@ -107,7 +107,7 @@ struct Advapi32Api {
     get_security_info: GetSecurityInfoFn,
     set_security_info: SetSecurityInfoFn,
     get_security_descriptor_owner: GetSecurityDescriptorOwnerFn,
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     convert_string_sid_to_sid_w: ConvertStringSidToSidWFn,
 }
 
@@ -187,7 +187,7 @@ fn load_advapi32_api() -> io::Result<Advapi32Api> {
                 c"GetSecurityDescriptorOwner",
                 GetSecurityDescriptorOwnerFn
             ),
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             convert_string_sid_to_sid_w: resolve!(
                 c"ConvertStringSidToSidW",
                 ConvertStringSidToSidWFn
@@ -280,7 +280,7 @@ struct OwnedHandle(HANDLE);
 
 impl OwnedHandle {
     fn open_current_process_token(access: u32) -> io::Result<Self> {
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         OPEN_PROCESS_TOKEN_COUNT.fetch_add(1, Ordering::Relaxed);
         let api = advapi32()?;
         let mut handle: HANDLE = ptr::null_mut();
@@ -393,7 +393,7 @@ impl Sid {
         self.words.as_ptr().cast_mut().cast()
     }
 
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     pub(crate) fn byte_len(&self) -> usize {
         self.len as usize
     }
@@ -479,47 +479,47 @@ static BUILTIN_ADMINISTRATORS_SID_INIT: Mutex<()> = Mutex::new(());
 static CURRENT_TOKEN_IS_ADMIN_MEMBER: OnceLock<bool> = OnceLock::new();
 static CURRENT_TOKEN_IS_ADMIN_MEMBER_INIT: Mutex<()> = Mutex::new(());
 
-#[cfg(test)]
+#[cfg(debug_assertions)]
 static PROCESS_SID_QUERY_COUNT: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
+#[cfg(debug_assertions)]
 static OPEN_PROCESS_TOKEN_COUNT: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
+#[cfg(debug_assertions)]
 static GET_TOKEN_INFORMATION_COUNT: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
+#[cfg(debug_assertions)]
 static BUILTIN_ADMIN_SID_QUERY_COUNT: AtomicUsize = AtomicUsize::new(0);
-#[cfg(test)]
+#[cfg(debug_assertions)]
 static ADMIN_MEMBER_QUERY_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Returns how many times the current process token SID has been queried from
 /// Windows in this process.
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(crate) fn process_sid_query_count() -> usize {
     PROCESS_SID_QUERY_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times `OpenProcessToken` has been invoked in this process.
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(crate) fn open_process_token_count() -> usize {
     OPEN_PROCESS_TOKEN_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times `GetTokenInformation` has been invoked in this
 /// process.
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(crate) fn get_token_information_count() -> usize {
     GET_TOKEN_INFORMATION_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times `CreateWellKnownSid` for `BUILTIN\Administrators`
 /// has been invoked in this process.
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(crate) fn builtin_admin_sid_query_count() -> usize {
     BUILTIN_ADMIN_SID_QUERY_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times administrator token membership has been queried via
 /// `DuplicateToken` and `CheckTokenMembership` in this process.
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(crate) fn admin_member_query_count() -> usize {
     ADMIN_MEMBER_QUERY_COUNT.load(Ordering::Relaxed)
 }
@@ -544,7 +544,7 @@ pub(crate) fn current_process_sid() -> io::Result<&'static Sid> {
 
 /// Queries the user SID of the current process access token from Windows.
 fn query_current_process_sid() -> io::Result<Sid> {
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     PROCESS_SID_QUERY_COUNT.fetch_add(1, Ordering::Relaxed);
     let api = advapi32()?;
     let token = OwnedHandle::open_current_process_token(TOKEN_QUERY)?;
@@ -559,7 +559,7 @@ fn query_current_process_sid() -> io::Result<Sid> {
     // SAFETY: `token.as_raw()` is an open token handle with `TOKEN_QUERY`.
     // `stack_buf` is 8-byte aligned and holds `stack_bytes` writable bytes.
     // `needed` is a valid writable `u32` out-parameter.
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     GET_TOKEN_INFORMATION_COUNT.fetch_add(1, Ordering::Relaxed);
     let ok = unsafe {
         (api.get_token_information)(
@@ -597,7 +597,7 @@ fn query_current_process_sid() -> io::Result<Sid> {
         // SAFETY: `token.as_raw()` is an open token handle with `TOKEN_QUERY`.
         // `buf` holds `buf_bytes` writable bytes (`buf_bytes >= needed > 0`).
         // `needed` is a valid writable `u32` out-parameter.
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         GET_TOKEN_INFORMATION_COUNT.fetch_add(1, Ordering::Relaxed);
         let ok = unsafe {
             (api.get_token_information)(
@@ -639,7 +639,7 @@ pub(crate) fn builtin_administrators_sid() -> io::Result<&'static Sid> {
 }
 
 fn query_builtin_administrators_sid() -> io::Result<Sid> {
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     BUILTIN_ADMIN_SID_QUERY_COUNT.fetch_add(1, Ordering::Relaxed);
 
     let api = advapi32()?;
@@ -699,7 +699,7 @@ pub(crate) fn current_token_is_admin_member() -> io::Result<bool> {
     if let Some(&is_member) = CURRENT_TOKEN_IS_ADMIN_MEMBER.get() {
         return Ok(is_member);
     }
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     ADMIN_MEMBER_QUERY_COUNT.fetch_add(1, Ordering::Relaxed);
     let administrators = builtin_administrators_sid()?;
     let is_member = current_token_is_member_of(administrators)?;
@@ -774,7 +774,7 @@ pub(crate) fn set_file_owner_sid(file: &File, owner: &Sid) -> io::Result<()> {
 }
 
 /// Parses an SDDL SID string (for example `"S-1-1-0"`) for Windows unit tests.
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(crate) fn parse_sid(text: &str) -> io::Result<Sid> {
     let api = advapi32()?;
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -789,91 +789,4 @@ pub(crate) fn parse_sid(text: &str) -> io::Result<Sid> {
     }
     let raw_sid = LocalBuf::new(raw_sid, "ConvertStringSidToSidW")?;
     Sid::copy_from_raw(raw_sid.as_ptr())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::mem::{align_of, size_of};
-
-    #[test]
-    fn classify_dir_attributes_filters_missing_non_dir_and_reparse_points() {
-        assert_eq!(
-            classify_dir_attributes(INVALID_FILE_ATTRIBUTES, Some(ERROR_FILE_NOT_FOUND as i32)),
-            DirPrecheck::NotRealDir
-        );
-        assert_eq!(
-            classify_dir_attributes(INVALID_FILE_ATTRIBUTES, Some(ERROR_PATH_NOT_FOUND as i32)),
-            DirPrecheck::NotRealDir
-        );
-        // Other errors (e.g. path-length or access errors) fall back to open_dir_handle.
-        assert_eq!(
-            classify_dir_attributes(INVALID_FILE_ATTRIBUTES, Some(206)),
-            DirPrecheck::OpenHandle
-        );
-        assert_eq!(
-            classify_dir_attributes(INVALID_FILE_ATTRIBUTES, None),
-            DirPrecheck::OpenHandle
-        );
-        // Regular file (not a directory).
-        assert_eq!(classify_dir_attributes(0, None), DirPrecheck::NotRealDir);
-        // Directory reparse point (junction or directory symlink).
-        assert_eq!(
-            classify_dir_attributes(
-                FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT,
-                None
-            ),
-            DirPrecheck::NotRealDir
-        );
-        // Plain real directory.
-        assert_eq!(
-            classify_dir_attributes(FILE_ATTRIBUTE_DIRECTORY, None),
-            DirPrecheck::OpenHandle
-        );
-    }
-
-    #[test]
-    fn cached_sid_and_admin_lookups_are_stable_across_calls() {
-        let user1 = current_process_sid().unwrap();
-        let user2 = current_process_sid().unwrap();
-        assert!(ptr::eq(user1, user2));
-        assert_eq!(user1, user2);
-
-        let admin1 = builtin_administrators_sid().unwrap();
-        let admin2 = builtin_administrators_sid().unwrap();
-        assert!(ptr::eq(admin1, admin2));
-        assert_eq!(admin1, admin2);
-
-        let member1 = current_token_is_admin_member().unwrap();
-        let member2 = current_token_is_admin_member().unwrap();
-        assert_eq!(member1, member2);
-    }
-
-    #[test]
-    fn sid_is_inline_copy_4_byte_aligned_and_bounds_checked() {
-        fn assert_copy<T: Copy>() {}
-        assert_copy::<Sid>();
-        assert!(align_of::<Sid>() >= align_of::<u32>());
-        assert!(size_of::<Sid>() >= SECURITY_MAX_SID_SIZE as usize);
-
-        assert_eq!(
-            validate_sid_len(0).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
-        assert_eq!(
-            validate_sid_len(SECURITY_MAX_SID_SIZE).unwrap(),
-            SECURITY_MAX_SID_SIZE
-        );
-        assert_eq!(
-            validate_sid_len(SECURITY_MAX_SID_SIZE + 1)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidData
-        );
-
-        let everyone = parse_sid("S-1-1-0").unwrap();
-        let copy = everyone;
-        assert_eq!(everyone, copy);
-        assert!(everyone.byte_len() > 0 && everyone.byte_len() <= SECURITY_MAX_SID_SIZE as usize);
-    }
 }

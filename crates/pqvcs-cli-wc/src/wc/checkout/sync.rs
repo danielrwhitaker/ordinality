@@ -14,10 +14,10 @@
 #[cfg(target_os = "linux")]
 use std::collections::HashSet;
 use std::collections::{HashMap, VecDeque};
-#[cfg(any(unix, test))]
+#[cfg(any(unix, debug_assertions))]
 use std::fs;
 use std::fs::File;
-#[cfg(any(unix, test))]
+#[cfg(any(unix, debug_assertions))]
 use std::io;
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -32,7 +32,7 @@ use pqvcs_cli_core::error::CliError;
 #[cfg(target_os = "linux")]
 use pqvcs_kernel::history::EntryKind;
 
-#[cfg(any(unix, test))]
+#[cfg(any(unix, debug_assertions))]
 use super::is_real_dir;
 #[cfg(target_os = "linux")]
 use super::{ancestors, NameFolding, Staged};
@@ -45,43 +45,49 @@ pub(super) const WRITE_BATCH_SIZE: usize = 64;
 
 /// Maximum number of reusable worker threads used to overlap `sync_all()` and
 /// `flush_dir_raw()` calls on non-Linux platforms and the Linux fallback path.
-pub(super) const SYNC_WORKERS: usize = 16;
+#[doc(hidden)]
+pub const SYNC_WORKERS: usize = 16;
 
 /// Maximum number of sync tasks executed inline on the calling thread before
 /// dispatching to the shared worker pool. Keeps tiny checkouts free of worker
 /// wakeups, queue contention, and lazy thread creation.
-pub(super) const SYNC_INLINE_THRESHOLD: usize = 4;
+#[doc(hidden)]
+pub const SYNC_INLINE_THRESHOLD: usize = 4;
 
 /// Maximum total staged bytes per Linux `syncfs` wave before issuing pre-rename
 /// `syncfs` barriers and committing renames, keeping temporary disk usage
 /// bounded during large checkouts.
 #[cfg(target_os = "linux")]
-pub(super) const SYNCFS_WAVE_MAX_BYTES: usize = 64 * 1024 * 1024;
+#[doc(hidden)]
+pub const SYNCFS_WAVE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum number of staged temporary files per Linux `syncfs` wave before
 /// issuing pre-rename `syncfs` barriers and committing renames, limiting
 /// temporary file fanout during large checkouts.
 #[cfg(target_os = "linux")]
-pub(super) const SYNCFS_WAVE_MAX_FILES: usize = 1_024;
+#[doc(hidden)]
+pub const SYNCFS_WAVE_MAX_FILES: usize = 1_024;
 
 /// Minimum number of pending file writes on Linux before `write_entries`
 /// switches from [`SyncPool`] per-file `File::sync_all()` to whole-filesystem
 /// `syncfs(2)` barriers.
 #[cfg(target_os = "linux")]
-pub(super) const LINUX_SYNCFS_WRITE_THRESHOLD: usize = 32;
+#[doc(hidden)]
+pub const LINUX_SYNCFS_WRITE_THRESHOLD: usize = 32;
 
 /// Minimum number of surviving dirty directories on Linux before
 /// `flush_dirty_dirs` switches from `flush_dir_raw()` / [`SyncPool::flush_dirs`]
 /// to whole-filesystem `syncfs(2)` barriers.
 #[cfg(target_os = "linux")]
-pub(super) const LINUX_SYNCFS_DIR_THRESHOLD: usize = 16;
+#[doc(hidden)]
+pub const LINUX_SYNCFS_DIR_THRESHOLD: usize = 16;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(debug_assertions, target_os = "linux"))]
 fn configured_syncfs_wave_limits() -> (usize, usize) {
     syncfs_hook::wave_limits().unwrap_or((SYNCFS_WAVE_MAX_BYTES, SYNCFS_WAVE_MAX_FILES))
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(all(not(debug_assertions), target_os = "linux"))]
 fn configured_syncfs_wave_limits() -> (usize, usize) {
     (SYNCFS_WAVE_MAX_BYTES, SYNCFS_WAVE_MAX_FILES)
 }
@@ -90,15 +96,16 @@ fn configured_syncfs_wave_limits() -> (usize, usize) {
 /// `syncfs(2)` on Linux.
 #[cfg(target_os = "linux")]
 pub(super) fn syncfs_dir(dir: &File) -> io::Result<()> {
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     syncfs_hook::before_call()?;
     rustix::fs::syncfs(dir).map_err(io::Error::from)
 }
 
 /// Test-only hook for counting and injecting failures into [`syncfs_dir`],
 /// thread-local so unit tests can run in parallel.
-#[cfg(all(test, target_os = "linux"))]
-pub(super) mod syncfs_hook {
+#[cfg(all(debug_assertions, target_os = "linux"))]
+#[doc(hidden)]
+pub mod syncfs_hook {
     use std::cell::RefCell;
     use std::io;
 
@@ -113,21 +120,25 @@ pub(super) mod syncfs_hook {
         static STATE: RefCell<State> = RefCell::new(State::default());
     }
 
-    pub(crate) fn reset() {
+    #[doc(hidden)]
+    pub fn reset() {
         STATE.with(|s| *s.borrow_mut() = State::default());
     }
 
-    pub(crate) fn set_wave_limits(limits: Option<(usize, usize)>) {
+    #[doc(hidden)]
+    pub fn set_wave_limits(limits: Option<(usize, usize)>) {
         STATE.with(|s| {
             s.borrow_mut().wave_limits = limits;
         });
     }
 
-    pub(super) fn wave_limits() -> Option<(usize, usize)> {
+    #[doc(hidden)]
+    pub fn wave_limits() -> Option<(usize, usize)> {
         STATE.with(|s| s.borrow().wave_limits)
     }
 
-    pub(crate) fn fail_on_call(call_index: usize) {
+    #[doc(hidden)]
+    pub fn fail_on_call(call_index: usize) {
         STATE.with(|s| {
             let mut state = s.borrow_mut();
             state.calls = 0;
@@ -135,7 +146,8 @@ pub(super) mod syncfs_hook {
         });
     }
 
-    pub(crate) fn fail_on_call_errno(call_index: usize, errno: i32) {
+    #[doc(hidden)]
+    pub fn fail_on_call_errno(call_index: usize, errno: i32) {
         STATE.with(|s| {
             let mut state = s.borrow_mut();
             state.calls = 0;
@@ -143,7 +155,8 @@ pub(super) mod syncfs_hook {
         });
     }
 
-    pub(crate) fn take_count() -> usize {
+    #[doc(hidden)]
+    pub fn take_count() -> usize {
         STATE.with(|s| {
             let mut state = s.borrow_mut();
             let calls = state.calls;
@@ -153,7 +166,8 @@ pub(super) mod syncfs_hook {
         })
     }
 
-    pub(super) fn before_call() -> io::Result<()> {
+    #[doc(hidden)]
+    pub fn before_call() -> io::Result<()> {
         STATE.with(|s| {
             let mut state = s.borrow_mut();
             let current = state.calls;
@@ -189,7 +203,9 @@ fn is_syncfs_unsupported(err: &io::Error) -> bool {
 }
 
 #[derive(Default)]
-pub(super) enum PendingSync {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub enum PendingSync {
     #[default]
     None,
     File(File),
@@ -365,8 +381,9 @@ impl SharedSyncPool {
         }
     }
 
-    #[cfg(test)]
-    fn worker_count(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn worker_count(&self) -> usize {
         self.worker_count.load(Ordering::Acquire)
     }
 
@@ -434,49 +451,57 @@ fn global_sync_pool() -> Arc<SharedSyncPool> {
 /// spawning background workers. Larger batches spawn workers lazily up to
 /// [`SYNC_WORKERS`] and isolate per-batch completion and lowest-index error
 /// reporting across concurrent callers.
-pub(super) struct SyncPool {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct SyncPool {
     inner: Arc<SharedSyncPool>,
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     dispatched_batches: AtomicUsize,
 }
 
 impl SyncPool {
-    pub(super) fn shared() -> Self {
+    #[doc(hidden)]
+    pub fn shared() -> Self {
         Self {
             inner: global_sync_pool(),
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             dispatched_batches: AtomicUsize::new(0),
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn new_isolated() -> Self {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn new_isolated() -> Self {
         Self {
             inner: Arc::new(SharedSyncPool::new()),
             dispatched_batches: AtomicUsize::new(0),
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn share_handle(&self) -> Self {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn share_handle(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
             dispatched_batches: AtomicUsize::new(0),
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn shares_pool_with(&self, other: &Self) -> bool {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn shares_pool_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
 
-    #[cfg(test)]
-    pub(super) fn worker_count(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn worker_count(&self) -> usize {
         self.inner.worker_count()
     }
 
-    #[cfg(test)]
-    pub(super) fn dispatched_batches(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn dispatched_batches(&self) -> usize {
         self.dispatched_batches.load(Ordering::Acquire)
     }
 
@@ -501,7 +526,7 @@ impl SyncPool {
             return Self::run_inline(tasks);
         }
 
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         self.dispatched_batches.fetch_add(1, Ordering::AcqRel);
 
         let batch = Arc::new(SyncBatch::new(tasks.len()));
@@ -523,7 +548,8 @@ impl SyncPool {
         batch.wait()
     }
 
-    pub(super) fn sync_files(&self, pending: Vec<(usize, PathBuf, File)>) -> Result<(), CliError> {
+    #[doc(hidden)]
+    pub fn sync_files(&self, pending: Vec<(usize, PathBuf, File)>) -> Result<(), CliError> {
         let tasks = pending
             .into_iter()
             .map(|(idx, abs, file)| SyncTask::File { idx, abs, file })
@@ -532,10 +558,8 @@ impl SyncPool {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn sync_temp_paths(
-        &self,
-        pending: Vec<(usize, PathBuf, PathBuf)>,
-    ) -> Result<(), CliError> {
+    #[doc(hidden)]
+    pub fn sync_temp_paths(&self, pending: Vec<(usize, PathBuf, PathBuf)>) -> Result<(), CliError> {
         let tasks = pending
             .into_iter()
             .map(|(idx, abs, temp)| SyncTask::TempPath { idx, abs, temp })
@@ -544,7 +568,8 @@ impl SyncPool {
     }
 
     #[cfg(unix)]
-    pub(super) fn flush_dirs(&self, dirs: Vec<PathBuf>) -> Result<(), CliError> {
+    #[doc(hidden)]
+    pub fn flush_dirs(&self, dirs: Vec<PathBuf>) -> Result<(), CliError> {
         let tasks = dirs
             .into_iter()
             .enumerate()
@@ -599,11 +624,11 @@ impl<'a> Ctx<'a> {
     /// barrier and the WC_State write both succeed, the checkout marker stays
     /// in place and recovery remains responsible for the materialization.
     pub(super) fn flush_dirty_dirs(&mut self) -> Result<(), CliError> {
-        #[cfg(all(not(unix), not(test)))]
+        #[cfg(all(not(unix), not(debug_assertions)))]
         {
             Ok(())
         }
-        #[cfg(any(unix, test))]
+        #[cfg(any(unix, debug_assertions))]
         {
             #[cfg(target_os = "linux")]
             use std::os::unix::fs::MetadataExt;
@@ -639,7 +664,7 @@ impl<'a> Ctx<'a> {
             if surviving.is_empty() {
                 return Ok(());
             }
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             for dir in &surviving {
                 pqvcs_cli_core::repo::dir_flush_log::record(dir);
             }
@@ -698,7 +723,8 @@ impl<'a> Ctx<'a> {
     /// On non-Linux platforms (and the Linux fallback path), partitions writes
     /// by depth, chunks each depth slice by [`WRITE_BATCH_SIZE`], and flushes
     /// staged `File` handles concurrently via the reusable [`SyncPool`].
-    pub(super) fn write_entries(
+    #[doc(hidden)]
+    pub fn write_entries(
         &mut self,
         writes: &[(Vec<u8>, Entry)],
         actions: &HashMap<Vec<u8>, Action>,
@@ -714,8 +740,9 @@ impl<'a> Ctx<'a> {
 
     /// Writes a slice of same-depth entries (used by unit tests and callers
     /// that already hold a single-depth slice).
-    #[cfg(test)]
-    pub(super) fn write_same_depth(
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn write_same_depth(
         &mut self,
         same_depth: &[(Vec<u8>, Entry)],
         actions: &HashMap<Vec<u8>, Action>,

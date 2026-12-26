@@ -36,14 +36,14 @@ use crate::error::CliError;
 use crate::repo::Repo;
 use crate::temp_name;
 
-mod journal;
-mod records;
+#[doc(hidden)]
+pub mod journal;
+#[doc(hidden)]
+pub mod records;
 
 pub use journal::WcStateDelta;
 pub use records::WcRecords;
 
-#[cfg(test)]
-use journal::JOURNAL_MAX_FRAMES;
 use journal::{
     encode_frame, encode_header, replay_journal, JournalMeta, JOURNAL_FILE_NAME, JOURNAL_HEADER_LEN,
 };
@@ -366,7 +366,7 @@ impl WcState {
     /// [`load_optional`](Self::load_optional) from an explicit file, replaying
     /// any matching sibling `.journal` file transparently.
     pub fn load_from_optional(file: &Path) -> Result<Option<Self>, CliError> {
-        #[cfg(any(test, debug_assertions))]
+        #[cfg(debug_assertions)]
         note_load();
         let bytes = match fs::read(file) {
             Ok(b) => b,
@@ -607,7 +607,8 @@ fn invalid(field: &'static str) -> DecodeError {
     DecodeError::InvalidValue { field }
 }
 
-fn encode_opt_id(e: &mut Encoder, id: Option<&ObjectId>) {
+#[doc(hidden)]
+pub fn encode_opt_id(e: &mut Encoder, id: Option<&ObjectId>) {
     match id {
         Some(id) => id.encode_into(e),
         None => e.absent(),
@@ -822,27 +823,24 @@ fn decode_state(
     })
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 std::thread_local! {
     static LOAD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 fn note_load() {
     LOAD_COUNT.with(|c| c.set(c.get().saturating_add(1)));
 }
 
 /// Resets the test-only `WC_State` load counter to zero.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn reset_load_count() {
     LOAD_COUNT.with(|c| c.set(0));
 }
 
 /// Returns the number of `WC_State` loads recorded on the current thread.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn load_count() -> usize {
     LOAD_COUNT.with(std::cell::Cell::get)
 }
-
-#[cfg(test)]
-mod tests;

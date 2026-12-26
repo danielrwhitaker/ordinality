@@ -31,7 +31,7 @@ use crate::regular_file::open_regular_file;
 use crate::verify::parse_key_id;
 
 /// Schema identifier for signed revocation and rotation manifests.
-pub const REVOCATION_SCHEMA: &str = "ordinality.revocation.v1";
+pub(crate) const REVOCATION_SCHEMA: &str = "ordinality.revocation.v1";
 /// Domain separation prefix for revocation/rotation entry signatures.
 const REVOCATION_DOMAIN_TAG: &[u8] = b"pqvcs/revocation/v1\0";
 /// Maximum revocation manifest size in bytes (256 KiB).
@@ -41,7 +41,7 @@ const MANIFEST_READ_CAP: u64 = 262_145;
 
 /// Flags for `pqvcs-sign key revoke`.
 #[derive(Debug, Args)]
-pub struct KeyRevokeArgs {
+pub(crate) struct KeyRevokeArgs {
     /// Path to write or update the signed revocation manifest.
     #[arg(long, value_name = "PATH")]
     pub out: PathBuf,
@@ -73,7 +73,7 @@ pub struct KeyRevokeArgs {
 
 /// Flags for `pqvcs-sign key rotate`.
 #[derive(Debug, Args)]
-pub struct KeyRotateArgs {
+pub(crate) struct KeyRotateArgs {
     /// Path to write the newly generated replacement key (must not exist).
     #[arg(long, value_name = "PATH")]
     pub new_key_out: PathBuf,
@@ -181,13 +181,15 @@ impl RevocationManifest {
         Ok(())
     }
 
-    fn push_verified(&mut self, entry: RevocationEntry) {
+    #[doc(hidden)]
+    pub fn push_verified(&mut self, entry: RevocationEntry) {
         let idx = self.entries.len();
         self.revoked.insert(entry.revoked_key_id, idx);
         self.entries.push(entry);
     }
 
-    fn to_json(&self) -> Json {
+    #[doc(hidden)]
+    pub fn to_json(&self) -> Json {
         let items = self
             .entries
             .iter()
@@ -254,7 +256,8 @@ fn signing_payload(
 }
 
 /// Creates a signed revocation or rotation entry using a [`KeyPair`].
-#[cfg(test)]
+#[cfg(debug_assertions)]
+#[doc(hidden)]
 pub fn sign_entry(
     signer: &KeyPair,
     kind: EntryKind,
@@ -274,7 +277,7 @@ pub fn sign_entry(
 }
 
 /// Creates a signed revocation or rotation entry using a pluggable [`SignerBackend`].
-pub fn sign_entry_with_backend(
+pub(crate) fn sign_entry_with_backend(
     signer: &dyn SignerBackend,
     kind: EntryKind,
     revoked_key_id: KeyId,
@@ -324,7 +327,7 @@ fn verify_entry(entry: &RevocationEntry) -> Result<(), String> {
 }
 
 /// Loads and cryptographically verifies every entry in a revocation manifest file.
-pub fn load_revocation_manifest(path: &Path) -> Result<RevocationManifest, ToolError> {
+pub(crate) fn load_revocation_manifest(path: &Path) -> Result<RevocationManifest, ToolError> {
     let err = |reason: String| ToolError::RevocationManifest {
         path: path.to_path_buf(),
         reason,
@@ -489,7 +492,10 @@ fn write_manifest_atomic(path: &Path, manifest: &RevocationManifest) -> Result<(
 }
 
 /// Runs `pqvcs-sign key revoke`.
-pub fn key_revoke_with_mode(args: &KeyRevokeArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn key_revoke_with_mode(
+    args: &KeyRevokeArgs,
+    mode: OutputMode,
+) -> Result<(), ToolError> {
     let selected = select_signer_with_env_and_mode(
         args.signer_backend,
         args.key_uri.as_deref(),
@@ -553,7 +559,10 @@ pub fn key_revoke_with_mode(args: &KeyRevokeArgs, mode: OutputMode) -> Result<()
 }
 
 /// Runs `pqvcs-sign key rotate`.
-pub fn key_rotate_with_mode(args: &KeyRotateArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn key_rotate_with_mode(
+    args: &KeyRotateArgs,
+    mode: OutputMode,
+) -> Result<(), ToolError> {
     let selected = select_signer_with_env_and_mode(
         args.signer_backend,
         args.key_uri.as_deref(),
@@ -652,35 +661,5 @@ pub fn key_rotate_with_mode(args: &KeyRotateArgs, mode: OutputMode) -> Result<()
             ]);
             output::write_raw_out(&json::success("key rotate", data))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn signed_manifest_round_trip_and_tamper_detection() {
-        let old = KeyPair::generate(Profile::Default).unwrap();
-        let new = KeyPair::generate(Profile::Strict).unwrap();
-        let entry = sign_entry(
-            &old,
-            EntryKind::Rotate,
-            old.key_id(),
-            Some(new.key_id()),
-            "superseded".to_owned(),
-            1_750_000_000_000,
-        )
-        .unwrap();
-        let mut manifest = RevocationManifest::default();
-        manifest.push_verified(entry);
-        let rendered = manifest.to_json().render();
-
-        let parsed = parse_and_verify_manifest(&rendered).unwrap();
-        assert!(parsed.check_not_revoked(&old.key_id()).is_err());
-        assert!(parsed.check_not_revoked(&new.key_id()).is_ok());
-
-        let tampered = rendered.replace("superseded", "tampered!!");
-        assert!(parse_and_verify_manifest(&tampered).is_err());
     }
 }

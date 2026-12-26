@@ -38,15 +38,11 @@ use pqvcs_kernel::KernelError;
 use pqvcs_keystore::{device_entry_name, Created, KeyStore, KeyStoreError};
 use zeroize::{Zeroize, Zeroizing};
 
-mod boundary;
+#[doc(hidden)]
+pub mod boundary;
 
 pub use boundary::{ensure_key_store_outside_repo, VerifiedKeyStore};
-#[cfg(test)]
-use boundary::{
-    ensure_key_store_outside_repo_in, ensure_key_store_outside_repo_with, env_setting_hint,
-    env_setting_placeholder, escape_path, key_store_in_wc_error,
-};
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub use boundary::{key_store_check_count, reset_key_store_check_count};
 
 use crate::error::CliError;
@@ -61,9 +57,11 @@ pub const AGENT_KEY_VAR: &str = "ORD_AGENT_KEY";
 pub const LOCAL_WORKLOAD_PREFIX: &[u8] = b"local:";
 
 /// Largest signer file read. A composite public key file is about 2.7 KB.
-const MAX_SIGNER_FILE_LEN: u64 = 16 * 1024;
+#[doc(hidden)]
+pub const MAX_SIGNER_FILE_LEN: u64 = 16 * 1024;
 /// Largest Delegation file read. A composite Delegation is about 6 KB.
-const MAX_DELEGATION_FILE_LEN: u64 = 64 * 1024;
+#[doc(hidden)]
+pub const MAX_DELEGATION_FILE_LEN: u64 = 64 * 1024;
 /// Attempts to pick an unused temporary name in the repository metadata directory.
 const TEMP_TRIES: usize = 32;
 
@@ -316,8 +314,9 @@ impl<'a> LazySigner<'a> {
     }
 
     /// Like [`Self::new`], reading variables through `env`.
-    #[cfg(test)]
-    fn from_env(
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn from_env(
         repo: &'a Repo,
         store: &'a KeyStore,
         now: u64,
@@ -327,7 +326,8 @@ impl<'a> LazySigner<'a> {
         Self::from_verified_env(repo, verified, now, env)
     }
 
-    fn from_verified_env(
+    #[doc(hidden)]
+    pub fn from_verified_env(
         repo: &'a Repo,
         store: VerifiedKeyStore<'a>,
         now: u64,
@@ -388,7 +388,8 @@ impl<'a> LazySigner<'a> {
         }
     }
 
-    fn resolve_with_notice(&self, notice: &mut dyn Write) -> Result<&Signer, CliError> {
+    #[doc(hidden)]
+    pub fn resolve_with_notice(&self, notice: &mut dyn Write) -> Result<&Signer, CliError> {
         if let Some(signer) = self.resolved.get() {
             return Ok(signer);
         }
@@ -472,7 +473,8 @@ pub fn signer_with_credentials_and_notice(
 
 /// [`current_signer`], reading variables through `env` and writing the
 /// one-time device key notice to `notice`. An empty variable counts as unset.
-fn signer_from(
+#[doc(hidden)]
+pub fn signer_from(
     repo: &Repo,
     store: &KeyStore,
     now: u64,
@@ -831,11 +833,3 @@ fn corrupt_signer(path: &Path) -> CliError {
         ),
     )
 }
-
-/// Signature-dependent tests: they generate, load and verify keys, so they
-/// run in both builds (the `backend_tests` marker of issue #20).
-#[cfg(test)]
-mod backend_tests;
-
-#[cfg(test)]
-mod env_tests;

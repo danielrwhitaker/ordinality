@@ -48,7 +48,8 @@ impl PartialOrd for QueueItem {
 /// to attribute every line in `target_range` of `names` at `target_rev` to the
 /// revision that introduced it, memoizing `Change`, `Tree`, and `BlameNode`
 /// lookups across the invocation.
-pub(super) fn blame_dag(
+#[doc(hidden)]
+pub fn blame_dag(
     store: &dyn ObjectStore,
     change_cache: &mut HashMap<ObjectId, Rc<Change>>,
     tree_cache: &mut TreeCache<'_>,

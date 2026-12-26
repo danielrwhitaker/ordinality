@@ -49,7 +49,8 @@ pub fn stage_save_objects_in_batch(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn stage_save_objects_with_trees_in_batch(
+#[doc(hidden)]
+pub fn stage_save_objects_with_trees_in_batch(
     repo: &Repo,
     idx: &OpIndex,
     store: &dyn ObjectStore,
@@ -178,7 +179,8 @@ fn stage_saved_revision(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn stage_saved_revision_with_next_tree(
+#[doc(hidden)]
+pub fn stage_saved_revision_with_next_tree(
     store: &dyn ObjectStore,
     workspace_name: &[u8],
     view: &View,

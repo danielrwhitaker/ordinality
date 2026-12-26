@@ -88,7 +88,7 @@ pub fn squash(args: &SquashArgs, ctx: &RunContext) -> Result<(), CliError> {
 
 /// Test-only entrypoint allowing integration tests to exercise interactive TTY
 /// prompting deterministically without allocating a platform PTY.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn squash_with_terminal_for_test(
     args: &SquashArgs,
     ctx: &RunContext,
@@ -101,7 +101,7 @@ pub fn squash_with_terminal_for_test(
 
 /// Test-only entrypoint allowing integration tests to drive interactive
 /// `ord squash -p` deterministically with scripted input.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn squash_with_terminal_and_input_for_test<R: BufRead>(
     args: &SquashArgs,
     ctx: &RunContext,

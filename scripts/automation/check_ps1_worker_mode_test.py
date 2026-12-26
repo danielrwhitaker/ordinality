@@ -117,7 +117,10 @@ class CheckPs1WorkerModeMixin:
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertTrue(
-            any(c[:5] == ["clippy", "--locked", "-p", "pqvcs-server-ops", "--all-targets"] for c in calls),
+            any(
+                c[:8] == ["clippy", "--locked", "-p", "pqvcs-server-ops", "--lib", "--bins", "--tests", "--examples"]
+                for c in calls
+            ),
             calls,
         )
         self.assertFalse(any("fault-injection" in c for c in calls), calls)

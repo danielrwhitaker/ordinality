@@ -5,8 +5,17 @@ use std::collections::HashMap;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{EntryKind, Tree};
 
-use super::tree::{SubtreeConflictSummary, TreeBudget, TreeCache, TreeStats};
+use super::tree::{TreeBudget, TreeCache, TreeStats};
 use crate::error::CliError;
+
+/// Cached conflict summary for a decoded directory subtree.
+#[derive(Clone, Copy, Debug)]
+pub enum SubtreeConflictSummary {
+    /// Subtree contains at least one [`EntryKind::Conflict`] entry.
+    Conflicted,
+    /// Full subtree is conflict-free with aggregated [`TreeStats`].
+    Clean(TreeStats),
+}
 
 impl TreeCache<'_> {
     /// True when the tree rooted at `root` contains at least one

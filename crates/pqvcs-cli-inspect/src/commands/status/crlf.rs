@@ -15,7 +15,8 @@ const STREAM_BUF_SIZE: usize = 8192;
 /// Folding `\r\n` to `\n` shrinks a file of length `L` to at most `L` and at
 /// least `ceil(L / 2)` bytes, so two files can match after normalization only
 /// when their `[ceil(L / 2), L]` intervals overlap.
-pub(super) fn lengths_compatible(before_len: u64, after_len: u64) -> bool {
+#[doc(hidden)]
+pub fn lengths_compatible(before_len: u64, after_len: u64) -> bool {
     before_len.div_ceil(2) <= after_len && after_len.div_ceil(2) <= before_len
 }
 
@@ -23,16 +24,15 @@ pub(super) fn lengths_compatible(before_len: u64, after_len: u64) -> bool {
 /// their CRLF-normalized bytes are identical.
 ///
 /// Short-circuits on the first normalized mismatch or EOF length mismatch.
-pub(super) fn readers_differ_only_in_crlf<R1: Read, R2: Read>(
-    before: R1,
-    after: R2,
-) -> io::Result<bool> {
+#[doc(hidden)]
+pub fn readers_differ_only_in_crlf<R1: Read, R2: Read>(before: R1, after: R2) -> io::Result<bool> {
     streams_differ_only_in_crlf::<R1, R2, STREAM_BUF_SIZE>(before, after)
 }
 
 /// Streams two readers using fixed `N`-byte stack buffers and returns `Ok(true)`
 /// iff their raw bytes differ while their CRLF-normalized bytes are identical.
-pub(super) fn streams_differ_only_in_crlf<R1: Read, R2: Read, const N: usize>(
+#[doc(hidden)]
+pub fn streams_differ_only_in_crlf<R1: Read, R2: Read, const N: usize>(
     before: R1,
     after: R2,
 ) -> io::Result<bool> {

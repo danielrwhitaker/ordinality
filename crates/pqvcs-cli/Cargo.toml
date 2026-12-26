@@ -8,6 +8,7 @@ license.workspace = true
 
 [lib]
 doctest = false
+bench = false
 
 [[bin]]
 # PROPOSED working name until the trademark search (P5). The crate name stays
@@ -19,6 +20,7 @@ test = false
 # Fault-injection binary for Experiment 2 export fault rows. Keeping it as a
 # separate target lets `target/release/ord` and `target/release/ord-fault`
 # coexist without relinking on every Experiment 2 run.
+bench = false
 [[bin]]
 name = "ord-fault"
 path = "tests/bin/ord_fault.rs"

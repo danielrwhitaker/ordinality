@@ -9,7 +9,8 @@ const MAX_DEPTH: usize = 64;
 
 /// A parsed JSON value.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Value {
+#[doc(hidden)]
+pub enum Value {
     Null,
     Bool(bool),
     Uint(u64),
@@ -21,7 +22,8 @@ pub(crate) enum Value {
 }
 
 impl Value {
-    pub(crate) fn as_object(&self) -> Option<&BTreeMap<String, Value>> {
+    #[doc(hidden)]
+    pub fn as_object(&self) -> Option<&BTreeMap<String, Value>> {
         match self {
             Self::Object(map) => Some(map),
             _ => None,
@@ -35,21 +37,24 @@ impl Value {
         }
     }
 
-    pub(crate) fn as_str(&self) -> Option<&str> {
+    #[doc(hidden)]
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::Str(s) => Some(s),
             _ => None,
         }
     }
 
-    pub(crate) fn as_u64(&self) -> Option<u64> {
+    #[doc(hidden)]
+    pub fn as_u64(&self) -> Option<u64> {
         match self {
             Self::Uint(n) => Some(*n),
             _ => None,
         }
     }
 
-    pub(crate) fn as_bool(&self) -> Option<bool> {
+    #[doc(hidden)]
+    pub fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(b) => Some(*b),
             _ => None,
@@ -58,7 +63,8 @@ impl Value {
 }
 
 /// Parses one UTF-8 JSON document from forge CLI output.
-pub(crate) fn parse(input: &str) -> Result<Value, CliError> {
+#[doc(hidden)]
+pub fn parse(input: &str) -> Result<Value, CliError> {
     let mut parser = Parser {
         bytes: input.as_bytes(),
         pos: 0,
@@ -309,29 +315,5 @@ impl Parser<'_> {
                 _ => return Err(self.err("expected ',' or '}' in object")),
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_objects_arrays_strings_and_numbers() {
-        let v = parse(r#"{"iid":42,"draft":false,"score":-1.5,"title":"Hello\n\"World\"","author":{"username":"alice"},"labels":[]}"#).unwrap();
-        let obj = v.as_object().unwrap();
-        assert_eq!(obj.get("iid").and_then(Value::as_u64), Some(42));
-        assert_eq!(obj.get("draft").and_then(Value::as_bool), Some(false));
-        assert_eq!(
-            obj.get("title").and_then(Value::as_str),
-            Some("Hello\n\"World\"")
-        );
-        assert_eq!(
-            obj.get("author")
-                .and_then(Value::as_object)
-                .and_then(|a| a.get("username"))
-                .and_then(Value::as_str),
-            Some("alice")
-        );
     }
 }

@@ -968,6 +968,7 @@ if [[ -n "$ci_static" ]]; then
         bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
         bg_pool_launch "$worker_b_jobs" "$static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wire_m4" "$python" docs/m4/gen_wire_table.py --check
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wire_m7" "$python" docs/m7/gen_wire_table.py --check
         bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_docs" "$python" scripts/check-cli-docs-coverage.py
@@ -976,14 +977,14 @@ if [[ -n "$ci_static" ]]; then
         bg_pool_launch "$worker_b_jobs" "$static_tmp/prototype_audit" "$python" docs/prototypes/prototype_audit.py --json
         bg_pool_launch "$worker_b_jobs" "$static_tmp/prototype_audit_tests" "$python" -m unittest docs/prototypes/test_prototype_audit.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/check_fmt_tests" "$python" -m unittest scripts/test_check_fmt.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/static_guard_tests" "$python" -m unittest scripts/test_check_python_imports.py scripts/test_check_wildcard_reexports.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/static_guard_tests" "$python" -m unittest scripts/test_check_python_imports.py scripts/test_check_wildcard_reexports.py scripts/test_check_workspace_manifests.py
         bg_pool_wait_all
         trap - EXIT INT TERM
     ) &
     pid_b=$!
 
     fg_rc=0
-    record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
+    record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
     # The default pass above already lints every workspace target (including
     # pqvcs-hosted-client). Secondary feature passes only lint targets affected
     # by each feature configuration:
@@ -1061,6 +1062,7 @@ if [[ -n "$ci_static" ]]; then
     flush_bg_step "CLI mldsa-context cfg guard" "$static_tmp/cli_mldsa_cfg" || bg_rc=$?
     flush_bg_step "file-size ratchet" "$static_tmp/file_size_ratchet" || bg_rc=$?
     flush_bg_step "visibility ratchet" "$static_tmp/visibility_ratchet" || bg_rc=$?
+    flush_bg_step "workspace manifest guard" "$static_tmp/workspace_manifests" || bg_rc=$?
     flush_bg_step "locked dependency qualification and build firewall" "$static_tmp/firewall" || bg_rc=$?
     flush_bg_step "M4 wire table check" "$static_tmp/wire_m4" || bg_rc=$?
     flush_bg_step "M7 wire table check" "$static_tmp/wire_m7" || bg_rc=$?
@@ -1332,6 +1334,8 @@ if (( ${#worker_tests[@]} )); then
             worker_pids+=("$!")
             run_bg_step "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py &
             worker_pids+=("$!")
+            run_bg_step "$worker_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py &
+            worker_pids+=("$!")
             if [[ ${#worker_wildcard_files[@]} -gt 0 ]]; then
                 run_bg_step "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}" &
                 worker_pids+=("$!")
@@ -1351,6 +1355,8 @@ if (( ${#worker_tests[@]} )); then
             worker_pids+=("$!")
             run_bg_step "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py &
             worker_pids+=("$!")
+            run_bg_step "$worker_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py &
+            worker_pids+=("$!")
             run_bg_step "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py &
             worker_pids+=("$!")
         fi
@@ -1367,6 +1373,7 @@ if (( ${#worker_tests[@]} )); then
         flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_static_rc=$?
         flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_static_rc=$?
         flush_bg_step "visibility ratchet" "$worker_tmp/visibility_ratchet" || worker_static_rc=$?
+        flush_bg_step "workspace manifest guard" "$worker_tmp/workspace_manifests" || worker_static_rc=$?
         if [[ "$worker_run_wildcard" -eq 1 ]]; then
             flush_bg_step "wildcard re-export check" "$worker_tmp/wildcard_reexports" || worker_static_rc=$?
         fi
@@ -1382,9 +1389,9 @@ if (( ${#worker_tests[@]} )); then
     fi
 
     if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
-        step "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings
+        step "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings
     else
-        step "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings
+        step "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings
     fi
 
     if [[ "$worker_clippy_fault" -eq 1 ]]; then
@@ -1453,6 +1460,7 @@ local_static_jobs="$(bg_job_limit)"
     if [[ -z "$compile_only" ]]; then
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+        bg_pool_launch "$local_static_jobs" "$local_static_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
     fi
     bg_pool_wait_all
     trap - EXIT INT TERM
@@ -1460,7 +1468,7 @@ local_static_jobs="$(bg_job_limit)"
 local_static_pid=$!
 
 local_fg_rc=0
-step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
+step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
 # The default pass above already lints every workspace target (including
 # pqvcs-hosted-client). Scope secondary feature passes to feature-affected
 # targets: pqvcs-cli-wc/pqvcs-cli-git/pqvcs-cli's additive fault-injection
@@ -1491,6 +1499,7 @@ if [[ -z "$compile_only" ]]; then
     flush_bg_step "no #[path] attributes" "$local_static_tmp/no_path_attrs" || local_static_bg_rc=$?
     flush_bg_step "file-size ratchet" "$local_static_tmp/file_size_ratchet" || local_static_bg_rc=$?
     flush_bg_step "visibility ratchet" "$local_static_tmp/visibility_ratchet" || local_static_bg_rc=$?
+    flush_bg_step "workspace manifest guard" "$local_static_tmp/workspace_manifests" || local_static_bg_rc=$?
 fi
 flush_bg_step "wildcard re-export check" "$local_static_tmp/wildcard_reexports" || local_static_bg_rc=$?
 flush_bg_step "python import hygiene check" "$local_static_tmp/python_imports" || local_static_bg_rc=$?

@@ -19,8 +19,6 @@ use crate::wc::merge::is_utf8_text;
 use crate::wc::state::Entry;
 
 pub use self::plan::{plan_tree_diffs, PlannedDiffEntry};
-#[cfg(test)]
-pub(crate) use self::render::render_patches;
 pub use self::render::{
     collect_matching_paths, render_name_only, render_name_status_styled, render_patches_styled,
     render_patches_styled_with_options, render_stat_entries_styled, render_stat_summary_styled,

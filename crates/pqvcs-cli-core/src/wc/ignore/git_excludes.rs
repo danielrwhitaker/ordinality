@@ -9,7 +9,8 @@ use crate::wc::MAX_GIT_CONFIG_BYTES;
 
 /// What Git's configuration says about `core.excludesFile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ExcludesSetting {
+#[doc(hidden)]
+pub enum ExcludesSetting {
     /// An empty value: Git reads no exclude file.
     Off,
     /// The file the value names.
@@ -18,7 +19,8 @@ pub(super) enum ExcludesSetting {
 
 /// The file `core.excludesFile` names: the value Git's configuration files
 /// set, or Git's default when none does.
-pub(super) fn user_excludes_file(root: &Path) -> Option<PathBuf> {
+#[doc(hidden)]
+pub fn user_excludes_file(root: &Path) -> Option<PathBuf> {
     match configured_excludes_file(root) {
         Some(ExcludesSetting::File(path)) => Some(path),
         Some(ExcludesSetting::Off) => None,
@@ -34,7 +36,8 @@ pub(super) fn user_excludes_file(root: &Path) -> Option<PathBuf> {
 /// `git -c` or GIT_CONFIG_* options would override is not seen.`
 ///
 /// The last `core.excludesFile` set, later files winning as Git orders them.
-pub(super) fn configured_excludes_file(root: &Path) -> Option<ExcludesSetting> {
+#[doc(hidden)]
+pub fn configured_excludes_file(root: &Path) -> Option<ExcludesSetting> {
     let mut value = None;
     let files = config_files(root);
     for (file, follow_symlinks) in &files {
@@ -116,7 +119,8 @@ fn home_dir() -> Option<PathBuf> {
 
 /// Git's default exclude file: `$XDG_CONFIG_HOME/git/ignore`, else
 /// `~/.config/git/ignore`.
-pub(super) fn default_excludes_file() -> Option<PathBuf> {
+#[doc(hidden)]
+pub fn default_excludes_file() -> Option<PathBuf> {
     xdg_config_dir().map(|dir| dir.join("git").join("ignore"))
 }
 
@@ -194,7 +198,8 @@ fn split_key_value(line: &str) -> (&str, Option<&str>) {
 
 /// Drops a trailing comment: a `#` or `;` that starts the value or follows
 /// whitespace, outside double quotes.
-pub(super) fn strip_comment(value: &str) -> &str {
+#[doc(hidden)]
+pub fn strip_comment(value: &str) -> &str {
     let mut quoted = false;
     let mut escaped = false;
     let mut after_space = true;
@@ -214,7 +219,8 @@ pub(super) fn strip_comment(value: &str) -> &str {
 }
 
 /// Removes Git's double quotes around a value and the escapes inside them.
-pub(super) fn unquote(value: &str) -> String {
+#[doc(hidden)]
+pub fn unquote(value: &str) -> String {
     let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else {
         return value.to_string();
     };

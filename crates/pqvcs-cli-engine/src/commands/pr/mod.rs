@@ -6,7 +6,8 @@
 //! Repository locks are always released before invoking external forge CLIs.
 
 mod proof;
-mod stack;
+#[doc(hidden)]
+pub mod stack;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

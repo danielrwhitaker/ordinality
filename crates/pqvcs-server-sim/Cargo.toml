@@ -10,6 +10,7 @@ autotests = false
 [lib]
 test = false
 doctest = false
+bench = false
 
 [[test]]
 name = "integration"
@@ -19,6 +20,7 @@ path = "tests/integration/main.rs"
 name = "real_os_sim_helper"
 path = "src/bin/real_os_sim_helper.rs"
 test = false
+bench = false
 
 [[example]]
 name = "aws_lc_primitive_boundary"

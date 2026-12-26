@@ -184,6 +184,8 @@ NON_RUST_ALLOWLIST_PATTERNS = (
     "scripts/file-size-ratchet-baseline.json",
     "scripts/check-visibility-ratchet.py",
     "scripts/visibility-ratchet-baseline.json",
+    "scripts/check-workspace-manifests.py",
+    "scripts/test_check_workspace_manifests.py",
     "scripts/check-cli-docs-coverage.py",
     "scripts/prune-target-cache.py",
     "scripts/prune_target_cache_units.py",

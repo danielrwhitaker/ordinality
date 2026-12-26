@@ -7,8 +7,10 @@ use crate::error::CliError;
 /// Entry-count and path-byte budget for bounded Merkle tree traversals.
 #[derive(Debug)]
 pub struct TreeBudget {
-    pub(super) entries: usize,
-    pub(super) path_bytes: usize,
+    #[doc(hidden)]
+    pub entries: usize,
+    #[doc(hidden)]
+    pub path_bytes: usize,
 }
 
 impl Default for TreeBudget {

@@ -5,9 +5,12 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+autotests = false
 
 [lib]
+test = false
 doctest = false
+bench = false
 
 [dependencies]
 aws-lc-rs.workspace = true
@@ -17,3 +20,7 @@ pqvcs-wire.workspace = true
 [dev-dependencies]
 pqvcs-wire-test-support.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "unit"
+path = "tests/unit/main.rs"

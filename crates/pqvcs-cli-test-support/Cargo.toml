@@ -8,6 +8,8 @@ license.workspace = true
 
 [lib]
 doctest = false
+test = false
+bench = false
 
 [dependencies]
 # Keep default-features = false so --no-default-features builds never

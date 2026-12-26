@@ -173,74 +173,36 @@ fn emit_scan_warnings(
     }
 }
 
-struct ConflictItem {
-    path: Vec<u8>,
-    kind: &'static str,
-    origin: Option<&'static str>,
-    is_multi_sided: bool,
-    sides_count: usize,
-    bases_count: usize,
-    current_label: &'static str,
-    base_label: &'static str,
-    other_label: &'static str,
-    current_kind: &'static str,
-    base_kind: &'static str,
-    other_kind: &'static str,
+mod types;
+#[doc(hidden)]
+pub use types::{
+    ConflictItem, LfsMissingItem, PathReason, PortabilityItem, RescueItem, SubmoduleItem,
+    TooLargeItem,
+};
+
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct StatusReport {
+    pub working_copy: String,
+    pub working_copy_prefix: String,
+    pub parent: Option<String>,
+    pub parent_prefix: Option<String>,
+    pub git: Option<(GitObservation, View)>,
+    pub changes: Vec<PathChange>,
+    pub conflicts: Vec<ConflictItem>,
+    pub unmaterialized: Vec<PathReason>,
+    pub pending: Vec<PathReason>,
+    pub too_large: Vec<TooLargeItem>,
+    pub submodules: Vec<SubmoduleItem>,
+    pub lfs_missing: Vec<LfsMissingItem>,
+    pub rescues: Vec<RescueItem>,
+    pub portability: Vec<PortabilityItem>,
+    pub warnings: Vec<String>,
 }
 
-struct PathReason {
-    path: Vec<u8>,
-    reason: Vec<u8>,
-}
-
-struct TooLargeItem {
-    path: Vec<u8>,
-    bytes: u64,
-}
-
-struct RescueItem {
-    change_id: String,
-    change_id_prefix: String,
-    files_count: u64,
-    summary: String,
-}
-
-struct PortabilityItem {
-    path: Vec<u8>,
-    reason: &'static str,
-}
-
-struct SubmoduleItem {
-    path: Vec<u8>,
-    description: String,
-}
-
-struct LfsMissingItem {
-    path: Vec<u8>,
-    oid_prefix: String,
-    size: u64,
-}
-
-struct StatusReport {
-    working_copy: String,
-    working_copy_prefix: String,
-    parent: Option<String>,
-    parent_prefix: Option<String>,
-    git: Option<(GitObservation, View)>,
-    changes: Vec<PathChange>,
-    conflicts: Vec<ConflictItem>,
-    unmaterialized: Vec<PathReason>,
-    pending: Vec<PathReason>,
-    too_large: Vec<TooLargeItem>,
-    submodules: Vec<SubmoduleItem>,
-    lfs_missing: Vec<LfsMissingItem>,
-    rescues: Vec<RescueItem>,
-    portability: Vec<PortabilityItem>,
-    warnings: Vec<String>,
-}
-
-#[cfg(test)]
-fn render_status(
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn render_status(
     repo: &Repo,
     idx: &OpIndex,
     report: &scan::SnapshotReport,
@@ -251,7 +213,8 @@ fn render_status(
     Ok(status_render::render_status_text(&status_report, style))
 }
 
-fn collect_status(
+#[doc(hidden)]
+pub fn collect_status(
     repo: &Repo,
     idx: &OpIndex,
     report: &scan::SnapshotReport,
@@ -261,7 +224,8 @@ fn collect_status(
     collect_status_with_store(repo, repo.store(), idx, report, bridge, warnings)
 }
 
-fn collect_status_with_store(
+#[doc(hidden)]
+pub fn collect_status_with_store(
     repo: &Repo,
     store: &dyn ObjectStore,
     idx: &OpIndex,
@@ -462,13 +426,13 @@ fn collect_status_with_store_and_view(
     })
 }
 
-mod attributes;
-#[cfg(test)]
-use self::attributes::status_attributes;
+#[doc(hidden)]
+pub mod attributes;
 use self::attributes::LazyStatusAttributes;
 
 /// Upstream tracking status for the attached Git branch.
-struct UpstreamStatus {
+#[allow(missing_debug_implementations)]
+pub struct UpstreamStatus {
     /// Upstream ref name (with `refs/remotes/` stripped when applicable).
     name: Vec<u8>,
     /// Commits reachable from local branch but not upstream.
@@ -478,7 +442,8 @@ struct UpstreamStatus {
 }
 
 /// What `ord status` learned about the colocated Git repository.
-enum GitObservation {
+#[allow(missing_debug_implementations)]
+pub enum GitObservation {
     /// The Bridge can read Git.
     Active {
         /// Git's effective configuration.
@@ -696,7 +661,7 @@ fn observe_upstream(git: &Git, state: &GitState) -> Option<UpstreamStatus> {
 }
 
 /// Whether `.ord/git/export-pending` records a pending Git index update.
-fn pending_index_update(repo: &Repo) -> Result<bool, CliError> {
+pub fn pending_index_update(repo: &Repo) -> Result<bool, CliError> {
     let path = repo.dir().join("git").join("export-pending");
     match read_bounded(&path, MAX_EXPORT_MARKER_BYTES) {
         Ok(BoundedFile::Bytes(bytes)) => Ok(bytes
@@ -714,7 +679,7 @@ fn pending_index_update(repo: &Repo) -> Result<bool, CliError> {
 }
 
 /// Writes the `git:` section. Every byte string Git supplied is escaped.
-fn render_git_section(
+pub fn render_git_section(
     out: &mut String,
     observation: &GitObservation,
     view: &View,
@@ -890,7 +855,7 @@ fn render_parked_branches(
 }
 
 /// The Git ref name for a well-formed Parked_Branch `parked:<branch>:<n>`.
-fn parked_git_ref(name: &[u8]) -> Option<Vec<u8>> {
+pub fn parked_git_ref(name: &[u8]) -> Option<Vec<u8>> {
     crate::git::drift::parked_ref_for_branch(name)
 }
 
@@ -899,14 +864,16 @@ fn git_prefix(id: &GitId) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LineEndings {
+#[doc(hidden)]
+pub enum LineEndings {
     No,
     Only,
     GitIgnoresOnly,
 }
 
 #[derive(Debug)]
-enum PathChangeKind {
+#[doc(hidden)]
+pub enum PathChangeKind {
     Added,
     Modified { line_endings: LineEndings },
     Deleted,
@@ -914,13 +881,14 @@ enum PathChangeKind {
 }
 
 #[derive(Debug)]
-struct PathChange {
-    path: Vec<u8>,
-    kind: PathChangeKind,
+#[doc(hidden)]
+pub struct PathChange {
+    pub path: Vec<u8>,
+    pub kind: PathChangeKind,
 }
 
 impl PathChange {
-    fn render(&self, style: Style) -> String {
+    pub fn render(&self, style: Style) -> String {
         let path = escape(&self.path);
         match self.kind {
             PathChangeKind::Added => format!("  {} {path}", style.added("added")),
@@ -997,8 +965,9 @@ fn changed_paths_from_diff(
     Ok(out)
 }
 
-#[cfg(test)]
-fn changed_paths(
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn changed_paths(
     repo: &Repo,
     parent: &BTreeMap<Vec<u8>, Entry>,
     current: &BTreeMap<Vec<u8>, Entry>,
@@ -1108,11 +1077,13 @@ fn rescue_items(
     Ok(out)
 }
 
-fn revision_full(id: &ObjectId) -> String {
+#[doc(hidden)]
+pub fn revision_full(id: &ObjectId) -> String {
     format!("{}:{}", id.alg().name(), hex::encode(id.digest()))
 }
 
-fn revision_prefix(id: &ObjectId) -> String {
+#[doc(hidden)]
+pub fn revision_prefix(id: &ObjectId) -> String {
     let hex = hex::encode(id.digest());
     let p = prefix(&hex, HEX_PREFIX);
     format!("{}:{p}", id.alg().name())
@@ -1123,13 +1094,10 @@ fn line(out: &mut String, text: &str) {
     out.push('\n');
 }
 
-mod crlf;
-#[cfg(test)]
-mod lfs_tests;
+#[doc(hidden)]
+pub mod crlf;
 mod snapshot;
-#[cfg(test)]
-mod snapshot_reuse_tests;
-mod status_json;
-mod status_render;
-#[cfg(test)]
-mod tests;
+#[doc(hidden)]
+pub mod status_json;
+#[doc(hidden)]
+pub mod status_render;

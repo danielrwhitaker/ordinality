@@ -8,6 +8,7 @@ license.workspace = true
 
 [lib]
 doctest = true
+bench = false
 
 [dependencies]
 pqvcs-path-guard.workspace = true

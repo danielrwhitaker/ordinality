@@ -893,7 +893,8 @@ fn scan_linked_workspace_roots(repo: &Repo, items: &mut Vec<OrphanItem>) {
 /// Detects cross-OS foreign path formats (M9b R12/R13):
 /// - On Windows (`is_windows == true`): WSL paths like `/mnt/c/...`
 /// - On Unix/Linux (`is_windows == false`): Windows drive paths like `C:\...` or `C:/...`
-pub(crate) fn detect_foreign_path(path: &str, is_windows: bool) -> Option<&'static str> {
+#[doc(hidden)]
+pub fn detect_foreign_path(path: &str, is_windows: bool) -> Option<&'static str> {
     if is_windows {
         let rest = path.strip_prefix("/mnt/")?;
         let mut chars = rest.chars();
@@ -925,21 +926,4 @@ fn short_hex(hex_str: &str) -> &str {
 fn short_obj_id(id: &ObjectId) -> String {
     let rendered = hex::encode(id.digest());
     short_hex(&rendered).to_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_foreign_wsl_and_windows_paths() {
-        assert!(detect_foreign_path("/mnt/c/Users/dev/repo", true).is_some());
-        assert!(detect_foreign_path("/mnt/d", true).is_some());
-        assert!(detect_foreign_path("C:\\Users\\dev\\repo", true).is_none());
-        assert!(detect_foreign_path("/mnt/c/Users/dev/repo", false).is_none());
-
-        assert!(detect_foreign_path("C:\\Users\\dev\\repo", false).is_some());
-        assert!(detect_foreign_path("D:/work/repo", false).is_some());
-        assert!(detect_foreign_path("/home/dev/repo", false).is_none());
-    }
 }

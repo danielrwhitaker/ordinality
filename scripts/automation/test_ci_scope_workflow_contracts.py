@@ -665,7 +665,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             macos_body,
         )
         self.assertNotIn("mold", macos_body)
-        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_body)
+        self.assertIn("cargo clippy --locked --workspace --lib --bins --tests --examples", macos_body)
         self.assertIn("-- -D warnings", macos_body)
         for crate in (
             "pqvcs-kernel",

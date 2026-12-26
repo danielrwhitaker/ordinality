@@ -26,11 +26,13 @@ use super::{
 };
 
 /// The delta journal's file name in `.ord`.
-pub(super) const JOURNAL_FILE_NAME: &str = "wc-state.journal";
+#[doc(hidden)]
+pub const JOURNAL_FILE_NAME: &str = "wc-state.journal";
 
 /// Maximum number of frames in `.ord/wc-state.journal` before compacting into
 /// a new atomic `.ord/wc-state`.
-pub(super) const JOURNAL_MAX_FRAMES: usize = 256;
+#[doc(hidden)]
+pub const JOURNAL_MAX_FRAMES: usize = 256;
 
 /// Denominator for the 10% base-file size threshold (`new_len * 10 > base_len`).
 const JOURNAL_MAX_SIZE_RATIO_DENOM: u64 = 10;
@@ -39,7 +41,8 @@ const JOURNAL_MAX_SIZE_RATIO_DENOM: u64 = 10;
 const JOURNAL_MAGIC: &[u8; 16] = b"pqvcs/wcjrn/v1\0\0";
 
 /// Fixed journal header size in bytes.
-pub(super) const JOURNAL_HEADER_LEN: usize = 40;
+#[doc(hidden)]
+pub const JOURNAL_HEADER_LEN: usize = 40;
 
 const FRAME_KIND_TIMESTAMP_ONLY: u8 = 1;
 const FRAME_KIND_RECORDS: u8 = 2;
@@ -72,7 +75,8 @@ pub enum WcStateDelta {
 /// Metadata tracking the on-disk base `.ord/wc-state` generation and active
 /// `.ord/wc-state.journal` size/frame count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct JournalMeta {
+#[doc(hidden)]
+pub struct JournalMeta {
     pub(super) base_len: u64,
     pub(super) base_written_ms: u64,
     pub(super) base_crc32c: u32,
@@ -100,7 +104,8 @@ impl JournalMeta {
 }
 
 /// Encodes the 40-byte journal header bound to the current base snapshot.
-pub(super) fn encode_header(
+#[doc(hidden)]
+pub fn encode_header(
     base_len: u64,
     base_written_ms: u64,
     base_crc32c: u32,
@@ -116,7 +121,8 @@ pub(super) fn encode_header(
 }
 
 /// Encodes one checksummed journal frame (`payload_len || payload || crc32c`).
-pub(super) fn encode_frame(delta: &WcStateDelta) -> Result<Vec<u8>, KernelError> {
+#[doc(hidden)]
+pub fn encode_frame(delta: &WcStateDelta) -> Result<Vec<u8>, KernelError> {
     let mut payload = Vec::new();
     match delta {
         WcStateDelta::TimestampOnly { written_ms } => {
@@ -204,7 +210,8 @@ pub(super) fn encode_frame(delta: &WcStateDelta) -> Result<Vec<u8>, KernelError>
 ///   different (superseded) base generation.
 /// - `Err(_)` on any corruption (truncated header/frame, bad magic, bad CRC,
 ///   empty journal, invalid record/path, or trailing bytes).
-pub(super) fn replay_journal(
+#[doc(hidden)]
+pub fn replay_journal(
     state: &mut WcState,
     base_len: u64,
     base_written_ms: u64,

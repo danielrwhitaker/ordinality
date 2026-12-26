@@ -8,3 +8,5 @@ license.workspace = true
 
 [lib]
 doctest = false
+test = false
+bench = false

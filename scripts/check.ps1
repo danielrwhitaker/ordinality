@@ -596,6 +596,7 @@ try {
         CliMldsaCfg = "static"
         FileSizeRatchet = "static"
         VisibilityRatchet = "static"
+        WorkspaceManifests = "static"
         BuildFirewall = "static"
         ClippyDefault = "static"
         ClippyFaultHostedClient = "static"
@@ -624,7 +625,7 @@ try {
     $isCiMode = $CiBuild -or $CiStatic -or $CiDoctests -or $CiPrCore -or $CiLane -ne "" -or $CiShard -ne 0
     function Test-StepEnabled([string]$name) {
         if ($Worker) {
-            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
+            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "WorkspaceManifests", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
         }
         if (-not $isCiMode) {
             if ($Quick -and ($name -eq "WireTables" -or $name -eq "ConformanceStatic" -or $name -eq "ConformanceBinary" -or $name -eq "M8Lab" -or $name -eq "SnapshotTests" -or $name -eq "SnapshotDrift" -or $name -eq "ArtifactSchemas" -or $name -eq "CheckFmtTests")) {
@@ -1662,7 +1663,7 @@ try {
         $ciStaticClippyFault = ($ScopeFault -ne "false")
         $ciStaticClippyNoDefault = ($ScopeNoDefault -ne "false")
 
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings }
         if ($ciStaticClippyFault) {
             Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings }
         } else {
@@ -1782,6 +1783,7 @@ try {
             $ratchetArgs = @("--check-slack") + $existingArgs
             $workerStaticSteps.Add(@{ Name = "file-size ratchet"; Prefix = (Join-Path $staticTmpDir "file_size_ratchet"); Script = "scripts/check-file-size-ratchet.py"; Args = $ratchetArgs })
             $workerStaticSteps.Add(@{ Name = "visibility ratchet"; Prefix = (Join-Path $staticTmpDir "visibility_ratchet"); Script = "scripts/check-visibility-ratchet.py"; Args = @() })
+            $workerStaticSteps.Add(@{ Name = "workspace manifest guard"; Prefix = (Join-Path $staticTmpDir "workspace_manifests"); Script = "scripts/check-workspace-manifests.py"; Args = @() })
             if (-not $workerScoped -or $wildcardArgs.Count -gt 0) {
                 $workerStaticSteps.Add(@{ Name = "wildcard re-export check"; Prefix = (Join-Path $staticTmpDir "wildcard_reexports"); Script = "scripts/check-wildcard-reexports.py"; Args = $wildcardArgs })
             }
@@ -1825,9 +1827,9 @@ try {
 
         if ($workerScoped -and $workerClippyPkgArgs.Count -gt 0) {
             $clippyPkgArray = $workerClippyPkgArgs.ToArray()
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings }
         } else {
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings }
         }
 
         if ($workerClippyFault) {
@@ -1860,10 +1862,11 @@ try {
     $runCliMldsaCfg = Test-StepEnabled "CliMldsaCfg"
     $runFileSizeRatchet = Test-StepEnabled "FileSizeRatchet"
     $runVisibilityRatchet = Test-StepEnabled "VisibilityRatchet"
+    $runWorkspaceManifests = Test-StepEnabled "WorkspaceManifests"
     $runBuildFirewall = Test-StepEnabled "BuildFirewall"
     $runCargoDeny = Test-StepEnabled "CargoDeny"
     $needsLocalSharedMetadata = $runFormat -or $runBuildFirewall -or $runCargoDeny
-    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runBuildFirewall -or $runCargoDeny
+    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests -or $runBuildFirewall -or $runCargoDeny
 
     $firewallExe = $null
     if ($runBuildFirewall) {
@@ -1925,7 +1928,7 @@ try {
         }
 
         $localPreClippyPython = $null
-        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet) {
+        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests) {
             $localPreClippyPython = Resolve-PythonCommand "the static Python guard and formatting checks"
         }
 
@@ -1969,6 +1972,11 @@ try {
             $prefix = Join-Path $localPreClippyTmpDir "visibility_ratchet"
             $localPreClippyOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix })
             $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-visibility-ratchet.py") })
+        }
+        if ($runWorkspaceManifests) {
+            $prefix = Join-Path $localPreClippyTmpDir "workspace_manifests"
+            $localPreClippyOrderedSteps.Add(@{ Name = "workspace manifest guard"; Prefix = $prefix })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-workspace-manifests.py") })
         }
         if ($runBuildFirewall) {
             $prefix = Join-Path $localPreClippyTmpDir "firewall"
@@ -2053,7 +2061,7 @@ try {
 
     $localClippyExit = 0
     if (Test-StepEnabled "ClippyDefault") {
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
     # The default pass above already lints every workspace target (including

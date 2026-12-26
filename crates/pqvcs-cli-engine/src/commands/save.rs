@@ -10,8 +10,6 @@ use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, Tree};
-#[cfg(test)]
-use pqvcs_kernel::history::{ChangeId, View};
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
@@ -32,24 +30,24 @@ use crate::proof::{self, AuthorityScope, CaptureInput};
 use crate::repo::{LockMode, Repo};
 use crate::wc::scan::{RevisionScan, SnapshotReport};
 
-mod format;
+#[doc(hidden)]
+pub mod format;
 mod patch;
-mod paths;
-mod template;
+#[doc(hidden)]
+pub mod paths;
+#[doc(hidden)]
+pub mod template;
 
-#[cfg(test)]
-use format::format_save_confirmation;
 use format::format_save_confirmation_with_verb;
 use paths::build_scoped_tree;
 pub use paths::paths_for_repo;
-#[cfg(test)]
-use template::TreeDiffSummary;
 use template::{
     build_verbose_diff, diff_trees, save_editor_template, DraftRecoveryGuard, ParentDisplay,
     SaveTemplateContext, TargetBranchDisplay,
 };
 
-const CHANGE_PREFIX_CHARS: usize = 8;
+#[doc(hidden)]
+pub const CHANGE_PREFIX_CHARS: usize = 8;
 
 /// Stable schema tag for `ord save --json` payloads.
 pub(crate) const SAVE_JSON_SCHEMA: &str = "pqvcs/save/v1";
@@ -99,7 +97,7 @@ pub fn save(args: &SaveArgs, ctx: &RunContext) -> Result<(), CliError> {
 
 /// Test-only entrypoint allowing integration tests to exercise interactive TTY
 /// prompting deterministically without allocating a platform PTY.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn save_with_terminal_for_test(
     args: &SaveArgs,
     ctx: &RunContext,
@@ -112,7 +110,7 @@ pub fn save_with_terminal_for_test(
 
 /// Test-only entrypoint allowing integration tests to drive interactive `-p`
 /// hunk selection deterministically with scripted input.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn save_with_terminal_and_input_for_test<R: BufRead>(
     args: &SaveArgs,
     ctx: &RunContext,
@@ -807,13 +805,15 @@ fn resolve_signer_kind_with_cached<'a>(
     Ok((kind, verified))
 }
 
-mod commit;
+#[doc(hidden)]
+pub mod commit;
 pub use commit::{
     record_save_commit, record_saved_revision, stage_save_objects_in_batch, RecordedSave,
 };
 use commit::{stage_save_objects_with_trees_in_batch, stage_saved_revision_with_next_tree};
 
-mod branch;
+#[doc(hidden)]
+pub mod branch;
 pub use branch::{attached_sync_point_branch, branch_to_move, SyncPointBranch};
 
 fn empty_tree_id(repo: &Repo) -> Result<ObjectId, CliError> {
@@ -840,6 +840,3 @@ pub fn print_snapshot_warnings(ctx: &RunContext, report: &SnapshotReport) {
 pub fn write_stdout(ctx: &RunContext, text: &str) -> Result<(), CliError> {
     ctx.print_stdout(text)
 }
-
-#[cfg(test)]
-mod tests;

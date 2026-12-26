@@ -290,7 +290,8 @@ fn load_view(repo: &Repo, id: &ObjectId) -> Result<View, CliError> {
     Ok(View::decode(&repo.store().get(id)?).map_err(KernelError::from)?)
 }
 
-fn load_change(repo: &Repo, id: &ObjectId) -> Result<Change, CliError> {
+#[doc(hidden)]
+pub fn load_change(repo: &Repo, id: &ObjectId) -> Result<Change, CliError> {
     Ok(Change::decode(&repo.store().get(id)?).map_err(KernelError::from)?)
 }
 

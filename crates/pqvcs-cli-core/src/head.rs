@@ -30,7 +30,8 @@ const HEAD_FILE: &str = "head";
 const MAX_HEAD_BYTES: u64 = 32 * 1024;
 
 /// Maximum number of local HEAD transition history entries retained in `.ord/head`.
-const MAX_HISTORY_ENTRIES: usize = 64;
+#[doc(hidden)]
+pub const MAX_HISTORY_ENTRIES: usize = 64;
 
 /// Local-only active HEAD state for a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +44,8 @@ pub enum LocalHead {
 
 /// One recorded local HEAD transition keyed by the operation ID that caused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct HeadHistoryEntry {
+#[doc(hidden)]
+pub struct HeadHistoryEntry {
     /// Rendered `ObjectId` of the operation that changed `.ord/head`.
     op_id: String,
     /// The `.ord/head` state immediately before that operation (`None` if `.ord/head` was absent).
@@ -52,9 +54,11 @@ struct HeadHistoryEntry {
 
 /// Full parsed contents of `.ord/head`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct HeadFile {
+#[doc(hidden)]
+pub struct HeadFile {
     current: LocalHead,
-    history: Vec<HeadHistoryEntry>,
+    #[doc(hidden)]
+    pub history: Vec<HeadHistoryEntry>,
 }
 
 /// Path to `.ord/head` for `repo`.
@@ -89,8 +93,9 @@ pub fn lookup_before(repo: &Repo, op_id: &ObjectId) -> Result<Option<Option<Loca
 
 /// Atomically writes `head` to `.ord/head`, preserving any existing transition
 /// history.
-#[cfg(test)]
-fn write(repo: &Repo, head: &LocalHead) -> Result<(), CliError> {
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn write(repo: &Repo, head: &LocalHead) -> Result<(), CliError> {
     require_write_lock(repo)?;
     let history = read_file(repo)?.map_or_else(Vec::new, |file| file.history);
     write_file(
@@ -189,7 +194,8 @@ fn require_write_lock(repo: &Repo) -> Result<(), CliError> {
     Ok(())
 }
 
-fn read_file(repo: &Repo) -> Result<Option<HeadFile>, CliError> {
+#[doc(hidden)]
+pub fn read_file(repo: &Repo) -> Result<Option<HeadFile>, CliError> {
     let path = head_path(repo);
     let bytes = match read_bounded(&path, MAX_HEAD_BYTES) {
         Ok(BoundedFile::Bytes(bytes)) => bytes,
@@ -338,128 +344,5 @@ fn io_err(path: &Path, source: io::Error) -> CliError {
     CliError::Io {
         path: path.to_path_buf(),
         source,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use pqvcs_kernel::crypto::keys::Profile;
-    use pqvcs_kernel::hash::HashAlgorithm;
-
-    use super::*;
-    use crate::ops::test_support::TestDir;
-
-    fn test_id(byte: u8) -> ObjectId {
-        ObjectId::of_encoded(HashAlgorithm::Sha384, &[byte])
-    }
-
-    #[test]
-    fn round_trip_attached_and_detached_with_history() {
-        let dir = TestDir::new();
-        let repo = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
-
-        assert_eq!(read(&repo).unwrap(), None);
-
-        let op1 = test_id(1);
-        write_transition(
-            &repo,
-            &op1,
-            None,
-            &LocalHead::Attached(b"feat/auth".to_vec()),
-        )
-        .unwrap();
-        assert_eq!(
-            read(&repo).unwrap(),
-            Some(LocalHead::Attached(b"feat/auth".to_vec()))
-        );
-        assert_eq!(lookup_before(&repo, &op1).unwrap(), Some(None));
-
-        let op2 = test_id(2);
-        write_transition(
-            &repo,
-            &op2,
-            Some(LocalHead::Attached(b"feat/auth".to_vec())),
-            &LocalHead::Detached,
-        )
-        .unwrap();
-        assert_eq!(read(&repo).unwrap(), Some(LocalHead::Detached));
-        assert_eq!(
-            lookup_before(&repo, &op2).unwrap(),
-            Some(Some(LocalHead::Attached(b"feat/auth".to_vec())))
-        );
-        assert_eq!(lookup_before(&repo, &op1).unwrap(), Some(None));
-    }
-
-    #[test]
-    fn history_is_bounded_to_max_entries() {
-        let dir = TestDir::new();
-        let repo = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
-
-        for i in 0..(MAX_HISTORY_ENTRIES + 10) {
-            let op = test_id((i % 250) as u8);
-            write_transition(
-                &repo,
-                &op,
-                Some(LocalHead::Detached),
-                &LocalHead::Attached(format!("b/{i}").into_bytes()),
-            )
-            .unwrap();
-        }
-        let parsed = read_file(&repo).unwrap().unwrap();
-        assert_eq!(parsed.history.len(), MAX_HISTORY_ENTRIES);
-    }
-
-    #[test]
-    fn reconcile_never_points_to_deleted_branch() {
-        let wc = test_id(10);
-        let r1 = test_id(1);
-        let r2 = test_id(2);
-        let view = View::new(wc, vec![(b"main".to_vec(), r1.clone())]).unwrap();
-
-        // Deleted branch reconciles to main when wc_parent == main.
-        assert_eq!(
-            reconcile_for_view(
-                &view,
-                Some(&r1),
-                Some(&LocalHead::Attached(b"feat/gone".to_vec())),
-                true,
-            ),
-            Some(LocalHead::Attached(b"main".to_vec()))
-        );
-
-        // Deleted branch reconciles to Detached when wc_parent matches no branch.
-        assert_eq!(
-            reconcile_for_view(
-                &view,
-                Some(&r2),
-                Some(&LocalHead::Attached(b"feat/gone".to_vec())),
-                true,
-            ),
-            Some(LocalHead::Detached)
-        );
-
-        // Non-history candidate that no longer matches wc_parent reconciles away.
-        assert_eq!(
-            reconcile_for_view(
-                &view,
-                Some(&r2),
-                Some(&LocalHead::Attached(b"main".to_vec())),
-                false,
-            ),
-            Some(LocalHead::Detached)
-        );
-    }
-
-    #[test]
-    fn write_requires_write_lock() {
-        let dir = TestDir::new();
-        let repo = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
-        drop(repo);
-        let ro = Repo::open(&dir.0, LockMode::Read).unwrap();
-        let err = write(&ro, &LocalHead::Detached).unwrap_err();
-        assert!(matches!(
-            err,
-            CliError::Kernel(KernelError::InvalidParams(_))
-        ));
     }
 }

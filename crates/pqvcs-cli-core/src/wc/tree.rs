@@ -19,7 +19,8 @@ pub use crate::wc::tree_snapshot::{CachedTrees, SnapshotTreeState};
 
 const MAX_ENTRIES: usize = 1_000_000;
 const MAX_PATH_BYTES: usize = 128 << 20;
-const MAX_DEPTH: usize = 256;
+#[doc(hidden)]
+pub const MAX_DEPTH: usize = 256;
 /// Default maximum number of decoded trees (and object-kind probes) retained
 /// in a single [`TreeCache`] instance before least-recently-used eviction.
 const DEFAULT_TREE_CACHE_CAPACITY: usize = 4_096;
@@ -27,7 +28,8 @@ const DEFAULT_TREE_CACHE_CAPACITY: usize = 4_096;
 /// [`TreeCache`] instance before least-recently-used eviction.
 const DEFAULT_CONFLICT_SUMMARY_CACHE_CAPACITY: usize = 65_536;
 
-mod budget;
+#[doc(hidden)]
+pub mod budget;
 pub use budget::TreeBudget;
 
 /// Aggregated expanded-tree counts for one tree node, used for O(unique nodes)
@@ -214,8 +216,9 @@ pub fn flatten(
     )
 }
 
-#[cfg(test)]
-pub(super) fn validate(store: &dyn ObjectStore, root: &Tree) -> Result<(), CliError> {
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn validate(store: &dyn ObjectStore, root: &Tree) -> Result<(), CliError> {
     flatten_at(
         store,
         root,
@@ -227,7 +230,8 @@ pub(super) fn validate(store: &dyn ObjectStore, root: &Tree) -> Result<(), CliEr
     )
 }
 
-fn flatten_at(
+#[doc(hidden)]
+pub fn flatten_at(
     store: &dyn ObjectStore,
     tree: &Tree,
     prefix: &[u8],
@@ -425,14 +429,7 @@ pub const DEFAULT_BLOB_CACHE_BUDGET: usize = 32 * 1024 * 1024;
 /// (1 MiB, matching the small-file chunking threshold).
 pub const DEFAULT_MAX_CACHED_BLOB_BYTES: usize = 1024 * 1024;
 
-/// Cached conflict summary for a decoded directory subtree.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum SubtreeConflictSummary {
-    /// Subtree contains at least one [`EntryKind::Conflict`] entry.
-    Conflicted,
-    /// Full subtree is conflict-free with aggregated [`TreeStats`].
-    Clean(TreeStats),
-}
+pub use super::tree_inspect::SubtreeConflictSummary;
 
 /// Caches decoded [`Tree`] objects across structural diffs and path lookups so
 /// untouched subtrees are skipped in O(1) and shared ancestors are decoded once,
@@ -441,10 +438,13 @@ pub(super) enum SubtreeConflictSummary {
 /// inspected during checkout planning for Step 4 staging handoff.
 pub struct TreeCache<'a> {
     store: &'a dyn ObjectStore,
-    trees: BoundedLruMap<Option<Rc<Tree>>>,
+    #[doc(hidden)]
+    pub trees: BoundedLruMap<Option<Rc<Tree>>>,
     kinds: BoundedLruMap<Option<ObjectKind>>,
-    stats: BoundedLruMap<Option<TreeStats>>,
-    conflict_summaries: BoundedLruMap<SubtreeConflictSummary>,
+    #[doc(hidden)]
+    pub stats: BoundedLruMap<Option<TreeStats>>,
+    #[doc(hidden)]
+    pub conflict_summaries: BoundedLruMap<SubtreeConflictSummary>,
     blobs: HashMap<ObjectId, Rc<[u8]>>,
     blob_bytes: usize,
     blob_budget: usize,
@@ -474,8 +474,9 @@ impl<'a> TreeCache<'a> {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_max_entries(store: &'a dyn ObjectStore, max_entries: usize) -> Self {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn with_max_entries(store: &'a dyn ObjectStore, max_entries: usize) -> Self {
         Self {
             store,
             trees: BoundedLruMap::new(max_entries),
@@ -486,7 +487,6 @@ impl<'a> TreeCache<'a> {
             blob_bytes: 0,
             blob_budget: DEFAULT_BLOB_CACHE_BUDGET,
             max_blob_bytes: DEFAULT_MAX_CACHED_BLOB_BYTES,
-            #[cfg(test)]
             peak_blob_bytes: 0,
         }
     }
@@ -2001,10 +2001,4 @@ pub fn join(prefix: &[u8], name: &[u8]) -> Vec<u8> {
     p
 }
 
-#[cfg(test)]
-mod budget_memo_tests;
 mod patch;
-#[cfg(test)]
-mod stats_cache_tests;
-#[cfg(test)]
-mod tests;

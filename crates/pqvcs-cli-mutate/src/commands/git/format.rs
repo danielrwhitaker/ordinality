@@ -32,11 +32,8 @@ pub(super) fn format_fetch_summary(imported: &ImportSummary) -> String {
     out
 }
 
-pub(super) fn format_push_dry_run(
-    remote: &str,
-    specs: &[String],
-    force_with_lease: bool,
-) -> String {
+#[doc(hidden)]
+pub fn format_push_dry_run(remote: &str, specs: &[String], force_with_lease: bool) -> String {
     let mut out = String::new();
     let mode = if force_with_lease {
         " (--force-with-lease)"
@@ -91,7 +88,8 @@ fn commit_noun(count: usize) -> &'static str {
     }
 }
 
-pub(super) fn format_sync_summary(import: &ImportSummary, export: &ExportSummary) -> String {
+#[doc(hidden)]
+pub fn format_sync_summary(import: &ImportSummary, export: &ExportSummary) -> String {
     let mut combined_import = import.clone();
     combined_import.extend(export.reimported.clone());
     let degraded = combined_import.unavailable || export.unavailable;

@@ -245,6 +245,27 @@ impl SimFs {
             .map(|file| (file.generation, file.fence))
     }
 
+    /// Returns `true` when any crash enumeration, plan, or capture buffer is active.
+    pub fn has_crash_recording_buffers(&self) -> bool {
+        self.crash_enumeration.is_some()
+            || self.crash_plan.is_some()
+            || self.crash_capture.is_some()
+    }
+
+    /// Pointer to the shared durable byte buffer for `path`, if present.
+    pub fn durable_bytes_ptr(&self, path: &StoragePath) -> Option<*const [u8]> {
+        self.durable.get(path).map(|file| Arc::as_ptr(&file.bytes))
+    }
+
+    /// Returns `true` when `path` exists in both volatile and durable views and
+    /// shares the same underlying `Arc<[u8]>` allocation.
+    pub fn volatile_and_durable_share_bytes(&self, path: &StoragePath) -> bool {
+        match (self.durable.get(path), self.volatile.get(path)) {
+            (Some(durable), Some(volatile)) => Arc::ptr_eq(&durable.bytes, &volatile.bytes),
+            _ => false,
+        }
+    }
+
     /// An owned snapshot of every file readers can see now.
     pub fn volatile_snapshot(&self) -> BTreeMap<StoragePath, SimFsFileState> {
         self.volatile
@@ -868,44 +889,5 @@ impl FloorStorageFs for SimFs {
         self.metadata_reads
             .set(self.metadata_reads.get().saturating_add(1));
         self.volatile_metadata(path).ok_or(StorageFailure::NotFound)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_path(text: &str) -> StoragePath {
-        StoragePath::parse(text.as_bytes()).expect("valid test path")
-    }
-
-    #[test]
-    fn captured_enumeration_clones_clear_recording_buffers_and_share_bytes() {
-        let dir = test_path("objects");
-        let file = test_path("objects/shared");
-        let mut seed = SimFs::new();
-        seed.create_exclusive(&file, b"shared-payload")
-            .expect("create");
-        seed.sync_dir(&dir).expect("sync");
-
-        let seed_ptr = Arc::as_ptr(&seed.durable.get(&file).expect("durable").bytes);
-
-        let runs = SimFs::enumerate_crash_plans(&seed, |fs| {
-            let mut buf = [0u8; 6];
-            let _ = fs.read_at(&file, 0, &mut buf).expect("read");
-            fs.sync_dir(&dir).expect("resync unchanged");
-        })
-        .expect("enumerate");
-
-        assert_eq!(runs.len(), 4);
-        for run in &runs {
-            assert!(run.fs().crash_enumeration.is_none());
-            assert!(run.fs().crash_plan.is_none());
-            assert!(run.fs().crash_capture.is_none());
-            let run_durable = run.fs().durable.get(&file).expect("durable in run");
-            let run_volatile = run.fs().volatile.get(&file).expect("volatile in run");
-            assert_eq!(Arc::as_ptr(&run_durable.bytes), seed_ptr);
-            assert!(Arc::ptr_eq(&run_durable.bytes, &run_volatile.bytes));
-        }
     }
 }

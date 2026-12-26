@@ -171,7 +171,8 @@ pub struct RealOsFaultRunInput {
 
 /// Borrowed per-row observation evaluated against a validated canonical sequence.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct RealOsFaultObservation<'a> {
+#[doc(hidden)]
+pub struct RealOsFaultObservation<'a> {
     pub target_version: usize,
     pub stage: RealOsWriteStage,
     pub view: RealOsRecoveryView,
@@ -421,7 +422,8 @@ fn target_visibility(stage: RealOsWriteStage, view: RealOsRecoveryView) -> (bool
 }
 
 impl<'a> RealOsFaultObservation<'a> {
-    fn from_input(input: &'a RealOsFaultRunInput) -> Self {
+    #[doc(hidden)]
+    pub fn from_input(input: &'a RealOsFaultRunInput) -> Self {
         Self {
             target_version: input.target_version,
             stage: input.stage,
@@ -451,7 +453,8 @@ pub fn evaluate_real_os_fault_run(
 
 /// Validated canonical sequence with per-version cached history checker outcomes.
 #[derive(Debug)]
-pub(crate) struct RealOsCanonicalOracle<'a> {
+#[doc(hidden)]
+pub struct RealOsCanonicalOracle<'a> {
     versions: &'a [RealOsCanonicalVersion],
     records: Vec<crate::real_process_recorder::RealProcessHistory>,
     history_outcomes: Vec<Option<Result<HistoryCheckOutcome, RealOsFaultError>>>,
@@ -459,7 +462,8 @@ pub(crate) struct RealOsCanonicalOracle<'a> {
 
 impl<'a> RealOsCanonicalOracle<'a> {
     /// Validates and decodes the canonical sequence once for repeated row checks.
-    pub(crate) fn new(versions: &'a [RealOsCanonicalVersion]) -> Result<Self, RealOsFaultError> {
+    #[doc(hidden)]
+    pub fn new(versions: &'a [RealOsCanonicalVersion]) -> Result<Self, RealOsFaultError> {
         let records = validate_canonical_sequence(versions)?;
         let history_outcomes = vec![None; records.len()];
         Ok(Self {
@@ -470,7 +474,8 @@ impl<'a> RealOsCanonicalOracle<'a> {
     }
 
     /// Evaluates one recovery observation reusing decoded records and cached history checks.
-    pub(crate) fn evaluate(
+    #[doc(hidden)]
+    pub fn evaluate(
         &mut self,
         input: &RealOsFaultObservation<'_>,
     ) -> Result<RealOsCrashOracleReport, RealOsFaultError> {
@@ -606,6 +611,3 @@ pub(crate) fn evaluate_real_os_fault_run_parts(
 ) -> Result<RealOsCrashOracleReport, RealOsFaultError> {
     RealOsCanonicalOracle::new(versions)?.evaluate(observation)
 }
-
-#[cfg(test)]
-mod tests;

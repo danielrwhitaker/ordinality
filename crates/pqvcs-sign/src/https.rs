@@ -23,7 +23,7 @@ use crate::base64::decode_standard_whitespace;
 use crate::regular_file::read_regular_file_bounded;
 
 /// Environment variable overriding the trusted PEM CA bundle for HTTPS fetches.
-pub const CA_BUNDLE_VAR: &str = "PQVCS_CA_BUNDLE";
+pub(crate) const CA_BUNDLE_VAR: &str = "PQVCS_CA_BUNDLE";
 
 /// Default TCP connect timeout.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -123,7 +123,7 @@ impl HttpsUrl {
 
 /// Decodes all `-----BEGIN CERTIFICATE-----` blocks from a PEM document into
 /// DER certificates.
-pub fn parse_pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn parse_pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, String> {
     let mut certs = Vec::new();
     let mut in_cert = false;
     let mut b64 = String::new();
@@ -230,7 +230,7 @@ fn build_tls_config(ca_bundle: Option<&Path>) -> Result<Arc<ClientConfig>, Strin
 }
 
 /// Performs a bounded HTTPS `GET` request and returns the UTF-8 response body.
-pub fn https_get_utf8(
+pub(crate) fn https_get_utf8(
     url: &str,
     max_body_bytes: usize,
     ca_bundle: Option<&Path>,
@@ -242,7 +242,7 @@ pub fn https_get_utf8(
 
 /// Performs a bounded HTTPS `POST` request with a JSON body and returns the
 /// UTF-8 response body.
-pub fn https_post_json_utf8(
+pub(crate) fn https_post_json_utf8(
     url: &str,
     json_body: &str,
     max_body_bytes: usize,
@@ -366,7 +366,8 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-fn parse_http_response(raw: &[u8], max_body_bytes: usize) -> Result<Vec<u8>, String> {
+#[doc(hidden)]
+pub fn parse_http_response(raw: &[u8], max_body_bytes: usize) -> Result<Vec<u8>, String> {
     let Some(header_end) = find_header_end(raw) else {
         return Err("malformed HTTP response: missing header terminator".to_owned());
     };
@@ -481,29 +482,4 @@ fn decode_chunked_body(mut data: &[u8], max_body_bytes: usize) -> Result<Vec<u8>
         data = data.get(2..).unwrap_or_default();
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn https_url_enforces_https_scheme_and_rejects_http() {
-        assert!(HttpsUrl::parse("http://example.com/.well-known/openid-configuration").is_err());
-        assert!(HttpsUrl::parse("https://user:pass@example.com/jwks").is_err());
-        let parsed =
-            HttpsUrl::parse("https://127.0.0.1:8443/.well-known/openid-configuration").unwrap();
-        assert_eq!(parsed.host, "127.0.0.1");
-        assert_eq!(parsed.port, 8443);
-        assert_eq!(parsed.path_and_query, "/.well-known/openid-configuration");
-        assert_eq!(parsed.host_header, "127.0.0.1:8443");
-    }
-
-    #[test]
-    fn parse_chunked_http_response_enforces_size_limit() {
-        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
-        let body = parse_http_response(raw, 64).unwrap();
-        assert_eq!(body, b"hello world");
-        assert!(parse_http_response(raw, 8).is_err());
-    }
 }

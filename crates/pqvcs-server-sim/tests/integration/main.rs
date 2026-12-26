@@ -109,6 +109,8 @@ mod closure_checkpoint;
 mod independent_acceptance;
 mod m4_experiment2_concurrent_ide;
 mod m5_handoff;
+mod realfs_unit;
+mod simfs_unit;
 
 use pqvcs_server_sim_test_support as common_base;
 

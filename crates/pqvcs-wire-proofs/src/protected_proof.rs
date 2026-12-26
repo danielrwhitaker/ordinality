@@ -422,7 +422,8 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
     out
 }
 
-fn component_key_id(
+/// Derive the component key identifier for `(alg, pk)`.
+pub fn component_key_id(
     component_alg: &[u8],
     public: &[u8],
 ) -> Result<[u8; 48], ProtectedEvidenceError> {
@@ -2091,6 +2092,3 @@ pub fn verify_witness_evidence(
     let descriptor = WitnessEvidenceDescriptor::decode(descriptor_bytes)?;
     replay_witness_evidence(&descriptor, objects, strict_native_heads, context)
 }
-
-#[cfg(test)]
-mod tests;

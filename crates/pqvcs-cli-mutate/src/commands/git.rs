@@ -19,7 +19,9 @@ use crate::CliError;
 mod clone_pull;
 use clone_pull::validate_git_arg;
 pub use clone_pull::{CloneArgs, PullArgs};
-use format::{format_fetch_summary, format_push_dry_run, format_push_summary, format_sync_summary};
+use format::{format_fetch_summary, format_push_summary};
+#[doc(hidden)]
+pub use format::{format_push_dry_run, format_sync_summary};
 
 /// Commands for the colocated Git bridge.
 #[derive(Debug, Subcommand)]
@@ -647,13 +649,9 @@ fn run_delegated_git_subcommand(
 }
 
 pub(crate) use super::git_notices::format_colocation_interop_notices;
-#[cfg(test)]
-use pqvcs_cli_engine::commands::git_remotes::is_excluded_trunk;
 use pqvcs_cli_engine::commands::git_remotes::{
     collect_stack_branches, current_attached_branch, resolve_push_remote,
 };
 
 mod format;
 mod json_output;
-#[cfg(test)]
-mod tests;

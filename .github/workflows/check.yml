@@ -3630,16 +3630,16 @@ jobs:
       - name: Build workspace on Apple Silicon macOS
         run: |
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo build --locked --workspace --all-targets --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo build --locked --workspace --lib --bins --tests --examples --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo build --locked --workspace --all-targets
+            cargo build --locked --workspace --lib --bins --tests --examples
           fi
       - name: Lint workspace with clippy on Apple Silicon macOS
         run: |
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo clippy --locked --workspace --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo clippy --locked --workspace --all-targets -- -D warnings
+            cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings
           fi
       - name: Test CLI, colocation, wire, and proof crates (default features)
         run: |

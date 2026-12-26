@@ -12,12 +12,12 @@ use crate::output::OutputMode;
 /// Whether this is a Default_Build, which signs composite keys with the
 /// RFC 10073 algorithm ID. An Interim_Build (`--no-default-features`) uses
 /// the interim ID.
-pub fn is_default_build() -> bool {
+pub(crate) fn is_default_build() -> bool {
     default_composite_algorithm() == SigAlgorithm::CompositeMlDsa87EcdsaP384
 }
 
 /// The build description `--version` prints in parentheses.
-pub fn build_description() -> String {
+pub(crate) fn build_description() -> String {
     let alg = escape(default_composite_algorithm().id());
     if is_default_build() {
         format!("default build; signs with {alg}")
@@ -28,7 +28,7 @@ pub fn build_description() -> String {
 
 /// The note printed next to a newly created Key_ID in an Interim_Build
 /// (Requirement 11.2), or `None` in a Default_Build.
-pub fn interim_key_note(alg: SigAlgorithm) -> Option<String> {
+pub(crate) fn interim_key_note(alg: SigAlgorithm) -> Option<String> {
     (alg == SigAlgorithm::InterimMlDsa87EcdsaP384).then(|| {
         format!(
             "Note: this is an interim build, so the key uses {} instead of the RFC 10073 \
@@ -45,7 +45,7 @@ pub fn version() -> Result<(), ToolError> {
 }
 
 /// Like [`version`], formatting output according to `mode`.
-pub fn version_with_mode(mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn version_with_mode(mode: OutputMode) -> Result<(), ToolError> {
     match mode {
         OutputMode::Human => {
             outln!(

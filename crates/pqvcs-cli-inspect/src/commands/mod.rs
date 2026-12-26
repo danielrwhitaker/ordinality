@@ -11,7 +11,8 @@ pub mod gc;
 pub mod key;
 pub mod log;
 pub mod log_export;
-pub(crate) mod log_export_html;
+#[doc(hidden)]
+pub mod log_export_html;
 pub mod op;
 pub mod orphan;
 pub mod provenance;

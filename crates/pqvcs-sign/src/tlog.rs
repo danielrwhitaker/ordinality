@@ -42,7 +42,8 @@ const TLOG_PROOF_READ_CAP: u64 = 131_073;
 
 /// Verified transparency log inclusion proof and signed checkpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct VerifiedTlogProof {
+#[doc(hidden)]
+pub struct VerifiedTlogProof {
     /// Log origin identifier.
     pub origin: String,
     /// Zero-based leaf index in the transparency log.

@@ -397,7 +397,8 @@ impl<'a> Scan<'a> {
         self.new.insert(path, entry);
     }
 
-    pub(super) fn file(
+    #[doc(hidden)]
+    pub fn file(
         &mut self,
         abs: &Path,
         path: Vec<u8>,
@@ -457,7 +458,7 @@ impl<'a> Scan<'a> {
                 return Ok(());
             }
         }
-        #[cfg(any(test, debug_assertions))]
+        #[cfg(debug_assertions)]
         super::helpers::note_file_open();
         let mut file = match open_read_only(abs) {
             Ok(f) => f,

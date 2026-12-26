@@ -319,7 +319,8 @@ type RowKey = (
 );
 
 impl RealCrashRowRequirement {
-    fn key(self) -> RowKey {
+    #[doc(hidden)]
+    pub fn key(self) -> RowKey {
         (self.lane, self.filesystem, self.write_class, self.stage)
     }
 }
@@ -937,6 +938,3 @@ pub fn verify_real_crash_matrix(
         permit,
     })
 }
-
-#[cfg(test)]
-mod tests;

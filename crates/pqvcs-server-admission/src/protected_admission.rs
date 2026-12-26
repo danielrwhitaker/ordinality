@@ -17,29 +17,19 @@
 //! invoked. Unknown reconciliation, a restricted actor or an inactive mandatory
 //! policy are likewise pre-install refusals.
 
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::pause_recovery::PauseRecoveryError;
 use crate::sealed_install::{SealedInstallError, SealedInstallInput, SealedInstallReport};
 use pqvcs_server_error::error::ErrorClass;
-#[cfg(test)]
-use pqvcs_server_foundation::rec_codec::HashAlg;
 use pqvcs_server_foundation::rec_codec::TypedId;
-#[cfg(test)]
-use pqvcs_server_foundation::time::TimeIntervalMs;
 use pqvcs_server_governance::request_index::RequestScope;
 use pqvcs_server_hosted::git_closure_privacy::{
     GitClosureAdmission, GitClosurePrivacyError, GitClosurePrivacyInput,
 };
 use pqvcs_server_identity::hard_authorization::{AuthorizationError, LandAuthorizationInput};
 use pqvcs_server_identity::http_request::Ctx;
-#[cfg(test)]
-use pqvcs_server_identity::identity_replay::{KeyIdDerivation, NativeDigest};
 use pqvcs_server_ops::envelope_v2::NativeHash;
-#[cfg(test)]
-use pqvcs_server_proofs::intake_fence::verify_ticket;
 use pqvcs_server_proofs::intake_fence::{
     InclusionProof, IntakeChallenge, IntakeResponse, MonitorPins, MonitorTicket, VerifyError,
 };
@@ -299,110 +289,3 @@ impl From<SealedInstallError> for ProtectedAdmissionError {
         Self::Install(value)
     }
 }
-
-#[cfg(test)]
-fn response_operators(responses: &[IntakeResponse]) -> BTreeSet<[u8; 16]> {
-    responses.iter().map(|response| response.operator).collect()
-}
-
-#[cfg(test)]
-fn common_interval(responses: &[IntakeResponse]) -> Option<TimeIntervalMs> {
-    let first = responses.first()?;
-    let mut lo = first.lo_ms;
-    let mut hi = first.hi_ms;
-    for response in responses.iter().skip(1) {
-        lo = lo.max(response.lo_ms);
-        hi = hi.min(response.hi_ms);
-    }
-    TimeIntervalMs::new(lo, hi).ok()
-}
-
-#[cfg(test)]
-fn check_reconciled_cut(
-    live: &LiveWriteAdmissionEvidence<'_>,
-) -> Result<(), ProtectedAdmissionError> {
-    let Some(first) = live.responses.first() else {
-        return Err(ProtectedAdmissionError::MonitorQuorumUnknown);
-    };
-    let quorum = live.check_quorum;
-    if quorum.domain != live.monitor.domain || quorum.account != live.monitor.account {
-        return Err(ProtectedAdmissionError::MonitorCutMismatch("quorumScope"));
-    }
-    if quorum.note_digest32 != live.challenge.note_digest32
-        || quorum.j_head != live.challenge.j_head
-        || quorum.cut_size != live.challenge.cut_size
-        || quorum.cut_root != live.challenge.cut_root
-        || quorum.policy != live.challenge.policy
-    {
-        return Err(ProtectedAdmissionError::MonitorCutMismatch("quorumCut"));
-    }
-    if quorum.operators != response_operators(live.responses) {
-        return Err(ProtectedAdmissionError::MonitorCutMismatch(
-            "quorumOperators",
-        ));
-    }
-    if first.note_digest32 != live.challenge.note_digest32 {
-        return Err(ProtectedAdmissionError::MonitorCutMismatch("responseNote"));
-    }
-    if common_interval(live.responses) != Some(quorum.interval) {
-        return Err(ProtectedAdmissionError::MonitorCutMismatch(
-            "quorumInterval",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn verify_observed_stops<D: NativeDigest + ?Sized, K: KeyIdDerivation + ?Sized>(
-    live: &LiveWriteAdmissionEvidence<'_>,
-    digester: &D,
-    keys: &K,
-) -> Result<(), ProtectedAdmissionError> {
-    let Some(first) = live.responses.first() else {
-        return Err(ProtectedAdmissionError::MonitorQuorumUnknown);
-    };
-    let supplied = u64::try_from(live.observed_stops.len()).unwrap_or(u64::MAX);
-    if supplied != first.intake_size {
-        return Err(ProtectedAdmissionError::ObservedStopIncomplete {
-            expected: first.intake_size,
-            supplied,
-        });
-    }
-    for (index, evidence) in live.observed_stops.iter().enumerate() {
-        let serial = u64::try_from(index).unwrap_or(u64::MAX);
-        if evidence.ticket.leaf.serial != serial {
-            return Err(ProtectedAdmissionError::ObservedStopCensusMismatch(
-                "serialOrder",
-            ));
-        }
-        if evidence.ticket.new_size > first.intake_size {
-            return Err(ProtectedAdmissionError::ObservedStopCensusMismatch(
-                "futureTicket",
-            ));
-        }
-        verify_ticket(
-            evidence.ticket,
-            &live.monitor,
-            evidence.inclusion,
-            digester,
-            keys,
-        )
-        .map_err(ProtectedAdmissionError::Monitor)?;
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn check_live_reconciliation(
-    live: &LiveWriteAdmissionEvidence<'_>,
-) -> Result<(), ProtectedAdmissionError> {
-    if !live.evaluation.write_allowed() {
-        return Err(ProtectedAdmissionError::LiveWriteRefused(
-            live.evaluation.refusals.clone(),
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests;

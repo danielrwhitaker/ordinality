@@ -29,7 +29,8 @@ const MAX_JSON_DEPTH: usize = 16;
 
 /// Verdict recorded for one bisection step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StepVerdict {
+#[doc(hidden)]
+pub enum StepVerdict {
     /// Revision did not exhibit the regression.
     Good,
     /// Revision exhibited the regression.
@@ -59,36 +60,50 @@ impl StepVerdict {
 
 /// One recorded user or automated step in a bisect session.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BisectStep {
+#[doc(hidden)]
+pub struct BisectStep {
     /// The revision that was marked.
-    pub(crate) revision: ObjectId,
+    #[doc(hidden)]
+    pub revision: ObjectId,
     /// The verdict assigned to that revision.
-    pub(crate) verdict: StepVerdict,
+    #[doc(hidden)]
+    pub verdict: StepVerdict,
     /// Optional command exit code when recorded by `ord bisect run`.
-    pub(crate) exit_code: Option<i64>,
+    #[doc(hidden)]
+    pub exit_code: Option<i64>,
 }
 
 /// Local-only bisect session state persisted in `.ord/bisect-state.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BisectState {
+#[doc(hidden)]
+pub struct BisectState {
     /// Working-copy revision when `ord bisect start` ran.
-    pub(crate) original_revision: ObjectId,
+    #[doc(hidden)]
+    pub original_revision: ObjectId,
     /// Working-copy tree digest when `ord bisect start` ran.
-    pub(crate) original_tree: ObjectId,
+    #[doc(hidden)]
+    pub original_tree: ObjectId,
     /// Tree digest currently materialized in the working copy.
-    pub(crate) checked_out_tree: ObjectId,
+    #[doc(hidden)]
+    pub checked_out_tree: ObjectId,
     /// Known-bad revision bounding the upper end of the search.
-    pub(crate) bad: ObjectId,
+    #[doc(hidden)]
+    pub bad: ObjectId,
     /// Known-good revisions whose ancestors are excluded from the search.
-    pub(crate) good: Vec<ObjectId>,
+    #[doc(hidden)]
+    pub good: Vec<ObjectId>,
     /// Revisions skipped during bisection.
-    pub(crate) skipped: Vec<ObjectId>,
+    #[doc(hidden)]
+    pub skipped: Vec<ObjectId>,
     /// Current candidate revision under test, or `None` once isolated/ambiguous.
-    pub(crate) current: Option<ObjectId>,
+    #[doc(hidden)]
+    pub current: Option<ObjectId>,
     /// Isolated first bad revision, if found.
-    pub(crate) culprit: Option<ObjectId>,
+    #[doc(hidden)]
+    pub culprit: Option<ObjectId>,
     /// Chronological step log.
-    pub(crate) steps: Vec<BisectStep>,
+    #[doc(hidden)]
+    pub steps: Vec<BisectStep>,
 }
 
 impl BisectState {
@@ -191,7 +206,8 @@ impl BisectState {
     }
 
     /// Serializes this state as minified versioned JSON terminated by a newline.
-    pub(crate) fn to_json_string(&self) -> String {
+    #[doc(hidden)]
+    pub fn to_json_string(&self) -> String {
         let mut w = JsonWriter::with_capacity(512);
         w.object(|obj| {
             obj.field_str("schema", STATE_SCHEMA);
@@ -232,7 +248,8 @@ impl BisectState {
     }
 
     /// Parses and validates `.ord/bisect-state.json`.
-    pub(crate) fn from_json_str(input: &str) -> Result<Self, CliError> {
+    #[doc(hidden)]
+    pub fn from_json_str(input: &str) -> Result<Self, CliError> {
         let value = parse_json(input).map_err(|msg| {
             CliError::Bisect(format!(
                 "corrupt bisect state file: {msg}; your working copy was kept unchanged; inspect or remove .ord/bisect-state.json"
@@ -618,71 +635,4 @@ fn parse_json(input: &str) -> Result<JsonVal, String> {
         return Err("trailing characters after JSON value".to_owned());
     }
     Ok(val)
-}
-
-#[cfg(test)]
-mod tests {
-    use pqvcs_kernel::encoding::Canonical;
-    use pqvcs_kernel::hash::HashAlgorithm;
-    use pqvcs_kernel::object::Blob;
-    use pqvcs_kernel::store::{MemoryStore, ObjectStore};
-
-    use super::*;
-
-    fn oid(seed: u8) -> ObjectId {
-        let store = MemoryStore::new(HashAlgorithm::Sha384);
-        let bytes = Blob {
-            content: vec![seed],
-        }
-        .encode()
-        .unwrap();
-        store.put(&bytes).unwrap()
-    }
-
-    #[test]
-    fn state_json_round_trip() {
-        let state = BisectState {
-            original_revision: oid(1),
-            original_tree: oid(2),
-            checked_out_tree: oid(3),
-            bad: oid(4),
-            good: vec![oid(5), oid(6)],
-            skipped: vec![oid(7)],
-            current: Some(oid(8)),
-            culprit: None,
-            steps: vec![
-                BisectStep {
-                    revision: oid(5),
-                    verdict: StepVerdict::Good,
-                    exit_code: Some(0),
-                },
-                BisectStep {
-                    revision: oid(7),
-                    verdict: StepVerdict::Skip,
-                    exit_code: Some(125),
-                },
-                BisectStep {
-                    revision: oid(4),
-                    verdict: StepVerdict::Bad,
-                    exit_code: None,
-                },
-            ],
-        };
-        let rendered = state.to_json_string();
-        let parsed = BisectState::from_json_str(&rendered).unwrap();
-        assert_eq!(parsed, state);
-    }
-
-    #[test]
-    fn rejects_unknown_schema_version() {
-        let bad = r#"{"schema":"pqvcs/bisect-state/v99"}"#;
-        let err = BisectState::from_json_str(bad).unwrap_err();
-        assert!(err.to_string().contains("unsupported bisect state schema"));
-    }
-
-    #[test]
-    fn rejects_corrupt_json() {
-        let err = BisectState::from_json_str("{not valid json").unwrap_err();
-        assert!(err.to_string().contains("corrupt bisect state file"));
-    }
 }

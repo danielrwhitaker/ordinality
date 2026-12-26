@@ -12,7 +12,8 @@ const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum JsonValue {
+#[doc(hidden)]
+pub enum JsonValue {
     Null,
     Bool(bool),
     Number,
@@ -22,28 +23,32 @@ pub(crate) enum JsonValue {
 }
 
 impl JsonValue {
-    pub(crate) fn get(&self, key: &str) -> Option<&JsonValue> {
+    #[doc(hidden)]
+    pub fn get(&self, key: &str) -> Option<&JsonValue> {
         match self {
             Self::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
 
-    pub(crate) fn as_str(&self) -> Option<&str> {
+    #[doc(hidden)]
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(s) => Some(s),
             _ => None,
         }
     }
 
-    pub(crate) fn as_array(&self) -> Option<&[JsonValue]> {
+    #[doc(hidden)]
+    pub fn as_array(&self) -> Option<&[JsonValue]> {
         match self {
             Self::Array(values) => Some(values),
             _ => None,
         }
     }
 
-    pub(crate) fn as_object(&self) -> Option<&[(String, JsonValue)]> {
+    #[doc(hidden)]
+    pub fn as_object(&self) -> Option<&[(String, JsonValue)]> {
         match self {
             Self::Object(entries) => Some(entries),
             _ => None,
@@ -51,7 +56,8 @@ impl JsonValue {
     }
 }
 
-pub(crate) fn parse(input: &str) -> Result<JsonValue, FirewallError> {
+#[doc(hidden)]
+pub fn parse(input: &str) -> Result<JsonValue, FirewallError> {
     let mut parser = Parser::new(input)?;
     let value = parser.value(0)?;
     parser.finish()?;

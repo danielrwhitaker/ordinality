@@ -5,9 +5,6 @@
 pub(crate) use pqvcs_cli_engine::commands::apply_core::{binary, hunk, parser};
 mod plan;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;

@@ -6,7 +6,9 @@ const INLINE_SEGS: usize = 32;
 
 /// One matcher for a single byte of a path segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Tok {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub enum Tok {
     Lit(u8),
     /// `?`
     Any,
@@ -21,7 +23,8 @@ pub(super) enum Tok {
 
 /// Matcher for one path segment (contains no `/`).
 #[derive(Debug, Clone)]
-pub(super) enum SegMatcher {
+#[doc(hidden)]
+pub enum SegMatcher {
     /// `*`
     Any,
     /// Plain literal bytes with no wildcards.
@@ -124,7 +127,9 @@ fn bytes_ends_with(haystack: &[u8], suffix: &[u8], ignore_case: bool) -> bool {
 }
 
 /// Stack-buffered ASCII lowercase key for hash lookups when `ignore_case` is true.
-pub(super) enum FoldedBytes<'a> {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub enum FoldedBytes<'a> {
     Borrowed(&'a [u8]),
     Inline([u8; 128], usize),
     Heap(Vec<u8>),
@@ -165,7 +170,9 @@ fn collect_lits(toks: &[Tok]) -> Box<[u8]> {
 
 /// One matcher for a segment of a path inside a `**` pattern.
 #[derive(Debug, Clone)]
-pub(super) enum Seg {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub enum Seg {
     /// `**` as a whole segment: zero or more segments.
     AnyDepth,
     Matcher(SegMatcher),
@@ -173,7 +180,8 @@ pub(super) enum Seg {
 
 /// Specialized shape of a parsed `.gitignore` pattern.
 #[derive(Debug, Clone)]
-pub(super) enum PatternKind {
+#[doc(hidden)]
+pub enum PatternKind {
     /// Unanchored single segment (or `**/seg`): matches only the final
     /// segment (basename) of the relative path.
     Basename(SegMatcher),
@@ -188,7 +196,8 @@ pub(super) enum PatternKind {
 
 /// One line of a `.gitignore`, parsed.
 #[derive(Debug, Clone)]
-pub(super) struct Pattern {
+#[doc(hidden)]
+pub struct Pattern {
     pub(super) kind: PatternKind,
     pub(super) negated: bool,
     pub(super) dir_only: bool,
@@ -196,7 +205,9 @@ pub(super) struct Pattern {
 
 /// Lazily split path segments for `PatternKind::General`, using a stack array
 /// for normal depths so common paths allocate nothing.
-pub(super) struct SegsBuf<'a> {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct SegsBuf<'a> {
     inline: [&'a [u8]; INLINE_SEGS],
     len: usize,
     heap: Vec<&'a [u8]>,
@@ -242,7 +253,8 @@ impl<'a> SegsBuf<'a> {
 /// The patterns in the bytes of a file in gitignore format, whether a
 /// `.gitignore` or one of Git's exclude files: a leading UTF-8 BOM and CRLF
 /// line endings are handled, and blank lines and comments skipped.
-pub(super) fn file_patterns(contents: &[u8]) -> impl Iterator<Item = Pattern> + '_ {
+#[doc(hidden)]
+pub fn file_patterns(contents: &[u8]) -> impl Iterator<Item = Pattern> + '_ {
     let contents = contents.strip_prefix(b"\xef\xbb\xbf").unwrap_or(contents);
     contents
         .split(|&b| b == b'\n')

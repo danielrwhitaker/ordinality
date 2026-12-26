@@ -18,8 +18,6 @@ use super::log_export::{build_node_ids, build_run_clusters, ExportNode, RunClust
 use super::log_graph::NodeKind;
 
 mod assets;
-#[cfg(test)]
-mod tests;
 
 use assets::{CSS, JS};
 
@@ -608,7 +606,8 @@ fn render_svg(
 /// Renders `nodes` (in topological order, children before parents) as a
 /// self-contained, offline HTML5 document with an inline SVG DAG, agent run
 /// clusters, pan/zoom controls, run filtering, and a node detail panel.
-pub(crate) fn render_html(nodes: &[ExportNode]) -> String {
+#[doc(hidden)]
+pub fn render_html(nodes: &[ExportNode]) -> String {
     let clusters = build_run_clusters(nodes);
     let conflict_count = nodes.iter().filter(|n| n.has_conflict).count();
     let rev_word = if nodes.len() == 1 {

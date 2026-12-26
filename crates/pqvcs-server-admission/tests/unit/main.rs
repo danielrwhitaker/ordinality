@@ -1,0 +1,14 @@
+mod cli_parity;
+mod delivery_predicate;
+mod history_checker;
+mod idempotent_status;
+mod landing_status_routing;
+mod pause_recovery;
+mod protected_admission;
+mod real_crash_matrix;
+mod real_os_fault_runner;
+mod real_process_recorder;
+mod sealed_install;
+mod sealed_recovery;
+mod status_mapping;
+mod windows_history_matrix;

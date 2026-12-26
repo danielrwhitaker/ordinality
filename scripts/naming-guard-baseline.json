@@ -28,7 +28,7 @@
       "count": 1,
       "reason": "Negative conformance vector label asserting rejection of legacy sor context."
     },
-    "crates/pqvcs-server-qualification/src/contract_vector_checkpoint.rs": {
+    "crates/pqvcs-server-qualification/tests/unit/contract_vector_checkpoint.rs": {
       "count": 1,
       "reason": "Negative contract vector asserting rejection of legacy sor/ticket/1 operational context."
     },

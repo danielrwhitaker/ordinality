@@ -254,7 +254,8 @@ fn is_descendant(path: &[u8], ancestor: &[u8]) -> bool {
         && path.get(ancestor.len()) == Some(&b'/')
 }
 
-fn descendant_prefix(path: &[u8]) -> Vec<u8> {
+#[doc(hidden)]
+pub fn descendant_prefix(path: &[u8]) -> Vec<u8> {
     let mut prefix = path.to_vec();
     prefix.push(b'/');
     prefix
@@ -276,14 +277,16 @@ fn remove_at_and_below(flat: &mut FlatTree, path: &[u8]) {
     }
 }
 
-fn apply_shape(flat: &mut FlatTree, path: &[u8], entry: Option<Entry>) {
+#[doc(hidden)]
+pub fn apply_shape(flat: &mut FlatTree, path: &[u8], entry: Option<Entry>) {
     remove_at_and_below(flat, path);
     if let Some(entry) = entry {
         flat.insert(path.to_vec(), entry);
     }
 }
 
-fn shape_entry(plan: &Plan) -> Option<Entry> {
+#[doc(hidden)]
+pub fn shape_entry(plan: &Plan) -> Option<Entry> {
     match plan.action {
         Action::Revert | Action::Remove | Action::Restore => plan.before.clone(),
         Action::Merge => plan.current.clone(),
@@ -370,7 +373,8 @@ fn collapse_collisions(
 /// Finds the lexicographically smallest path that would have both an entry and
 /// a descendant after applying `plans` onto `current_tree`, without flattening
 /// `current_tree`.
-fn next_collision(
+#[doc(hidden)]
+pub fn next_collision(
     tree_cache: &mut TreeCache<'_>,
     plans: &[Plan],
     current_tree: &ObjectId,
@@ -469,10 +473,9 @@ fn load_flat(store: &dyn ObjectStore, tree: &ObjectId) -> Result<FlatTree, CliEr
     Ok(flat)
 }
 
-mod preview;
+#[doc(hidden)]
+pub mod preview;
 
-#[cfg(test)]
-use preview::{build_plan_diffs, confirm_in};
 pub use preview::{confirm, render_preview, render_preview_diffs, PlanDiffCache};
 
 /// Builds the result Tree and the new Working_Copy Revision. This runs only
@@ -688,6 +691,3 @@ pub fn render_plan_json(payload: &PlanJson<'_>) -> String {
         },
     )
 }
-
-#[cfg(test)]
-mod tests;

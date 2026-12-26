@@ -1,7 +1,8 @@
 //! Production crates scanned by the build firewall's source and dependency
 //! boundary checks.
 
-pub(crate) const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
+#[doc(hidden)]
+pub const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
     "pqvcs-path-guard",
     "pqvcs-kernel",
     "pqvcs-keystore",
