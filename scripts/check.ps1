@@ -2070,6 +2070,7 @@ try {
     $localWorkspaceRoot = (Get-Location).Path
     $localPreClippyOrderedSteps = [System.Collections.Generic.List[object]]::new()
     $localStaticMetadataPath = $null
+    $localStaticFmtReceiptPath = $null
     $localMetadataOverlapped = $false
     if ($hasLocalPreClippyBgSteps) {
         $localPreClippyTmpBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
@@ -2152,8 +2153,9 @@ try {
         $localPreClippyExecSpecs = [System.Collections.Generic.List[object]]::new()
         if (Test-StepEnabled "Format") {
             $prefix = Join-Path $localPreClippyTmpDir "fmt"
+            $localStaticFmtReceiptPath = Join-Path $localPreClippyTmpDir "fmt-parity.json"
             $localPreClippyOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix })
-            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 7; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check_fmt.py", "--metadata-path", $localStaticMetadataPath) })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 7; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check_fmt.py", "--metadata-path", $localStaticMetadataPath, "--verify-parity", "--parity-receipt", $localStaticFmtReceiptPath) })
         }
         if ($runLegacyNames) {
             $prefix = Join-Path $localPreClippyTmpDir "legacy_names"
@@ -2324,10 +2326,6 @@ try {
                 $localPreClippyBgExit = $stepExit
             }
         }
-        if ($localPreClippyTmpDir) {
-            Remove-Item -LiteralPath $localPreClippyTmpDir -Recurse -Force -ErrorAction SilentlyContinue
-            $localPreClippyTmpDir = $null
-        }
         if ($localClippyExit -ne 0) {
             exit $localClippyExit
         }
@@ -2456,6 +2454,13 @@ try {
                 }
             )
             $scheduledSpecs = @($orderedSpecs | Sort-Object -Property @{ Expression = { $_.Weight }; Descending = $true })
+            if ($localStaticMetadataPath -and (Test-Path -LiteralPath $localStaticMetadataPath -PathType Leaf)) {
+                $env:ORD_CARGO_METADATA_PATH = $localStaticMetadataPath
+            }
+            if ($localStaticFmtReceiptPath -and (Test-Path -LiteralPath $localStaticFmtReceiptPath -PathType Leaf)) {
+                $env:ORD_FMT_PARITY_RECEIPT = $localStaticFmtReceiptPath
+                Remove-Item Env:ORD_FMT_PARITY_RC_PATH -ErrorAction SilentlyContinue
+            }
             Invoke-ParallelBgSteps (Get-Location).Path $scheduledSpecs (Get-BoundedBgJobLimit)
             $localStaticExit = 0
             foreach ($spec in $orderedSpecs) {

@@ -1470,7 +1470,11 @@ local_static_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 local_static_tmp="$(mktemp -d "${local_static_tmp_base%/}/ord-local-static-XXXXXX")"
 local_static_pid=""
 local_metadata_pid=""
-cleanup_local_static() {
+e5_evidence_tmp=""
+local_tmp=""
+bg_pool_pids=()
+cleanup_local_run() {
+    bg_pool_cleanup
     if [[ -n "${local_static_pid:-}" ]]; then
         kill_pid_tree "$local_static_pid"
         local_static_pid=""
@@ -1479,16 +1483,25 @@ cleanup_local_static() {
         kill_pid_tree "$local_metadata_pid"
         local_metadata_pid=""
     fi
+    if [[ -n "${local_tmp:-}" ]]; then
+        rm -rf "$local_tmp"
+        local_tmp=""
+    fi
+    if [[ -n "${e5_evidence_tmp:-}" ]]; then
+        rm -rf "$e5_evidence_tmp"
+        e5_evidence_tmp=""
+    fi
     if [[ -n "${local_static_tmp:-}" ]]; then
         rm -rf "$local_static_tmp"
         local_static_tmp=""
     fi
 }
-trap cleanup_local_static EXIT INT TERM
+trap cleanup_local_run EXIT INT TERM
 
 target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
 firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
 local_static_metadata_json="$local_static_tmp/cargo-metadata.json"
+local_static_fmt_receipt="$local_static_tmp/fmt-parity.json"
 mkdir -p "$local_static_tmp/pre"
 local_metadata_prefix="$local_static_tmp/pre/metadata"
 run_bg_step "$local_metadata_prefix" generate_static_cargo_metadata "$local_static_metadata_json" &
@@ -1510,7 +1523,7 @@ local_static_jobs="$(bg_job_limit)"
     if [[ -z "$compile_only" ]]; then
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/deny" run_cargo_deny "$local_static_metadata_json"
-        bg_pool_launch "$local_static_jobs" "$local_static_tmp/fmt" "$python" scripts/check_fmt.py --metadata-path "$local_static_metadata_json"
+        bg_pool_launch "$local_static_jobs" "$local_static_tmp/fmt" "$python" scripts/check_fmt.py --metadata-path "$local_static_metadata_json" --verify-parity --parity-receipt "$local_static_fmt_receipt"
     fi
     bg_pool_launch "$local_static_jobs" "$local_static_tmp/python_imports" "$python" scripts/check-python-imports.py
     bg_pool_launch "$local_static_jobs" "$local_static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
@@ -1569,8 +1582,6 @@ if [[ -z "$compile_only" ]]; then
     flush_bg_step "cargo deny check" "$local_static_tmp/deny" || local_static_bg_rc=$?
 fi
 
-cleanup_local_static
-trap - EXIT INT TERM
 if [[ "$local_fg_rc" -ne 0 ]]; then
     exit "$local_fg_rc"
 fi
@@ -1619,13 +1630,6 @@ if command -v cargo-nextest >/dev/null 2>&1; then
                 e5_evidence_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
                 e5_evidence_tmp="$(mktemp -d "${e5_evidence_tmp_base%/}/ord-e5-evidence-XXXXXX")"
                 e5_evidence_dir="$e5_evidence_tmp"
-                cleanup_e5_evidence() {
-                    if [[ -n "${e5_evidence_tmp:-}" ]]; then
-                        rm -rf "$e5_evidence_tmp"
-                        e5_evidence_tmp=""
-                    fi
-                }
-                trap cleanup_e5_evidence EXIT INT TERM
             fi
             # The adapter is the execution lane for the canonical default, backend,
             # fault-injection and production-refusal selectors; reuse its captured
@@ -1634,8 +1638,8 @@ if command -v cargo-nextest >/dev/null 2>&1; then
             step "feature qualification exact-selector execution comparison" env PQVCS_FEATURE_QUALIFICATION_EVIDENCE_DIR="$e5_evidence_dir" cargo run -q --locked -p pqvcs-feature-qualification-adapter --
             step "E5 qualified-test execution comparison" cargo run -q --locked -p pqvcs-e5-test-adapter -- --from-evidence "$e5_evidence_dir/default-workspace-list.json" "$e5_evidence_dir/default-workspace-execution.jsonl"
             if [[ -n "$e5_evidence_tmp" ]]; then
-                cleanup_e5_evidence
-                trap - EXIT INT TERM
+                rm -rf "$e5_evidence_tmp"
+                e5_evidence_tmp=""
             fi
             step "cargo test --doc" run_doctests
         fi
@@ -1659,20 +1663,12 @@ if [[ -n "$compile_only" ]]; then
 fi
 local_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 local_tmp="$(mktemp -d "${local_tmp_base%/}/ord-local-tail-XXXXXX")"
-cleanup_local_tail() {
-    bg_pool_cleanup
-    if [[ -n "${local_tmp:-}" ]]; then
-        rm -rf "$local_tmp"
-        local_tmp=""
-    fi
-}
-trap cleanup_local_tail EXIT INT TERM
 
 local_tail_jobs="$(bg_job_limit)"
 bg_pool_pids=()
 bg_pool_launch "$local_tail_jobs" "$local_tmp/automation_tests" "$python" scripts/automation/run_tests.py -j "$local_tail_jobs"
 bg_pool_launch "$local_tail_jobs" "$local_tmp/m9_corpus" "$python" -m unittest discover -s docs/m9 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/check_fmt_tests" "$python" -m unittest scripts/test_check_fmt.py
+bg_pool_launch "$local_tail_jobs" "$local_tmp/check_fmt_tests" env ORD_CARGO_METADATA_PATH="$local_static_metadata_json" ORD_FMT_PARITY_RECEIPT="$local_static_fmt_receipt" "$python" -m unittest scripts/test_check_fmt.py
 bg_pool_launch "$local_tail_jobs" "$local_tmp/artifact_schemas" "$python" -m unittest scripts/test_artifact_schemas.py
 bg_pool_launch "$local_tail_jobs" "$local_tmp/experiment2" bash scripts/experiment-2/selftest.sh
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m8_binary" run_m8_binary_conformance_suite
@@ -1712,7 +1708,7 @@ flush_bg_step "prototype suite audit" "$local_tmp/prototype_audit" || local_tail
 flush_bg_step "prototype audit unit tests" "$local_tmp/prototype_audit_tests" || local_tail_rc=$?
 flush_bg_step "experiment-2 harness self-test" "$local_tmp/experiment2" || local_tail_rc=$?
 
-cleanup_local_tail
+cleanup_local_run
 trap - EXIT INT TERM
 if [[ "$local_tail_rc" -ne 0 ]]; then
     exit "$local_tail_rc"

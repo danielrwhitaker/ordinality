@@ -451,6 +451,99 @@ fn read_bounded_object_with_scratch_reuses_buffer_across_reads() {
     assert_eq!(scratch.capacity(), cap_after_first);
 }
 
+#[test]
+fn initial_chunk_bytes_escalates_after_full_probe_and_stops_on_short_probe() {
+    // Full initial probe escalates to chunk_bytes on the second call.
+    let mut storage = ScriptedStorage::new(usize::MAX);
+    storage.push_bytes(b"abcd");
+    storage.push_bytes(b"efghijklmnop");
+    storage.push_bytes(b"qr");
+
+    let mut opts = BoundedReadOptions::new(12, Some(64));
+    opts.initial_chunk_bytes = Some(4);
+    opts.stop_on_short_read = true;
+    let out = read_bounded_object(&mut storage, &test_path(), opts).unwrap();
+    assert_eq!(out.bytes, b"abcdefghijklmnopqr");
+    assert_eq!(out.effective_chunk_bytes, 12);
+    assert_eq!(storage.seen_calls, vec![(0, 4), (4, 12), (16, 12)]);
+
+    // Short read on initial probe terminates immediately without escalating.
+    let mut short_storage = ScriptedStorage::new(usize::MAX);
+    short_storage.push_bytes(b"abc");
+    short_storage.push_err(StorageFailure::Busy);
+
+    let out = read_bounded_object(&mut short_storage, &test_path(), opts).unwrap();
+    assert_eq!(out.bytes, b"abc");
+    assert_eq!(out.effective_chunk_bytes, 4);
+    assert_eq!(short_storage.seen_calls, vec![(0, 4)]);
+}
+
+#[test]
+fn initial_chunk_bytes_respects_adapter_clamping_halving_and_bounds() {
+    // Adapter max smaller than initial_chunk_bytes clamps every call.
+    let mut small_adapter = ScriptedStorage::new(3);
+    small_adapter.push_bytes(b"abc");
+    small_adapter.push_bytes(b"de");
+
+    let mut opts = BoundedReadOptions::new(16, Some(64));
+    opts.initial_chunk_bytes = Some(8);
+    opts.clamp_to_adapter_max = true;
+    opts.stop_on_short_read = true;
+    let out = read_bounded_object(&mut small_adapter, &test_path(), opts).unwrap();
+    assert_eq!(out.bytes, b"abcde");
+    assert_eq!(small_adapter.seen_calls, vec![(0, 3), (3, 3)]);
+
+    // Adapter max between initial_chunk_bytes and chunk_bytes clamps escalated calls.
+    let mut mid_adapter = ScriptedStorage::new(10);
+    mid_adapter.push_bytes(b"abcd");
+    mid_adapter.push_bytes(b"efghij");
+
+    let mut mid_opts = BoundedReadOptions::new(32, Some(64));
+    mid_opts.initial_chunk_bytes = Some(4);
+    mid_opts.clamp_to_adapter_max = true;
+    mid_opts.stop_on_short_read = true;
+    let out = read_bounded_object(&mut mid_adapter, &test_path(), mid_opts).unwrap();
+    assert_eq!(out.bytes, b"abcdefghij");
+    assert_eq!(mid_adapter.seen_calls, vec![(0, 4), (4, 10)]);
+
+    // Halving on BoundsExceeded disables escalation so subsequent reads stay halved.
+    let mut halving_storage = ScriptedStorage::new(usize::MAX);
+    halving_storage.push_err(StorageFailure::BoundsExceeded);
+    halving_storage.push_bytes(b"ab");
+    halving_storage.push_bytes(b"cd");
+    halving_storage.push_bytes(b"");
+
+    let mut halve_opts = BoundedReadOptions::new(16, Some(64));
+    halve_opts.initial_chunk_bytes = Some(4);
+    halve_opts.halve_on_bounds_exceeded = true;
+    let out = read_bounded_object(&mut halving_storage, &test_path(), halve_opts).unwrap();
+    assert_eq!(out.bytes, b"abcd");
+    assert_eq!(out.effective_chunk_bytes, 2);
+    assert_eq!(
+        halving_storage.seen_calls,
+        vec![(0, 4), (0, 2), (2, 2), (4, 2)]
+    );
+
+    // Zero initial_chunk_bytes returns ZeroReadBound.
+    let mut zero_storage = ScriptedStorage::new(usize::MAX);
+    let mut zero_opts = BoundedReadOptions::new(16, Some(64));
+    zero_opts.initial_chunk_bytes = Some(0);
+    assert_eq!(
+        read_bounded_object(&mut zero_storage, &test_path(), zero_opts).unwrap_err(),
+        BoundedReadError::ZeroReadBound
+    );
+
+    // initial_chunk_bytes larger than chunk_bytes clamps to chunk_bytes.
+    let mut clamp_storage = ScriptedStorage::new(usize::MAX);
+    clamp_storage.push_bytes(b"ab");
+    let mut clamp_opts = BoundedReadOptions::new(4, Some(64));
+    clamp_opts.initial_chunk_bytes = Some(32);
+    clamp_opts.stop_on_short_read = true;
+    let out = read_bounded_object(&mut clamp_storage, &test_path(), clamp_opts).unwrap();
+    assert_eq!(out.bytes, b"ab");
+    assert_eq!(clamp_storage.seen_calls, vec![(0, 4)]);
+}
+
 struct StubBatchStorage {
     create_results: std::collections::VecDeque<Result<(), StorageFailure>>,
     batch_override: Option<Result<Vec<CreateExclusiveOutcome>, StorageFailure>>,
