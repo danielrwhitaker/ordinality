@@ -859,6 +859,127 @@ class CiScopeGhaEventsTest(CiScopeTestBase):
         self.assertEqual(out, expected_check_outputs(False, False))
         self.assertEqual(log_path.read_text(encoding="utf-8").strip(), "")
 
+    def _main_push_env(self, bin_dir: os.PathLike[str], config_path: os.PathLike[str], base_sha: str, head_sha: str, run_id: str, log_path: os.PathLike[str] | None = None) -> dict[str, str]:
+        env = {
+            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+            "GH_API_CONFIG": str(config_path), "EVENT_NAME": "push", "EVENT_FORCED": "false",
+            "BASE_SHA": base_sha, "HEAD_SHA": head_sha, "GH_REPO": "danielrwhitaker/ordinality",
+            "WORKFLOW_FILE": "check.yml", "REF_NAME": "main", "CURRENT_RUN_ID": run_id,
+        }
+        if log_path is not None:
+            env["GH_API_LOG"] = str(log_path)
+        return env
+
+    def test_main_push_local_diff_over_300_files_skips_rust_without_compare_api(self) -> None:
+        repo, green_sha = self.init_repo()
+        docs_dir = repo / "docs" / "bulk"
+        docs_dir.mkdir(parents=True)
+        for idx in range(350):
+            (docs_dir / f"doc-{idx:03d}.md").write_text(f"doc {idx}\n", encoding="utf-8")
+        git(repo, "add", "docs/bulk")
+        git(repo, "commit", "-m", "add 350 docs files")
+        head_sha = git(repo, "rev-parse", "HEAD")
+
+        bin_dir, config_path, log_path = self.install_gh_json_stub()
+        runs_key = "repos/danielrwhitaker/ordinality/actions/workflows/check.yml/runs"
+        config_path.write_text(json.dumps({runs_key: {"json": {"workflow_runs": [
+            {"id": 700, "event": "push", "conclusion": "success", "head_sha": green_sha},
+        ]}}}), encoding="utf-8")
+        log_path.write_text("", encoding="utf-8")
+        out = self.run_gha_mode(
+            repo, self._main_push_env(bin_dir, config_path, green_sha, head_sha, "701", log_path),
+            mode="check", include_metadata=True,
+        )
+        self.assertEqual(out["docs_static"], "true")
+        for skipped in ("rust", "linux_rust", "windows_rust", "macos_rust", "pulumi", "prototype_browser", "sentry_sidecar", "sign_action", "verify_proof_action"):
+            self.assertEqual(out[skipped], "false", skipped)
+        logged = log_path.read_text(encoding="utf-8").strip().splitlines()
+        self.assertEqual(len(logged), 1)
+        self.assertNotIn("/compare/", logged[0])
+
+    def test_main_push_job_level_fallback_scopes_only_failed_lane_and_new_diff(self) -> None:
+        repo, green_sha = self.init_workspace_repo()
+        (repo / "infra" / "pulumi").mkdir(parents=True)
+        (repo / "infra" / "pulumi" / "index.ts").write_text("export const x = 1;\n", encoding="utf-8")
+        git(repo, "add", "infra/pulumi/index.ts")
+        git(repo, "commit", "-m", "prior pulumi change")
+        before_sha = git(repo, "rev-parse", "HEAD")
+
+        (repo / "docs").mkdir(parents=True, exist_ok=True)
+        (repo / "docs" / "note.md").write_text("narrow docs push\n", encoding="utf-8")
+        git(repo, "add", "docs/note.md")
+        git(repo, "commit", "-m", "docs push")
+        head_sha = git(repo, "rev-parse", "HEAD")
+
+        bin_dir, config_path, _ = self.install_gh_json_stub()
+        runs_key = "repos/danielrwhitaker/ordinality/actions/workflows/check.yml/runs"
+        jobs_key = "repos/danielrwhitaker/ordinality/actions/runs/801/jobs"
+        base_env = self._main_push_env(bin_dir, config_path, before_sha, head_sha, "802")
+        runs_json = {"workflow_runs": [
+            {"id": 801, "event": "push", "conclusion": "failure", "head_sha": before_sha},
+            {"id": 800, "event": "push", "conclusion": "success", "head_sha": green_sha},
+        ]}
+
+        # Only linux_static (and aggregator check (linux)) failed: skips windows, macos, pulumi, etc.
+        config_path.write_text(json.dumps({
+            runs_key: {"json": runs_json},
+            jobs_key: {"json": {"total_count": 4, "jobs": [
+                {"name": "check (scope)", "status": "completed", "conclusion": "success"},
+                {"name": "check (linux static)", "status": "completed", "conclusion": "failure"},
+                {"name": "check (linux)", "status": "completed", "conclusion": "failure"},
+                {"name": "check (linux pulumi)", "status": "completed", "conclusion": "success"},
+            ]}},
+        }), encoding="utf-8")
+        linux_static_out = self.run_gha_mode(repo, base_env, mode="check", include_metadata=True)
+        for enabled in ("rust", "linux_rust", "static_scripts", "doctest", "docs_static"):
+            self.assertEqual(linux_static_out[enabled], "true", enabled)
+        for skipped in ("windows_rust", "macos_rust", "pulumi", "prototype_browser", "sentry_sidecar", "sign_action", "verify_proof_action", "fault", "no_default", "e5"):
+            self.assertEqual(linux_static_out[skipped], "false", skipped)
+
+        # Only macos failed: enables only macos_rust + rust + docs_static from new push.
+        config_path.write_text(json.dumps({
+            runs_key: {"json": runs_json},
+            jobs_key: {"json": {"total_count": 2, "jobs": [
+                {"name": "check (scope)", "status": "completed", "conclusion": "success"},
+                {"name": "check (macos apple silicon)", "status": "completed", "conclusion": "failure"},
+            ]}},
+        }), encoding="utf-8")
+        macos_out = self.run_gha_mode(repo, base_env, mode="check", include_metadata=True)
+        for enabled in ("rust", "macos_rust", "docs_static"):
+            self.assertEqual(macos_out[enabled], "true", enabled)
+        for skipped in ("linux_rust", "windows_rust", "pulumi", "prototype_browser", "sentry_sidecar", "sign_action", "verify_proof_action"):
+            self.assertEqual(macos_out[skipped], "false", skipped)
+
+    def test_main_push_job_level_fallback_fail_open_cases(self) -> None:
+        repo, green_sha = self.init_repo()
+        (repo / "README.md").write_text("v1\n", encoding="utf-8")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-m", "v1")
+        before_sha = git(repo, "rev-parse", "HEAD")
+        (repo / "README.md").write_text("v2\n", encoding="utf-8")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-m", "v2")
+        head_sha = git(repo, "rev-parse", "HEAD")
+
+        bin_dir, config_path, _ = self.install_gh_json_stub()
+        runs_key = "repos/danielrwhitaker/ordinality/actions/workflows/check.yml/runs"
+        jobs_key = "repos/danielrwhitaker/ordinality/actions/runs/901/jobs"
+        base_env = self._main_push_env(bin_dir, config_path, before_sha, head_sha, "902")
+        runs_with_green = {"workflow_runs": [
+            {"id": 901, "event": "push", "conclusion": "failure", "head_sha": before_sha},
+            {"id": 900, "event": "push", "conclusion": "success", "head_sha": green_sha},
+        ]}
+        fail_cases = (
+            ("unmapped_job", {runs_key: {"json": runs_with_green}, jobs_key: {"json": {"total_count": 1, "jobs": [{"name": "unknown-lane", "status": "completed", "conclusion": "failure"}]}}}),
+            ("unexplained_gate", {runs_key: {"json": runs_with_green}, jobs_key: {"json": {"total_count": 2, "jobs": [{"name": "check (linux static)", "status": "completed", "conclusion": "success"}, {"name": "check (linux)", "status": "completed", "conclusion": "failure"}]}}}),
+            ("truncated_jobs", {runs_key: {"json": runs_with_green}, jobs_key: {"json": {"total_count": 105, "jobs": [{"name": "check (linux static)", "status": "completed", "conclusion": "failure"}]}}}),
+            ("jobs_api_error_no_green", {runs_key: {"json": {"workflow_runs": [{"id": 901, "event": "push", "conclusion": "failure", "head_sha": before_sha}]}}, jobs_key: {"exit_code": 1}}),
+        )
+        for label, cfg in fail_cases:
+            with self.subTest(case=label):
+                config_path.write_text(json.dumps(cfg), encoding="utf-8")
+                self.assertEqual(self.run_gha_mode(repo, base_env, mode="check"), expected_check_outputs(True, True, cache_pruning=True))
+
 
 if __name__ == "__main__":
     unittest.main()

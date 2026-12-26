@@ -339,7 +339,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
         inline_body = _job_body(workflow_text, "windows_secondary_inline")
         self.assertIn("needs: [scope]", inline_body)
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true'",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
             inline_body,
         )
         self.assertIn(
@@ -356,7 +356,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
 
         build_body = _job_body(workflow_text, "windows_secondary_build")
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
             build_body,
         )
         self.assertNotIn("needs.scope.outputs.no_default", build_body)
@@ -366,11 +366,22 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             'run: ./scripts/check.ps1 -CiBuild -CiLane ${{ matrix.lane }} -ArchiveFile "$env:RUNNER_TEMP\\windows-${{ matrix.lane }}-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
             build_body,
         )
+        upload_match = re.search(
+            r"^      - name: Upload Windows \$\{\{ matrix\.lane \}\} nextest archive\n(.*?)(?=^      - |\Z)",
+            build_body,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(upload_match)
+        assert upload_match is not None
+        self.assertIn(
+            "if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')",
+            upload_match.group(1),
+        )
 
         shard_body = _job_body(workflow_text, "windows_secondary_shard")
         self.assertIn("needs: [scope, windows_secondary_build]", shard_body)
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
             shard_body,
         )
         self.assertNotIn("needs.scope.outputs.no_default", shard_body)
@@ -486,6 +497,84 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                 "disabled_but_secondary_build_failed_fails",
                 {
                     "WINDOWS_SECONDARY_BUILD_RESULT": "failure",
+                },
+                1,
+            ),
+            (
+                "standard_pr_skips_secondary_build_and_shard_passes",
+                {
+                    "EVENT_NAME": "pull_request",
+                    "FULL_CI": "false",
+                    "SCOPE_CACHE_PRUNING": "false",
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_BUILD_RESULT": "skipped",
+                    "WINDOWS_STATIC_RESULT": "skipped",
+                    "WINDOWS_PR_CORE_RESULT": "success",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "skipped",
+                },
+                0,
+            ),
+            (
+                "cache_pruning_pr_runs_secondary_build_and_skips_secondary_shard_passes",
+                {
+                    "EVENT_NAME": "pull_request",
+                    "FULL_CI": "false",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "success",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "success",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "skipped",
+                },
+                0,
+            ),
+            (
+                "cache_pruning_pr_fails_when_secondary_inline_skipped",
+                {
+                    "EVENT_NAME": "pull_request",
+                    "FULL_CI": "false",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "success",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "skipped",
+                },
+                1,
+            ),
+            (
+                "cache_pruning_pr_fails_when_secondary_build_skipped",
+                {
+                    "EVENT_NAME": "pull_request",
+                    "FULL_CI": "false",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "SCOPE_FAULT": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "success",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "skipped",
+                },
+                1,
+            ),
+            (
+                "full_ci_pr_requires_secondary_build_and_shard_fails_when_skipped",
+                {
+                    "EVENT_NAME": "pull_request",
+                    "FULL_CI": "true",
+                    "SCOPE_CACHE_PRUNING": "false",
+                    "SCOPE_FAULT": "true",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
                 },
                 1,
             ),
