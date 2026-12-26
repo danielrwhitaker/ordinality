@@ -233,3 +233,26 @@ def build_workspace_map(
         "crateCount": len(crate_entries),
         "crates": crate_entries,
     }
+
+
+def run_workspace_map_cli(
+    repo_root: Path,
+    *,
+    compact: bool = False,
+    parse_crates_fn: Callable[[Path], list[str]] | None = None,
+) -> int:
+    import json
+    import sys
+
+    try:
+        payload = build_workspace_map(repo_root, parse_crates_fn=parse_crates_fn)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    rendered = (
+        json.dumps(payload, separators=(",", ":"))
+        if compact
+        else json.dumps(payload, indent=2)
+    ) + "\n"
+    sys.stdout.write(rendered)
+    return 0

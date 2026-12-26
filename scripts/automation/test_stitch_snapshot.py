@@ -15,8 +15,10 @@ AUTOMATION_DIR = Path(__file__).resolve().parent
 
 try:
     from scripts.automation import stitch_snapshot
+    from scripts.automation.stitch_workspace_map_test import StitchWorkspaceMapTest
 except ModuleNotFoundError:
     import stitch_snapshot
+    from stitch_workspace_map_test import StitchWorkspaceMapTest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -439,8 +441,8 @@ class StitchSnapshotTest(unittest.TestCase):
                 run_git("commit", "-m", f"commit {idx}")
 
             # Clean state: verify <= 2 git subprocesses and exact field parity.
-            real_git = stitch_snapshot._git
-            with mock.patch.object(stitch_snapshot, "_git", wraps=real_git) as git_spy:
+            real_start_git = stitch_snapshot._start_git
+            with mock.patch.object(stitch_snapshot, "_start_git", wraps=real_start_git) as git_spy:
                 state = stitch_snapshot.collect_git_state(repo, recent_commits=5)
                 self.assertEqual(git_spy.call_count, 2)
 
@@ -453,7 +455,7 @@ class StitchSnapshotTest(unittest.TestCase):
             self.assertEqual(len(state["recent_commits"]), 5)
 
             # recent_commits=0 should spawn only 1 git subprocess.
-            with mock.patch.object(stitch_snapshot, "_git", wraps=real_git) as git_spy:
+            with mock.patch.object(stitch_snapshot, "_start_git", wraps=real_start_git) as git_spy:
                 state_no_log = stitch_snapshot.collect_git_state(repo, recent_commits=0)
                 self.assertEqual(git_spy.call_count, 1)
             self.assertEqual(state_no_log["recent_commits"], [])
@@ -681,6 +683,161 @@ class StitchSnapshotTest(unittest.TestCase):
             [],
         )
 
+    def test_live_repo_compact_build_median_latency_under_80ms(self) -> None:
+        import os
+        import statistics
+        import time
+
+        if os.name == "nt":
+            self.skipTest("Windows process creation latency exceeds POSIX 80 ms target")
+        # Warmup once so OS filesystem/git caches are hot.
+        stitch_snapshot.build_snapshot(
+            ROOT, spannercg=_sample_spannercg(), require_clean=False, compact=True
+        )
+        samples_ms: list[float] = []
+        for _ in range(5):
+            t0 = time.perf_counter()
+            stitch_snapshot.build_snapshot(
+                ROOT, spannercg=_sample_spannercg(), require_clean=False, compact=True
+            )
+            samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        median_ms = statistics.median(samples_ms)
+        self.assertLess(
+            median_ms,
+            80.0,
+            f"compact build_snapshot median {median_ms:.1f} ms exceeded 80 ms target (samples={samples_ms})",
+        )
+
+    def test_module_import_defers_heavy_stdlib_modules(self) -> None:
+        import subprocess
+
+        probe = (
+            "import sys; "
+            "import scripts.automation.stitch_snapshot; "
+            "loaded = [m for m in ('argparse', 'shutil', 'tomllib', 'typing', 'hashlib', 'json', 'datetime') if m in sys.modules]; "
+            "print(','.join(loaded))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=str(ROOT),
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "")
+
+    def test_collect_git_state_handles_unborn_head_without_failing(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(
+                ["git", "init", "-b", "main"],
+                cwd=str(repo),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            state = stitch_snapshot.collect_git_state(repo, recent_commits=5)
+            self.assertEqual(state["branch"], "main")
+            self.assertEqual(state["head"], "")
+            self.assertEqual(state["head_full"], "")
+            self.assertEqual(state["recent_commits"], [])
+
+    def test_fast_cli_parser_matches_argparse_and_falls_back_on_help_or_errors(self) -> None:
+        parsed_build = stitch_snapshot._fast_parse_args(
+            [
+                "build",
+                "--repo-root=/tmp/repo",
+                "--spannercg-json",
+                "/tmp/cg.json",
+                "--ord-bin",
+                "/tmp/ord",
+                "--allow-dirty",
+                "--allow-missing-spannercg",
+                "--compact",
+                "--recent-commits=3",
+                "--output",
+                "/tmp/out.json",
+            ]
+        )
+        self.assertIsNotNone(parsed_build)
+        assert parsed_build is not None
+        self.assertEqual(parsed_build.command, "build")
+        self.assertEqual(parsed_build.repo_root, Path("/tmp/repo"))
+        self.assertEqual(parsed_build.spannercg_json, Path("/tmp/cg.json"))
+        self.assertEqual(parsed_build.ord_bin, "/tmp/ord")
+        self.assertTrue(parsed_build.allow_dirty)
+        self.assertTrue(parsed_build.allow_missing_spannercg)
+        self.assertTrue(parsed_build.compact)
+        self.assertEqual(parsed_build.recent_commits, 3)
+        self.assertEqual(parsed_build.output, Path("/tmp/out.json"))
+
+        parsed_val = stitch_snapshot._fast_parse_args(
+            ["validate", "--allow-dirty", "/tmp/snap.json", "--repo-root", "/tmp/repo"]
+        )
+        self.assertIsNotNone(parsed_val)
+        assert parsed_val is not None
+        self.assertEqual(parsed_val.snapshot, Path("/tmp/snap.json"))
+        self.assertEqual(parsed_val.repo_root, Path("/tmp/repo"))
+        self.assertTrue(parsed_val.allow_dirty)
+
+        for fallback_argv in (
+            [],
+            ["--help"],
+            ["build", "-h"],
+            ["build", "--recent-commits", "not-an-int"],
+            ["build", "--unknown-flag"],
+            ["validate"],
+        ):
+            self.assertIsNone(stitch_snapshot._fast_parse_args(fallback_argv), fallback_argv)
+
+    def test_resolve_ord_binary_scans_path_and_collect_ord_cli_runs_concurrently(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            repo.mkdir()
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            fake_ord = bin_dir / ("ord.cmd" if os.name == "nt" else "ord")
+            if os.name == "nt":
+                self.skipTest("POSIX executable script test")
+            fake_ord.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "version" ]; then\n'
+                '  printf \'{"schema":"ordinality.cli.v1","command":"version","ok":true,"data":{"version":"0.1.0"}}\\n\'\n'
+                "else\n"
+                '  printf \'{"schema":"ordinality.cli.v1","command":"status","ok":false,"error":{"kind":"no_repository","message":"no repo"}}\\n\' >&2\n'
+                "  exit 1\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+            fake_ord.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}):
+                self.assertEqual(stitch_snapshot.resolve_ord_binary(repo), str(fake_ord))
+                result = stitch_snapshot.collect_ord_cli(repo)
+            self.assertTrue(result["available"])
+            self.assertEqual(result["binary"], "ord")
+            self.assertTrue(result["version"]["ok"])
+            self.assertFalse(result["status"]["ok"])
+            self.assertEqual(result["status"]["error"]["kind"], "no_repository")
+
+    def test_parse_workspace_crates_falls_back_to_tomllib_for_single_quoted_members(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Cargo.toml").write_text(
+                "[workspace]\nmembers = ['crates/pqvcs-kernel', 'crates/pqvcs-wire']\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                stitch_snapshot.parse_workspace_crates(repo),
+                ["pqvcs-kernel", "pqvcs-wire"],
+            )
+
     def test_validate_spannercg_rejects_retired_repo_slug(self) -> None:
         for retired_slug in ("danielrwhitaker/ordinality", "DanielRWhitaker/Ordinality"):
             errors = stitch_snapshot.validate_spannercg_block(
@@ -776,112 +933,8 @@ class StitchSnapshotTest(unittest.TestCase):
             self.assertEqual(len(within_file_drift), 1, within_file_drift)
             self.assertIn("AGENTS.md", within_file_drift[0])
 
-    def test_workspace_map_live_repo_parity_and_compact_cli(self) -> None:
-        expected_crates = stitch_snapshot.parse_workspace_crates(ROOT)
-        pretty_buf = io.StringIO()
-        with redirect_stdout(pretty_buf):
-            rc_pretty = stitch_snapshot.main(["workspace-map", "--repo-root", str(ROOT)])
-        compact_buf = io.StringIO()
-        with redirect_stdout(compact_buf):
-            rc_compact = stitch_snapshot.main(
-                ["workspace-map", "--repo-root", str(ROOT), "--compact"]
-            )
 
-        self.assertEqual(rc_pretty, 0)
-        self.assertEqual(rc_compact, 0)
-        pretty_out = pretty_buf.getvalue()
-        compact_out = compact_buf.getvalue()
-        self.assertEqual(len(compact_out.splitlines()), 1)
-        self.assertNotIn(": ", compact_out)
-        self.assertNotIn(", ", compact_out)
-        self.assertLess(len(compact_out), len(pretty_out))
-
-        payload = json.loads(pretty_out)
-        self.assertEqual(payload, json.loads(compact_out))
-        self.assertEqual(payload["schema"], stitch_snapshot.WORKSPACE_MAP_SCHEMA)
-        self.assertEqual(payload["crateCount"], len(expected_crates))
-        self.assertEqual([c["name"] for c in payload["crates"]], expected_crates)
-
-        by_name = {c["name"]: c for c in payload["crates"]}
-        self.assertEqual(by_name["pqvcs-kernel"]["path"], "crates/pqvcs-kernel")
-        self.assertIn("pqvcs-path-guard", by_name["pqvcs-kernel"]["dependencies"])
-        self.assertEqual(by_name["pqvcs-cli"]["path"], "crates/pqvcs-cli")
-        self.assertIn("pqvcs-cli-core", by_name["pqvcs-cli"]["dependencies"])
-        for entry in payload["crates"]:
-            self.assertTrue(entry["path"].startswith("crates/"))
-            self.assertEqual(entry["dependencies"], sorted(entry["dependencies"]))
-            self.assertEqual(entry["devDependencies"], sorted(entry["devDependencies"]))
-            self.assertEqual(entry["buildDependencies"], sorted(entry["buildDependencies"]))
-
-    def test_workspace_map_resolves_workspace_and_target_path_deps_and_fails_closed(self) -> None:
-        from contextlib import redirect_stderr
-
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
-            (repo / "crates" / "alpha").mkdir(parents=True)
-            (repo / "crates" / "beta").mkdir(parents=True)
-            (repo / "crates" / "gamma").mkdir(parents=True)
-            (repo / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["crates/alpha", "crates/beta", "crates/gamma"]\n\n'
-                '[workspace.dependencies]\nalpha = { path = "crates/alpha" }\n'
-                'serde = "=1.0.0"\n',
-                encoding="utf-8",
-            )
-            (repo / "crates" / "alpha" / "Cargo.toml").write_text(
-                '[package]\nname = "alpha"\nversion = "0.1.0"\n',
-                encoding="utf-8",
-            )
-            (repo / "crates" / "beta" / "Cargo.toml").write_text(
-                '[package]\nname = "beta"\nversion = "0.1.0"\n\n'
-                '[dependencies]\nalpha.workspace = true\nserde.workspace = true\n\n'
-                '[dev-dependencies]\ngamma = { path = "../gamma" }\n\n'
-                '[target.\'cfg(unix)\'.build-dependencies]\nalpha = { path = "../alpha" }\n',
-                encoding="utf-8",
-            )
-            (repo / "crates" / "gamma" / "Cargo.toml").write_text(
-                '[package]\nname = "gamma"\nversion = "0.1.0"\n',
-                encoding="utf-8",
-            )
-
-            ws_map = stitch_snapshot.build_workspace_map(repo)
-            self.assertEqual(ws_map["crateCount"], 3)
-            beta = {c["name"]: c for c in ws_map["crates"]}["beta"]
-            self.assertEqual(beta["path"], "crates/beta")
-            self.assertEqual(beta["dependencies"], ["alpha"])
-            self.assertEqual(beta["devDependencies"], ["gamma"])
-            self.assertEqual(beta["buildDependencies"], ["alpha"])
-
-            # Member outside crates/ must fail closed.
-            (repo / "sidecars" / "delta").mkdir(parents=True)
-            (repo / "sidecars" / "delta" / "Cargo.toml").write_text(
-                '[package]\nname = "delta"\nversion = "0.1.0"\n',
-                encoding="utf-8",
-            )
-            (repo / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["crates/alpha", "sidecars/delta"]\n',
-                encoding="utf-8",
-            )
-            err_buf = io.StringIO()
-            with redirect_stderr(err_buf):
-                rc = stitch_snapshot.main(["workspace-map", "--repo-root", str(repo)])
-            self.assertEqual(rc, 1)
-            self.assertIn("outside 'crates/'", err_buf.getvalue())
-
-            # Path dependency resolving outside crates/ must fail closed.
-            (repo / "Cargo.toml").write_text(
-                '[workspace]\nmembers = ["crates/alpha", "crates/beta"]\n',
-                encoding="utf-8",
-            )
-            (repo / "crates" / "beta" / "Cargo.toml").write_text(
-                '[package]\nname = "beta"\nversion = "0.1.0"\n\n'
-                '[dependencies]\ndelta = { path = "../../sidecars/delta" }\n',
-                encoding="utf-8",
-            )
-            err_buf2 = io.StringIO()
-            with redirect_stderr(err_buf2):
-                rc2 = stitch_snapshot.main(["workspace-map", "--repo-root", str(repo)])
-            self.assertEqual(rc2, 1)
-            self.assertIn("outside workspace 'crates/' members", err_buf2.getvalue())
+__all__ = ["StitchSnapshotTest", "StitchWorkspaceMapTest"]
 
 
 if __name__ == "__main__":

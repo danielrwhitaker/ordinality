@@ -398,6 +398,206 @@ fn tlog_submission_and_offline_merkle_inclusion_verification() {
 }
 
 #[test]
+fn tlog_offline_verification_requires_pinned_trust_anchor() {
+    let tool = Tool::new("tlog-unpinned-anchor");
+
+    let key_path = tool.dir().join("signer.key");
+    let (signer_pair, signer_secret) = KeyPair::generate_exportable(Profile::Default).unwrap();
+    write_private_key(&key_path, signer_secret.to_text().unwrap().as_str());
+    let signer_key_id = hex::encode(signer_pair.key_id().as_bytes());
+
+    let artifact1 = tool.dir().join("release.bin");
+    fs::write(&artifact1, b"release payload for unpinned tlog test").unwrap();
+    let artifact2 = tool.dir().join("release2.bin");
+    fs::write(&artifact2, b"second release payload for batch tlog test").unwrap();
+
+    for artifact in [&artifact1, &artifact2] {
+        let sign_out = tool.run([
+            "sign",
+            "--key-file",
+            key_path.to_str().unwrap(),
+            artifact.to_str().unwrap(),
+        ]);
+        assert!(
+            sign_out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&sign_out.stderr)
+        );
+    }
+
+    // Forge a 1-leaf self-signed .pqsig.tlog.json with a throwaway key for each artifact.
+    let rogue_log_pair = KeyPair::generate(Profile::Default).unwrap();
+    let forged_origin = "untrusted.example/self-signed-tlog";
+    let forged_time_ms = 1_700_000_000_000u64;
+
+    let write_forged_proof = |sig_path: &std::path::Path, proof_path: &std::path::Path| -> String {
+        let sig_bytes = fs::read(sig_path).unwrap();
+        let sig_file = SignatureFile::decode(&sig_bytes).unwrap();
+        let stmt_id = sig_file.statement_id().unwrap().to_string();
+        let leaf_payload = tlog_leaf_payload(&sig_file.signed.payload, forged_time_ms);
+        let root = leaf_hash(HashAlgorithm::Sha384, &leaf_payload);
+        let cp_payload = tlog_checkpoint_payload(
+            forged_origin,
+            1,
+            HashAlgorithm::Sha384,
+            &root,
+            forged_time_ms + 10,
+        );
+        let cp_sig = rogue_log_pair.sign(&cp_payload).unwrap();
+        let json = render_tlog_proof_json(
+            &stmt_id,
+            0,
+            forged_time_ms,
+            &[],
+            forged_origin,
+            1,
+            HashAlgorithm::Sha384,
+            &root,
+            forged_time_ms + 10,
+            rogue_log_pair.public(),
+            &cp_sig,
+        );
+        fs::write(proof_path, json).unwrap();
+        hex::encode(root)
+    };
+
+    let sidecar1 = tool.dir().join("release.bin.pqsig.tlog.json");
+    let explicit_proof = tool.dir().join("explicit.tlog.json");
+    let root1_hex = write_forged_proof(&tool.dir().join("release.bin.pqsig"), &sidecar1);
+    fs::copy(&sidecar1, &explicit_proof).unwrap();
+    let sidecar2 = tool.dir().join("release2.bin.pqsig.tlog.json");
+    write_forged_proof(&tool.dir().join("release2.bin.pqsig"), &sidecar2);
+
+    // 1. Auto-discovered sidecar without --tlog-key / --tlog-root must NOT report verified "tlog".
+    let unpinned_sidecar = tool.run([
+        "--json",
+        "verify",
+        "--offline",
+        "--key",
+        &signer_key_id,
+        artifact1.to_str().unwrap(),
+    ]);
+    assert!(
+        unpinned_sidecar.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unpinned_sidecar.stderr)
+    );
+    let sidecar_json = String::from_utf8_lossy(&unpinned_sidecar.stdout);
+    assert!(
+        !sidecar_json.contains("\"tlog\""),
+        "unpinned sidecar should not be reported as verified tlog: {sidecar_json}"
+    );
+    assert!(
+        !sidecar_json.contains(forged_origin),
+        "forged origin should not appear in output: {sidecar_json}"
+    );
+
+    // 2. Batch verification with unpinned sidecars must also omit "tlog".
+    let batch_unpinned = tool.run([
+        "--json",
+        "verify",
+        "--offline",
+        "--key",
+        &signer_key_id,
+        artifact1.to_str().unwrap(),
+        artifact2.to_str().unwrap(),
+    ]);
+    assert!(
+        batch_unpinned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&batch_unpinned.stderr)
+    );
+    let batch_json = String::from_utf8_lossy(&batch_unpinned.stdout);
+    assert!(
+        !batch_json.contains("\"tlog\""),
+        "batch verify with unpinned sidecars should not report tlog: {batch_json}"
+    );
+
+    // 3. Explicit --tlog-proof without --tlog-key / --tlog-root must exit with tlog_verification_failed.
+    let explicit_unpinned = tool.run([
+        "--json",
+        "verify",
+        "--offline",
+        "--key",
+        &signer_key_id,
+        "--tlog-proof",
+        explicit_proof.to_str().unwrap(),
+        artifact1.to_str().unwrap(),
+    ]);
+    assert_eq!(explicit_unpinned.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&explicit_unpinned.stderr)
+            .contains("\"kind\":\"tlog_verification_failed\""),
+        "{}",
+        String::from_utf8_lossy(&explicit_unpinned.stderr)
+    );
+
+    // 4. Empty or whitespace-only --tlog-root must not count as a valid trust anchor.
+    for empty_root in ["", "   "] {
+        let with_proof = tool.run([
+            "--json",
+            "verify",
+            "--offline",
+            "--key",
+            &signer_key_id,
+            "--tlog-proof",
+            explicit_proof.to_str().unwrap(),
+            "--tlog-root",
+            empty_root,
+            artifact1.to_str().unwrap(),
+        ]);
+        assert_eq!(with_proof.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&with_proof.stderr)
+                .contains("\"kind\":\"tlog_verification_failed\""),
+            "{}",
+            String::from_utf8_lossy(&with_proof.stderr)
+        );
+
+        let without_proof = tool.run([
+            "--json",
+            "verify",
+            "--offline",
+            "--key",
+            &signer_key_id,
+            "--tlog-root",
+            empty_root,
+            artifact1.to_str().unwrap(),
+        ]);
+        assert_eq!(without_proof.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&without_proof.stderr)
+                .contains("\"kind\":\"tlog_verification_failed\""),
+            "{}",
+            String::from_utf8_lossy(&without_proof.stderr)
+        );
+    }
+
+    // 5. Pinning --tlog-root alone (without --tlog-key) verifies the proof and reports "tlog".
+    let pinned_root_ok = tool.run([
+        "--json",
+        "verify",
+        "--offline",
+        "--key",
+        &signer_key_id,
+        "--tlog-root",
+        &root1_hex,
+        artifact1.to_str().unwrap(),
+    ]);
+    assert!(
+        pinned_root_ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pinned_root_ok.stderr)
+    );
+    let pinned_root_json = String::from_utf8_lossy(&pinned_root_ok.stdout);
+    assert!(
+        pinned_root_json.contains("\"tlog\":{"),
+        "{pinned_root_json}"
+    );
+    assert!(pinned_root_json.contains(&root1_hex), "{pinned_root_json}");
+}
+
+#[test]
 fn tlog_witnessed_time_validates_expired_oidc_jwt_and_rejects_out_of_window() {
     let tool = Tool::new("tlog-oidc-window");
     let oidc_key = AwsLcP256Key::generate();
