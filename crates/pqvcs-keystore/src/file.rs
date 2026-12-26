@@ -347,8 +347,10 @@ impl KeyStore {
         }
         #[cfg(unix)]
         {
-            if let Ok((dir_file, (key, _pair))) = self.load_existing_with_dir(entry) {
-                return self.confirm_durability_for_in_dir(&dir_file, entry, key.key_id());
+            if let Ok(Some((dir_file, (key_id, _alg)))) =
+                self.load_optional_with_dir(entry, SecretKey::metadata_from_text)
+            {
+                return self.confirm_durability_for_in_dir(&dir_file, entry, key_id);
             }
             sync_dir_and_parents(&self.dir).map_err(|(_path, source)| {
                 KeyStoreError::PublicationUncertain {
