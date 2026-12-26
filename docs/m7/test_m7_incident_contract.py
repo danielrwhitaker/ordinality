@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
-import subprocess
-import sys
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from scripts import m7_incident_contract as ORACLE
+from scripts import m7_qualify as M7Q
 
 REPO = Path(__file__).resolve().parents[2]
 ORACLE_PATH = REPO / "scripts" / "m7_incident_contract.py"
@@ -25,15 +28,17 @@ class IncidentContractOracleTests(unittest.TestCase):
         self.assertFalse({case: errors for case, errors in results.items() if errors})
 
     def test_cli_contract_lane_passes_and_has_machine_result_schema(self) -> None:
-        completed = subprocess.run(
-            [sys.executable, str(ORACLE_PATH)],
-            cwd=REPO,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(completed.returncode, 0, completed.stderr + completed.stdout)
-        result = json.loads(completed.stdout)
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            try:
+                rc = ORACLE.main()
+            except SystemExit as exc:
+                rc = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+        stdout = stdout_buf.getvalue()
+        stderr = stderr_buf.getvalue()
+        self.assertEqual(rc, 0, stderr + stdout)
+        result = json.loads(stdout)
         self.assertEqual(result["schema"], "pqvcs/m7-incident-contract-result/v1")
         self.assertEqual(result["status"], "passed")
         self.assertEqual(result["errors"], {})
@@ -108,22 +113,20 @@ class IncidentContractOracleTests(unittest.TestCase):
         self.assertNotIn("contract", modes.values())
 
     def test_incident_real_lane_is_registered_but_still_requires_real_prerequisites(self) -> None:
-        import os
-
-        env = dict(os.environ)
-        existing_pp = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = f"{REPO}{os.pathsep}{existing_pp}" if existing_pp else str(REPO)
-        completed = subprocess.run(
-            [sys.executable, str(REPO / "scripts/m7-qualify.py"), "incident", "--mode", "real"],
-            cwd=REPO,
-            env=env,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(completed.returncode, 1)
-        self.assertEqual(completed.stdout, "")
-        error = json.loads(completed.stderr)
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ORD_M7_TEST_PROFILE", None)
+            with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                try:
+                    rc = M7Q.main(["incident", "--mode", "real"])
+                except SystemExit as exc:
+                    rc = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+        stdout = stdout_buf.getvalue()
+        stderr = stderr_buf.getvalue()
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout, "")
+        error = json.loads(stderr)
         self.assertEqual(error["error"]["code"], "ERR_M7_PREREQUISITE")
         self.assertIn("ORD_M7_TEST_PROFILE", error["error"]["message"])
         self.assertNotEqual(error["error"]["code"], "ERR_M7_ZERO_CASES")

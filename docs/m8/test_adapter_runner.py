@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import os
 import stat
@@ -224,6 +226,17 @@ class M8AdapterRunnerTest(unittest.TestCase):
         )
         return completed.returncode, completed.stdout, completed.stderr
 
+    def run_cli_in_process(self, *args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        env_ctx = mock.patch.dict(os.environ, env, clear=True) if env is not None else contextlib.nullcontext()
+        with env_ctx, contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            try:
+                rc = m7q.main(list(args))
+            except SystemExit as exc:
+                rc = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+        return rc, stdout_buf.getvalue(), stderr_buf.getvalue()
+
     def write_profile(self, root: Path, profile: dict) -> Path:
         path = root / "operator-profile.json"
         path.write_text(json.dumps(profile), encoding="utf-8")
@@ -426,7 +439,7 @@ class AdapterExecutionTests(M8AdapterRunnerTest):
     def test_absent_profile_fails_closed_before_adapter_lookup(self) -> None:
         env = dict(os.environ)
         env.pop("ORD_M7_TEST_PROFILE", None)
-        rc, stdout, stderr = self.run_cli("network", "--mode", "real", env=env)
+        rc, stdout, stderr = self.run_cli_in_process("network", "--mode", "real", env=env)
         self.assertEqual(rc, 1)
         self.assertEqual(stdout, "")
         error = json.loads(stderr)
@@ -436,7 +449,7 @@ class AdapterExecutionTests(M8AdapterRunnerTest):
     def test_valid_m7_profile_without_adapter_pin_is_refused(self) -> None:
         with adapter_workspace() as (root, _adapter, _service):
             profile_path = self.write_profile(root, m7q.valid_profile_template())
-            rc, stdout, stderr = self.run_cli("network", "--mode", "real", "--profile", str(profile_path))
+            rc, stdout, stderr = self.run_cli_in_process("network", "--mode", "real", "--profile", str(profile_path))
         self.assertEqual(rc, 1)
         self.assertEqual(stdout, "")
         error = json.loads(stderr)

@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import subprocess
 import sys
@@ -34,6 +36,16 @@ class OperationsContractTests(unittest.TestCase):
             check=False,
         )
         return completed.returncode, completed.stdout, completed.stderr
+
+    def run_cli_in_process(self, *args: str) -> tuple[int, str, str]:
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            try:
+                rc = m7q.main(list(args))
+            except SystemExit as exc:
+                rc = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
+        return rc, stdout_buf.getvalue(), stderr_buf.getvalue()
 
     def test_operations_contract_is_valid(self) -> None:
         self.assertEqual(oracle.validate_operations_contract(), [])
@@ -135,7 +147,7 @@ class OperationsContractTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, m7q.ERR_SECRET_IN_OUTPUT)
 
     def test_signals_contract_lane_passes(self) -> None:
-        rc, stdout, stderr = self.run_cli("signals", "--mode", "contract")
+        rc, stdout, stderr = self.run_cli_in_process("signals", "--mode", "contract")
         self.assertEqual(rc, 0, stderr)
         self.assertEqual(stderr, "")
         result = json.loads(stdout)
@@ -150,7 +162,7 @@ class OperationsContractTests(unittest.TestCase):
         self.assertRegex(result["operationsContractDigest"], r"^sha384:[0-9a-f]{96}$")
 
     def test_wrong_mode_is_refused(self) -> None:
-        rc, stdout, stderr = self.run_cli("signals", "--mode", "real")
+        rc, stdout, stderr = self.run_cli_in_process("signals", "--mode", "real")
         self.assertEqual(rc, 1)
         self.assertEqual(stdout, "")
         error = json.loads(stderr)
