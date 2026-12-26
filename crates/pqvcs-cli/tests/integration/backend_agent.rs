@@ -1151,15 +1151,12 @@ fn save_reuse_child(work: &Path) {
         .iter()
         .rposition(|r| r.operation_type == op_type::SAVE)
         .expect("expected SAVE for agent save");
-    assert!(
-        import_pos < save_pos,
-        "expected GIT_IMPORT ({import_pos}) < SAVE ({save_pos})"
-    );
+    assert!(import_pos < save_pos);
     assert!(
         !ops_after_save1[import_pos + 1..save_pos]
             .iter()
             .any(|r| r.operation_type == op_type::SNAPSHOT),
-        "full-tree agent save should not record a redundant SNAPSHOT between GIT_IMPORT and SAVE"
+        "unexpected SNAPSHOT between GIT_IMPORT and SAVE"
     );
 
     // 2. Test `--include` and snapshot warning reporting through the reused scan.

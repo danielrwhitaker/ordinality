@@ -137,38 +137,15 @@ impl IndexData {
         git_sync: GitSyncApply,
         checkpoint: Option<OpLogCheckpoint>,
     ) {
+        if op.operation_type == op_type::CHECKPOINT {
+            crate::ops_rebase::apply_checkpoint_op(self, id, op, checkpoint);
+            return;
+        }
         let position = self.ops.len();
         let mut outputs = op.outputs.into_iter();
         let Some(output_view) = outputs.next() else {
             return;
         };
-        if op.operation_type == op_type::CHECKPOINT {
-            if let Some(cp) = checkpoint {
-                for (signer, head) in cp.signer_heads {
-                    self.heads.insert(signer, head);
-                }
-                for (sync_op_type, sync_id) in cp.git_sync_entries {
-                    self.git_syncs.push(sync_id.clone());
-                    self.git_sync_entries.push((sync_op_type, sync_id));
-                }
-            }
-            self.positions.insert(id.clone(), position);
-            self.marked_by.push(Vec::new());
-            self.ops.push(IndexedOp {
-                position,
-                op_id: id,
-                signer: op.signer,
-                op_type: op.operation_type,
-                run: op.agent_run,
-                input_view: None,
-                second_input: None,
-                output_view,
-                created: Vec::new(),
-                client_time: op.client_time,
-                undone: false,
-            });
-            return;
-        }
         let created = match git_sync {
             GitSyncApply::Hydrated(sync_id, sync) => {
                 self.git_sync_entries
@@ -466,62 +443,6 @@ fn is_undoable_op(op: &IndexedOp) -> bool {
     }
 }
 
-/// Validates the input/output counts and `GIT_EXPORT` same-view rule for a
-/// Git sync Operation without reading its `GitSyncRecord` from `.ord/objects`.
-pub(crate) fn validate_git_sync_shape(
-    op: &LocalOperationRecord,
-) -> Result<Option<ObjectId>, KernelError> {
-    if !matches!(op.operation_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
-        return Ok(None);
-    }
-    let inputs_and_outputs = (op.inputs.as_slice(), op.outputs.as_slice());
-    let ([input_view], [output_view, sync_id]) = inputs_and_outputs else {
-        return Err(KernelError::InvalidParams(
-            "Git sync operations require one input and two outputs",
-        ));
-    };
-    if op.operation_type == op_type::GIT_EXPORT && input_view != output_view {
-        return Err(KernelError::InvalidParams(
-            "this operation type keeps the view unchanged",
-        ));
-    }
-    Ok(Some(sync_id.clone()))
-}
-
-/// Reads a Git sync output before appending the Operation.
-pub(crate) fn read_git_sync(
-    repo: &Repo,
-    op: &LocalOperationRecord,
-) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
-    let Some(sync_id) = validate_git_sync_shape(op)? else {
-        return Ok(None);
-    };
-    let sync = GitSyncRecord::decode(&repo.store().get(&sync_id)?)?;
-    Ok(Some((sync_id, sync)))
-}
-
-/// Reads an [`OpLogCheckpoint`] output when replaying a `CHECKPOINT` operation.
-pub(crate) fn read_checkpoint(
-    repo: &Repo,
-    op: &LocalOperationRecord,
-) -> Result<Option<OpLogCheckpoint>, KernelError> {
-    if op.operation_type != op_type::CHECKPOINT {
-        return Ok(None);
-    }
-    let ([], [output_view, cp_id]) = (op.inputs.as_slice(), op.outputs.as_slice()) else {
-        return Err(KernelError::InvalidParams(
-            "checkpoint operations require zero inputs and two outputs",
-        ));
-    };
-    let cp = OpLogCheckpoint::decode(&repo.store().get(cp_id)?)?;
-    if &cp.view != output_view {
-        return Err(KernelError::InvalidParams(
-            "checkpoint view does not match operation output view",
-        ));
-    }
-    Ok(Some(cp))
-}
-
 /// Allowed number of outputs after the View.
 enum OutputCount {
     Exact(&'static [usize]),
@@ -795,7 +716,7 @@ pub fn record_batch_coalesced(
             outputs: outputs.clone(),
             client_time: 0,
         };
-        let git_sync = read_git_sync(repo, &probe_op)?;
+        let git_sync = crate::ops_rebase::read_git_sync(repo, &probe_op)?;
         if let Some((_, sync)) = &git_sync {
             for id in sync.commits.iter().chain(&sync.revisions) {
                 if !store.contains(id)? {

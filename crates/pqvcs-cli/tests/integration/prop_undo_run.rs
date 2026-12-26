@@ -435,10 +435,9 @@ fn run_case(case: u64, holder: &OrdHarness, agent_secret: &SecretKey, agent_secr
     );
     model.record(OpKind::Agent, &scenario.saved);
     let saved = sync_model(&ord, &scenario.saved, "agent save");
-    let [snapshot, save] = appended(&interleaved, &saved) else {
-        panic!("expected an agent snapshot and save");
+    let [save] = appended(&interleaved, &saved) else {
+        panic!("expected a consolidated agent save");
     };
-    assert_op(snapshot, op_type::SNAPSHOT, agent_key, agent_run, None, 1);
     assert_op(save, op_type::SAVE, agent_key, agent_run, None, 2);
     let main = inspect_read_only(&ord, |repo, _| {
         let view = load_view(repo, &save.output_view);

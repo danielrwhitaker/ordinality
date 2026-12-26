@@ -25,10 +25,10 @@ use pqvcs_cli_core::temp_name::{
 };
 
 /// Default number of recent operations retained in `.ord/oplog` during `ord gc`.
-pub const DEFAULT_KEEP_OPS: usize = 32;
+pub(crate) const DEFAULT_KEEP_OPS: usize = 32;
 
 /// Subdirectory under `.ord/` storing LZ4-compressed archived oplog prefixes.
-pub const OPLOG_ARCHIVE_DIR: &str = "oplog-archive";
+pub(crate) const OPLOG_ARCHIVE_DIR: &str = "oplog-archive";
 
 /// Outcome of oplog checkpoint compaction (or dry-run plan).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -317,7 +317,7 @@ pub(super) fn list_oplog_archives(repo_dir: &Path) -> Result<Vec<(PathBuf, u64)>
 }
 
 /// Canonical filename for an archived oplog prefix: `<hex16>.oplog.lz4`.
-pub fn archive_filename(archived_prefix_hash: &[u8]) -> String {
+pub(crate) fn archive_filename(archived_prefix_hash: &[u8]) -> String {
     let full = hex::encode(archived_prefix_hash);
     let prefix = full.get(..16).unwrap_or(&full);
     format!("{prefix}.oplog.lz4")

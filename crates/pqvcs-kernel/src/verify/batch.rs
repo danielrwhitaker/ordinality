@@ -27,7 +27,7 @@ pub struct BorrowedLocalOp<'a> {
 
 /// A per-signer slice of borrowed local operations paired with its signer
 /// [`PublicKey`] and an optional checkpoint-anchored initial `Op_Log_Head_Hash`.
-pub type SeededLocalOpBatch<'a, 'b> = (&'a [BorrowedLocalOp<'b>], &'a PublicKey, Option<&'a [u8]>);
+type SeededLocalOpBatch<'a, 'b> = (&'a [BorrowedLocalOp<'b>], &'a PublicKey, Option<&'a [u8]>);
 
 struct PendingLocalOp<'a> {
     batch_idx: usize,
@@ -321,9 +321,10 @@ impl Verifier {
     /// but allows each signer batch to start from an optional prior
     /// `Op_Log_Head_Hash` anchored by a verified `CHECKPOINT` (defaulting to
     /// the all-zero hash when `None`).
+    #[allow(clippy::type_complexity)]
     pub fn verify_local_ops_batches_decoded_with_heads(
         &self,
-        batches: &[SeededLocalOpBatch<'_, '_>],
+        batches: &[(&[BorrowedLocalOp<'_>], &PublicKey, Option<&[u8]>)],
     ) -> Vec<Result<(), (u64, KernelError)>> {
         if batches.is_empty() {
             return Vec::new();

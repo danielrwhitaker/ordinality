@@ -564,7 +564,8 @@ fn do_save(ord: &OrdHarness, state: &mut CaseState, step: StepContext, dirty: bo
                 CommandOpsCheck {
                     before,
                     import_pending: imported,
-                    dirty_snapshot: dirty,
+                    // Full-tree `ord save` folds dirty working-copy edits directly into `SAVE`.
+                    dirty_snapshot: false,
                     command: op_type::SAVE,
                 },
                 &context,

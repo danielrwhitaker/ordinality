@@ -722,39 +722,6 @@ pub(crate) fn read_prefix<T>(
     })
 }
 
-/// Decodes an exact sequence of complete, CRC-valid frames from an in-memory
-/// byte slice (used for verifying archived oplog prefixes). Any trailing or
-/// damaged byte returns [`KernelError::Corrupt`].
-pub(crate) fn scan_slice<T>(
-    bytes: &[u8],
-    mut decode: impl FnMut(&[u8]) -> Option<T>,
-) -> Result<Vec<T>, KernelError> {
-    let mut out = Vec::new();
-    let mut rest = bytes;
-    let mut index: u64 = 0;
-    while !rest.is_empty() {
-        let Some((prefix, after_prefix)) = rest.split_first_chunk::<4>() else {
-            return Err(KernelError::Corrupt { index });
-        };
-        let len = usize::try_from(u32::from_be_bytes(*prefix))
-            .map_err(|_| KernelError::Corrupt { index })?;
-        let Some((body, after_body)) = after_prefix.split_at_checked(len) else {
-            return Err(KernelError::Corrupt { index });
-        };
-        let Some((crc, next)) = after_body.split_first_chunk::<4>() else {
-            return Err(KernelError::Corrupt { index });
-        };
-        if crc32c::crc32c(body) != u32::from_be_bytes(*crc) {
-            return Err(KernelError::Corrupt { index });
-        }
-        let decoded = decode(body).ok_or(KernelError::Corrupt { index })?;
-        out.push(decoded);
-        rest = next;
-        index = index.saturating_add(1);
-    }
-    Ok(out)
-}
-
 /// The size of a frame buffer in memory, guarding against `usize` overflow on
 /// 32-bit targets.
 fn frame_buffer_len(index: u64, len: u32) -> Result<usize, KernelError> {

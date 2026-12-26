@@ -176,21 +176,19 @@ impl UndoModel {
     }
 
     /// Applies `ord save` and returns its Operation positions. The test always
-    /// passes `--allow-empty`; the model cares about the Operation, not the
-    /// pre-save refusal rule, which is outside Property 15.
+    /// passes `--allow-empty`; full-tree `ord save` folds dirty working-copy
+    /// edits directly into the `SAVE` operation without an intermediate
+    /// `SNAPSHOT`.
     pub fn save(&mut self) -> SaveResult {
-        let mut positions = Vec::new();
-        self.snapshot(&mut positions);
         let input = self.current_view;
-        let files = self.views[input].clone();
+        let files = self.disk.clone();
         let output = self.new_view(files.clone());
         let op_position = self.append(OpKind::Save, Some(input), output, None);
         self.current_view = output;
-        positions.push(op_position);
         let save_point = self.save_points.len();
         self.save_points.push((op_position, files));
         SaveResult {
-            positions,
+            positions: vec![op_position],
             op_position,
             save_point,
         }

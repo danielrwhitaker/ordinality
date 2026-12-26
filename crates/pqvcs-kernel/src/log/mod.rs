@@ -43,8 +43,8 @@ pub(crate) use frames::combine_prefix_crc;
 pub use frames::{OpenReport, ReadReport};
 pub use memory::MemoryLogStorage;
 pub use oplog::{
-    crc32c_bytes, decode_oplog_archive, encode_oplog_archive, DecodedOpLogEntry,
-    DecodedOpLogPrefix, OpLogFile, OpLogPrefix, MAX_OP_RECORD,
+    decode_oplog_archive, encode_oplog_archive, DecodedOpLogEntry, DecodedOpLogPrefix, OpLogFile,
+    OpLogPrefix, MAX_OP_RECORD,
 };
 
 use crate::crypto::{SigAlgorithm, Signature};

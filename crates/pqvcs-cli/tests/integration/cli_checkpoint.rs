@@ -5,7 +5,6 @@
 use std::fs;
 use std::path::Path;
 
-use pqvcs_cli::commands::gc::{archive_filename, OPLOG_ARCHIVE_DIR};
 use pqvcs_cli::ops::{record, OpIndex};
 use pqvcs_cli::repo::{LockMode, Repo};
 use pqvcs_cli_test_support::OrdHarness;
@@ -322,10 +321,11 @@ fn verify_rejects_tampered_checkpoint_missing_object_and_corrupt_archive() {
         let op0 = idx.operation(0).unwrap();
         let cp_id = op0.outputs[1].clone();
         let cp = OpLogCheckpoint::decode(&repo.store().get(&cp_id).unwrap()).unwrap();
-        let path = repo
-            .dir()
-            .join(OPLOG_ARCHIVE_DIR)
-            .join(archive_filename(&cp.archived_prefix_hash));
+        let hex_prefix = hex::encode(&cp.archived_prefix_hash);
+        let path = repo.dir().join("oplog-archive").join(format!(
+            "{}.oplog.lz4",
+            &hex_prefix[..16.min(hex_prefix.len())]
+        ));
         (cp_id, path)
     };
     let orig_archive = fs::read(&archive_path).unwrap();

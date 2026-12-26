@@ -762,7 +762,7 @@ impl OpLogFile {
     /// decompressed archived oplog prefix) into [`DecodedOpLogEntry`] values.
     #[doc(hidden)]
     pub fn scan_bytes_decoded(bytes: &[u8]) -> Result<Vec<DecodedOpLogEntry>, KernelError> {
-        frames::scan_slice(bytes, decode_signed_operation_entry)
+        super::frames_resume::scan_slice(bytes, decode_signed_operation_entry)
     }
     fn read_frame_body<'a>(
         &self,
@@ -861,12 +861,6 @@ const OPLOG_ARCHIVE_MAGIC: &[u8; 8] = b"ORDARC\x00\x01";
 
 /// Maximum uncompressed size of a single archived oplog segment (512 MiB).
 const MAX_OPLOG_ARCHIVE_UNCOMPRESSED: usize = 512 * 1024 * 1024;
-
-/// Computes the Castagnoli CRC32C checksum of `bytes`.
-#[doc(hidden)]
-pub fn crc32c_bytes(bytes: &[u8]) -> u32 {
-    crc32c::crc32c(bytes)
-}
 
 /// Compresses raw framed oplog prefix bytes into a checksummed LZ4 archive
 /// (`ORDARC\0\x01 || u64 LE raw_len || u32 LE crc32c(raw) || lz4_block`).

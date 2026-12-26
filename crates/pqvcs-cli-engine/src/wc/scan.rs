@@ -193,7 +193,7 @@ pub fn scan_revision_with_store_and_context(
 
 /// Like [`scan_revision_with_store_and_context`], controlling whether the
 /// intermediate snapshot `Change` and `View` objects are persisted to `scan_store`.
-pub fn scan_revision_for_save_with_context(
+pub(crate) fn scan_revision_for_save_with_context(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
@@ -218,7 +218,7 @@ pub fn scan_revision_for_save_with_context(
 
 /// Read-only variant of [`scan_revision_for_save_with_context`] for pre-editor
 /// scans under `LockMode::Read` that must not write `.ord/git/config-cache`.
-pub fn scan_revision_for_save_read_only(
+pub(crate) fn scan_revision_for_save_read_only(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
