@@ -322,9 +322,11 @@ impl Repo {
             mode,
             wait,
         )?;
-        if mode == LockMode::Write {
-            write_lock_info(workspace_dir, &lock_info_path, command);
-        }
+        let lock_info = if mode == LockMode::Write {
+            write_lock_info(&lock_info_path, command)
+        } else {
+            None
+        };
         Ok(Self {
             root: root.to_path_buf(),
             dir: shared_dir.to_path_buf(),
@@ -333,6 +335,7 @@ impl Repo {
             store: FsStore::new(shared_dir, config.hash),
             config,
             mode,
+            lock_info,
             _lock: Some(lock),
             oplog_owner_checked: AtomicBool::new(oplog_owner_checked),
         })
