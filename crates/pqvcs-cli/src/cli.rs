@@ -333,119 +333,224 @@ pub(crate) fn build_cli_command() -> ClapCommand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FastPath {
-    Version { json: bool },
-    Status { json: bool },
-    ConfigList { json: bool },
-    ConfigPath { json: bool },
+enum FastPathCommand {
+    Version,
+    Status { no_snapshot: bool },
+    ConfigList,
+    ConfigPath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FastPath {
+    command: FastPathCommand,
+    json: bool,
+    change_dir: Vec<PathBuf>,
+    repository: Option<PathBuf>,
+}
+
+impl FastPath {
+    fn is_json(&self) -> bool {
+        self.json
+    }
+
+    fn json_command(&self) -> Option<&'static str> {
+        self.json.then_some(match self.command {
+            FastPathCommand::Version => "version",
+            FastPathCommand::Status { .. } => "status",
+            FastPathCommand::ConfigList => "config list",
+            FastPathCommand::ConfigPath => "config path",
+        })
+    }
 }
 
 fn match_fast_path(args: &[OsString]) -> Option<FastPath> {
-    let is_json = |s: &OsString| s.as_os_str() == OsStr::new("--json");
-    match args {
-        [a] if a.as_os_str() == OsStr::new("version")
-            || a.as_os_str() == OsStr::new("--version")
-            || a.as_os_str() == OsStr::new("-V") =>
-        {
-            Some(FastPath::Version { json: false })
+    if let [single] = args {
+        let s = single.as_os_str();
+        if s == OsStr::new("--version") || s == OsStr::new("-V") {
+            return Some(FastPath {
+                command: FastPathCommand::Version,
+                json: false,
+                change_dir: Vec::new(),
+                repository: None,
+            });
         }
-        [a, b]
-            if (a.as_os_str() == OsStr::new("version") && is_json(b))
-                || (is_json(a) && b.as_os_str() == OsStr::new("version")) =>
-        {
-            Some(FastPath::Version { json: true })
-        }
-        [a] if a.as_os_str() == OsStr::new("status") => Some(FastPath::Status { json: false }),
-        [a, b]
-            if (a.as_os_str() == OsStr::new("status") && is_json(b))
-                || (is_json(a) && b.as_os_str() == OsStr::new("status")) =>
-        {
-            Some(FastPath::Status { json: true })
-        }
-        [a, b] if a.as_os_str() == OsStr::new("config") && b.as_os_str() == OsStr::new("list") => {
-            Some(FastPath::ConfigList { json: false })
-        }
-        [a, b, c]
-            if (a.as_os_str() == OsStr::new("config")
-                && b.as_os_str() == OsStr::new("list")
-                && is_json(c))
-                || (is_json(a)
-                    && b.as_os_str() == OsStr::new("config")
-                    && c.as_os_str() == OsStr::new("list"))
-                || (a.as_os_str() == OsStr::new("config")
-                    && is_json(b)
-                    && c.as_os_str() == OsStr::new("list")) =>
-        {
-            Some(FastPath::ConfigList { json: true })
-        }
-        [a, b] if a.as_os_str() == OsStr::new("config") && b.as_os_str() == OsStr::new("path") => {
-            Some(FastPath::ConfigPath { json: false })
-        }
-        [a, b, c]
-            if (a.as_os_str() == OsStr::new("config")
-                && b.as_os_str() == OsStr::new("path")
-                && is_json(c))
-                || (is_json(a)
-                    && b.as_os_str() == OsStr::new("config")
-                    && c.as_os_str() == OsStr::new("path"))
-                || (a.as_os_str() == OsStr::new("config")
-                    && is_json(b)
-                    && c.as_os_str() == OsStr::new("path")) =>
-        {
-            Some(FastPath::ConfigPath { json: true })
-        }
-        _ => None,
     }
+
+    let mut json = false;
+    let mut change_dir: Vec<PathBuf> = Vec::new();
+    let mut repository: Option<PathBuf> = None;
+    let mut idx: usize = 0;
+
+    while let Some(arg) = args.get(idx) {
+        let text = arg.to_str()?;
+        if text == "--json" {
+            if json {
+                return None;
+            }
+            json = true;
+            idx = idx.saturating_add(1);
+            continue;
+        }
+        if text == "-C" {
+            if repository.is_some() {
+                return None;
+            }
+            let val = args.get(idx.saturating_add(1))?.to_str()?;
+            if val.is_empty() || val.starts_with('-') {
+                return None;
+            }
+            change_dir.push(PathBuf::from(val));
+            idx = idx.saturating_add(2);
+            continue;
+        }
+        if let Some(rest) = text.strip_prefix("-C") {
+            if rest.is_empty() || rest.starts_with('-') || repository.is_some() {
+                return None;
+            }
+            change_dir.push(PathBuf::from(rest));
+            idx = idx.saturating_add(1);
+            continue;
+        }
+        if text == "-R" || text == "--repository" {
+            if !change_dir.is_empty() || repository.is_some() {
+                return None;
+            }
+            let val = args.get(idx.saturating_add(1))?.to_str()?;
+            if val.is_empty() || val.starts_with('-') {
+                return None;
+            }
+            repository = Some(PathBuf::from(val));
+            idx = idx.saturating_add(2);
+            continue;
+        }
+        if let Some(rest) = text.strip_prefix("--repository=") {
+            if rest.is_empty()
+                || rest.starts_with('-')
+                || !change_dir.is_empty()
+                || repository.is_some()
+            {
+                return None;
+            }
+            repository = Some(PathBuf::from(rest));
+            idx = idx.saturating_add(1);
+            continue;
+        }
+        if let Some(rest) = text.strip_prefix("-R") {
+            if rest.is_empty()
+                || rest.starts_with('-')
+                || !change_dir.is_empty()
+                || repository.is_some()
+            {
+                return None;
+            }
+            repository = Some(PathBuf::from(rest));
+            idx = idx.saturating_add(1);
+            continue;
+        }
+        if text.starts_with('-') {
+            return None;
+        }
+        break;
+    }
+
+    let (cmd_os, tail) = args.get(idx..)?.split_first()?;
+    let cmd = cmd_os.to_str()?;
+    let command = match cmd {
+        "version" => {
+            for arg in tail {
+                if arg.to_str()? == "--json" && !json {
+                    json = true;
+                } else {
+                    return None;
+                }
+            }
+            FastPathCommand::Version
+        }
+        "status" => {
+            let mut no_snapshot = false;
+            for arg in tail {
+                match arg.to_str()? {
+                    "--json" if !json => json = true,
+                    "--no-snapshot" if !no_snapshot => no_snapshot = true,
+                    _ => return None,
+                }
+            }
+            FastPathCommand::Status { no_snapshot }
+        }
+        "config" => {
+            let mut sub: Option<FastPathCommand> = None;
+            for arg in tail {
+                match arg.to_str()? {
+                    "--json" if !json => json = true,
+                    "list" if sub.is_none() => sub = Some(FastPathCommand::ConfigList),
+                    "path" if sub.is_none() => sub = Some(FastPathCommand::ConfigPath),
+                    _ => return None,
+                }
+            }
+            sub?
+        }
+        _ => return None,
+    };
+
+    Some(FastPath {
+        command,
+        json,
+        change_dir,
+        repository,
+    })
 }
 
-fn run_fast_path(fast: FastPath, ctx: &RunContext) -> (Result<(), CliError>, Option<&'static str>) {
-    match fast {
-        FastPath::Version { json } => (
-            version::version(&VersionArgs {}, &ctx.clone().with_json(json)),
-            json.then_some("version"),
+fn run_fast_path(
+    fast: &FastPath,
+    caller_cwd: Option<&Path>,
+    sinks: Option<(OutputBuffer, OutputBuffer)>,
+    presentation: Presentation,
+) -> Result<(), CliError> {
+    let resolved = match caller_cwd {
+        Some(cwd) => RunContext::resolve_from(cwd, &fast.change_dir, fast.repository.as_deref())?,
+        None => RunContext::resolve(&fast.change_dir, fast.repository.as_deref())?,
+    };
+    let base = match sinks {
+        Some((stdout, stderr)) => resolved.with_output_buffers(stdout, stderr),
+        None => resolved,
+    };
+    match fast.command {
+        FastPathCommand::Version => {
+            let version_presentation = if fast.json {
+                Presentation::json()
+            } else {
+                Presentation::plain()
+            };
+            version::version(
+                &VersionArgs {},
+                &base.with_presentation(version_presentation),
+            )
+        }
+        FastPathCommand::Status { no_snapshot } => status::status(
+            &StatusArgs { no_snapshot },
+            &base
+                .with_presentation(presentation)
+                .with_command_label("status"),
         ),
-        FastPath::Status { json } => (
-            status::status(
-                &StatusArgs::default(),
-                &ctx.clone().with_json(json).with_command_label("status"),
-            ),
-            json.then_some("status"),
+        FastPathCommand::ConfigList => config::config(
+            &ConfigCommand::List(ConfigListArgs {
+                global: false,
+                local: false,
+            }),
+            &base
+                .with_presentation(presentation)
+                .with_command_label("config"),
         ),
-        FastPath::ConfigList { json } => (
-            config::config(
-                &ConfigCommand::List(ConfigListArgs {
-                    global: false,
-                    local: false,
-                }),
-                &ctx.clone()
-                    .with_json(json)
-                    .with_command_label("config list"),
-            ),
-            json.then_some("config list"),
-        ),
-        FastPath::ConfigPath { json } => (
-            config::config(
-                &ConfigCommand::Path(ConfigPathArgs {
-                    global: false,
-                    local: false,
-                }),
-                &ctx.clone()
-                    .with_json(json)
-                    .with_command_label("config path"),
-            ),
-            json.then_some("config path"),
+        FastPathCommand::ConfigPath => config::config(
+            &ConfigCommand::Path(ConfigPathArgs {
+                global: false,
+                local: false,
+            }),
+            &base
+                .with_presentation(presentation)
+                .with_command_label("config"),
         ),
     }
-}
-
-fn fast_path_is_json(fast: FastPath) -> bool {
-    matches!(
-        fast,
-        FastPath::Version { json: true }
-            | FastPath::Status { json: true }
-            | FastPath::ConfigList { json: true }
-            | FastPath::ConfigPath { json: true }
-    )
 }
 
 fn is_json_mode(cli: &Cli) -> bool {
@@ -889,10 +994,14 @@ pub fn run_binary() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if let Some(fast) = match_fast_path(rest) {
-            let is_json = fast_path_is_json(fast);
+            let is_json = fast.is_json();
             let presentation =
                 Presentation::resolve(ColorChoice::Auto, false, None, is_json, Verbosity::Normal);
             let _stderr_guard = helpers::set_stderr_color_guard(presentation.stderr_color);
+            let result = run_fast_path(&fast, None, None, presentation);
+            if result.is_ok() {
+                return ExitCode::SUCCESS;
+            }
             let ctx = match RunContext::current() {
                 Ok(ctx) => ctx.with_presentation(presentation),
                 Err(e) => {
@@ -901,8 +1010,7 @@ pub fn run_binary() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let (result, json_cmd) = run_fast_path(fast, &ctx);
-            return ExitCode::from(finish_exit_code(result, json_cmd, false, &ctx));
+            return ExitCode::from(finish_exit_code(result, fast.json_command(), false, &ctx));
         }
     }
 

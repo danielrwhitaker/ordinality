@@ -38,18 +38,19 @@ mod close;
 mod metadata;
 mod policy;
 pub use args::AgentArgs;
+pub(crate) use close::close_dead_runs_verified;
 #[cfg(test)]
 use close::end_run;
+pub use close::AgentCloseArgs;
 use close::{
     agent_close, delegation_expired, end_unlaunched_run, finalize_after_child_exit,
     resolve_child_exit_after_end,
 };
-pub(crate) use close::{close_dead_runs_verified, AgentCloseArgs};
 use metadata::{
     exit_code_for_metadata, format_list_summary, format_run_status_label, read_run_metadata,
     write_metadata_json, write_metadata_lines, write_run_metadata, RunMetadata,
 };
-pub(crate) use policy::AgentPolicyArgs;
+pub use policy::AgentPolicyArgs;
 use policy::{agent_policy, check_args, resolve_agent_policy};
 pub(crate) use pqvcs_cli_engine::commands::agent_scope as scope;
 use scope::{
