@@ -90,6 +90,16 @@ def _check_reverse_tab_obscuration(
                 if (!el || el === document.body || el === document.documentElement) return null;
                 const hdr = document.querySelector('header');
                 if (!hdr || hdr.contains(el)) return { inHeader: true };
+                if (el.classList.contains('skip-link')) {
+                    const er = el.getBoundingClientRect();
+                    const topEl = document.elementFromPoint(
+                        Math.round(er.left + er.width / 2),
+                        Math.round(er.top + er.height / 2)
+                    );
+                    if (topEl && (topEl === el || el.contains(topEl))) {
+                        return { inHeader: true };
+                    }
+                }
                 const hs = window.getComputedStyle(hdr);
                 if (hs.position !== 'sticky' && hs.position !== 'fixed') {
                     return { sticky: false, id: el.id || '', text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40) };
