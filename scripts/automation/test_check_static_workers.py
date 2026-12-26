@@ -79,30 +79,12 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
         ):
             self.assertIn(token, ci_static_block)
 
-        launched = re.findall(
-            r'(?:run_bg_step|bg_pool_launch\s+"[^"]+")\s+"\$static_tmp/([a-z0-9_]+)"',
-            ci_static_block,
-        )
-        flushed = re.findall(
-            r'flush_bg_step\s+"[^"]+"\s+"\$static_tmp/([a-z0-9_]+)"',
-            ci_static_block,
-        )
+        launched = re.findall(r'(?:run_bg_step|bg_pool_launch\s+"[^"]+")\s+"\$static_tmp/([a-z0-9_]+)"', ci_static_block)
+        flushed = re.findall(r'flush_bg_step\s+"[^"]+"\s+"\$static_tmp/([a-z0-9_]+)"', ci_static_block)
         self.assertTrue(launched, "expected background steps in --ci-static")
-        self.assertEqual(
-            len(launched),
-            len(set(launched)),
-            f"duplicate launched step prefixes in --ci-static: {launched}",
-        )
-        self.assertEqual(
-            len(flushed),
-            len(set(flushed)),
-            f"duplicate flushed step prefixes in --ci-static: {flushed}",
-        )
-        self.assertEqual(
-            set(launched),
-            set(flushed),
-            "every launched --ci-static step must be paired with a flush_bg_step",
-        )
+        self.assertEqual(len(launched), len(set(launched)), f"duplicate launched step prefixes in --ci-static: {launched}")
+        self.assertEqual(len(flushed), len(set(flushed)), f"duplicate flushed step prefixes in --ci-static: {flushed}")
+        self.assertEqual(set(launched), set(flushed), "every launched --ci-static step must be paired with a flush_bg_step")
 
     def test_check_sh_local_path_retains_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")

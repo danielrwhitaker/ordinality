@@ -2287,7 +2287,8 @@ try {
         "-p", "pqvcs-cli-wc",
         "-p", "pqvcs-cli-git",
         "-p", "pqvcs-cli",
-        "-p", "pqvcs-proof-verifier"
+        "-p", "pqvcs-proof-verifier",
+        "-p", "pqvcs-test-git-shim"
     )
     if ($CiBuild) {
         $archiveParent = Split-Path -Parent $ArchiveFile

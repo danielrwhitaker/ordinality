@@ -172,6 +172,7 @@ class CheckPs1ActiveUnitsTest(
             '"-p", "pqvcs-cli-git"',
             '"-p", "pqvcs-cli"',
             '"-p", "pqvcs-proof-verifier"',
+            '"-p", "pqvcs-test-git-shim"',
         ):
             self.assertIn(needle, text)
 
@@ -196,6 +197,7 @@ class CheckPs1ActiveUnitsTest(
             "pqvcs-cli-git",
             "pqvcs-cli",
             "pqvcs-proof-verifier",
+            "pqvcs-test-git-shim",
         ):
             self.assertIn(crate, invocations[0])
 
@@ -215,6 +217,7 @@ class CheckPs1ActiveUnitsTest(
         self.assertEqual(len(invocations), 2, invocations)
         self.assertEqual(invocations[0][:2], ["nextest", "archive"])
         self.assertEqual(invocations[0][invocations[0].index("--zstd-level") + 1], "1")
+        self.assertIn("pqvcs-test-git-shim", invocations[0])
         self.assertEqual(invocations[1][:4], ["test", "--locked", "--no-run", "--message-format=json"])
         for crate in ("pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign", "pqvcs-cli-core", "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli", "pqvcs-proof-verifier"):
             self.assertIn(crate, invocations[0])
