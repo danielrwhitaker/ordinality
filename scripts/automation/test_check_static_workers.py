@@ -238,22 +238,10 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
 
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text(
-            "#!/usr/bin/env bash\necho 'experiment2 ok'\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "onramp-action-test.sh").write_text(
-            "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n",
-            encoding="utf-8",
-        )
-        (repo / "docs" / "m8" / "test_stub.py").write_text(
-            "# stub static m8 suite\n",
-            encoding="utf-8",
-        )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
+        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text("#!/usr/bin/env bash\necho 'experiment2 ok'\n", encoding="utf-8")
+        (repo / "scripts" / "onramp-action-test.sh").write_text("#!/usr/bin/env bash\necho \"onramp $1 ok\"\n", encoding="utf-8")
+        (repo / "docs" / "m8" / "test_stub.py").write_text("# stub static m8 suite\n", encoding="utf-8")
 
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir()
@@ -393,22 +381,14 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
               sep=", "
             done
 
-            json_escape "${PYTHONDONTWRITEBYTECODE:-}"
-            dwb="$_escaped"
-            json_escape "${ORD_CARGO_METADATA_PATH:-}"
-            meta="$_escaped"
-            json_escape "${ORD_FMT_PARITY_RECEIPT:-}"
-            receipt="$_escaped"
-            json_escape "${ORD_FMT_PARITY_RC_PATH:-}"
-            rc_path="$_escaped"
-            json_escape "${ORD_WILDCARD_REEXPORTS_RECEIPT:-}"
-            wc_receipt="$_escaped"
-            json_escape "${ORD_WILDCARD_REEXPORTS_RC_PATH:-}"
-            wc_rc_path="$_escaped"
-            json_escape "${ORD_PYTHON_IMPORTS_RECEIPT:-}"
-            py_receipt="$_escaped"
-            json_escape "${ORD_PYTHON_IMPORTS_RC_PATH:-}"
-            py_rc_path="$_escaped"
+            json_escape "${PYTHONDONTWRITEBYTECODE:-}"; dwb="$_escaped"
+            json_escape "${ORD_CARGO_METADATA_PATH:-}"; meta="$_escaped"
+            json_escape "${ORD_FMT_PARITY_RECEIPT:-}"; receipt="$_escaped"
+            json_escape "${ORD_FMT_PARITY_RC_PATH:-}"; rc_path="$_escaped"
+            json_escape "${ORD_WILDCARD_REEXPORTS_RECEIPT:-}"; wc_receipt="$_escaped"
+            json_escape "${ORD_WILDCARD_REEXPORTS_RC_PATH:-}"; wc_rc_path="$_escaped"
+            json_escape "${ORD_PYTHON_IMPORTS_RECEIPT:-}"; py_receipt="$_escaped"
+            json_escape "${ORD_PYTHON_IMPORTS_RC_PATH:-}"; py_rc_path="$_escaped"
 
             line="{\\"args\\": [${args_json}], \\"dont_write_bytecode\\": \\"${dwb}\\", \\"metadata_path\\": \\"${meta}\\", \\"parity_receipt\\": \\"${receipt}\\", \\"parity_rc_path\\": \\"${rc_path}\\", \\"wildcard_receipt\\": \\"${wc_receipt}\\", \\"wildcard_rc_path\\": \\"${wc_rc_path}\\", \\"python_imports_receipt\\": \\"${py_receipt}\\", \\"python_imports_rc_path\\": \\"${py_rc_path}\\"}"
             printf '%s\\n' "$line" >> "$STUB_PYTHON_LOG"
