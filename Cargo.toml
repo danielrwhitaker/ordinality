@@ -56,9 +56,8 @@ serde_json = "=1.0.157"
 crc32c = "=0.6.9"
 lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-rand = "=0.10.4"
 syn = { version = "=3.0.10", features = ["full", "visit-mut"] }
-getrandom = "=0.4.3"
+getrandom = { version = "=0.4.3", features = ["std", "sys_rng"] }
 clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "color"] }
 clap_complete = "=4.6.10"
 # Already in Cargo.lock through aws-lc-rs; pinned to that version (on-ramp Requirement 1.2).
@@ -111,8 +110,9 @@ pqvcs-hosted-store = { path = "crates/pqvcs-hosted-store", default-features = fa
 # std::panic::catch_unwind. Use `--profile release-debug` for local profiling
 # or symbolized crash analysis, and use `--profile release-dist` for standalone
 # CLI distribution builds (`ord`, `pqvcs-sign`, Dockerfile, and install
-# scripts) that never call `std::panic::catch_unwind` and want `panic = "abort"`
-# for maximum binary compaction.
+# scripts) that never call `std::panic::catch_unwind` and use `lto = "fat"`,
+# `panic = "abort"`, and `opt-level = "s"` on cold CLI crates for maximum
+# binary compaction while keeping hot compute crates at `opt-level = 3`.
 [profile.release]
 strip = "symbols"
 lto = "thin"
@@ -125,9 +125,58 @@ strip = "none"
 
 [profile.release-dist]
 inherits = "release"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# Optimize cold CLI orchestration, argument parsing, and subcommand crates for
+# size in distribution builds while keeping hot compute crates (`pqvcs-kernel`,
+# `pqvcs-keystore`, `pqvcs-proof-verifier`, `aws-lc-rs`, `aws-lc-sys`,
+# `fastcdc`, `crc32c`, `lz4_flex`) at the default `opt-level = 3`.
+[profile.release-dist.package.pqvcs-cli]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-core]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-wc]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-git]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-runtime]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-hosted]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-engine]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-proof]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-rehearse]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-agent]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-inspect]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-cli-mutate]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-sign]
+opt-level = "s"
+
+[profile.release-dist.package.clap]
+opt-level = "s"
+
+[profile.release-dist.package.clap_complete]
+opt-level = "s"
 
 # Workspace dev builds keep debug assertions and overflow checks active and
 # compile all workspace crates at opt-level = 0 for fast dev and test builds,
