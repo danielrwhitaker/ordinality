@@ -30,7 +30,7 @@ use crate::landing_status_routing::{
 use pqvcs_server_concealment::concealment_acl::{ConcealmentAclError, ConcealmentAclErrorKind};
 use pqvcs_server_error::error::{BackendErrorKind, DomainError, StorageFailure};
 use pqvcs_server_governance::request_auth::RequestAuthError;
-use pqvcs_server_hosted::client_land_sync::LandNextAction;
+use pqvcs_server_hosted_types::LandNextAction;
 
 /// CLI exit status for a verified success.
 pub const CLI_EXIT_SUCCESS: u8 = 0;

@@ -921,45 +921,27 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             (
                 "missing_scope_flags_fail_closed",
                 {
-                    "SCOPE_RESULT": "success",
-                    "SCOPE_SKIP": "false",
-                    "SCOPE_WINDOWS_RUST": "true",
-                    "SCOPE_FAULT": "",
-                    "SCOPE_NO_DEFAULT": "",
-                    "SCOPE_E5": "",
-                    "SCOPE_DOCTEST": "",
-                    "WINDOWS_SECONDARY_LANES": "",
-                    "WINDOWS_BUILD_RESULT": "success",
-                    "WINDOWS_STATIC_RESULT": "success",
-                    "WINDOWS_SECONDARY_RESULT": "skipped",
+                    "SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "true",
+                    "SCOPE_FAULT": "", "SCOPE_NO_DEFAULT": "", "SCOPE_E5": "", "SCOPE_DOCTEST": "",
+                    "WINDOWS_SECONDARY_LANES": "", "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success", "WINDOWS_SECONDARY_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "success",
                 },
                 1,
             ),
             *(
                 (
-                    label,
+                    f"static_scripts_only_with_windows_static_{outcome}_{'passes' if rc == 0 else 'fails'}",
                     {
-                        "SCOPE_RESULT": "success",
-                        "SCOPE_SKIP": "false",
-                        "SCOPE_WINDOWS_RUST": "false",
-                        "SCOPE_STATIC_SCRIPTS": "true",
-                        "SCOPE_FAULT": "false",
-                        "SCOPE_NO_DEFAULT": "false",
-                        "SCOPE_E5": "false",
-                        "WINDOWS_SECONDARY_LANES": "[]",
-                        "WINDOWS_BUILD_RESULT": "skipped",
-                        "WINDOWS_STATIC_RESULT": static_result,
-                        "WINDOWS_SECONDARY_RESULT": "skipped",
+                        "SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false",
+                        "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false",
+                        "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]", "WINDOWS_BUILD_RESULT": "skipped",
+                        "WINDOWS_STATIC_RESULT": outcome, "WINDOWS_SECONDARY_RESULT": "skipped",
                         "WINDOWS_SHARD_RESULT": "skipped",
                     },
-                    expected_rc,
+                    rc,
                 )
-                for label, static_result, expected_rc in (
-                    ("static_scripts_only_with_windows_static_success_passes", "success", 0),
-                    ("static_scripts_only_with_windows_static_skipped_passes", "skipped", 0),
-                    ("static_scripts_only_with_windows_static_failure_fails", "failure", 1),
-                )
+                for outcome, rc in (("success", 0), ("skipped", 0), ("failure", 1))
             ),
         )
 

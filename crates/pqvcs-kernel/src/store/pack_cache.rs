@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::SystemTime;
 
-use super::pack::{self, LoadedPackIndex, LookupHit, VerifiedPackFile};
+use super::pack::{
+    self, DeltaBaseCache, LoadedPackIndex, LookupHit, VerifiedPackFile, DEFAULT_DELTA_CACHE_BYTES,
+};
 use crate::error::KernelError;
 use crate::hash::ObjectId;
 
@@ -83,6 +85,32 @@ impl PackIndexSnapshot {
         }
         Ok(false)
     }
+
+    /// Returns the number of pack indexes captured by this snapshot.
+    pub fn pack_count(&self) -> usize {
+        self.indexes.len()
+    }
+
+    /// Counts how many packed index entries across this snapshot are absent
+    /// from `reachable`.
+    pub fn count_unreachable(&self, reachable: &HashSet<ObjectId>) -> Result<u64, KernelError> {
+        let mut total: u64 = 0;
+        for idx in self.indexes.iter() {
+            total = total.saturating_add(idx.count_unreachable(reachable)?);
+        }
+        Ok(total)
+    }
+
+    /// Returns the uncompressed byte length recorded for `id` in the first
+    /// matching pack index, or `Ok(None)` if absent.
+    pub fn lookup_uncompressed_len(&self, id: &ObjectId) -> Result<Option<u32>, KernelError> {
+        for idx in self.indexes.iter() {
+            if let Some(len) = idx.lookup_uncompressed_len(id)? {
+                return Ok(Some(len));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Validated read snapshot of published pack indexes bound to a [`PackCache`].
@@ -106,7 +134,8 @@ impl PackReadSnapshot<'_> {
         for idx in self.indexes.iter() {
             if let Some(hit) = idx.lookup(id)? {
                 let pack = self.cache.get_or_open_pack(idx.pack_path(), id)?;
-                let bytes = pack::read_pack_entry_from_file(&pack, id, hit)?;
+                let bytes =
+                    pack::read_pack_entry_from_file(&pack, id, hit, Some(&self.cache.delta_cache))?;
                 return Ok(Some(bytes));
             }
         }
@@ -203,6 +232,7 @@ pub struct PackCache {
     max_open_handles: usize,
     refresh_lock: Mutex<RefreshState>,
     state: RwLock<PackCacheState>,
+    delta_cache: DeltaBaseCache,
     #[cfg(debug_assertions)]
     index_loads: AtomicUsize,
     #[cfg(debug_assertions)]
@@ -246,6 +276,7 @@ impl PackCache {
             max_open_handles,
             refresh_lock: Mutex::new(RefreshState::default()),
             state: RwLock::new(PackCacheState::default()),
+            delta_cache: DeltaBaseCache::new(DEFAULT_DELTA_CACHE_BYTES),
             #[cfg(debug_assertions)]
             index_loads: AtomicUsize::new(0),
             #[cfg(debug_assertions)]
@@ -264,6 +295,23 @@ impl PackCache {
     /// Signals that a packfile was published or removed in `packs_dir` by this process.
     pub(super) fn notify_pack_published(&self) {
         self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Drops any cached `.pack` file handles and delta base cache entries for
+    /// `pack_paths` so the caller can safely unlink them on all platforms.
+    pub(super) fn evict_pack_handles(&self, pack_paths: &[PathBuf]) {
+        let mut evicted_ids = Vec::new();
+        {
+            let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+            for path in pack_paths {
+                if let Some(handle) = state.handles.remove(path) {
+                    evicted_ids.push(handle.pack.pack_id());
+                }
+            }
+        }
+        for pack_id in evicted_ids {
+            self.delta_cache.evict_pack(pack_id);
+        }
     }
 
     fn read_dir_stamp(&self) -> io::Result<Option<MetadataStamp>> {
@@ -353,7 +401,7 @@ impl PackCache {
             return Ok(None);
         };
         let pack = self.get_or_open_pack(&pack_path, id)?;
-        let bytes = pack::read_pack_entry_from_file(&pack, id, hit)?;
+        let bytes = pack::read_pack_entry_from_file(&pack, id, hit, Some(&self.delta_cache))?;
         Ok(Some(bytes))
     }
 
@@ -403,6 +451,18 @@ impl PackCache {
             .len()
     }
 
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn delta_cache_bytes(&self) -> usize {
+        self.delta_cache.total_bytes()
+    }
+
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn delta_cache_entries(&self) -> usize {
+        self.delta_cache.entry_count()
+    }
+
     fn clear_if_nonempty(&self) {
         let needs_clear = {
             let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
@@ -415,6 +475,8 @@ impl PackCache {
             let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
             state.index_state = Arc::new(PackIndexState::empty());
             state.handles.clear();
+            drop(state);
+            self.delta_cache.clear();
         }
     }
 
@@ -593,12 +655,18 @@ impl PackCache {
             snapshot: next_snapshot,
         });
 
+        let mut evicted_pack_ids = Vec::new();
         {
             let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
             for pack_path in removed_packs {
-                state.handles.remove(&pack_path);
+                if let Some(handle) = state.handles.remove(&pack_path) {
+                    evicted_pack_ids.push(handle.pack.pack_id());
+                }
             }
             state.index_state = next_state;
+        }
+        for pack_id in evicted_pack_ids {
+            self.delta_cache.evict_pack(pack_id);
         }
 
         if is_force_rescan {
@@ -607,6 +675,24 @@ impl PackCache {
         }
 
         Ok(added_or_modified)
+    }
+
+    /// Looks up `id` in `snapshot` and reads its verified payload through this
+    /// cache's bounded handle pool, or returns `Ok(None)` if not present.
+    pub(crate) fn get_with_index_snapshot(
+        &self,
+        id: &ObjectId,
+        snapshot: &PackIndexSnapshot,
+    ) -> Result<Option<Vec<u8>>, KernelError> {
+        for idx in snapshot.indexes.iter() {
+            if let Some(hit) = idx.lookup(id)? {
+                let pack = self.get_or_open_pack(idx.pack_path(), id)?;
+                let bytes =
+                    pack::read_pack_entry_from_file(&pack, id, hit, Some(&self.delta_cache))?;
+                return Ok(Some(bytes));
+            }
+        }
+        Ok(None)
     }
 
     fn get_or_open_pack(
@@ -639,6 +725,7 @@ impl PackCache {
             return Ok(Arc::clone(&existing.pack));
         }
 
+        let mut evicted_ids = Vec::new();
         while state.handles.len() >= self.max_open_handles {
             let evict_key = state
                 .handles
@@ -647,7 +734,9 @@ impl PackCache {
                 .map(|(k, _)| k.clone());
             match evict_key {
                 Some(key) => {
-                    state.handles.remove(&key);
+                    if let Some(removed) = state.handles.remove(&key) {
+                        evicted_ids.push(removed.pack.pack_id());
+                    }
                 }
                 None => break,
             }
@@ -660,6 +749,10 @@ impl PackCache {
                 last_used: AtomicU64::new(tick),
             },
         );
+        drop(state);
+        for pack_id in evicted_ids {
+            self.delta_cache.evict_pack(pack_id);
+        }
         Ok(opened)
     }
 }
