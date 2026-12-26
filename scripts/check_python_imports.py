@@ -10,6 +10,14 @@ static analysis and IDE indexers.
 Usage:
   python3 scripts/check-python-imports.py                # scan scripts/ and docs/
   python3 scripts/check-python-imports.py path1 path2    # scan explicit files or directories
+
+Performance & scope:
+  Files without a conservative text-level candidate match (``sys`` and ``path``
+  plus ``insert`` or ``append``, matching a ``path.<method>`` attribute access or
+  ``from sys import``, or a dynamic-loader token) skip ``ast.parse``.
+  Consequently, this guardrail only reports ``SyntaxError`` on candidate files;
+  general Python syntax validation is handled separately by Python compilation
+  and test checks.
 """
 
 from __future__ import annotations
@@ -100,44 +108,6 @@ def iter_python_files(paths: list[str]) -> list[Path]:
     return sorted(set(selected))
 
 
-def _collect_import_aliases(tree: ast.AST) -> tuple[set[str], set[str], dict[str, set[str]]]:
-    """Collect local aliases for ``sys``, ``sys.path``, and imported module/symbol bindings."""
-    sys_names: set[str] = {"sys"}
-    sys_path_names: set[str] = set()
-    bindings: dict[str, set[str]] = {
-        "importlib": {"importlib"},
-        "runpy": {"runpy"},
-        "builtins": {"builtins"},
-        "__import__": {"__import__"},
-    }
-
-    def _bind(local_name: str, target: str) -> None:
-        bindings.setdefault(local_name, set()).add(target)
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "sys":
-                    sys_names.add(alias.asname or alias.name)
-                if alias.asname:
-                    _bind(alias.asname, alias.name)
-                else:
-                    top = alias.name.split(".", 1)[0]
-                    _bind(top, top)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            if node.module == "sys":
-                for alias in node.names:
-                    if alias.name == "path":
-                        sys_path_names.add(alias.asname or alias.name)
-            for alias in node.names:
-                if alias.name == "*":
-                    continue
-                local = alias.asname or alias.name
-                _bind(local, f"{node.module}.{alias.name}")
-
-    return sys_names, sys_path_names, bindings
-
-
 def _dotted_name_parts(node: ast.AST) -> list[str] | None:
     """Return dotted attribute parts for ``a.b.c`` expressions, or None."""
     parts: list[str] = []
@@ -162,14 +132,44 @@ def find_violations_in_source(source: str, display_path: str) -> list[tuple[int,
         line_no = exc.lineno or 1
         return [(line_no, f"failed to parse Python file: {exc.msg}")]
 
-    sys_names, sys_path_names, bindings = _collect_import_aliases(tree)
-    violations: list[tuple[int, str]] = []
+    sys_names: set[str] = {"sys"}
+    sys_path_names: set[str] = set()
+    bindings: dict[str, set[str]] = {
+        "importlib": {"importlib"},
+        "runpy": {"runpy"},
+        "builtins": {"builtins"},
+        "__import__": {"__import__"},
+    }
+    candidate_calls: list[tuple[int, ast.expr]] = []
+
+    def _bind(local_name: str, target: str) -> None:
+        bindings.setdefault(local_name, set()).add(target)
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "sys":
+                    sys_names.add(alias.asname or alias.name)
+                if alias.asname:
+                    _bind(alias.asname, alias.name)
+                else:
+                    top = alias.name.split(".", 1)[0]
+                    _bind(top, top)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "sys":
+                for alias in node.names:
+                    if alias.name == "path":
+                        sys_path_names.add(alias.asname or alias.name)
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                _bind(local, f"{node.module}.{alias.name}")
+        elif isinstance(node, ast.Call):
+            candidate_calls.append((node.lineno, node.func))
 
+    violations: list[tuple[int, str]] = []
+    for lineno, func in candidate_calls:
         if isinstance(func, ast.Attribute) and func.attr in DISALLOWED_METHODS:
             target = func.value
             # Matches: sys.path.insert(...) / sys.path.append(...) (including `import sys as s`)
@@ -180,14 +180,14 @@ def find_violations_in_source(source: str, display_path: str) -> list[tuple[int,
                 and target.value.id in sys_names
             ):
                 violations.append(
-                    (node.lineno, f"disallowed `{target.value.id}.path.{func.attr}(...)` mutation")
+                    (lineno, f"disallowed `{target.value.id}.path.{func.attr}(...)` mutation")
                 )
                 continue
 
             # Matches: from sys import path [as p]; p.insert(...) / p.append(...)
             if isinstance(target, ast.Name) and target.id in sys_path_names:
                 violations.append(
-                    (node.lineno, f"disallowed `sys.path.{func.attr}(...)` via alias `{target.id}`")
+                    (lineno, f"disallowed `sys.path.{func.attr}(...)` via alias `{target.id}`")
                 )
                 continue
 
@@ -210,12 +210,12 @@ def find_violations_in_source(source: str, display_path: str) -> list[tuple[int,
             call_expr = ".".join(parts)
             if call_expr == matched_canonical:
                 violations.append(
-                    (node.lineno, f"disallowed dynamic module loader `{matched_canonical}(...)`")
+                    (lineno, f"disallowed dynamic module loader `{matched_canonical}(...)`")
                 )
             else:
                 violations.append(
                     (
-                        node.lineno,
+                        lineno,
                         f"disallowed dynamic module loader `{matched_canonical}(...)` via `{call_expr}`",
                     )
                 )
@@ -224,13 +224,17 @@ def find_violations_in_source(source: str, display_path: str) -> list[tuple[int,
     return violations
 
 
-def check_file(path: Path) -> list[tuple[int, str]]:
+def _display_path(path: Path) -> str:
     try:
-        display_path = path.resolve().relative_to(ROOT).as_posix()
+        return path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
-        display_path = str(path)
+        return str(path)
+
+
+def check_file(path: Path, display_path: str | None = None) -> list[tuple[int, str]]:
+    resolved_display = display_path if display_path is not None else _display_path(path)
     source = path.read_text(encoding="utf-8", errors="replace")
-    return find_violations_in_source(source, display_path)
+    return find_violations_in_source(source, resolved_display)
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -271,11 +275,8 @@ def main(argv: list[str] | None = None) -> int:
     all_violations: list[tuple[str, int, str]] = []
 
     for path in files:
-        try:
-            rel = path.resolve().relative_to(ROOT).as_posix()
-        except ValueError:
-            rel = str(path)
-        for line_no, message in check_file(path):
+        rel = _display_path(path)
+        for line_no, message in check_file(path, display_path=rel):
             all_violations.append((rel, line_no, message))
 
     if all_violations:

@@ -200,9 +200,35 @@ esac
 EOF
     chmod +x "$dir/bin/cygpath"
     PATH="$dir/bin:$PATH" e2e_normalize_file "$dir/fake-cygpath.in" "$dir/actual.out" "$repo" "$remote" "$work"
-    cmp -s "$dir/expected.out" "$dir/actual.out"
+    cmp -s "$dir/expected.out" "$dir/actual.out" || return 1
+
+    # No-match in-place normalization preserves content without rewriting
+    printf 'plain output without any repo path\n' > "$dir/nomatch.txt"
+    cp "$dir/nomatch.txt" "$dir/nomatch.expected"
+    e2e_normalize_file "$dir/nomatch.txt" "$dir/nomatch.txt" "$repo" "$remote" "$work"
+    cmp -s "$dir/nomatch.expected" "$dir/nomatch.txt" || return 1
+
+    # Matching in-place normalization and no-trailing-newline preservation
+    printf 'inline %s tail' "$repo" > "$dir/inplace.txt"
+    printf 'inline <repo> tail' > "$dir/inplace.expected"
+    e2e_normalize_file "$dir/inplace.txt" "$dir/inplace.txt" "$repo" "$remote" "$work"
+    cmp -s "$dir/inplace.expected" "$dir/inplace.txt" || return 1
+
+    # Binary / NUL byte file falls back to sed and preserves NUL bytes
+    printf 'before\0%s\0after\n' "$repo" > "$dir/binary.in"
+    printf 'before\0<repo>\0after\n' > "$dir/binary.expected"
+    e2e_normalize_file "$dir/binary.in" "$dir/binary.out" "$repo" "$remote" "$work"
+    cmp -s "$dir/binary.expected" "$dir/binary.out" || return 1
+
+    # Large file (> 64 KiB) falls back to sed and normalizes trailing paths
+    awk 'BEGIN { for (i = 0; i < 4200; i++) printf "0123456789abcdef\n" }' > "$dir/large.in"
+    printf 'tail=%s\n' "$repo" >> "$dir/large.in"
+    awk 'BEGIN { for (i = 0; i < 4200; i++) printf "0123456789abcdef\n" }' > "$dir/large.expected"
+    printf 'tail=<repo>\n' >> "$dir/large.expected"
+    e2e_normalize_file "$dir/large.in" "$dir/large.out" "$repo" "$remote" "$work"
+    cmp -s "$dir/large.expected" "$dir/large.out"
 }
-check 'e2e_normalize_file matches baseline on empty, POSIX, and Windows paths' normalize_parity
+check 'e2e_normalize_file matches baseline on empty, POSIX, Windows, in-place, NUL, and large files' normalize_parity
 
 file_manifest_parity() {
     local dir="$tmp/manifest-repo"
@@ -335,6 +361,11 @@ capture_state_parity() {
         git checkout -q --detach HEAD
         assert_state_matches detached || exit 1
         grep -q '^<detached-or-unborn>$' "$tmp/state-detached.actual" || exit 1
+
+        # 4. HEAD pointing under refs/ord/* falls back to git rev-parse
+        git symbolic-ref HEAD refs/ord/internal
+        assert_state_matches ord-head || exit 1
+        grep -q '^refs/ord/internal$' "$tmp/state-ord-head.actual" || exit 1
     )
 }
 check 'e2e_capture_state matches baseline across HEAD states, refs/ord exclusion, and fallbacks' capture_state_parity
@@ -388,9 +419,93 @@ capture_config_hooks_parity() {
     mkdir -p "$repo_missing/.git"
     ref_capture_config_hooks "$repo_missing" "$tmp/hooks-missing.expected"
     e2e_capture_config_hooks "$repo_missing" "$tmp/hooks-missing.actual"
-    cmp -s "$tmp/hooks-missing.expected" "$tmp/hooks-missing.actual"
+    cmp -s "$tmp/hooks-missing.expected" "$tmp/hooks-missing.actual" || return 1
+
+    # 4. Hidden hook file in an otherwise empty .git/hooks directory, and
+    #    nullglob/dotglob restoration in both unset and set states.
+    local repo_hidden="$tmp/hooks-hidden"
+    mkdir -p "$repo_hidden/.git/hooks"
+    printf '[core]\n\trepositoryformatversion = 0\n' > "$repo_hidden/.git/config"
+    printf '#!/bin/sh\nexit 0\n' > "$repo_hidden/.git/hooks/.hidden-hook"
+    ref_capture_config_hooks "$repo_hidden" "$tmp/hooks-hidden.expected"
+    (
+        shopt -u nullglob dotglob
+        e2e_capture_config_hooks "$repo_hidden" "$tmp/hooks-hidden.actual" || exit 1
+        ! shopt -q nullglob || exit 1
+        ! shopt -q dotglob || exit 1
+        shopt -s nullglob dotglob
+        e2e_capture_config_hooks "$repo_empty" "$tmp/hooks-empty-set.actual" || exit 1
+        shopt -q nullglob || exit 1
+        shopt -q dotglob || exit 1
+    ) || return 1
+    cmp -s "$tmp/hooks-hidden.expected" "$tmp/hooks-hidden.actual" || return 1
+    cmp -s "$tmp/hooks-empty.expected" "$tmp/hooks-empty-set.actual" || return 1
+    grep -Fq '.git/hooks/.hidden-hook' "$tmp/hooks-hidden.actual"
 }
 check 'e2e_capture_config_hooks matches per-file baseline byte for byte' capture_config_hooks_parity
+
+commit_retention_parity() {
+    local dir="$tmp/commit-retention"
+    local row="$dir/row"
+    mkdir -p "$dir/repo" "$dir/bin" "$row"
+    (
+        export E2E_GIT_BIN="${ORD_GIT:-git}"
+        export GIT_CONFIG_NOSYSTEM=1
+        export GIT_CONFIG_GLOBAL="$dir/gitconfig"
+        : > "$GIT_CONFIG_GLOBAL"
+
+        git init -q --template= -b main "$dir/repo"
+        git -C "$dir/repo" config user.name 'Selftest'
+        git -C "$dir/repo" config user.email 'selftest@example.invalid'
+        printf 'base\n' > "$dir/repo/a.txt"
+        git -C "$dir/repo" add a.txt
+        git -C "$dir/repo" commit -q -m 'base'
+        local c_reach
+        c_reach="$(git -C "$dir/repo" rev-parse HEAD)"
+
+        local c_mapped="111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        local c_log1="222222222222bbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        local c_log2="333333333333cccccccccccccccccccccccccccc"
+        local c_miss1="444444444444dddddddddddddddddddddddddddd"
+        local c_miss2="555555555555eeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+        cat > "$dir/bin/fake-ord" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = "git" ] && [ "\${2:-}" = "mapping" ]; then
+    printf '%s ord-change-1\n' "$c_mapped"
+    exit 0
+fi
+if [ "\${1:-}" = "log" ]; then
+    printf 'entry (git:%s) and sibling (git:%s) on same line\n' "${c_log1:0:12}" "${c_log2:0:12}"
+    exit 0
+fi
+exit 1
+EOF
+        chmod +x "$dir/bin/fake-ord"
+        export E2E_ORD_BIN="$dir/bin/fake-ord"
+
+        # Case 1: mix of reachable, mapped, multi-prefix ord log line, and two missing commits
+        printf '%s\n%s\n%s\n%s\n%s\n%s\n' \
+            "$c_reach" "$c_mapped" "$c_log1" "$c_log2" "$c_miss1" "$c_miss2" \
+            > "$row/union"
+        E2E_ROW_PROBLEMS=()
+        E2E_ROW_NOTES=()
+        e2e_check_commit_retention "$dir/repo" "$row/union" "$row"
+        [ "${#E2E_ROW_PROBLEMS[@]}" -eq 1 ] || exit 1
+        printf '%s\n%s\n' "$c_miss1" "$c_miss2" > "$row/missing.expected"
+        cmp -s "$row/missing.expected" "$row/missing-commits" || exit 1
+        printf '%s\n' "${E2E_ROW_PROBLEMS[0]}" | grep -Fq "2 commit(s)" || exit 1
+        printf '%s\n' "${E2E_ROW_PROBLEMS[0]}" | grep -Fq "first: $c_miss1" || exit 1
+
+        # Case 2: all commits retained (0 missing)
+        printf '%s\n%s\n%s\n%s\n' "$c_reach" "$c_mapped" "$c_log1" "$c_log2" > "$row/union-ok"
+        E2E_ROW_PROBLEMS=()
+        e2e_check_commit_retention "$dir/repo" "$row/union-ok" "$row"
+        [ "${#E2E_ROW_PROBLEMS[@]}" -eq 0 ] || exit 1
+        [ ! -s "$row/missing-commits" ]
+    )
+}
+check 'e2e_check_commit_retention matches reachable, mapping, and multi-prefix ord log lines' commit_retention_parity
 
 file_state_ledger_parity() {
     local dir="$tmp/ledger-repo"
