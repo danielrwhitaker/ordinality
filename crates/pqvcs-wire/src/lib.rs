@@ -18,6 +18,7 @@
 #![warn(missing_docs, missing_debug_implementations)]
 
 pub use crate::digest::sha384;
+pub use crate::proof_types::{EvidenceKind, SignatureVerificationRefusal};
 pub use pqvcs_server_error::error;
 
 pub mod capsule;
@@ -31,6 +32,7 @@ pub mod id;
 pub mod merge;
 pub mod path;
 pub mod policy;
+mod proof_types;
 pub mod rec_codec;
 pub mod roster_transition;
 pub mod signer_roster;
