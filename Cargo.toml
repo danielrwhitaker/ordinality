@@ -21,9 +21,8 @@ serde_json = "=1.0.157"
 crc32c = "=0.6.9"
 lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-rand = "=0.10.4"
 syn = { version = "=3.0.10", features = ["full", "visit-mut"] }
-getrandom = "=0.4.3"
+getrandom = { version = "=0.4.3", features = ["std", "sys_rng"] }
 clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "color"] }
 clap_complete = "=4.6.10"
 # Already in Cargo.lock through aws-lc-rs; pinned to that version (on-ramp Requirement 1.2).
