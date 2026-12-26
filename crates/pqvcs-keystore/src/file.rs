@@ -308,22 +308,46 @@ impl KeyStore {
         })
     }
 
-    /// Establishes the directory barriers for an existing `entry` before it
-    /// is used as a durable key. Skips directory and ancestry `fsync` barriers
-    /// when `entry` already has a valid durability confirmation matching its
-    /// `Key_ID`; otherwise flushes the key directory after its ancestry and
-    /// records confirmation only after the flush succeeds.
-    pub fn confirm_durability(&self, entry: &str) -> Result<(), KeyStoreError> {
-        if let Ok((key, _pair)) = self.load_existing(entry) {
-            return self.confirm_durability_for(entry, key.key_id());
-        }
-        sync_dir_and_parents(&self.dir).map_err(|(_path, source)| {
-            KeyStoreError::PublicationUncertain {
-                entry: entry.to_owned(),
-                dir: self.dir.clone(),
-                source,
-            }
+    /// Loads `entry`, confirms its durability on Unix using the same open key
+    /// directory handle, and returns its validated [`KeyPair`], or `None` if it
+    /// doesn't exist. Checks the directory's and the file's permissions first
+    /// on Unix, and drops and zeroizes the decoded [`SecretKey`] before
+    /// returning.
+    pub fn load_confirmed_key_pair(&self, entry: &str) -> Result<Option<KeyPair>, KeyStoreError> {
+        self.load_confirmed_with_pair(entry).map(|opt| {
+            opt.map(|(secret, pair)| {
+                drop(secret);
+                pair
+            })
         })
+    }
+
+    /// Establishes the directory barriers for an existing `entry` before it
+    /// is used as a durable key. On Unix, skips directory and ancestry `fsync`
+    /// barriers when `entry` already has a valid durability confirmation
+    /// matching its `Key_ID`; otherwise flushes the key directory after its
+    /// ancestry and records confirmation only after the flush succeeds. On
+    /// non-Unix targets (where directory `fsync` is not performed), this is a
+    /// no-op.
+    pub fn confirm_durability(&self, entry: &str) -> Result<(), KeyStoreError> {
+        #[cfg(not(unix))]
+        {
+            let _ = entry;
+            Ok(())
+        }
+        #[cfg(unix)]
+        {
+            if let Ok((dir_file, (key, _pair))) = self.load_existing_with_dir(entry) {
+                return self.confirm_durability_for_in_dir(&dir_file, entry, key.key_id());
+            }
+            sync_dir_and_parents(&self.dir).map_err(|(_path, source)| {
+                KeyStoreError::PublicationUncertain {
+                    entry: entry.to_owned(),
+                    dir: self.dir.clone(),
+                    source,
+                }
+            })
+        }
     }
 
     /// Loads `entry`, or creates it with a new `profile` key if it doesn't
@@ -362,6 +386,53 @@ impl KeyStore {
         self.load_optional_with(entry, SecretKey::from_text_with_key_pair)
     }
 
+    fn load_confirmed_with_pair(
+        &self,
+        entry: &str,
+    ) -> Result<Option<(SecretKey, KeyPair)>, KeyStoreError> {
+        #[cfg(unix)]
+        {
+            let Some((dir_file, (key, pair))) =
+                self.load_optional_with_dir(entry, SecretKey::from_text_with_key_pair)?
+            else {
+                return Ok(None);
+            };
+            self.confirm_durability_for_in_dir(&dir_file, entry, key.key_id())?;
+            Ok(Some((key, pair)))
+        }
+        #[cfg(not(unix))]
+        {
+            self.load_with_pair(entry)
+        }
+    }
+
+    #[cfg(unix)]
+    fn load_optional_with<T>(
+        &self,
+        entry: &str,
+        decode: impl FnOnce(&str) -> Result<T, KernelError>,
+    ) -> Result<Option<T>, KeyStoreError> {
+        self.load_optional_with_dir(entry, decode)
+            .map(|opt| opt.map(|(_dir_file, loaded)| loaded))
+    }
+
+    #[cfg(unix)]
+    fn load_optional_with_dir<T>(
+        &self,
+        entry: &str,
+        decode: impl FnOnce(&str) -> Result<T, KernelError>,
+    ) -> Result<Option<(File, T)>, KeyStoreError> {
+        let path = self.path(entry);
+        let Some((dir_file, bytes)) =
+            read_optional_private_entry_with_dir(&self.dir, entry, &path)?
+        else {
+            return Ok(None);
+        };
+        let loaded = decode_key_bytes(entry, bytes, decode)?;
+        Ok(Some((dir_file, loaded)))
+    }
+
+    #[cfg(not(unix))]
     fn load_optional_with<T>(
         &self,
         entry: &str,
@@ -379,8 +450,7 @@ impl KeyStore {
         entry: &str,
         profile: Profile,
     ) -> Result<(SecretKey, KeyPair, Created), KeyStoreError> {
-        if let Some((key, pair)) = self.load_with_pair(entry)? {
-            self.confirm_durability_for(entry, key.key_id())?;
+        if let Some((key, pair)) = self.load_confirmed_with_pair(entry)? {
             return Ok((key, pair, Created::Existing));
         }
         self.create_dir()?;
@@ -392,35 +462,49 @@ impl KeyStore {
                 Ok((secret, pair, Created::New))
             }
             Written::LostRace => {
-                let (key, pair) = self.load_existing(entry)?;
-                self.confirm_durability_for(entry, key.key_id())?;
-                Ok((key, pair, Created::Existing))
+                #[cfg(unix)]
+                {
+                    let (dir_file, (key, pair)) = self.load_existing_with_dir(entry)?;
+                    self.confirm_durability_for_in_dir(&dir_file, entry, key.key_id())?;
+                    Ok((key, pair, Created::Existing))
+                }
+                #[cfg(not(unix))]
+                {
+                    let (key, pair) = self.load_existing(entry)?;
+                    Ok((key, pair, Created::Existing))
+                }
             }
         }
     }
 
+    /// Loads an entry that exists (Requirements 7.4, 7.7), returning the open
+    /// directory handle on Unix so durability confirmation can reuse it.
+    #[cfg(unix)]
+    fn load_existing_with_dir(
+        &self,
+        entry: &str,
+    ) -> Result<(File, (SecretKey, KeyPair)), KeyStoreError> {
+        let path = self.path(entry);
+        let (dir_file, bytes) = read_private_entry_with_dir(&self.dir, entry, &path)?;
+        let loaded = decode_key_bytes(entry, bytes, SecretKey::from_text_with_key_pair)?;
+        Ok((dir_file, loaded))
+    }
+
     /// Loads an entry that exists (Requirements 7.4, 7.7).
+    #[cfg(not(unix))]
     fn load_existing(&self, entry: &str) -> Result<(SecretKey, KeyPair), KeyStoreError> {
         self.read_existing_with(entry, SecretKey::from_text_with_key_pair)
     }
 
+    #[cfg(not(unix))]
     fn read_existing_with<T>(
         &self,
         entry: &str,
         decode: impl FnOnce(&str) -> Result<T, KernelError>,
     ) -> Result<T, KeyStoreError> {
         let path = self.path(entry);
-        let damaged = || KeyStoreError::Damaged {
-            entry: entry.to_owned(),
-        };
-        let bytes = read_private_entry(&self.dir, entry, &path)?.ok_or_else(damaged)?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| damaged())?;
-        match decode(text) {
-            Ok(loaded) => Ok(loaded),
-            // An RFC-bound key in an Interim_Build is not damage.
-            Err(KernelError::ContextUnavailable) => Err(KernelError::ContextUnavailable.into()),
-            Err(_) => Err(damaged()),
-        }
+        let bytes = read_private_entry(&self.dir, entry, &path)?;
+        decode_key_bytes(entry, bytes, decode)
     }
 
     /// Creates the directory, mode 0700 on Unix, checks it is private, and
@@ -627,9 +711,28 @@ fn sync_parent_dirs(dir: &Path) -> Result<(), (PathBuf, io::Error)> {
 
 /// Flushes `dir`'s ancestry and then `dir` itself. The ancestry makes the
 /// directory name durable; flushing `dir` makes the key-file entry durable.
+#[cfg(unix)]
 fn sync_dir_and_parents(dir: &Path) -> Result<(), (PathBuf, io::Error)> {
     sync_parent_dirs(dir)?;
     sync_dir(dir).map_err(|source| (dir.to_path_buf(), source))
+}
+
+fn decode_key_bytes<T>(
+    entry: &str,
+    bytes: Option<Zeroizing<Vec<u8>>>,
+    decode: impl FnOnce(&str) -> Result<T, KernelError>,
+) -> Result<T, KeyStoreError> {
+    let damaged = || KeyStoreError::Damaged {
+        entry: entry.to_owned(),
+    };
+    let bytes = bytes.ok_or_else(damaged)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| damaged())?;
+    match decode(text) {
+        Ok(loaded) => Ok(loaded),
+        // An RFC-bound key in an Interim_Build is not damage.
+        Err(KernelError::ContextUnavailable) => Err(KernelError::ContextUnavailable.into()),
+        Err(_) => Err(damaged()),
+    }
 }
 
 fn io_error(path: &Path, source: io::Error) -> KeyStoreError {
@@ -700,6 +803,15 @@ fn require_regular_file(file: File, metadata: fs::Metadata) -> io::Result<(File,
     }
 }
 
+/// Checks `fstat` permissions and ownership on an already-open directory handle.
+#[cfg(unix)]
+fn check_private_dir_handle(dir: &Path, dir_file: &File) -> Result<(), KeyStoreError> {
+    let meta = dir_file
+        .metadata()
+        .map_err(|source| io_error(dir, source))?;
+    check_private(dir, &meta)
+}
+
 /// Opens a key directory without following symlinks on Unix, checks its
 /// `fstat` permissions and ownership, and returns the open directory handle.
 #[cfg(unix)]
@@ -714,10 +826,7 @@ fn open_private_dir(dir: &Path) -> Result<File, KeyStoreError> {
         )
         .map_err(|source| io_error(dir, source.into()))?,
     );
-    let meta = dir_file
-        .metadata()
-        .map_err(|source| io_error(dir, source))?;
-    check_private(dir, &meta)?;
+    check_private_dir_handle(dir, &dir_file)?;
     Ok(dir_file)
 }
 
@@ -755,15 +864,82 @@ fn check_private_dir(dir: &Path) -> Result<(), KeyStoreError> {
     check_private(dir, &meta)
 }
 
-/// Opens `dir` and `entry` without following symlinks, checks `fstat`
-/// permissions and ownership on both descriptors, and reads the entry from the
-/// opened file handle.
 #[cfg(unix)]
-fn read_private_entry(
+type OpenedPrivateEntry = (File, Option<Zeroizing<Vec<u8>>>);
+
+#[cfg(unix)]
+fn read_entry_from_open_file(
+    entry: &str,
+    path: &Path,
+    file: File,
+) -> Result<Option<Zeroizing<Vec<u8>>>, KeyStoreError> {
+    let metadata = file
+        .metadata()
+        .map_err(|source| unreadable(entry, source))?;
+    let (mut file, meta) =
+        require_regular_file(file, metadata).map_err(|source| unreadable(entry, source))?;
+    check_private(path, &meta)?;
+    read_key_from_file(&mut file).map_err(|source| unreadable(entry, source))
+}
+
+/// Opens `dir` and `entry` without following symlinks and without a separate
+/// pre-open `stat` check. Returns `Ok(None)` when either `dir` or `entry` does
+/// not exist, even if `dir` has loose permissions, by opening `entry` with
+/// `openat` before checking directory privacy. On success, returns both the
+/// verified directory handle and the entry bytes so callers can reuse the
+/// directory handle for durability confirmation.
+#[cfg(unix)]
+fn read_optional_private_entry_with_dir(
     dir: &Path,
     entry: &str,
     path: &Path,
-) -> Result<Option<Zeroizing<Vec<u8>>>, KeyStoreError> {
+) -> Result<Option<OpenedPrivateEntry>, KeyStoreError> {
+    use rustix::fs::{open, openat, Mode, OFlags};
+
+    let dir_file = match open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(err) => {
+            let source: io::Error = err.into();
+            if source.kind() == io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(io_error(dir, source));
+        }
+    };
+    let file = match openat(
+        &dir_file,
+        entry,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(err) => {
+            let source: io::Error = err.into();
+            if source.kind() == io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            check_private_dir_handle(dir, &dir_file)?;
+            return Err(unreadable(entry, source));
+        }
+    };
+    check_private_dir_handle(dir, &dir_file)?;
+    let bytes = read_entry_from_open_file(entry, path, file)?;
+    Ok(Some((dir_file, bytes)))
+}
+
+/// Opens `dir` and `entry` without following symlinks, checks `fstat`
+/// permissions and ownership on both descriptors, and returns both the open
+/// directory handle and the entry bytes.
+#[cfg(unix)]
+fn read_private_entry_with_dir(
+    dir: &Path,
+    entry: &str,
+    path: &Path,
+) -> Result<OpenedPrivateEntry, KeyStoreError> {
     use rustix::fs::{openat, Mode, OFlags};
 
     let dir_file = open_private_dir(dir)?;
@@ -776,13 +952,8 @@ fn read_private_entry(
         )
         .map_err(|source| unreadable(entry, source.into()))?,
     );
-    let metadata = file
-        .metadata()
-        .map_err(|source| unreadable(entry, source))?;
-    let (mut file, meta) =
-        require_regular_file(file, metadata).map_err(|source| unreadable(entry, source))?;
-    check_private(path, &meta)?;
-    read_key_from_file(&mut file).map_err(|source| unreadable(entry, source))
+    let bytes = read_entry_from_open_file(entry, path, file)?;
+    Ok((dir_file, bytes))
 }
 
 #[cfg(not(unix))]
