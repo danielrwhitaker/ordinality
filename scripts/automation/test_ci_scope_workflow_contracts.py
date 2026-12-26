@@ -58,7 +58,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scope must expose cache_pruning output",
         )
 
-        # All seven compile jobs plus macos must run Prepare & Prune with active-units,
+        # All seven compile jobs plus macos_build must run Prepare & Prune with active-units,
         # while keeping Save target cache strictly main-push-only.
         for job_name in (
             "linux_build",
@@ -68,7 +68,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_static",
             "windows_e5",
             "windows_secondary_build",
-            "macos",
+            "macos_build",
         ):
             with self.subTest(compile_job=job_name):
                 body = self._extract_check_workflow_job_body(workflow_text, job_name)
@@ -91,7 +91,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                     self.assertIn("--skip-atime-rewind", prep_match.group(1))
                 if job_name.startswith("linux_"):
                     self.assertIn('--active-units-file "${CARGO_ACTIVE_UNITS_FILE:-}"', body)
-                if job_name == "macos":
+                if job_name == "macos_build":
                     self.assertIn("--message-format=json-render-diagnostics", body)
 
                 prune_match = re.search(
@@ -501,6 +501,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scripts/prune-target-cache.py",
             "scripts/prune_target_cache_units.py",
             "scripts/test_artifact_schemas.py",
+            "scripts/test_artifact_schemas_batch.py",
             "scripts/validate_artifact_schemas.py",
             "scripts/test_doc_honesty.py",
         )
@@ -651,23 +652,34 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "macos_rust: ${{ steps.scope.outputs.macos_rust }}",
             scope_match.group(1),
         )
-
-        macos_match = re.search(
-            r"^  macos:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-            workflow_text,
-            flags=re.MULTILINE | re.DOTALL,
-        )
-        self.assertIsNotNone(macos_match, "missing macos job in check.yml")
-        assert macos_match is not None
-        macos_body = macos_match.group(1)
-        self.assertIn("runs-on: macos-15", macos_body)
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true'",
-            macos_body,
+            "macos_specific: ${{ steps.scope.outputs.macos_specific }}",
+            scope_match.group(1),
         )
-        self.assertNotIn("mold", macos_body)
-        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_body)
-        self.assertIn("-- -D warnings", macos_body)
+
+        for path, exp_specific in (
+            ("scripts/check.sh\n", "true"),
+            ("scripts/cargo-env.sh\n", "true"),
+            ("scripts/onramp-action-test.sh\n", "true"),
+            ("crates/pqvcs-cli/src/main.rs\n", "false"),
+            ("README.md\n", "false"),
+            ("", "true"),
+        ):
+            with self.subTest(macos_specific_path=path.strip() or "<empty>"):
+                out = self.run_classify_stdin(path, mode="check", include_metadata=True)
+                self.assertEqual(out["macos_specific"], exp_specific)
+
+        macos_build_body = self._extract_check_workflow_job_body(workflow_text, "macos_build")
+        self.assertIn("runs-on: macos-15", macos_build_body)
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true' || needs.scope.outputs.macos_specific == 'true')",
+            macos_build_body,
+        )
+        self.assertNotIn("mold", macos_build_body)
+        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_build_body)
+        self.assertIn("-- -D warnings", macos_build_body)
+        self.assertNotIn("cargo test --locked --no-run", macos_build_body)
+        self.assertIn("cargo nextest archive", macos_build_body)
         for crate in (
             "pqvcs-kernel",
             "pqvcs-keystore",
@@ -681,26 +693,106 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "pqvcs-proof-verifier",
             "pqvcs-hosted-client",
         ):
-            self.assertIn(f"-p {crate}", macos_body)
-        self.assertIn("./actions/verify-proof/run.sh", macos_body)
-        self.assertIn("pqvcs/proof-verify-result/v1", macos_body)
-        self.assertIn("pqvcs/proof-refusal/v1", macos_body)
-        self.assertIn("--no-default-features", macos_body)
-        self.assertIn("--features fault-injection", macos_body)
-        for step_name in (
-            "Lint workspace with clippy on Apple Silicon macOS",
-            "Test interim backend (--no-default-features)",
-            "Test fault injection (pqvcs-cli)",
+            self.assertIn(f"-p {crate}", macos_build_body)
+        self.assertIn("--no-default-features", macos_build_body)
+        self.assertIn("--features fault-injection", macos_build_body)
+        clippy_match = re.search(
+            r"^      - name: Lint workspace with clippy on Apple Silicon macOS\n(.*?)(?=^      - |\Z)",
+            macos_build_body,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(clippy_match, "missing macos_build clippy step")
+        assert clippy_match is not None
+        self.assertIn('CARGO_TARGET_DIR="${RUNNER_TEMP}/', clippy_match.group(1))
+        self.assertNotIn("CARGO_ACTIVE_UNITS_FILE", clippy_match.group(1))
+
+        archive_match = re.search(
+            r"^      - name: Build macOS nextest archives\n(.*?)(?=^      - |\Z)",
+            macos_build_body,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(archive_match, "missing macos_build archive step")
+        assert archive_match is not None
+        archive_step = archive_match.group(1)
+        self.assertIn('"${archive_env[@]}" cargo nextest archive', archive_step)
+        for archive_name in (
+            "macos-no-default-nextest-archive.tar.zst",
+            "macos-fault-nextest-archive.tar.zst",
         ):
-            step_match = re.search(
-                rf"^      - name: {re.escape(step_name)}\n(.*?)(?=^      - |\Z)",
-                macos_body,
-                flags=re.MULTILINE | re.DOTALL,
+            isolated_archive = re.search(
+                rf'CARGO_TARGET_DIR="\$\{{RUNNER_TEMP\}}/[A-Za-z0-9_.-]+"\s*\\\n\s*cargo nextest archive\s*\\\n\s*--archive-file "\$\{{RUNNER_TEMP\}}/{re.escape(archive_name)}"',
+                archive_step,
             )
-            self.assertIsNotNone(step_match, f"missing macos step {step_name}")
-            assert step_match is not None
-            self.assertIn('CARGO_TARGET_DIR="${RUNNER_TEMP}/', step_match.group(1))
-            self.assertNotIn("CARGO_ACTIVE_UNITS_FILE", step_match.group(1))
+            self.assertIsNotNone(
+                isolated_archive,
+                f"expected isolated CARGO_TARGET_DIR for {archive_name}",
+            )
+
+        macos_shard_body = self._extract_check_workflow_job_body(workflow_text, "macos_test_shard")
+        self.assertIn("runs-on: macos-15", macos_shard_body)
+        self.assertIn("needs: [scope, macos_build]", macos_shard_body)
+        self.assertIn("--archive-file", macos_shard_body)
+        self.assertIn('--partition "count:${{ matrix.shard }}/3"', macos_shard_body)
+
+        macos_sec_body = self._extract_check_workflow_job_body(workflow_text, "macos_secondary_smoke")
+        self.assertIn("runs-on: macos-15", macos_sec_body)
+        self.assertIn("needs: [scope, macos_build]", macos_sec_body)
+        self.assertIn("./actions/verify-proof/run.sh", macos_sec_body)
+        self.assertIn("pqvcs/proof-verify-result/v1", macos_sec_body)
+        self.assertIn("pqvcs/proof-refusal/v1", macos_sec_body)
+        self.assertIn("macos-no-default-nextest-archive.tar.zst", macos_sec_body)
+        self.assertIn("macos-fault-nextest-archive.tar.zst", macos_sec_body)
+
+        macos_agg_body = self._extract_check_workflow_job_body(workflow_text, "macos")
+        self.assertIn("name: check (macos apple silicon)", macos_agg_body)
+        self.assertIn("needs: [scope, macos_build, macos_test_shard, macos_secondary_smoke]", macos_agg_body)
+        self.assertIn("if: always()", macos_agg_body)
+        self.assertIn("runs-on: ubuntu-latest", macos_agg_body)
+
+        prune_body = self._extract_check_workflow_job_body(workflow_text, "prune_target_caches")
+        self.assertIn("macos_build", prune_body)
+        self.assertNotIn(", macos]", prune_body)
+
+        gate_match = re.search(
+            r"^      - name: Require macOS checks to pass\n.*?^        run: \|\n(.*?)(?=^      - |\Z)",
+            macos_agg_body,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(gate_match, "missing Require macOS checks to pass script")
+        assert gate_match is not None
+        gate_script = "\n".join(
+            line[10:] if line.startswith(" " * 10) else line
+            for line in gate_match.group(1).splitlines()
+        )
+        base_env = {
+            "SCOPE_RESULT": "success",
+            "SCOPE_SKIP": "false",
+            "SCOPE_MACOS_RUST": "true",
+            "SCOPE_MACOS_SPECIFIC": "false",
+            "SCOPE_CACHE_PRUNING": "false",
+            "EVENT_NAME": "push",
+            "FULL_CI": "false",
+            "MACOS_BUILD_RESULT": "success",
+            "MACOS_TEST_SHARD_RESULT": "success",
+            "MACOS_SECONDARY_SMOKE_RESULT": "success",
+        }
+        gate_cases = (
+            ("main_pass", {}, 0),
+            ("main_shard_fail", {"MACOS_TEST_SHARD_RESULT": "failure"}, 1),
+            ("main_smoke_fail", {"MACOS_SECONDARY_SMOKE_RESULT": "failure"}, 1),
+            ("pr_routine_skip", {"EVENT_NAME": "pull_request", "MACOS_BUILD_RESULT": "skipped", "MACOS_TEST_SHARD_RESULT": "skipped", "MACOS_SECONDARY_SMOKE_RESULT": "skipped"}, 0),
+            ("pr_cache_pruning_pass", {"EVENT_NAME": "pull_request", "SCOPE_CACHE_PRUNING": "true", "MACOS_TEST_SHARD_RESULT": "skipped", "MACOS_SECONDARY_SMOKE_RESULT": "skipped"}, 0),
+            ("pr_cache_pruning_fail", {"EVENT_NAME": "pull_request", "SCOPE_CACHE_PRUNING": "true", "MACOS_BUILD_RESULT": "failure", "MACOS_TEST_SHARD_RESULT": "skipped", "MACOS_SECONDARY_SMOKE_RESULT": "skipped"}, 1),
+            ("pr_full_ci_pass", {"EVENT_NAME": "pull_request", "FULL_CI": "true"}, 0),
+            ("pr_full_ci_skipped_fails", {"EVENT_NAME": "pull_request", "FULL_CI": "true", "MACOS_TEST_SHARD_RESULT": "skipped"}, 1),
+            ("pr_macos_specific_pass", {"EVENT_NAME": "pull_request", "SCOPE_MACOS_SPECIFIC": "true"}, 0),
+            ("draft_skip", {"EVENT_NAME": "pull_request", "SCOPE_SKIP": "true", "MACOS_BUILD_RESULT": "skipped", "MACOS_TEST_SHARD_RESULT": "skipped", "MACOS_SECONDARY_SMOKE_RESULT": "skipped"}, 0),
+        )
+        for label, overrides, expected_rc in gate_cases:
+            with self.subTest(macos_gate_case=label):
+                env = {**os.environ, **base_env, **overrides}
+                proc = subprocess.run(["bash", "-euo", "pipefail", "-c", gate_script], env=env, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, expected_rc, proc.stdout + proc.stderr)
 
         pr_core_match = re.search(
             r"^  windows_pr_core:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -737,7 +829,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_pr_core",
             "windows_secondary_build",
             "windows_sentry_sidecar",
-            "macos",
+            "macos_build",
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
@@ -763,7 +855,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
 
     def test_prebuilt_shards_skip_toolchain_and_probe_cargo_nextest_directly(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        for job_name in ("linux_shard", "linux_refusals", "windows_shard"):
+        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_test_shard", "macos_secondary_smoke"):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",

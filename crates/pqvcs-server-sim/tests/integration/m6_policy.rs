@@ -7,7 +7,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_evidence_gate_adapter::hosted_policy::{
     evaluate_hosted_policy_response, HostedPolicyTrustedKeys, HOSTED_POLICY_ADAPTER_SCHEMA,
 };
@@ -24,6 +23,7 @@ use pqvcs_server_proofs::change_proof::{
     canonical_policy_digest, decode as decode_proof, encode as encode_proof, evaluate, PccValue,
     ProofVerdict, RecordKind, RefusalCode,
 };
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedPolicyPin, HostedRepositoryIdentity,
     HostedScope, LocalEnrollmentPin, RetentionTerms, SyncHealth, TransferChoices, TransferKind,
