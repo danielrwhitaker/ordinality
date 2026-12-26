@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 
 use clap::Args;
-use pqvcs_cli_core::keys::{existing_device_signer_verified, VerifiedKeyStore};
+use pqvcs_cli_core::keys::{existing_device_signer_verified, KeyStoreProvider};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::KernelError;
@@ -67,16 +67,18 @@ pub(crate) fn close_dead_runs(
     })
 }
 
-/// Like [`close_dead_runs`], reusing a [`VerifiedKeyStore`] proof without
-/// repeating key-store canonicalization.
+/// Like [`close_dead_runs`], verifying the key store lazily through
+/// `key_store` only after finding at least one unlocked open dead agent run
+/// that requires device-key recovery.
 pub(crate) fn close_dead_runs_verified(
     repo: &Repo,
     idx: &mut OpIndex,
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
     current_signer: &(impl SignerProvider + ?Sized),
 ) -> Result<(), CliError> {
     close_dead_runs_with(repo, idx, current_signer, || {
-        existing_device_signer_verified(repo, key_store)
+        let verified = key_store.verify_for_repo(repo.root())?;
+        existing_device_signer_verified(repo, &verified)
     })
 }
 

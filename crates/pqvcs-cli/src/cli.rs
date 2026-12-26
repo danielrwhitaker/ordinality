@@ -20,6 +20,8 @@ mod fast_path_tests;
 mod help;
 mod in_process;
 #[cfg(test)]
+mod shallow_help_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod version_tests;
@@ -81,7 +83,7 @@ use crate::term::{ColorChoice, Presentation, TimeChoice, Verbosity};
 use crate::CliError;
 use pqvcs_cli_core::helpers;
 
-use self::help::{help_topic_text, CLI_AFTER_HELP};
+use self::help::help_topic_text;
 
 /// Global options accepted before or after any `ord` subcommand.
 #[derive(Debug, Default, PartialEq, Eq, Args)]

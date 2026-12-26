@@ -103,10 +103,12 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
     def _init_check_sh_repo(self, name: str, with_aux_scripts: bool = False) -> Path:
         repo = self.tmp_root / name
         (repo / "scripts").mkdir(parents=True)
+        (repo / ".config").mkdir(parents=True)
         (repo / "docs" / "m8").mkdir(parents=True)
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
+        shutil.copy2(ROOT / ".config" / "nextest-archive-bins.txt", repo / ".config" / "nextest-archive-bins.txt")
         (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         if with_aux_scripts:
             (repo / "scripts" / "experiment-2").mkdir(parents=True)

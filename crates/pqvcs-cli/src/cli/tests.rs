@@ -107,11 +107,13 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
         "expected full Cli tree to have >= 70 subcommands, got {total}"
     );
 
+    let mut top_names = Vec::new();
     for top_sub in full.get_subcommands() {
         let top_name = top_sub.get_name();
         if top_name == "help" {
             continue;
         }
+        top_names.push(top_name);
         let top = TopCommand::from_name(top_name)
             .unwrap_or_else(|| panic!("TopCommand missing top-level subcommand {top_name:?}"));
         assert_eq!(top.cli_name(), top_name);
@@ -157,6 +159,11 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
             }
         }
     }
+    let all_names: Vec<&str> = TopCommand::ALL.iter().map(|t| t.cli_name()).collect();
+    assert_eq!(
+        all_names, top_names,
+        "TopCommand::ALL order must match Command enum declaration order"
+    );
 }
 
 #[test]
@@ -229,6 +236,10 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["-V"],
         &["--version"],
         &["help"],
+        &["-C", ".", "help"],
+        &["--color", "never", "--help"],
+        &["-C", ".", "-h"],
+        &["--color", "invalid", "--help"],
         &["help", "status"],
         &["help", "config", "get"],
         &["no-such-command"],
@@ -324,6 +335,7 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["branch", "set", "feat"],
         &["branch", "delete", "feat", "--force"],
         &["bookmark"],
+        &["bookmark", "--help"],
         &["bookmark", "--json"],
         &["bookmark", "list", "--json"],
         &["bookmark", "create", "feat"],
@@ -333,6 +345,7 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["switch", "-c", "feat", "--dry-run", "--json"],
         &["switch", "--detach", "@-"],
         &["checkout", "feat"],
+        &["checkout", "--help"],
         &["checkout", "-c", "feat", "--dry-run", "--json"],
         &["checkout", "--detach", "@-"],
         &["stash"],

@@ -102,10 +102,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS} }-C link-arg=-Wl,-z,pack-relative-relocs"
           cargo build --locked --profile release-dist -p pqvcs-cli --bin ord -p pqvcs-sign --bin pqvcs-sign
           ./target/release-dist/ord --version
           ./target/release-dist/pqvcs-sign --version
           python3 scripts/check-ord-binary-budget.py --dist-bin target/release-dist/ord
+      - name: Verify Linux ELF RELR packing
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bin in target/release-dist/ord target/release-dist/pqvcs-sign; do
+            dyn="$(readelf -d "$bin")"
+            if ! grep -Fq '(RELR)' <<< "$dyn" || ! grep -Fq '(RELRSZ)' <<< "$dyn"; then
+              echo "::error::Missing DT_RELR (RELR/RELRSZ) dynamic entries in ${bin}" >&2
+              printf '%s\n' "$dyn" >&2
+              exit 1
+            fi
+          done
       - name: Package Linux archive
         shell: bash
         env:
