@@ -219,8 +219,8 @@ class CiScopeTestBase(unittest.TestCase):
             ("sim_tests_only", {"crates/pqvcs-server-sim/tests/pr545.rs": "// change sim_tests_only\n"}),
             ("sim_tests_plus_ci_scope_fails_closed", {"crates/pqvcs-server-sim/tests/pr545.rs": "// fc\n", "scripts/ci-scope.sh": "# fc\n"}),
             ("root_cargo_toml", {"Cargo.toml": root_cargo + "\n# touch\n"}),
-            ("static_only", {"scripts/check_fmt.py": "# static script edit\n"}),
-            ("static_plus_crate", {"scripts/check_fmt.py": "# static script edit\n", "crates/pqvcs-bench/src/lib.rs": "// bench\n"}),
+            ("static_only", {"scripts/file-size-ratchet-baseline.json": "{}\n"}),
+            ("static_plus_crate", {"scripts/file-size-ratchet-baseline.json": "{}\n", "crates/pqvcs-bench/src/lib.rs": "// bench\n"}),
             ("sidecar_cargo", {"sidecars/sentry-telemetry/Cargo.toml": '[package]\nname = "sentry-telemetry"\n'}),
         )
         for label, files in pr_fixtures:

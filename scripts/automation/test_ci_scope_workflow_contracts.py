@@ -123,6 +123,10 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                 expected_save_if = (
                     "if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'"
                 )
+                if job_name == "linux_static":
+                    expected_save_if = (
+                        "if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'"
+                    )
                 if job_name == "windows_build":
                     expected_save_if += " && steps.prune_target_cache.outputs.should_save == 'true'"
                 self.assertEqual(save_if, expected_save_if)
@@ -422,12 +426,12 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         assert cache_step is not None
         cache_lines = {line.strip() for line in cache_step.group(1).splitlines()}
         self.assertIn("id: cargo_deny_cache", cache_lines)
-        self.assertIn("if: runner.environment == 'github-hosted' && steps.preinstalled.outputs.deny != 'true'", cache_lines)
+        self.assertIn("if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted' && steps.preinstalled.outputs.deny != 'true'", cache_lines)
         install_step = re.search(r"^      - name: Install cargo-deny\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(install_step)
         assert install_step is not None
         install_lines = {line.strip() for line in install_step.group(1).splitlines()}
-        self.assertIn("if: steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", install_lines)
+        self.assertIn("if: needs.scope.outputs.linux_rust == 'true' && steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", install_lines)
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
         self.assertNotIn("cargo-deny", windows_body)
 
@@ -444,14 +448,14 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         assert restore_step is not None
         restore_lines = {line.strip() for line in restore_step.group(1).splitlines()}
         self.assertIn("id: cargo_deny_advisory_db_cache", restore_lines)
-        self.assertIn("if: runner.environment == 'github-hosted'", restore_lines)
+        self.assertIn("if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted'", restore_lines)
         self.assertIn("path: ~/.cargo/advisory-dbs", restore_lines)
         self.assertIn("key: cargo-deny-advisory-db-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.cache_bucket }}", restore_lines)
         self.assertIn("cargo-deny-advisory-db-${{ runner.os }}-${{ runner.arch }}-", restore_lines)
         save_step = re.search(r"^      - name: Save cargo-deny advisory-db cache\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
         assert save_step is not None
         save_lines = {line.strip() for line in save_step.group(1).splitlines()}
-        self.assertIn("if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo_deny_advisory_db_cache.outputs.cache-hit != 'true'", save_lines)
+        self.assertIn("if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo_deny_advisory_db_cache.outputs.cache-hit != 'true'", save_lines)
         self.assertIn("path: ~/.cargo/advisory-dbs", save_lines)
         self.assertIn("key: ${{ steps.cargo_deny_advisory_db_cache.outputs.cache-primary-key }}", save_lines)
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
@@ -486,9 +490,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "actions/verify-proof/run.sh",
         )
         static_script_paths = (
-            "scripts/check_fmt.py",
-            "scripts/test_check_fmt.py",
-            "scripts/naming-guard.py", "scripts/naming-guard-baseline.json",
+            "scripts/naming-guard.py",
+            "scripts/naming-guard-baseline.json",
             "scripts/check-no-path-attrs.py",
             "scripts/check-wildcard-reexports.py",
             "scripts/test_check_wildcard_reexports.py",
@@ -497,12 +500,18 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scripts/check-cli-mldsa-cfg.py",
             "scripts/check-file-size-ratchet.py",
             "scripts/file-size-ratchet-baseline.json",
+            "scripts/check-visibility-ratchet.py",
+            "scripts/visibility-ratchet-baseline.json",
             "scripts/check-cli-docs-coverage.py",
-            "scripts/prune-target-cache.py",
-            "scripts/prune_target_cache_units.py",
             "scripts/test_artifact_schemas.py",
             "scripts/validate_artifact_schemas.py",
             "scripts/test_doc_honesty.py",
+        )
+        rust_coupled_static_script_paths = (
+            "scripts/check_fmt.py",
+            "scripts/test_check_fmt.py",
+            "scripts/prune-target-cache.py",
+            "scripts/prune_target_cache_units.py",
         )
 
         # Empty diff must fail open to static_scripts=true, conformance_static=true, docs_static=true, and binary_replay=true as well.
@@ -523,8 +532,16 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                 out_codeql = self.run_classify_stdin(f"{path}\n", mode="codeql", include_metadata=True)
                 self.assertEqual((out_codeql["static_scripts"], out_codeql["rust"]), ("true", "false"))
 
-        # All 20 non-Rust paths and 13 static scripts must remain allowlisted in ci-scope-graph.py
-        # when paired with a crate-local change that needs no secondary lanes.
+        for path in rust_coupled_static_script_paths:
+            with self.subTest(rust_coupled_static_script_path=path):
+                out_check = self.run_classify_stdin(f"{path}\n", mode="check", include_metadata=True)
+                self.assertEqual({k: out_check[k] for k in ("static_scripts", "rust", "linux_rust", "windows_rust", "deps", "tier")}, {"static_scripts": "true", "rust": "true", "linux_rust": "true", "windows_rust": "false", "deps": "false", "tier": "automation"})
+                out_codeql = self.run_classify_stdin(f"{path}\n", mode="codeql", include_metadata=True)
+                self.assertEqual((out_codeql["static_scripts"], out_codeql["rust"]), ("true", "false"))
+                self.assertEqual(self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]), {"fault": "true", "no_default": "true", "e5": "true", "doctest": "true"})
+
+        # All non-Rust paths and the 16 pure Python/JSON static guardrail paths must remain allowlisted
+        # in ci-scope-graph.py when paired with a crate-local change that needs no secondary lanes.
         for path in (*non_rust_paths, *static_script_paths):
             with self.subTest(graph_allowlist_path=path):
                 self.assertEqual(self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]), {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"})

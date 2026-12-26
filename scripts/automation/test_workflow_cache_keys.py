@@ -743,10 +743,14 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
             test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
             assert step_match is not None
             step_body = step_match.group(1)
-            test_case.assertIn(
-                "if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''",
-                step_body,
+            expected_mtime_if = (
+                "if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''"
             )
+            if job_name == "linux_static":
+                expected_mtime_if = (
+                    "if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''"
+                )
+            test_case.assertIn(expected_mtime_if, step_body)
             if job_name in windows_jobs:
                 test_case.assertIn("shell: cmd", step_body)
                 test_case.assertNotIn("shell: pwsh", step_body)
