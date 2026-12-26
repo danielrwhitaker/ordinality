@@ -175,17 +175,20 @@ def collect_doc_hashes(repo_root: Path) -> dict[str, dict[str, Any]]:
     """Compute byte sizes and SHA-256 digests for `AGENTS.md` and `docs/agent-context/*`."""
     import hashlib
 
-    tracked = [p for p in (repo_root / "AGENTS.md",) if p.is_file()]
+    tracked: list[Path] = []
+    agents_md = repo_root / "AGENTS.md"
+    if agents_md.is_file():
+        tracked.append(agents_md)
     context_dir = repo_root / "docs" / "agent-context"
     if context_dir.is_dir():
         tracked.extend(sorted(p for p in context_dir.rglob("*") if p.is_file()))
-    return {
-        p.relative_to(repo_root).as_posix(): {
-            "bytes": len(raw := p.read_bytes()),
-            "sha256": hashlib.sha256(raw).hexdigest(),
-        }
-        for p in tracked
-    }
+
+    hashes: dict[str, dict[str, Any]] = {}
+    for path in tracked:
+        rel = path.relative_to(repo_root).as_posix()
+        raw = path.read_bytes()
+        hashes[rel] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    return hashes
 
 
 def _expand_braces(pattern: str, *, max_results: int = 256) -> list[str]:
@@ -204,7 +207,9 @@ def _expand_braces(pattern: str, *, max_results: int = 256) -> list[str]:
 
 
 def _is_repo_path_token(token: str, repo_root: Path) -> bool:
-    if not token or any(ch.isspace() or ch in "<>:=" for ch in token):
+    if not token or any(ch.isspace() for ch in token):
+        return False
+    if any(ch in token for ch in ("<", ">", ":", "=")):
         return False
     if token.startswith(("http://", "https://", "mailto:", "/", "-", "~", "#")):
         return False
@@ -212,9 +217,9 @@ def _is_repo_path_token(token: str, repo_root: Path) -> bool:
     if "/" not in normalized:
         return False
     first_segment = normalized.split("/", 1)[0]
-    return bool(first_segment) and first_segment not in (".", "..") and (
-        first_segment in REPO_PATH_ROOTS or (repo_root / first_segment).is_dir()
-    )
+    if not first_segment or first_segment in (".", ".."):
+        return False
+    return first_segment in REPO_PATH_ROOTS or (repo_root / first_segment).is_dir()
 
 
 def _check_context_doc_paths(
@@ -395,9 +400,12 @@ def validate_spannercg_block(
     )
     if not has_metric:
         errors.append("spannercg block must include at least one positive integer graph count (files, nodes, or edges)")
-    ref_pct = spannercg.get("references_resolved_pct")
-    if ref_pct is None and isinstance(stats, dict):
+    if "references_resolved_pct" in spannercg and spannercg["references_resolved_pct"] is not None:
+        ref_pct = spannercg["references_resolved_pct"]
+    elif isinstance(stats, dict) and "references_resolved_pct" in stats:
         ref_pct = stats.get("references_resolved_pct")
+    else:
+        ref_pct = None
     import math
 
     if not (isinstance(ref_pct, (int, float)) and not isinstance(ref_pct, bool) and math.isfinite(ref_pct) and 0 < ref_pct <= 100):
@@ -491,8 +499,9 @@ def _format_porcelain_v2_entry(line: str) -> str:
     """Convert a `git status --porcelain=v2` entry line to porcelain v1 format."""
     if line.startswith("1 "):
         parts = line.split(" ", 8)
-        return f"{parts[1].replace('.', ' ')} {parts[8]}" if len(parts) == 9 else line
-    if line.startswith("2 "):
+        if len(parts) == 9:
+            return f"{parts[1].replace('.', ' ')} {parts[8]}"
+    elif line.startswith("2 "):
         parts = line.split(" ", 9)
         if len(parts) == 10:
             xy = parts[1].replace(".", " ")
@@ -502,7 +511,8 @@ def _format_porcelain_v2_entry(line: str) -> str:
             return f"{xy} {parts[9]}"
     elif line.startswith("u "):
         parts = line.split(" ", 10)
-        return f"{parts[1].replace('.', ' ')} {parts[10]}" if len(parts) == 11 else line
+        if len(parts) == 11:
+            return f"{parts[1].replace('.', ' ')} {parts[10]}"
     elif line.startswith("? "):
         return f"?? {line[2:]}"
     return line
@@ -690,7 +700,8 @@ def validate_snapshot(
     if not isinstance(crates, list) or not all(isinstance(c, str) and c for c in crates):
         errors.append("snapshot.crates must be a non-empty list of crate names")
     elif repo_root is not None:
-        resolved_crates = resolved_crates if resolved_crates is not None else parse_workspace_crates(repo_root)
+        if resolved_crates is None:
+            resolved_crates = parse_workspace_crates(repo_root)
         if sorted(crates) != resolved_crates:
             missing = sorted(set(resolved_crates) - set(crates))
             extra = sorted(set(crates) - set(resolved_crates))
@@ -705,12 +716,12 @@ def validate_snapshot(
         errors.extend(validate_ord_cli_envelope(ord_cli.get("version"), "version"))
         errors.extend(validate_ord_cli_envelope(ord_cli.get("status"), "status", allow_no_repo_error=allow_no_repo_status))
     if repo_root is not None:
-        errors.extend(
-            doc_drift_errors if doc_drift_errors is not None
-            else check_context_doc_drift(
+        if doc_drift_errors is not None:
+            errors.extend(doc_drift_errors)
+        else:
+            errors.extend(check_context_doc_drift(
                 repo_root, expected_hashes=payload.get("docHashes"), workspace_crates=resolved_crates, actual_hashes=doc_hashes,
-            )
-        )
+            ))
     return errors
 
 
@@ -720,9 +731,12 @@ def build_snapshot(
     compact: bool = False, recent_commits: int | None = None,
 ) -> dict[str, Any]:
     """Assemble and validate an `ordinality.stitch.snapshot.v1` payload."""
-    commit_limit = (COMPACT_RECENT_COMMITS if compact else DEFAULT_RECENT_COMMITS) if recent_commits is None else recent_commits
-    if commit_limit < 0:
+    if recent_commits is None:
+        commit_limit = COMPACT_RECENT_COMMITS if compact else DEFAULT_RECENT_COMMITS
+    elif recent_commits < 0:
         raise ValueError("recent_commits must be a non-negative integer")
+    else:
+        commit_limit = recent_commits
     index_rel_dirs = tuple(rel_dir for _, rel_dir in SNAPSHOT_INDEX_DIRS)
     log_args, ls_args = ("log", "-n", str(commit_limit), "--oneline"), ("ls-files", "-z", "--", *index_rel_dirs)
     status_proc = log_proc = ls_proc = None
@@ -871,9 +885,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         ),
         "validate": (
             {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
-            {"--repo-root": ("repo_root", Path)},
-            {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"},
-            "snapshot",
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
         ),
     }
     if cmd not in specs:
@@ -883,16 +895,14 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
     while idx < len(rest):
         tok = rest[idx]
         if tok in bool_flags:
-            ns[bool_flags[tok]] = True
-            idx += 1
-        elif (tok.startswith("--") and "=" in tok) or tok in val_flags:
-            if "=" in tok:
-                flag, raw_val = tok.split("=", 1)
-                step = 1
-            elif idx + 1 < len(rest):
-                flag, raw_val, step = tok, rest[idx + 1], 2
+            ns[bool_flags[tok]], idx = True, idx + 1
+        elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
+            if "=" in tok and tok.startswith("--"):
+                flag, raw_val, step = *tok.split("=", 1), 1
             else:
-                return None
+                if idx + 1 >= len(rest):
+                    return None
+                flag, raw_val, step = tok, rest[idx + 1], 2
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -902,8 +912,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
                 return None
             idx += step
         elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
-            ns[pos_key] = Path(tok)
-            idx += 1
+            ns[pos_key], idx = Path(tok), idx + 1
         else:
             return None
     return None if pos_key is not None and ns[pos_key] is None else _ParsedArgs(**ns)
@@ -952,9 +961,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "workspace-map":
-        return _import_workspace_map().run_workspace_map_cli(
-            args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates
-        )
+        return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
 
     if args.command == "build":
         import json
@@ -963,8 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -978,10 +984,7 @@ def main(argv: list[str] | None = None) -> int:
 
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
-        errors = validate_snapshot(
-            payload, repo_root=repo_root,
-            require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-        )
+        errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
         if errors:
             for err in errors:
                 print(f"error: {err}", file=sys.stderr)

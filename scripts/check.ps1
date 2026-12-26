@@ -2503,6 +2503,89 @@ try {
         "-p", "pqvcs-cli",
         "-p", "pqvcs-proof-verifier"
     )
+    $e5ExcludeArgs = @(
+        "--exclude", "pqvcs-server-admission", "--exclude", "pqvcs-server-concealment",
+        "--exclude", "pqvcs-server-foundation", "--exclude", "pqvcs-server-governance",
+        "--exclude", "pqvcs-server-hosted", "--exclude", "pqvcs-server-identity",
+        "--exclude", "pqvcs-server-ops", "--exclude", "pqvcs-server-proofs",
+        "--exclude", "pqvcs-server-qualification", "--exclude", "pqvcs-e5-test-adapter",
+        "--exclude", "pqvcs-feature-qualification-adapter"
+    )
+    function Write-TextUtf8NoBom([string]$Path, [string]$Content) {
+        $parent = Split-Path -Parent $Path
+        if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+        [IO.File]::WriteAllText($Path, $Content, (New-Object Text.UTF8Encoding $false))
+    }
+    function Copy-ShardJunitOutput([string[]]$Candidates) {
+        if ($JunitOutput -eq "") { return }
+        foreach ($junitSrc in $Candidates) {
+            if (Test-Path -LiteralPath $junitSrc -PathType Leaf) {
+                $junitParent = Split-Path -Parent $JunitOutput
+                if ($junitParent -and -not (Test-Path -LiteralPath $junitParent)) { New-Item -ItemType Directory -Force -Path $junitParent | Out-Null }
+                Copy-Item -LiteralPath $junitSrc -Destination $JunitOutput -Force
+                break
+            }
+        }
+    }
+    function Invoke-WeightedArchiveShard(
+        [string]$WorkPrefix, [string]$ConfigName, [string]$LogLabel, [string]$StepLabel,
+        [string]$ListFailLabel, [string[]]$ListFilterArgs = @(), [switch]$CheckPreflight, [string]$OrdTestWorkers = ""
+    ) {
+        if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) { throw "Nextest archive not found: $ArchiveFile" }
+        $workspaceRoot = (Get-Location).Path
+        $extractBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+        $shardWorkDir = Join-Path $extractBase ($WorkPrefix + [Guid]::NewGuid().ToString("N"))
+        $extractDir = Join-Path $shardWorkDir "extracted"
+        New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+        try {
+            $extractedTargetDir = Join-Path $extractDir "target"
+            $extractedNextestDir = Join-Path $extractedTargetDir "nextest"
+            $cargoMetadataPath = Join-Path $extractedNextestDir "cargo-metadata.json"
+            $binariesMetadataPath = Join-Path $extractedNextestDir "binaries-metadata.json"
+            $usedPrecomputedTestList = $false
+            if ($TestListJson -ne "") {
+                if (-not (Test-Path -LiteralPath $TestListJson -PathType Leaf)) { throw "Precomputed nextest list not found: $TestListJson" }
+                $listJson = [IO.File]::ReadAllText($TestListJson)
+                $usedPrecomputedTestList = $true
+            } else {
+                $listJson = (cargo-nextest nextest list --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --profile ci-windows-shard @ListFilterArgs --message-format json | Out-String)
+                if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $ListFailLabel" -ForegroundColor Red; exit $LASTEXITCODE }
+            }
+            $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+            $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
+            $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
+            Write-Host "==> $LogLabel $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
+            if ($CheckPreflight) {
+                $preflight = Get-ShardPreflightRequirements -AssignedTests $partition.AssignedTests
+                if ($preflight.NeedsOfflineMetadata) {
+                    if ($hasPrecomputedFirewallGraph) { Write-Host "==> using precomputed firewall graph; skipping offline cargo metadata check" -ForegroundColor Cyan }
+                    else { throw "Shard $CiShard/$CiShardCount received pqvcs-build-firewall tests (NeedsOfflineMetadata=True) without a precomputed firewall graph (-FirewallGraphJson / PQVCS_FIREWALL_PRECOMPUTED_GRAPH); prebuilt archive shards run without a Rust toolchain." }
+                } else { Write-Host "==> shard $CiShard/$CiShardCount has no pqvcs-build-firewall tests; skipping offline cargo metadata check" -ForegroundColor Cyan }
+                if ($preflight.NeedsM7OfflineProbe) { Invoke-M7OfflinePreflightProbe }
+                else { Write-Host "==> shard $CiShard/$CiShardCount has no pqvcs-server-sim offline tests; skipping M7 offline isolation preflight probe" -ForegroundColor Cyan }
+            }
+            $shardConfigPath = Join-Path $shardWorkDir $ConfigName
+            New-CombinedShardNextestConfig -AssignedTests $partition.AssignedTests -workspaceRoot $workspaceRoot -outputPath $shardConfigPath
+            $hadWorkers = Test-Path Env:ORD_TEST_WORKERS
+            $origWorkers = $env:ORD_TEST_WORKERS
+            try {
+                if ($OrdTestWorkers -ne "") { $env:ORD_TEST_WORKERS = $OrdTestWorkers }
+                if ($usedPrecomputedTestList) {
+                    Step-TestRun $StepLabel { cargo-nextest nextest run --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
+                } else {
+                    Step-TestRun $StepLabel { cargo-nextest nextest run --cargo-metadata $cargoMetadataPath --binaries-metadata $binariesMetadataPath --target-dir-remap $extractedTargetDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
+                }
+            } finally {
+                if ($OrdTestWorkers -ne "") { if ($hadWorkers) { $env:ORD_TEST_WORKERS = $origWorkers } else { Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue } }
+            }
+        } finally {
+            Copy-ShardJunitOutput @(
+                (Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot "target") "nextest") "ci-windows-shard-combined") "junit.xml"),
+                (Join-Path (Join-Path (Join-Path (Join-Path $extractDir "target") "nextest") "ci-windows-shard-combined") "junit.xml")
+            )
+            Remove-Item -LiteralPath $shardWorkDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     if ($CiBuild) {
         $archiveParent = Split-Path -Parent $ArchiveFile
         if ($archiveParent -and -not (Test-Path -LiteralPath $archiveParent)) {
@@ -2521,45 +2604,20 @@ try {
         } elseif ($CiPrCore) {
             Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }
             if ($TestListJson -ne "") {
-                $testListParent = Split-Path -Parent $TestListJson
-                if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
-                    New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
-                }
                 Step "cargo nextest list (precomputed Windows PR core list)" {
                     $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs @prCorePackages @featureArgs -E "not test(/prop_/)" --message-format json | Out-String)
-                    if ($LASTEXITCODE -eq 0) {
-                        [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
-                    }
+                    if ($LASTEXITCODE -eq 0) { Write-TextUtf8NoBom $TestListJson $listOut }
                 }
             }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
                 Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
             }
         } else {
-            $e5ExcludeArgs = @(
-                "--exclude", "pqvcs-server-admission",
-                "--exclude", "pqvcs-server-concealment",
-                "--exclude", "pqvcs-server-foundation",
-                "--exclude", "pqvcs-server-governance",
-                "--exclude", "pqvcs-server-hosted",
-                "--exclude", "pqvcs-server-identity",
-                "--exclude", "pqvcs-server-ops",
-                "--exclude", "pqvcs-server-proofs",
-                "--exclude", "pqvcs-server-qualification",
-                "--exclude", "pqvcs-e5-test-adapter",
-                "--exclude", "pqvcs-feature-qualification-adapter"
-            )
             Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs }
             if ($TestListJson -ne "") {
-                $testListParent = Split-Path -Parent $TestListJson
-                if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
-                    New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
-                }
                 Step "cargo nextest list (precomputed windows shard list)" {
                     $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs --message-format json | Out-String)
-                    if ($LASTEXITCODE -eq 0) {
-                        [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
-                    }
+                    if ($LASTEXITCODE -eq 0) { Write-TextUtf8NoBom $TestListJson $listOut }
                 }
             }
             if ($FirewallGraphJson -ne "") {
@@ -2591,63 +2649,12 @@ try {
             $prCoreShardSuffix = " (shard ${CiShard}/${CiShardCount})"
         }
         if ($ArchiveFile -ne "" -and $CiShard -ne 0) {
-            if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) {
-                throw "Nextest archive not found: $ArchiveFile"
-            }
-            $workspaceRoot = (Get-Location).Path
-            $extractBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
-            $shardWorkDir = Join-Path $extractBase ("nextest-pr-core-extract-" + [Guid]::NewGuid().ToString("N"))
-            $extractDir = Join-Path $shardWorkDir "extracted"
-            New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
-            try {
-                $extractedTargetDir = Join-Path $extractDir "target"
-                $extractedNextestDir = Join-Path $extractedTargetDir "nextest"
-                $cargoMetadataPath = Join-Path $extractedNextestDir "cargo-metadata.json"
-                $binariesMetadataPath = Join-Path $extractedNextestDir "binaries-metadata.json"
-                $usedPrecomputedTestList = $false
-                if ($TestListJson -ne "") {
-                    if (-not (Test-Path -LiteralPath $TestListJson -PathType Leaf)) {
-                        throw "Precomputed nextest list not found: $TestListJson"
-                    }
-                    $listJson = [IO.File]::ReadAllText($TestListJson)
-                    $usedPrecomputedTestList = $true
-                } else {
-                    $listJson = (cargo-nextest nextest list --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --profile ci-windows-shard -E "not test(/prop_/)" --message-format json | Out-String)
-                    if ($LASTEXITCODE -ne 0) {
-                        Write-Host "FAILED: cargo nextest list (archive, Windows PR core crates)$prCoreShardSuffix" -ForegroundColor Red
-                        exit $LASTEXITCODE
-                    }
-                }
-                $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
-                $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
-                $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
-                Write-Host "==> PR core shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
-                $shardConfigPath = Join-Path $shardWorkDir "nextest-pr-core-shard.toml"
-                New-CombinedShardNextestConfig -AssignedTests $partition.AssignedTests -workspaceRoot $workspaceRoot -outputPath $shardConfigPath
-                if ($usedPrecomputedTestList) {
-                    Step-TestRun "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
-                } else {
-                    Step-TestRun "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" { cargo-nextest nextest run --cargo-metadata $cargoMetadataPath --binaries-metadata $binariesMetadataPath --target-dir-remap $extractedTargetDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
-                }
-            } finally {
-                if ($JunitOutput -ne "") {
-                    $junitCandidates = @(
-                        (Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot "target") "nextest") "ci-windows-shard-combined") "junit.xml"),
-                        (Join-Path (Join-Path (Join-Path (Join-Path $extractDir "target") "nextest") "ci-windows-shard-combined") "junit.xml")
-                    )
-                    foreach ($junitSrc in $junitCandidates) {
-                        if (Test-Path -LiteralPath $junitSrc -PathType Leaf) {
-                            $junitParent = Split-Path -Parent $JunitOutput
-                            if ($junitParent -and -not (Test-Path -LiteralPath $junitParent)) {
-                                New-Item -ItemType Directory -Force -Path $junitParent | Out-Null
-                            }
-                            Copy-Item -LiteralPath $junitSrc -Destination $JunitOutput -Force
-                            break
-                        }
-                    }
-                }
-                Remove-Item -LiteralPath $shardWorkDir -Recurse -Force -ErrorAction SilentlyContinue
-            }
+            Invoke-WeightedArchiveShard `
+                -WorkPrefix "nextest-pr-core-extract-" -ConfigName "nextest-pr-core-shard.toml" `
+                -LogLabel "PR core shard" `
+                -StepLabel "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" `
+                -ListFailLabel "cargo nextest list (archive, Windows PR core crates)$prCoreShardSuffix" `
+                -ListFilterArgs @("-E", "not test(/prop_/)")
         } else {
             Step-TestRun "cargo nextest run (Windows PR core crates)$prCoreShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @prCorePartitionArgs @prCorePackages @featureArgs -E "not test(/prop_/)" }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
@@ -2731,116 +2738,35 @@ try {
         $workspaceRoot = (Get-Location).Path
         $extractBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
         if ($ArchiveFile -ne "") {
-            if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) {
-                throw "Nextest archive not found: $ArchiveFile"
-            }
-            $shardWorkDir = Join-Path $extractBase ("nextest-extract-" + [Guid]::NewGuid().ToString("N"))
-            $extractDir = Join-Path $shardWorkDir "extracted"
-            New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
-            try {
-                $extractedTargetDir = Join-Path $extractDir "target"
-                $extractedNextestDir = Join-Path $extractedTargetDir "nextest"
-                $cargoMetadataPath = Join-Path $extractedNextestDir "cargo-metadata.json"
-                $binariesMetadataPath = Join-Path $extractedNextestDir "binaries-metadata.json"
-                if ($CiShardCount -eq 8) {
-                    $usedPrecomputedTestList = $false
-                    if ($TestListJson -ne "") {
-                        if (-not (Test-Path -LiteralPath $TestListJson -PathType Leaf)) {
-                            throw "Precomputed nextest list not found: $TestListJson"
-                        }
-                        $listJson = [IO.File]::ReadAllText($TestListJson)
-                        $usedPrecomputedTestList = $true
-                    } else {
-                        $listJson = (cargo-nextest nextest list --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --profile ci-windows-shard --message-format json | Out-String)
-                        if ($LASTEXITCODE -ne 0) {
-                            Write-Host "FAILED: cargo nextest list (archive)$nextestShardSuffix" -ForegroundColor Red
-                            exit $LASTEXITCODE
-                        }
-                    }
-                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
-                    $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
-                    $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
-                    Write-Host "==> shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
-                    $preflight = Get-ShardPreflightRequirements -AssignedTests $partition.AssignedTests
-                    if ($preflight.NeedsOfflineMetadata) {
-                        if ($hasPrecomputedFirewallGraph) {
-                            Write-Host "==> using precomputed firewall graph; skipping offline cargo metadata check" -ForegroundColor Cyan
-                        } else {
-                            throw "Shard $CiShard/$CiShardCount received pqvcs-build-firewall tests (NeedsOfflineMetadata=True) without a precomputed firewall graph (-FirewallGraphJson / PQVCS_FIREWALL_PRECOMPUTED_GRAPH); prebuilt archive shards run without a Rust toolchain."
-                        }
-                    } else {
-                        Write-Host "==> shard $CiShard/$CiShardCount has no pqvcs-build-firewall tests; skipping offline cargo metadata check" -ForegroundColor Cyan
-                    }
-                    if ($preflight.NeedsM7OfflineProbe) {
-                        Invoke-M7OfflinePreflightProbe
-                    } else {
-                        Write-Host "==> shard $CiShard/$CiShardCount has no pqvcs-server-sim offline tests; skipping M7 offline isolation preflight probe" -ForegroundColor Cyan
-                    }
-                    $shardConfigPath = Join-Path $shardWorkDir "nextest-shard.toml"
-                    New-CombinedShardNextestConfig -AssignedTests $partition.AssignedTests -workspaceRoot $workspaceRoot -outputPath $shardConfigPath
-                    try {
-                        $env:ORD_TEST_WORKERS = $shardTestWorkers
-                        if ($usedPrecomputedTestList) {
-                            Step-TestRun "cargo nextest run (archive)$nextestShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
-                        } else {
-                            Step-TestRun "cargo nextest run (archive)$nextestShardSuffix" { cargo-nextest nextest run --cargo-metadata $cargoMetadataPath --binaries-metadata $binariesMetadataPath --target-dir-remap $extractedTargetDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
-                        }
-                    } finally {
-                        if ($hadOrdTestWorkers) {
-                            $env:ORD_TEST_WORKERS = $originalOrdTestWorkers
-                        } else {
-                            Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue
-                        }
-                    }
-                } else {
+            if ($CiShardCount -eq 8) {
+                Invoke-WeightedArchiveShard `
+                    -WorkPrefix "nextest-extract-" -ConfigName "nextest-shard.toml" `
+                    -LogLabel "shard" -StepLabel "cargo nextest run (archive)$nextestShardSuffix" `
+                    -ListFailLabel "cargo nextest list (archive)$nextestShardSuffix" `
+                    -CheckPreflight -OrdTestWorkers $shardTestWorkers
+            } else {
+                if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) { throw "Nextest archive not found: $ArchiveFile" }
+                $shardWorkDir = Join-Path $extractBase ("nextest-extract-" + [Guid]::NewGuid().ToString("N"))
+                $extractDir = Join-Path $shardWorkDir "extracted"
+                New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+                try {
                     try {
                         $env:ORD_TEST_WORKERS = $shardTestWorkers
                         Step-TestRun "cargo nextest run (archive)$nextestShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --profile ci-windows-shard @nextestShardPartitionArgs }
                     } finally {
-                        if ($hadOrdTestWorkers) {
-                            $env:ORD_TEST_WORKERS = $originalOrdTestWorkers
-                        } else {
-                            Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue
-                        }
+                        if ($hadOrdTestWorkers) { $env:ORD_TEST_WORKERS = $originalOrdTestWorkers } else { Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue }
                     }
-                }
-            } finally {
-                if ($JunitOutput -ne "") {
-                    $junitCandidates = @(
-                        (Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot "target") "nextest") "ci-windows-shard-combined") "junit.xml"),
-                        (Join-Path (Join-Path (Join-Path (Join-Path $extractDir "target") "nextest") "ci-windows-shard-combined") "junit.xml"),
+                } finally {
+                    Copy-ShardJunitOutput @(
                         (Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot "target") "nextest") "ci-windows-shard") "junit.xml"),
                         (Join-Path (Join-Path (Join-Path (Join-Path $extractDir "target") "nextest") "ci-windows-shard") "junit.xml")
                     )
-                    foreach ($junitSrc in $junitCandidates) {
-                        if (Test-Path -LiteralPath $junitSrc -PathType Leaf) {
-                            $junitParent = Split-Path -Parent $JunitOutput
-                            if ($junitParent -and -not (Test-Path -LiteralPath $junitParent)) {
-                                New-Item -ItemType Directory -Force -Path $junitParent | Out-Null
-                            }
-                            Copy-Item -LiteralPath $junitSrc -Destination $JunitOutput -Force
-                            break
-                        }
-                    }
+                    Remove-Item -LiteralPath $shardWorkDir -Recurse -Force -ErrorAction SilentlyContinue
                 }
-                Remove-Item -LiteralPath $shardWorkDir -Recurse -Force -ErrorAction SilentlyContinue
             }
         } else {
             $shardConfigDir = $null
             try {
-                $e5ExcludeArgs = @(
-                    "--exclude", "pqvcs-server-admission",
-                    "--exclude", "pqvcs-server-concealment",
-                    "--exclude", "pqvcs-server-foundation",
-                    "--exclude", "pqvcs-server-governance",
-                    "--exclude", "pqvcs-server-hosted",
-                    "--exclude", "pqvcs-server-identity",
-                    "--exclude", "pqvcs-server-ops",
-                    "--exclude", "pqvcs-server-proofs",
-                    "--exclude", "pqvcs-server-qualification",
-                    "--exclude", "pqvcs-e5-test-adapter",
-                    "--exclude", "pqvcs-feature-qualification-adapter"
-                )
                 if ($CiShardCount -eq 8) {
                     $shardConfigDir = Join-Path $extractBase ("nextest-shard-config-" + [Guid]::NewGuid().ToString("N"))
                     New-Item -ItemType Directory -Force -Path $shardConfigDir | Out-Null
@@ -2872,23 +2798,11 @@ try {
                 if ($JunitOutput -ne "") {
                     $junitTargetBase = if ($env:CARGO_TARGET_DIR) {
                         if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path $workspaceRoot $env:CARGO_TARGET_DIR)) }
-                    } else {
-                        Join-Path $workspaceRoot "target"
-                    }
-                    $junitCandidates = @(
+                    } else { Join-Path $workspaceRoot "target" }
+                    Copy-ShardJunitOutput @(
                         (Join-Path (Join-Path (Join-Path $junitTargetBase "nextest") "ci-windows-shard-combined") "junit.xml"),
                         (Join-Path (Join-Path (Join-Path $junitTargetBase "nextest") "ci-windows-shard") "junit.xml")
                     )
-                    foreach ($junitSrc in $junitCandidates) {
-                        if (Test-Path -LiteralPath $junitSrc -PathType Leaf) {
-                            $junitParent = Split-Path -Parent $JunitOutput
-                            if ($junitParent -and -not (Test-Path -LiteralPath $junitParent)) {
-                                New-Item -ItemType Directory -Force -Path $junitParent | Out-Null
-                            }
-                            Copy-Item -LiteralPath $junitSrc -Destination $JunitOutput -Force
-                            break
-                        }
-                    }
                 }
                 if ($hadOrdTestWorkers) {
                     $env:ORD_TEST_WORKERS = $originalOrdTestWorkers
