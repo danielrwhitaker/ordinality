@@ -295,6 +295,96 @@ impl KeyStore {
         self.load_optional_with(entry, SecretKey::metadata_from_text)
     }
 
+    /// Loads only the `(KeyId, SigAlgorithm)` metadata of `entry` and confirms
+    /// its durability barrier, or returns `Ok(None)` if `entry` does not exist.
+    ///
+    /// On Unix, opens and validates the private key directory once, reads
+    /// `entry` via `openat`, and checks the `<entry>.durable` confirmation
+    /// marker through that same verified directory descriptor before falling
+    /// back to directory and ancestry flushes when unconfirmed. Enforces the
+    /// same symlink, permission, ownership, framing, and `ContextUnavailable`
+    /// checks as [`load_metadata`](Self::load_metadata) and
+    /// [`confirm_durability_for`](Self::confirm_durability_for).
+    pub fn load_metadata_confirmed(
+        &self,
+        entry: &str,
+    ) -> Result<Option<(KeyId, SigAlgorithm)>, KeyStoreError> {
+        #[cfg(unix)]
+        {
+            self.load_metadata_confirmed_unix(entry)
+        }
+        #[cfg(not(unix))]
+        {
+            let Some((key_id, alg)) = self.load_metadata(entry)? else {
+                return Ok(None);
+            };
+            self.confirm_durability_for(entry, key_id)?;
+            Ok(Some((key_id, alg)))
+        }
+    }
+
+    #[cfg(unix)]
+    fn load_metadata_confirmed_unix(
+        &self,
+        entry: &str,
+    ) -> Result<Option<(KeyId, SigAlgorithm)>, KeyStoreError> {
+        use rustix::fs::{open, openat, Mode, OFlags};
+        use rustix::io::Errno;
+
+        let dir_file = match open(
+            &self.dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => File::from(fd),
+            Err(Errno::NOENT) => return Ok(None),
+            Err(source) => return Err(io_error(&self.dir, source.into())),
+        };
+
+        let entry_fd = match openat(
+            &dir_file,
+            entry,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => Ok(File::from(fd)),
+            Err(Errno::NOENT) => return Ok(None),
+            Err(source) => Err(unreadable(entry, source.into())),
+        };
+
+        let euid = rustix::process::geteuid().as_raw();
+        let dir_meta = dir_file
+            .metadata()
+            .map_err(|source| io_error(&self.dir, source))?;
+        check_private_unix(&self.dir, &dir_meta, euid)?;
+
+        let file = entry_fd?;
+        let path = self.path(entry);
+        let damaged = || KeyStoreError::Damaged {
+            entry: entry.to_owned(),
+        };
+        let metadata = file
+            .metadata()
+            .map_err(|source| unreadable(entry, source))?;
+        let (mut file, meta) =
+            require_regular_file(file, metadata).map_err(|source| unreadable(entry, source))?;
+        check_private_unix(&path, &meta, euid)?;
+        let bytes = read_key_from_file(&mut file)
+            .map_err(|source| unreadable(entry, source))?
+            .ok_or_else(damaged)?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| damaged())?;
+        let (key_id, alg) = match SecretKey::metadata_from_text(text) {
+            Ok(loaded) => loaded,
+            // An RFC-bound key in an Interim_Build is not damage.
+            Err(KernelError::ContextUnavailable) => {
+                return Err(KernelError::ContextUnavailable.into());
+            }
+            Err(_) => return Err(damaged()),
+        };
+        self.confirm_durability_for_in_dir(&dir_file, entry, key_id, euid)?;
+        Ok(Some((key_id, alg)))
+    }
+
     /// Loads `entry` and returns its validated [`KeyPair`], or `None` if it
     /// doesn't exist. Checks the directory's and the file's permissions first
     /// on Unix, and drops and zeroizes the decoded [`SecretKey`] before

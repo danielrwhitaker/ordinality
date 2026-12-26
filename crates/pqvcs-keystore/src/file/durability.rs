@@ -8,14 +8,13 @@ use std::path::Path;
 use pqvcs_kernel::atomic_rename::rename_with_retry;
 use pqvcs_kernel::crypto::KeyId;
 
-use super::{
-    check_private, create_private, create_temp, io_error, rename_no_replace, sync_dir_and_parents,
-    KeyStore,
-};
 #[cfg(not(unix))]
-use super::{check_private_dir, open_regular_nofollow};
+use super::{check_private, check_private_dir, open_regular_nofollow};
 #[cfg(unix)]
-use super::{open_private_dir, require_regular_file};
+use super::{check_private_unix, open_private_dir, require_regular_file};
+use super::{
+    create_private, create_temp, io_error, rename_no_replace, sync_dir_and_parents, KeyStore,
+};
 use crate::error::KeyStoreError;
 
 /// Magic header for a per-entry durability confirmation marker.
@@ -41,6 +40,27 @@ impl KeyStore {
         if self.is_durability_confirmed(entry, key_id) {
             return Ok(());
         }
+        self.flush_and_record_durability(entry, key_id)
+    }
+
+    /// Like [`confirm_durability_for`](Self::confirm_durability_for), checking
+    /// the confirmation marker through an already-opened and verified private
+    /// directory handle on Unix.
+    #[cfg(unix)]
+    pub(super) fn confirm_durability_for_in_dir(
+        &self,
+        dir_file: &File,
+        entry: &str,
+        key_id: KeyId,
+        expected_uid: u32,
+    ) -> Result<(), KeyStoreError> {
+        if self.is_durability_confirmed_in_dir(dir_file, entry, key_id, expected_uid) {
+            return Ok(());
+        }
+        self.flush_and_record_durability(entry, key_id)
+    }
+
+    fn flush_and_record_durability(&self, entry: &str, key_id: KeyId) -> Result<(), KeyStoreError> {
         sync_dir_and_parents(&self.dir).map_err(|(_path, source)| {
             KeyStoreError::PublicationUncertain {
                 entry: entry.to_owned(),
@@ -59,6 +79,26 @@ impl KeyStore {
         let marker_name = durability_marker_name(entry);
         let marker_path = self.dir.join(&marker_name);
         let Ok(Some(bytes)) = read_private_marker(&self.dir, &marker_name, &marker_path) else {
+            return false;
+        };
+        bytes == format_durability_marker(key_id).as_bytes()
+    }
+
+    /// Like [`is_durability_confirmed`](Self::is_durability_confirmed), reading
+    /// the marker relative to an already-verified directory descriptor.
+    #[cfg(unix)]
+    pub(super) fn is_durability_confirmed_in_dir(
+        &self,
+        dir_file: &File,
+        entry: &str,
+        key_id: KeyId,
+        expected_uid: u32,
+    ) -> bool {
+        let marker_name = durability_marker_name(entry);
+        let marker_path = self.dir.join(&marker_name);
+        let Ok(Some(bytes)) =
+            read_private_marker_at(dir_file, &marker_name, &marker_path, expected_uid)
+        else {
             return false;
         };
         bytes == format_durability_marker(key_id).as_bytes()
@@ -134,12 +174,23 @@ fn read_private_marker(
     marker_name: &str,
     path: &Path,
 ) -> Result<Option<Vec<u8>>, KeyStoreError> {
+    let dir_file = open_private_dir(dir)?;
+    let expected_uid = rustix::process::geteuid().as_raw();
+    read_private_marker_at(&dir_file, marker_name, path, expected_uid)
+}
+
+#[cfg(unix)]
+fn read_private_marker_at(
+    dir_file: &File,
+    marker_name: &str,
+    path: &Path,
+    expected_uid: u32,
+) -> Result<Option<Vec<u8>>, KeyStoreError> {
     use rustix::fs::{openat, Mode, OFlags};
 
-    let dir_file = open_private_dir(dir)?;
     let file = File::from(
         openat(
-            &dir_file,
+            dir_file,
             marker_name,
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
@@ -149,7 +200,7 @@ fn read_private_marker(
     let metadata = file.metadata().map_err(|source| io_error(path, source))?;
     let (mut file, meta) =
         require_regular_file(file, metadata).map_err(|source| io_error(path, source))?;
-    check_private(path, &meta)?;
+    check_private_unix(path, &meta, expected_uid)?;
     read_bounded_from_file(&mut file, MAX_DURABILITY_MARKER_LEN)
         .map_err(|source| io_error(path, source))
 }

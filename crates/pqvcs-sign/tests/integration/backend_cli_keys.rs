@@ -357,18 +357,29 @@ fn ci_uses_an_existing_laptop_key() {
 #[test]
 fn a_damaged_key_file_is_reported_and_left_alone() {
     let (_, good) = new_key(Profile::Strict);
-    let mut flipped = good.clone().into_bytes();
-    let last = flipped.len() - 1;
-    flipped[last] = if flipped[last] == b'0' { b'1' } else { b'0' };
-    let cases: Vec<Vec<u8>> = vec![
+    let mut flipped_framing = good.clone().into_bytes();
+    let tag_pos = "pqvcs-secret-key-v1:".len();
+    flipped_framing[tag_pos] = if flipped_framing[tag_pos] == b'0' {
+        b'1'
+    } else {
+        b'0'
+    };
+    let mut flipped_key_id = good.clone().into_bytes();
+    let last = flipped_key_id.len() - 1;
+    flipped_key_id[last] = if flipped_key_id[last] == b'0' {
+        b'1'
+    } else {
+        b'0'
+    };
+    let metadata_cases: Vec<Vec<u8>> = vec![
         Vec::new(),
         b"pqvcs-secret-key-v1:zz\n".to_vec(),
         good.as_bytes()[..good.len() / 2].to_vec(),
-        flipped,
+        flipped_framing,
         vec![0xff; 40],
         vec![b'a'; 600],
     ];
-    for bytes in cases {
+    for bytes in metadata_cases {
         let tool = Tool::new("keys-damaged");
         let dir = default_store(&tool);
         std::fs::create_dir_all(&dir).unwrap();
@@ -385,6 +396,25 @@ fn a_damaged_key_file_is_reported_and_left_alone() {
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     }
+
+    // Tampered Key_ID with valid framing is caught by full key-pair validation on `sign`.
+    let tool = Tool::new("keys-damaged-id");
+    let dir = default_store(&tool);
+    std::fs::create_dir_all(&dir).unwrap();
+    set_mode(&dir, 0o700);
+    let file = dir.join("signing-key");
+    write_private(&file, &flipped_key_id);
+    let artifact = tool.dir().join("artifact.bin");
+    std::fs::write(&artifact, b"hello").unwrap();
+    let out = tool.command(["sign"]).arg(&artifact).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains(&file.display().to_string()), "{err}");
+    assert!(err.contains("damaged or incomplete"), "{err}");
+    assert!(err.contains("delete it"), "{err}");
+    assert!(!err.contains(&good), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), flipped_key_id);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
 #[test]
@@ -419,12 +449,20 @@ fn selection_order_is_key_file_then_environment_then_laptop_key() {
 #[test]
 fn an_empty_or_invalid_environment_key_never_falls_back() {
     let (_, good) = new_key(Profile::Strict);
-    let mut bad = good.clone().into_bytes();
-    let i = bad.len() - 3;
-    bad[i] = if bad[i] == b'a' { b'b' } else { b'a' };
-    let bad = String::from_utf8(bad).unwrap();
+    let mut bad_framing = good.clone().into_bytes();
+    let tag_pos = "pqvcs-secret-key-v1:".len();
+    bad_framing[tag_pos] = if bad_framing[tag_pos] == b'a' {
+        b'b'
+    } else {
+        b'a'
+    };
+    let bad_framing = String::from_utf8(bad_framing).unwrap();
+    let mut bad_key_id = good.clone().into_bytes();
+    let i = bad_key_id.len() - 3;
+    bad_key_id[i] = if bad_key_id[i] == b'a' { b'b' } else { b'a' };
+    let bad_key_id = String::from_utf8(bad_key_id).unwrap();
     let upper = good.to_uppercase();
-    for value in ["", bad.as_str(), upper.as_str(), "not a key"] {
+    for value in ["", bad_framing.as_str(), upper.as_str(), "not a key"] {
         let tool = Tool::new("keys-env-bad");
         let out = tool
             .command(["key"])
@@ -435,11 +473,29 @@ fn an_empty_or_invalid_environment_key_never_falls_back() {
         let err = stderr(&out);
         assert!(err.contains("secret key error"), "{err}");
         assert!(err.contains("PQVCS_SIGNING_KEY"), "{err}");
-        assert!(!err.contains(&good) && !err.contains(&bad), "{err}");
-        assert!(!stdout(&out).contains(&bad));
+        assert!(!err.contains(&good) && !err.contains(&bad_framing), "{err}");
+        assert!(!stdout(&out).contains(&bad_framing));
         // No laptop key was created or used instead.
         assert!(!default_store(&tool).exists());
     }
+
+    // Tampered Key_ID with valid framing is caught by full key-pair validation on `sign`.
+    let tool = Tool::new("keys-env-bad-id");
+    let artifact = tool.dir().join("artifact.bin");
+    std::fs::write(&artifact, b"hello").unwrap();
+    let out = tool
+        .command(["sign"])
+        .arg(&artifact)
+        .env("PQVCS_SIGNING_KEY", &bad_key_id)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(err.contains("secret key error"), "{err}");
+    assert!(err.contains("PQVCS_SIGNING_KEY"), "{err}");
+    assert!(!err.contains(&good) && !err.contains(&bad_key_id), "{err}");
+    assert!(!stdout(&out).contains(&bad_key_id));
+    assert!(!default_store(&tool).exists());
 }
 
 #[test]
