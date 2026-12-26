@@ -1,4 +1,3 @@
-use crate::common::{config, digest, domain, genesis_pin, log_id, repo_log_id};
 use pqvcs_server_error::error::{DomainError, RefusalReason};
 use pqvcs_server_foundation::config::{
     AuthorityEra, ConfigInsertion, ExternalLogPin, LogConfig, LogConfigBook, LogKind, Profile,
@@ -13,6 +12,7 @@ use pqvcs_server_governance::machine::{
 use pqvcs_server_ops::unpublished_work::{
     HeadroomCharge, ObligationId, ObligationInput, ObligationKind, WorkCharge,
 };
+use pqvcs_server_sim_test_support::{config, digest, domain, genesis_pin, log_id, repo_log_id};
 
 fn variant_config(
     domain_byte: u8,

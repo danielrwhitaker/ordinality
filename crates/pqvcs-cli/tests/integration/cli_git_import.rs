@@ -12,7 +12,7 @@ mod tests {
     use pqvcs_kernel::store::ObjectStore;
 
     use crate::cli_git_colocate::{git_ok, git_sync_ids, ok, ord_command};
-    use crate::git_common::git;
+    use pqvcs_cli_test_support::git::git;
     use pqvcs_cli_test_support::git::{
         colocated_repo, colocated_with_save_repo, init_git, RepoTemplate,
     };
