@@ -18,3 +18,6 @@ mldsa-context = ["pqvcs-cli-core/mldsa-context", "pqvcs-kernel/mldsa-context"]
 [dependencies]
 pqvcs-cli-core = { path = "../pqvcs-cli-core", default-features = false }
 pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
+
+[lints]
+workspace = true

@@ -2,10 +2,13 @@
 //!
 //! Uses standard Git `.lock` files (`O_CREAT | O_EXCL`), verifies expected old
 //! values under the locks, atomically renames updated refs into place, and
-//! appends byte-compatible reflog entries. Any unsupported scenario (reftable,
-//! linked worktrees, case-insensitive filesystems, deletions with
-//! `packed-refs`, lock contention, or malformed ref files) falls back to the
-//! existing `git update-ref --stdin -z` subprocess path.
+//! appends byte-compatible reflog entries. Shared refs, `packed-refs`, and
+//! per-ref logs are routed through `common_dir`, while `HEAD` and `logs/HEAD`
+//! use `git_dir` so linked worktrees are handled in process. Any unsupported
+//! scenario (reftable, case-folded collisions or mixed-case `HEAD` on
+//! `core.ignorecase=true` repos, deletions of refs present in `packed-refs`,
+//! lock contention, or malformed ref files) falls back to the existing
+//! `git update-ref --stdin -z` subprocess path.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
@@ -21,9 +24,11 @@ use super::super::binary::Git;
 use super::super::config::{GitConfig, RefStorage};
 use super::txn::head_link_matches;
 use super::{
-    byte_lines, files_ignorecase, loose_ref_path, packed_refs, parse_git_id, valid_head_ref_name,
-    HeadLink, HeadUpdate, RefError, RefUpdate, MAX_PACKED_REFS_BYTES, MAX_REF_FILE_BYTES,
+    byte_lines, exact_loose_ref_spelling, files_ignorecase, find_folded_ref, loose_ref_path,
+    packed_refs, parse_git_id, valid_head_ref_name, HeadLink, HeadUpdate, RefError, RefUpdate,
+    MAX_PACKED_REFS_BYTES, MAX_REF_FILE_BYTES,
 };
+use pqvcs_cli_core::wc::portable::fold_key;
 use pqvcs_cli_core::CliError;
 
 /// Outcome of attempting an in-process `RefStorage::Files` ref transaction.
@@ -31,8 +36,8 @@ pub(super) enum FilesTxnOutcome {
     /// All ref and `HEAD` updates were applied atomically in process.
     Applied,
     /// The transaction could not be handled in process (e.g. `packed-refs`
-    /// deletion, lock contention, linked worktree, or unsupported config) and
-    /// must fall back to the `git` subprocess path.
+    /// deletion, case-folded collision, lock contention, or unsupported config)
+    /// and must fall back to the `git` subprocess path.
     FallbackToGit,
 }
 
@@ -200,9 +205,9 @@ fn read_head_link_raw(git_dir: &Path, format: ObjectFormat) -> Result<Option<Hea
 }
 
 /// Checks whether creating `name` would collide with an existing directory
-/// entry or ancestor regular file under `git_dir` (Git D/F conflict).
-fn has_loose_df_conflict(git_dir: &Path, name: &[u8]) -> Result<bool, CliError> {
-    let mut cur = git_dir.to_path_buf();
+/// entry or ancestor regular file under `common_dir` (Git D/F conflict).
+fn has_loose_df_conflict(common_dir: &Path, name: &[u8]) -> Result<bool, CliError> {
+    let mut cur = common_dir.to_path_buf();
     let components: Vec<&[u8]> = name.split(|&b| b == b'/').collect();
     for (i, comp) in components.iter().enumerate() {
         let Some(os) = super::os_name(comp) else {
@@ -251,11 +256,88 @@ fn has_packed_df_conflict(packed: &BTreeMap<Vec<u8>, GitId>, name: &[u8]) -> boo
     false
 }
 
+fn has_folded_packed_df_conflict(packed: &BTreeMap<Vec<u8>, GitId>, name: &[u8]) -> bool {
+    let folded_name = fold_key(name);
+    for existing in packed.keys() {
+        let folded_existing = fold_key(existing);
+        if folded_existing.len() > folded_name.len()
+            && folded_existing.starts_with(&folded_name)
+            && folded_existing.get(folded_name.len()) == Some(&b'/')
+        {
+            return true;
+        }
+        if folded_name.len() > folded_existing.len()
+            && folded_name.starts_with(&folded_existing)
+            && folded_name.get(folded_existing.len()) == Some(&b'/')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when an existing loose ref or directory component under
+/// `common_dir` collides case-insensitively with `name` using different
+/// on-disk spelling.
+fn has_case_colliding_loose_ref(common_dir: &Path, name: &[u8]) -> Result<bool, CliError> {
+    let target_path = loose_ref_path(common_dir, name)?;
+    match fs::symlink_metadata(&target_path) {
+        Ok(_) => {
+            if !exact_loose_ref_spelling(common_dir, name)? {
+                return Ok(true);
+            }
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) => {}
+        Err(e) => return Err(CliError::io(&target_path, e)),
+    }
+
+    let mut dir = common_dir.to_path_buf();
+    for component in name.split(|&b| b == b'/') {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(false);
+            }
+            Err(e) => return Err(CliError::io(&dir, e)),
+        };
+        let wanted_folded = fold_key(component);
+        let mut exact_exists = false;
+        for entry in entries {
+            let entry = entry.map_err(|e| CliError::io(&dir, e))?;
+            let Some(entry_bytes) = super::os_bytes(&entry.file_name()) else {
+                continue;
+            };
+            if entry_bytes == component {
+                exact_exists = true;
+            } else if fold_key(&entry_bytes) == wanted_folded {
+                return Ok(true);
+            }
+        }
+        if !exact_exists {
+            return Ok(false);
+        }
+        let Some(os) = super::os_name(component) else {
+            return Err(CliError::GitData("Git ref name is not representable"));
+        };
+        dir.push(os);
+    }
+    Ok(false)
+}
+
 fn load_packed_refs_if_present(
-    git_dir: &Path,
+    common_dir: &Path,
     format: ObjectFormat,
 ) -> Result<Option<BTreeMap<Vec<u8>, GitId>>, CliError> {
-    let packed_path = git_dir.join("packed-refs");
+    let packed_path = common_dir.join("packed-refs");
     match read_bounded(&packed_path, MAX_PACKED_REFS_BYTES) {
         Ok(BoundedFile::Bytes(data)) => match packed_refs(&data, format) {
             Ok((refs, _)) => Ok(Some(refs)),
@@ -277,14 +359,14 @@ pub(super) fn try_apply_files_transaction(
     reason: &str,
 ) -> Result<FilesTxnOutcome, RefError> {
     if !matches!(cfg.ref_storage, RefStorage::Files)
-        || git.git_dir() != git.common_dir()
-        || files_ignorecase(cfg)
         || crate::git::binary::has_executable_override()
     {
         return Ok(FilesTxnOutcome::FallbackToGit);
     }
 
     let git_dir = git.git_dir();
+    let common_dir = git.common_dir();
+    let ignorecase = files_ignorecase(cfg);
 
     // Validate HEAD target ref name before acquiring any locks.
     if let Some(h) = head
@@ -296,11 +378,18 @@ pub(super) fn try_apply_files_transaction(
         )));
     }
 
-    // Reject duplicate ref names in a single transaction by falling back.
+    // Reject duplicate ref names (or folded duplicates on ignorecase repos)
+    // in a single transaction by falling back.
     let mut seen_names = HashSet::with_capacity(updates.len());
+    let mut seen_folded = ignorecase.then(|| HashSet::with_capacity(updates.len()));
     let mut has_deletions = false;
     for u in updates {
         if !seen_names.insert(u.name.as_slice()) {
+            return Ok(FilesTxnOutcome::FallbackToGit);
+        }
+        if let Some(folded) = seen_folded.as_mut()
+            && !folded.insert(fold_key(&u.name))
+        {
             return Ok(FilesTxnOutcome::FallbackToGit);
         }
         if u.new.is_none() && u.old.is_some() {
@@ -308,22 +397,47 @@ pub(super) fn try_apply_files_transaction(
         }
     }
 
-    // Load packed-refs if present. If there are deletions and packed-refs
-    // exists, fall back to Git so packed-refs rewriting stays exact.
-    let packed_path = git_dir.join("packed-refs");
-    if has_deletions && packed_path.try_exists().unwrap_or(true) {
-        return Ok(FilesTxnOutcome::FallbackToGit);
-    }
-
+    // Load packed-refs from common_dir before checking whether any deletion
+    // targets a packed ref.
     let Some(packed) =
-        load_packed_refs_if_present(git_dir, cfg.object_format).map_err(RefError::Cli)?
+        load_packed_refs_if_present(common_dir, cfg.object_format).map_err(RefError::Cli)?
     else {
         return Ok(FilesTxnOutcome::FallbackToGit);
     };
 
+    if has_deletions {
+        let deletes_packed = updates.iter().any(|u| {
+            u.new.is_none()
+                && u.old.is_some()
+                && (packed.contains_key(&u.name)
+                    || (ignorecase && find_folded_ref(&packed, &u.name).is_some()))
+        });
+        if deletes_packed {
+            return Ok(FilesTxnOutcome::FallbackToGit);
+        }
+    }
+
     // Sort update references by ref name for deterministic lock ordering.
     let mut sorted_updates: Vec<&RefUpdate> = updates.iter().collect();
     sorted_updates.sort_by(|a, b| a.name.cmp(&b.name));
+
+    if ignorecase {
+        for &update in &sorted_updates {
+            let wanted = fold_key(&update.name);
+            if packed
+                .keys()
+                .any(|name| name.as_slice() != update.name.as_slice() && fold_key(name) == wanted)
+            {
+                return Ok(FilesTxnOutcome::FallbackToGit);
+            }
+            if update.old.is_none() && has_folded_packed_df_conflict(&packed, &update.name) {
+                return Ok(FilesTxnOutcome::FallbackToGit);
+            }
+            if has_case_colliding_loose_ref(common_dir, &update.name).map_err(RefError::Cli)? {
+                return Ok(FilesTxnOutcome::FallbackToGit);
+            }
+        }
+    }
 
     // Step 1: Acquire HEAD.lock (if requested) and all ref .lock files.
     let mut head_lock = if head.is_some() {
@@ -337,13 +451,13 @@ pub(super) fn try_apply_files_transaction(
 
     let mut ref_locks: Vec<(&RefUpdate, LockFile)> = Vec::with_capacity(sorted_updates.len());
     for &update in &sorted_updates {
-        if has_loose_df_conflict(git_dir, &update.name).map_err(RefError::Cli)? {
+        if has_loose_df_conflict(common_dir, &update.name).map_err(RefError::Cli)? {
             return Err(RefError::Moved);
         }
         if update.old.is_none() && has_packed_df_conflict(&packed, &update.name) {
             return Err(RefError::Moved);
         }
-        let target_path = loose_ref_path(git_dir, &update.name).map_err(RefError::Cli)?;
+        let target_path = loose_ref_path(common_dir, &update.name).map_err(RefError::Cli)?;
         if let Some(parent) = target_path.parent()
             && let Err(e) = fs::create_dir_all(parent)
         {
@@ -367,26 +481,46 @@ pub(super) fn try_apply_files_transaction(
         else {
             return Ok(FilesTxnOutcome::FallbackToGit);
         };
-        if let Some(h) = head
-            && !head_link_matches(&link, &h.old, false)
-        {
-            return Err(RefError::Moved);
+        if let Some(h) = head {
+            if !head_link_matches(&link, &h.old, ignorecase) {
+                return Err(RefError::Moved);
+            }
+            if ignorecase && !head_link_matches(&link, &h.old, false) {
+                return Ok(FilesTxnOutcome::FallbackToGit);
+            }
         }
         Some(link)
     } else {
-        read_head_link_raw(git_dir, cfg.object_format).map_err(RefError::Cli)?
+        let link = read_head_link_raw(git_dir, cfg.object_format).map_err(RefError::Cli)?;
+        if ignorecase
+            && let Some(HeadLink::Symbolic(branch)) = link.as_ref()
+            && updates
+                .iter()
+                .any(|u| u.name != *branch && fold_key(&u.name) == fold_key(branch))
+        {
+            return Ok(FilesTxnOutcome::FallbackToGit);
+        }
+        link
     };
 
     let mut ref_actual_old: Vec<Option<GitId>> = Vec::with_capacity(ref_locks.len());
     for &(update, ref lock) in &ref_locks {
-        let current =
-            match read_loose_ref(&lock.target_path, cfg.object_format).map_err(RefError::Cli)? {
-                LooseRefRead::Direct(id) => Some(id),
-                LooseRefRead::Missing => packed.get(&update.name).cloned(),
-                LooseRefRead::Symbolic | LooseRefRead::Malformed => {
+        let current = match read_loose_ref(&lock.target_path, cfg.object_format)
+            .map_err(RefError::Cli)?
+        {
+            LooseRefRead::Direct(id) => {
+                if ignorecase
+                    && !exact_loose_ref_spelling(common_dir, &update.name).map_err(RefError::Cli)?
+                {
                     return Ok(FilesTxnOutcome::FallbackToGit);
                 }
-            };
+                Some(id)
+            }
+            LooseRefRead::Missing => packed.get(&update.name).cloned(),
+            LooseRefRead::Symbolic | LooseRefRead::Malformed => {
+                return Ok(FilesTxnOutcome::FallbackToGit);
+            }
+        };
         if current != update.old {
             return Err(RefError::Moved);
         }
@@ -396,7 +530,7 @@ pub(super) fn try_apply_files_transaction(
     // Resolve old HEAD commit OID before modifying refs, for HEAD reflog.
     let old_head_oid = resolve_head_oid(
         current_head_link.as_ref(),
-        git_dir,
+        common_dir,
         cfg.object_format,
         &packed,
     );
@@ -470,9 +604,9 @@ pub(super) fn try_apply_files_transaction(
         let old_id = ref_actual_old.get(pos).and_then(Option::as_ref);
         match &update.new {
             Some(new_id) => {
-                if should_write_reflog(git_dir, &update.name) {
+                if should_write_reflog(common_dir, &update.name) {
                     let _ = append_reflog_entry(
-                        git_dir,
+                        common_dir,
                         &update.name,
                         cfg.object_format,
                         old_id,
@@ -485,7 +619,7 @@ pub(super) fn try_apply_files_transaction(
                 }
             }
             None if update.old.is_some() => {
-                if let Ok(log_path) = loose_ref_path(&git_dir.join("logs"), &update.name) {
+                if let Ok(log_path) = loose_ref_path(&common_dir.join("logs"), &update.name) {
                     let _ = fs::remove_file(&log_path);
                 }
             }
@@ -502,7 +636,9 @@ pub(super) fn try_apply_files_transaction(
                     .iter()
                     .find(|u| u.name == *name)
                     .map(|u| u.new.clone())
-                    .unwrap_or_else(|| resolve_ref_oid(name, git_dir, cfg.object_format, &packed)),
+                    .unwrap_or_else(|| {
+                        resolve_ref_oid(name, common_dir, cfg.object_format, &packed)
+                    }),
             };
             let _ = append_reflog_entry(
                 git_dir,
@@ -539,11 +675,11 @@ pub(super) fn try_apply_files_transaction(
 
 fn resolve_ref_oid(
     name: &[u8],
-    git_dir: &Path,
+    common_dir: &Path,
     format: ObjectFormat,
     packed: &BTreeMap<Vec<u8>, GitId>,
 ) -> Option<GitId> {
-    let path = loose_ref_path(git_dir, name).ok()?;
+    let path = loose_ref_path(common_dir, name).ok()?;
     match read_loose_ref(&path, format).ok()? {
         LooseRefRead::Direct(id) => Some(id),
         LooseRefRead::Missing => packed.get(name).cloned(),
@@ -553,24 +689,24 @@ fn resolve_ref_oid(
 
 fn resolve_head_oid(
     link: Option<&HeadLink>,
-    git_dir: &Path,
+    common_dir: &Path,
     format: ObjectFormat,
     packed: &BTreeMap<Vec<u8>, GitId>,
 ) -> Option<GitId> {
     match link? {
         HeadLink::Detached(id) => Some(id.clone()),
-        HeadLink::Symbolic(name) => resolve_ref_oid(name, git_dir, format, packed),
+        HeadLink::Symbolic(name) => resolve_ref_oid(name, common_dir, format, packed),
     }
 }
 
-fn should_write_reflog(git_dir: &Path, name: &[u8]) -> bool {
+fn should_write_reflog(common_dir: &Path, name: &[u8]) -> bool {
     if name.starts_with(b"refs/heads/")
         || name.starts_with(b"refs/remotes/")
         || name.starts_with(b"refs/notes/")
     {
         return true;
     }
-    loose_ref_path(&git_dir.join("logs"), name)
+    loose_ref_path(&common_dir.join("logs"), name)
         .ok()
         .is_some_and(|p| p.is_file())
 }

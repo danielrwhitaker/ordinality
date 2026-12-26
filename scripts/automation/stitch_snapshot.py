@@ -750,8 +750,8 @@ def build_snapshot(
         doc_drift_errors = check_context_doc_drift(repo_root, expected_hashes=doc_hashes, workspace_crates=crates, actual_hashes=doc_hashes)
         ord_cli = collect_ord_cli(repo_root, ord_bin=ord_bin)
         git = _assemble_git_state(status_proc, log_proc, log_args) if status_proc is not None else collect_git_state(repo_root, recent_commits=commit_limit)
-        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list) and len(git["recent_commits"]) > commit_limit:
-            git = {**git, "recent_commits": git["recent_commits"][:commit_limit]}
+        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list):
+            git = {**git, "recent_commits": [c if (not compact or len(c) <= 80) else c[:77] + "..." for c in git["recent_commits"][:commit_limit]]}
         dir_indexes: dict[str, dict[str, Any]] | None = None
         if ls_proc is not None:
             try:

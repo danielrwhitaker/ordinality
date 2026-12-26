@@ -712,7 +712,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
             macos_build_body,
         )
         for snippet in (
-            "cargo build --locked --workspace --all-targets",
+            "cargo build --locked --workspace --lib --bins --tests --examples",
             "cargo nextest archive",
             "compression-level: 0",
             "rust-target-macosbuild-",
@@ -734,7 +734,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         for snippet in (
             "needs: [scope]",
             "rust-target-macosclippy-",
-            "cargo clippy --locked --workspace --all-targets",
+            "cargo clippy --locked --workspace --lib --bins --tests --examples",
             "-- -D warnings",
         ):
             self.assertIn(snippet, macos_clippy_body)
@@ -886,7 +886,6 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
     def test_secondary_jobs_restore_cargo_nextest_cache_before_probing(self) -> None:
         import test_workflow_cache_keys  # noqa: E402
         test_workflow_cache_keys.assert_secondary_jobs_restore_cargo_nextest_cache(self)
-
 
 if __name__ == "__main__":
     unittest.main()
