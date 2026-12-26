@@ -53,8 +53,7 @@ pub const FD15_INPUTS_SHA256: &str =
 pub const FD15_CORPUS_SHA256: &str =
     "846b735908c98415aa48a48d58ed2de81389b69229f69cc8d13735f9c1deb44f";
 
-#[doc(hidden)]
-pub const FD15_PRODUCER_ID: &str = "fd15-python-independent";
+const FD15_PRODUCER_ID: &str = "fd15-python-independent";
 
 const AUTHORITY_EVENT_SHA256: &str =
     "5daa9aacb41c9fa4d71d73da6fc6e4ca0b553db7bf04d58fe70251fd4b345a10";

@@ -958,13 +958,10 @@ const AT13_C11: &[EvidenceId] = &[EvidenceId::At13, EvidenceId::AtC11];
 const AT13_C19: &[EvidenceId] = &[EvidenceId::At13, EvidenceId::AtC19];
 const AT_C19: &[EvidenceId] = &[EvidenceId::AtC19];
 const AT17_C19: &[EvidenceId] = &[EvidenceId::At17, EvidenceId::AtC19];
-#[doc(hidden)]
-pub const AT16: &[EvidenceId] = &[EvidenceId::At16];
-#[doc(hidden)]
-pub const AT17: &[EvidenceId] = &[EvidenceId::At17];
+const AT16: &[EvidenceId] = &[EvidenceId::At16];
+const AT17: &[EvidenceId] = &[EvidenceId::At17];
 const AT20: &[EvidenceId] = &[EvidenceId::At20];
-#[doc(hidden)]
-pub const AT16_17_C19: &[EvidenceId] = &[EvidenceId::At16, EvidenceId::At17, EvidenceId::AtC19];
+const AT16_17_C19: &[EvidenceId] = &[EvidenceId::At16, EvidenceId::At17, EvidenceId::AtC19];
 const AT16_17_20_C19: &[EvidenceId] = &[
     EvidenceId::At16,
     EvidenceId::At17,
@@ -1005,12 +1002,9 @@ fn node(
     }
 }
 
-#[doc(hidden)]
-pub const P: CasePolarity = CasePolarity::Positive;
-#[doc(hidden)]
-pub const M: CasePolarity = CasePolarity::IntendedMutant;
-#[doc(hidden)]
-pub const C: CasePolarity = CasePolarity::Composite;
+const P: CasePolarity = CasePolarity::Positive;
+const M: CasePolarity = CasePolarity::IntendedMutant;
+const C: CasePolarity = CasePolarity::Composite;
 
 fn rows(entries: &[(&'static str, CasePolarity, &'static [EvidenceId])]) -> Vec<RequiredTestCase> {
     entries

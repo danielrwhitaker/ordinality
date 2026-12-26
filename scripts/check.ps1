@@ -2248,9 +2248,7 @@ try {
                                 }
                             }
                         } *> $logPath
-                        if ($null -ne $LASTEXITCODE) {
-                            $rc = [int]$LASTEXITCODE
-                        }
+                        if ($null -ne $LASTEXITCODE) { $rc = [int]$LASTEXITCODE }
                     } catch {
                         $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
                         $rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
@@ -2263,16 +2261,11 @@ try {
                     $ErrorActionPreference = "Continue"
                     $PSNativeCommandUseErrorActionPreference = $false
                     Set-Location -LiteralPath $workRoot
-
-                    $logPath = "$prefix.log"
-                    $rcPath = "$prefix.rc"
-                    $rc = 0
+                    $logPath = "$prefix.log"; $rcPath = "$prefix.rc"; $rc = 0
                     try {
                         $global:LASTEXITCODE = 0
                         & $exe @cmdArgs *> $logPath
-                        if ($null -ne $LASTEXITCODE) {
-                            $rc = [int]$LASTEXITCODE
-                        }
+                        if ($null -ne $LASTEXITCODE) { $rc = [int]$LASTEXITCODE }
                     } catch {
                         $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
                         $rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
@@ -2333,22 +2326,12 @@ try {
         $localPreClippyBgExit = 0
         foreach ($stepItem in $localPreClippyOrderedSteps) {
             $stepExit = Write-BgStepResult $stepItem.Name $stepItem.Prefix
-            if ($stepExit -ne 0) {
-                $localPreClippyBgExit = $stepExit
-            }
+            if ($stepExit -ne 0) { $localPreClippyBgExit = $stepExit }
         }
-        if ($localClippyExit -ne 0) {
-            exit $localClippyExit
-        }
-        if ($localPreClippyBgExit -ne 0) {
-            exit $localPreClippyBgExit
-        }
-        if ($localPreClippyPoolFailed) {
-            exit 1
-        }
-    } elseif ($localClippyExit -ne 0) {
-        exit $localClippyExit
-    }
+        if ($localClippyExit -ne 0) { exit $localClippyExit }
+        if ($localPreClippyBgExit -ne 0) { exit $localPreClippyBgExit }
+        if ($localPreClippyPoolFailed) { exit 1 }
+    } elseif ($localClippyExit -ne 0) { exit $localClippyExit }
 
     function Invoke-BinaryConformanceSuites {
         $pythonCommand = Resolve-PythonCommand "the binary-dependent M8 conformance tests"

@@ -1,4 +1,5 @@
 use pqvcs_server_error::error::RefusalReason;
+use pqvcs_server_qualification::conformance_index::TAGS_PREFIX_SHA256;
 use pqvcs_server_qualification::conformance_index::{
     compile_manifest, m4_conformance_manifest, m4_conformance_manifest_ref, m4_registry_keys,
     pinned_fixture_rows, pinned_producers, ActivationRefusal, ConformanceError, EvidenceKind,
@@ -8,7 +9,8 @@ use pqvcs_server_qualification::conformance_index::{
     PRE_CODE_ADMISSION_ROWS, PRE_CODE_REGISTRY_SCHEMA_VERSION, PRE_CODE_REGISTRY_SHA256,
     REGISTRY_SCHEMA_VERSION,
 };
-use pqvcs_server_qualification::conformance_index::{FD15_PRODUCER_ID, TAGS_PREFIX_SHA256};
+
+const FD15_PRODUCER_ID: &str = "fd15-python-independent";
 
 // Feature: m4-server-core, Property AT-13/AT-C11: conformance-index positive closure and registry mutants
 

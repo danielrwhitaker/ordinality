@@ -1,12 +1,16 @@
 use pqvcs_server_qualification::e5_test_inventory::{
     compile_inventory, e5_feature_graph, m4_e5_test_inventory, m4_e5_test_inventory_ref,
-    validate_decoder_corpus_binding, ExecutionError, ExecutionIncomplete, FeatureInventory,
-    InventoryError, InventoryIncomplete, RequiredTestCase, TestExecution, TestStatus,
-    EXECUTION_SCHEMA_VERSION, INVENTORY_SCHEMA_VERSION,
+    valid_test_selector, validate_decoder_corpus_binding, CasePolarity, EvidenceId, ExecutionError,
+    ExecutionIncomplete, FeatureInventory, InventoryError, InventoryIncomplete, RequiredTestCase,
+    TestExecution, TestStatus, EXECUTION_SCHEMA_VERSION, INVENTORY_SCHEMA_VERSION,
 };
-use pqvcs_server_qualification::e5_test_inventory::{
-    valid_test_selector, AT16, AT16_17_C19, AT17, C, M, P,
-};
+
+const AT16: &[EvidenceId] = &[EvidenceId::At16];
+const AT17: &[EvidenceId] = &[EvidenceId::At17];
+const AT16_17_C19: &[EvidenceId] = &[EvidenceId::At16, EvidenceId::At17, EvidenceId::AtC19];
+const P: CasePolarity = CasePolarity::Positive;
+const M: CasePolarity = CasePolarity::IntendedMutant;
+const C: CasePolarity = CasePolarity::Composite;
 
 // Feature: m4-server-core, Property AT-17/AT-C19: E5 qualified-test inventory and execution comparison
 
