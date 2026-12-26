@@ -42,6 +42,7 @@ try:
         audit_core_suite_structure,
         audit_html_icon_and_wordmark_a11y,
         audit_prototype_html_a11y,
+        audit_target_size_rules,
     )
     from docs.prototypes.prototype_content_audit import (
         CLI_COMMAND_DIRS,
@@ -64,6 +65,7 @@ except ModuleNotFoundError:
         audit_core_suite_structure,
         audit_html_icon_and_wordmark_a11y,
         audit_prototype_html_a11y,
+        audit_target_size_rules,
     )
     from prototype_content_audit import (  # type: ignore[import-not-found,no-redef]
         CLI_COMMAND_DIRS,
@@ -756,6 +758,11 @@ def audit() -> dict[str, object]:
             a11y_errors.append(f"missing accessibility/semantic token in index.html: {required_token}")
 
     a11y_errors.extend(audit_core_suite_structure(html_text, app_js_text, layout_css_text))
+    tokens_css_path = PROTOTYPE_DIR / "tokens.css"
+    tokens_css_text = tokens_css_path.read_text(encoding="utf-8") if tokens_css_path.exists() else ""
+    styles_css_path = PROTOTYPE_DIR / "styles.css"
+    styles_css_text = styles_css_path.read_text(encoding="utf-8") if styles_css_path.exists() else ""
+    a11y_errors.extend(audit_target_size_rules(tokens_css_text, styles_css_text, app_js_text))
 
     sync_feedback_match = re.search(r'<[^>]*\bid="sync-rail-feedback"[^>]*>', html_text)
     if not sync_feedback_match:

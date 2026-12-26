@@ -214,31 +214,27 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.tmp_root = Path(self.tmp.name)
 
-    def _prepare_synthetic_repo(self) -> tuple[Path, Path, Path, Path]:
-        repo = self.tmp_root / "repo"
-        (repo / "scripts" / "experiment-2").mkdir(parents=True)
-        (repo / "docs" / "m8").mkdir(parents=True)
+    def _write_executable(self, path: Path, content: str) -> None:
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
 
+    def _init_check_sh_repo(self, name: str, with_aux_scripts: bool = False) -> Path:
+        repo = self.tmp_root / name
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "docs" / "m8").mkdir(parents=True)
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
+        if with_aux_scripts:
+            (repo / "scripts" / "experiment-2").mkdir(parents=True)
+            self._write_executable(repo / "scripts" / "experiment-2" / "selftest.sh", "#!/usr/bin/env bash\necho 'experiment2 ok'\n")
+            self._write_executable(repo / "scripts" / "onramp-action-test.sh", "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n")
+            (repo / "docs" / "m8" / "test_stub.py").write_text("# stub static m8 suite\n", encoding="utf-8")
+        return repo
 
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text(
-            "#!/usr/bin/env bash\necho 'experiment2 ok'\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "onramp-action-test.sh").write_text(
-            "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n",
-            encoding="utf-8",
-        )
-        (repo / "docs" / "m8" / "test_stub.py").write_text(
-            "# stub static m8 suite\n",
-            encoding="utf-8",
-        )
+    def _prepare_synthetic_repo(self) -> tuple[Path, Path, Path, Path]:
+        repo = self._init_check_sh_repo("repo", with_aux_scripts=True)
 
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir()
@@ -741,26 +737,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_check_sh_active_units_capture_for_ci_build_static_and_lanes(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        repo = root / "repo"
+        root = self.tmp_root / "active-units"
+        repo = self._init_check_sh_repo("active-units/repo", with_aux_scripts=True)
         bin_dir = root / "bin"
         target_dir = root / "target"
-        (repo / "scripts").mkdir(parents=True)
         bin_dir.mkdir(parents=True)
         (target_dir / "debug").mkdir(parents=True)
-        shutil.copy2(CHECK_SH, repo / "scripts" / "check.sh")
-        (repo / "scripts" / "cargo-env.sh").write_text("# stub\n", encoding="utf-8")
-        (repo / "scripts" / "onramp-action-test.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        (repo / "scripts" / "onramp-action-test.sh").chmod(0o755)
-        (repo / "scripts" / "experiment-2").mkdir(parents=True)
-        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        (repo / "scripts" / "experiment-2" / "selftest.sh").chmod(0o755)
-        (repo / "docs" / "m8").mkdir(parents=True)
-        (repo / "docs" / "m8" / "test_stub.py").write_text("", encoding="utf-8")
-        (target_dir / "debug" / "pqvcs-build-firewall").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        (target_dir / "debug" / "pqvcs-build-firewall").chmod(0o755)
+        self._write_executable(target_dir / "debug" / "pqvcs-build-firewall", "#!/usr/bin/env bash\nexit 0\n")
 
         cargo_log = root / "cargo.jsonl"
         cargo_stub = textwrap.dedent(
@@ -880,13 +863,8 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_ci_lane_e5_with_archive_file_runs_zero_cargo_and_reuses_extracted_ord(self) -> None:
-        repo = self.tmp_root / "repo-e5"
-        (repo / "scripts").mkdir(parents=True)
-        (repo / "docs" / "m8").mkdir(parents=True)
+        repo = self._init_check_sh_repo("repo-e5")
         check_sh_copy = repo / "scripts" / "check.sh"
-        shutil.copy2(CHECK_SH, check_sh_copy)
-        check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 
@@ -895,44 +873,45 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         adapter_log = self.tmp_root / "e5-adapter.log"
         m8_log = self.tmp_root / "m8-replay.log"
 
-        def write_exec(path: Path, body: str) -> None:
-            path.write_text(textwrap.dedent(body), encoding="utf-8")
-            path.chmod(0o755)
-
         # Fail immediately if `cargo` is invoked at all during archive-based E5.
-        write_exec(bin_dir / "cargo", "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n")
-        write_exec(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
+        self._write_executable(bin_dir / "cargo", "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n")
+        self._write_executable(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
 
         adapter_bin = self.tmp_root / "pqvcs-e5-test-adapter"
-        write_exec(
+        self._write_executable(
             adapter_bin,
-            """\
-            #!/usr/bin/env bash
-            set -euo pipefail
-            printf '%s\\n' "$@" > "$E5_ADAPTER_LOG"
-            extract_dir=""
-            while [[ $# -gt 0 ]]; do
-              if [[ "$1" == "--extract-to" ]]; then
-                extract_dir="$2"
-                shift 2
-              else
-                shift
-              fi
-            done
-            mkdir -p "$extract_dir/target/debug"
-            printf '#!/bin/sh\\nexit 0\\n' > "$extract_dir/target/debug/ord"
-            chmod +x "$extract_dir/target/debug/ord"
-            echo "E5 execution verified: stub"
-            """,
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env bash
+                set -euo pipefail
+                printf '%s\\n' "$@" > "$E5_ADAPTER_LOG"
+                extract_dir=""
+                while [[ $# -gt 0 ]]; do
+                  if [[ "$1" == "--extract-to" ]]; then
+                    extract_dir="$2"
+                    shift 2
+                  else
+                    shift
+                  fi
+                done
+                mkdir -p "$extract_dir/target/debug"
+                printf '#!/bin/sh\\nexit 0\\n' > "$extract_dir/target/debug/ord"
+                chmod +x "$extract_dir/target/debug/ord"
+                echo "E5 execution verified: stub"
+                """
+            ),
         )
-        write_exec(
+
+        self._write_executable(
             bin_dir / "python3",
-            """\
-            #!/usr/bin/env bash
-            set -euo pipefail
-            printf '%s|%s\\n' "${ORD_M8_REPLAY_BIN:-}" "$*" > "$M8_REPLAY_LOG"
-            test -x "${ORD_M8_REPLAY_BIN:-}"
-            """,
+            textwrap.dedent(
+                """\
+                #!/usr/bin/env bash
+                set -euo pipefail
+                printf '%s|%s\\n' "${ORD_M8_REPLAY_BIN:-}" "$*" > "$M8_REPLAY_LOG"
+                test -x "${ORD_M8_REPLAY_BIN:-}"
+                """
+            ),
         )
 
         env = os.environ.copy()
@@ -943,15 +922,24 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         env["M8_REPLAY_LOG"] = str(m8_log)
         env.pop("ORD_M8_REPLAY_BIN", None)
 
-        proc = subprocess.run(["bash", str(check_sh_copy), "--ci-lane", "E5", "--archive-file", str(archive_file)], cwd=repo, env=env, capture_output=True, text=True)
+        proc = subprocess.run(
+            ["bash", str(check_sh_copy), "--ci-lane", "E5", "--archive-file", str(archive_file)],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Linux CI lane E5 checks passed.", proc.stdout)
         self.assertNotIn("==> cargo test --doc", proc.stdout)
 
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
-        for expected_arg in ("--profile", "ci", "--e5-only", "--archive-file", "--extract-to"):
-            self.assertIn(expected_arg, adapter_args)
+        self.assertIn("--profile", adapter_args)
+        self.assertIn("ci", adapter_args)
+        self.assertIn("--e5-only", adapter_args)
+        self.assertIn("--archive-file", adapter_args)
         self.assertEqual(adapter_args[adapter_args.index("--archive-file") + 1], str(archive_file))
+        self.assertIn("--extract-to", adapter_args)
         extract_dir = adapter_args[adapter_args.index("--extract-to") + 1]
 
         m8_record = m8_log.read_text(encoding="utf-8").strip()
