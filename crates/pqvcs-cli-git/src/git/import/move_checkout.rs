@@ -3,19 +3,104 @@
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use super::super::convert::FilterState;
 use super::{
-    attribute_probe_tree_inner, available_commit_root_tree, check_entry_name, convert_git_leaf,
-    foreign_warning, is_supported_git_mode, join, load, object, parse_commit_body, print_warning,
-    store, validate_git_tree_budget, AttributeScratch, Attributes, AttributesLoader, CatFile,
-    CliError, EntryKind, Git, GitConfig, GitId, GitObjectType, KernelError, ObjectId, ObjectStore,
-    ParsedGitTreeCache, ProbeCache, ProbeOutcome, Repo, Tree, TreeBudget, TreeBudgetCache,
-    TreeEntry,
+    attribute_probe_tree_inner, available_commit_root_tree, check_entry_name, convert,
+    convert_git_leaf, foreign_warning, is_supported_git_mode, join, load, object,
+    parse_commit_body, print_warning, store, validate_git_tree_budget, AttributeScratch,
+    Attributes, AttributesLoader, CatFile, CliError, EntryKind, FilterReusePolicy, ForeignEntry,
+    Git, GitCommitRecord, GitConfig, GitId, GitObjectType, ImportCaches, KernelError, Mapping,
+    ObjectId, ObjectStore, Origin, ParsedGitTreeCache, ProbeCache, ProbeOutcome, Repo, Tree,
+    TreeBudget, TreeBudgetCache, TreeEntry,
 };
 #[cfg(debug_assertions)]
 use super::{
     record_checkout_move_git_tree_read, record_checkout_move_ord_tree_load, CheckoutMoveScope,
 };
 use crate::git::objects::GitTreeEntry;
+
+/// Controls whether `checkout_tree_for_move` may reuse entries from
+/// `fallback_tree` (`parent_change.tree`) instead of re-converting Git leaves.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub enum TargetTreeReuse<'a> {
+    /// Fail closed: never copy entries from `fallback_tree` during normal move
+    /// checkout.
+    Disabled,
+    /// `new_commit` was converted in the same import run, so `fallback_tree` is
+    /// guaranteed fresh for the current filter configuration.
+    FreshInRun,
+    /// Verify `fallback_tree` against persisted [`FilterState`] and the current
+    /// driver fingerprints via [`FilterReusePolicy`].
+    Verify {
+        filter_state: &'a FilterState,
+        driver_fingerprints: &'a BTreeMap<Vec<u8>, String>,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn checkout_head_move(
+    repo: &Repo,
+    object_store: &dyn ObjectStore,
+    git: &Git,
+    cfg: &GitConfig,
+    cat_file: &mut CatFile,
+    mapping: &Mapping,
+    imported: &HashMap<GitId, ObjectId>,
+    imported_foreign: &HashMap<GitId, Vec<ForeignEntry>>,
+    old_commit: Option<&GitId>,
+    new_commit: &GitId,
+    old_working_tree: &ObjectId,
+    fallback_tree: &ObjectId,
+    caches: &mut ImportCaches,
+) -> Result<ObjectId, CliError> {
+    let (new_commit_has_foreign, new_commit_observed) =
+        if let Some(foreign) = imported_foreign.get(new_commit) {
+            (!foreign.is_empty(), true)
+        } else if let Some(record_id) = mapping.commit_record(new_commit) {
+            let record = load::<GitCommitRecord>(object_store, record_id)?;
+            (
+                !record.foreign_entries().is_empty(),
+                record.origin == Origin::Observed,
+            )
+        } else {
+            (true, false)
+        };
+    let target_reuse = if imported.contains_key(new_commit) {
+        TargetTreeReuse::FreshInRun
+    } else if new_commit_observed {
+        TargetTreeReuse::Verify {
+            filter_state: &caches.filter_state,
+            driver_fingerprints: &caches.driver_fingerprints,
+        }
+    } else {
+        // An Origin::Exported commit's Ordinality tree holds the bytes saved in
+        // Ordinality rather than what `git checkout` produces after smudge/EOL
+        // conversion (for example under `core.autocrlf = true`).
+        TargetTreeReuse::Disabled
+    };
+    checkout_tree_for_move(
+        repo,
+        object_store,
+        git,
+        cfg,
+        cat_file,
+        &caches.empty_tree,
+        CheckoutMove {
+            old_commit,
+            new_commit,
+            old_working_tree,
+            fallback_tree,
+            target_reuse,
+            new_commit_has_foreign,
+        },
+        &mut caches.probe_cache,
+        &mut caches.budget_cache,
+        &mut caches.tree_cache,
+        &mut caches.attrs_loader,
+        &mut caches.scratch,
+    )
+}
 
 #[doc(hidden)]
 #[allow(missing_debug_implementations)]
@@ -28,6 +113,30 @@ pub struct CheckoutMove<'a> {
     pub old_working_tree: &'a ObjectId,
     #[doc(hidden)]
     pub fallback_tree: &'a ObjectId,
+    #[doc(hidden)]
+    pub target_reuse: TargetTreeReuse<'a>,
+    #[doc(hidden)]
+    pub new_commit_has_foreign: bool,
+}
+
+fn expected_leaf_kind(mode: u64) -> Option<EntryKind> {
+    match mode {
+        0o100644 | 0o100664 => Some(EntryKind::File),
+        0o100755 => Some(EntryKind::Executable),
+        0o120000 => Some(EntryKind::Symlink),
+        0o160000 => Some(EntryKind::Submodule),
+        _ => None,
+    }
+}
+
+fn reusable_target_leaf(target_ord: Option<TreeEntry>, new_e: &GitTreeEntry) -> Option<TreeEntry> {
+    let entry = target_ord?;
+    let expected_kind = expected_leaf_kind(new_e.mode)?;
+    if entry.kind == expected_kind && entry.name == new_e.name {
+        Some(entry)
+    } else {
+        None
+    }
 }
 
 enum MoveOutcome {
@@ -40,6 +149,7 @@ struct PendingMoveEntry {
     old_git: Option<GitTreeEntry>,
     new_git: Option<GitTreeEntry>,
     old_wc: Option<TreeEntry>,
+    target_ord: Option<TreeEntry>,
 }
 
 struct MoveFrame {
@@ -67,6 +177,7 @@ struct ChildMoveStep {
     old_git: Option<GitId>,
     new_git: Option<GitId>,
     old_wc: Option<ObjectId>,
+    target_ord: Option<ObjectId>,
     old_wc_leaf_on_conflict: Option<TreeEntry>,
     need_updated_target: bool,
 }
@@ -86,6 +197,7 @@ struct MoveCheckout<'a> {
     old_budget: TreeBudget,
     new_budget: TreeBudget,
     wc_budget: TreeBudget,
+    target_budget: TreeBudget,
     warnings: Vec<String>,
 }
 
@@ -180,6 +292,7 @@ impl MoveCheckout<'_> {
         old_git: Option<GitId>,
         new_git: Option<GitId>,
         old_wc: Option<ObjectId>,
+        target_ord: Option<ObjectId>,
         old_wc_leaf_on_conflict: Option<TreeEntry>,
         need_updated_target: bool,
     ) -> Result<Option<MoveFrame>, CliError> {
@@ -250,11 +363,22 @@ impl MoveCheckout<'_> {
             None
         };
 
+        let target_ord_entries = if let Some(ref target_id) = target_ord {
+            #[cfg(debug_assertions)]
+            record_checkout_move_ord_tree_load();
+            let target_tree: Tree = load(self.store, target_id)?;
+            self.target_budget.enter(&target_tree, &prefix)?;
+            Some(target_tree.entries().to_vec())
+        } else {
+            None
+        };
+
         #[derive(Default)]
         struct MergedMoveEntry {
             old_git: Option<GitTreeEntry>,
             new_git: Option<GitTreeEntry>,
             old_wc: Option<TreeEntry>,
+            target_ord: Option<TreeEntry>,
         }
 
         let mut merged: BTreeMap<Vec<u8>, MergedMoveEntry> = BTreeMap::new();
@@ -273,6 +397,13 @@ impl MoveCheckout<'_> {
                 merged.entry(entry.name.clone()).or_default().old_wc = Some(entry.clone());
             }
         }
+        if let Some(ref target_list) = target_ord_entries {
+            for entry in target_list {
+                if let Some(slot) = merged.get_mut(&entry.name) {
+                    slot.target_ord = Some(entry.clone());
+                }
+            }
+        }
 
         let pending: Vec<PendingMoveEntry> = merged
             .into_iter()
@@ -281,6 +412,7 @@ impl MoveCheckout<'_> {
                 old_git: slot.old_git,
                 new_git: slot.new_git,
                 old_wc: slot.old_wc,
+                target_ord: slot.target_ord,
             })
             .collect();
 
@@ -305,6 +437,7 @@ impl MoveCheckout<'_> {
         old_git_tree: Option<GitId>,
         new_git_tree: GitId,
         old_working_tree: ObjectId,
+        target_tree: Option<ObjectId>,
     ) -> Result<MoveOutcome, CliError> {
         let Some(root) = self.enter_dir(
             None,
@@ -313,6 +446,7 @@ impl MoveCheckout<'_> {
             old_git_tree,
             Some(new_git_tree),
             Some(old_working_tree),
+            target_tree,
             None,
             false,
         )?
@@ -387,17 +521,21 @@ impl MoveCheckout<'_> {
                         (None, Some(new_e)) if !new_is_dir => {
                             frame.has_updated_target = true;
                             if is_supported_git_mode(new_e.mode) {
-                                let converted = convert_git_leaf(
-                                    self.repo,
-                                    self.store,
-                                    self.git,
-                                    self.cfg,
-                                    self.attrs,
-                                    self.reader,
-                                    self.scratch,
-                                    &path,
-                                    &new_e,
-                                )?;
+                                let converted = match reusable_target_leaf(item.target_ord, &new_e)
+                                {
+                                    Some(reused) => reused,
+                                    None => convert_git_leaf(
+                                        self.repo,
+                                        self.store,
+                                        self.git,
+                                        self.cfg,
+                                        self.attrs,
+                                        self.reader,
+                                        self.scratch,
+                                        &path,
+                                        &new_e,
+                                    )?,
+                                };
                                 frame.out_entries.push(converted);
                             } else {
                                 self.maybe_warn_foreign(&path);
@@ -413,6 +551,10 @@ impl MoveCheckout<'_> {
                                 Some(wc_e) => (None, Some(wc_e)),
                                 None => (None, None),
                             };
+                            let target_dir = item
+                                .target_ord
+                                .filter(|e| e.kind == EntryKind::Directory)
+                                .map(|e| e.target);
                             let need = frame.need_updated_target || wc_leaf.is_some();
                             next_child = Some(ChildMoveStep {
                                 name: item.name,
@@ -421,6 +563,7 @@ impl MoveCheckout<'_> {
                                 old_git: None,
                                 new_git: Some(new_e.id),
                                 old_wc: wc_dir,
+                                target_ord: target_dir,
                                 old_wc_leaf_on_conflict: wc_leaf,
                                 need_updated_target: need,
                             });
@@ -452,17 +595,21 @@ impl MoveCheckout<'_> {
                                 // Changed leaf: replace any old_working_tree entry.
                                 frame.has_updated_target = true;
                                 if is_supported_git_mode(new_e.mode) {
-                                    let converted = convert_git_leaf(
-                                        self.repo,
-                                        self.store,
-                                        self.git,
-                                        self.cfg,
-                                        self.attrs,
-                                        self.reader,
-                                        self.scratch,
-                                        &path,
-                                        &new_e,
-                                    )?;
+                                    let converted =
+                                        match reusable_target_leaf(item.target_ord, &new_e) {
+                                            Some(reused) => reused,
+                                            None => convert_git_leaf(
+                                                self.repo,
+                                                self.store,
+                                                self.git,
+                                                self.cfg,
+                                                self.attrs,
+                                                self.reader,
+                                                self.scratch,
+                                                &path,
+                                                &new_e,
+                                            )?,
+                                        };
                                     frame.out_entries.push(converted);
                                 } else {
                                     self.maybe_warn_foreign(&path);
@@ -477,6 +624,10 @@ impl MoveCheckout<'_> {
                                 .old_wc
                                 .filter(|e| e.kind == EntryKind::Directory)
                                 .map(|e| e.target);
+                            let target_dir = item
+                                .target_ord
+                                .filter(|e| e.kind == EntryKind::Directory)
+                                .map(|e| e.target);
                             next_child = Some(ChildMoveStep {
                                 name: item.name,
                                 path,
@@ -484,6 +635,7 @@ impl MoveCheckout<'_> {
                                 old_git: None,
                                 new_git: Some(new_e.id),
                                 old_wc: wc_dir,
+                                target_ord: target_dir,
                                 old_wc_leaf_on_conflict: None,
                                 need_updated_target: frame.need_updated_target,
                             });
@@ -500,6 +652,7 @@ impl MoveCheckout<'_> {
                                     old_git: Some(old_e.id),
                                     new_git: None,
                                     old_wc: Some(wc_e.target),
+                                    target_ord: None,
                                     old_wc_leaf_on_conflict: None,
                                     need_updated_target: false,
                                 });
@@ -516,17 +669,21 @@ impl MoveCheckout<'_> {
                         (Some(_), Some(new_e)) if old_is_dir && !new_is_dir => {
                             frame.has_updated_target = true;
                             if is_supported_git_mode(new_e.mode) {
-                                let converted = convert_git_leaf(
-                                    self.repo,
-                                    self.store,
-                                    self.git,
-                                    self.cfg,
-                                    self.attrs,
-                                    self.reader,
-                                    self.scratch,
-                                    &path,
-                                    &new_e,
-                                )?;
+                                let converted = match reusable_target_leaf(item.target_ord, &new_e)
+                                {
+                                    Some(reused) => reused,
+                                    None => convert_git_leaf(
+                                        self.repo,
+                                        self.store,
+                                        self.git,
+                                        self.cfg,
+                                        self.attrs,
+                                        self.reader,
+                                        self.scratch,
+                                        &path,
+                                        &new_e,
+                                    )?,
+                                };
                                 frame.out_entries.push(converted);
                             } else {
                                 self.maybe_warn_foreign(&path);
@@ -551,6 +708,7 @@ impl MoveCheckout<'_> {
                                     old_git: Some(old_e.id),
                                     new_git: Some(new_e.id),
                                     old_wc: None,
+                                    target_ord: None,
                                     old_wc_leaf_on_conflict: None,
                                     need_updated_target: false,
                                 });
@@ -563,6 +721,10 @@ impl MoveCheckout<'_> {
                                 Some(wc_e) => (None, Some(wc_e)),
                                 None => (None, None),
                             };
+                            let target_dir = item
+                                .target_ord
+                                .filter(|e| e.kind == EntryKind::Directory)
+                                .map(|e| e.target);
                             let need = frame.need_updated_target || wc_leaf.is_some();
                             next_child = Some(ChildMoveStep {
                                 name: item.name,
@@ -571,6 +733,7 @@ impl MoveCheckout<'_> {
                                 old_git: Some(old_e.id),
                                 new_git: Some(new_e.id),
                                 old_wc: wc_dir,
+                                target_ord: target_dir,
                                 old_wc_leaf_on_conflict: wc_leaf,
                                 need_updated_target: need,
                             });
@@ -592,6 +755,7 @@ impl MoveCheckout<'_> {
                     child.old_git,
                     child.new_git,
                     child.old_wc,
+                    child.target_ord,
                     child.old_wc_leaf_on_conflict,
                     child.need_updated_target,
                 )?
@@ -694,6 +858,14 @@ pub fn checkout_tree_for_move(
     #[cfg(debug_assertions)]
     let _scope = CheckoutMoveScope::enter();
 
+    if checkout.old_commit.is_none()
+        && checkout.old_working_tree == empty_tree
+        && !checkout.new_commit_has_foreign
+        && matches!(checkout.target_reuse, TargetTreeReuse::FreshInRun)
+    {
+        return Ok(checkout.fallback_tree.clone());
+    }
+
     let old_git_tree = match checkout.old_commit {
         None => None,
         Some(commit) => {
@@ -728,6 +900,32 @@ pub fn checkout_tree_for_move(
     };
     let attr_tree = probe.unwrap_or_else(|| empty_tree.clone());
     let attrs = attrs_loader.load_in(object_store, &attr_tree)?;
+    let target_tree_fresh = match checkout.target_reuse {
+        TargetTreeReuse::Disabled => false,
+        TargetTreeReuse::FreshInRun => true,
+        TargetTreeReuse::Verify {
+            filter_state,
+            driver_fingerprints,
+        } => {
+            if let Some(recorded_snapshot) = filter_state.get_import(&parsed.tree) {
+                let current_snapshot = convert::snapshot_for_attrs(&attrs, driver_fingerprints);
+                let filter_policy =
+                    FilterReusePolicy::new(cfg, &current_snapshot, Some(recorded_snapshot));
+                filter_policy.external_attrs_match()
+                    && !attrs.has_non_reusable_delegated_rules_in_subtree(b"", &filter_policy)
+            } else {
+                false
+            }
+        }
+    };
+    if checkout.old_commit.is_none()
+        && checkout.old_working_tree == empty_tree
+        && !checkout.new_commit_has_foreign
+        && target_tree_fresh
+    {
+        return Ok(checkout.fallback_tree.clone());
+    }
+    let target_tree = target_tree_fresh.then(|| checkout.fallback_tree.clone());
     let mut mover = MoveCheckout {
         repo,
         store: object_store,
@@ -743,9 +941,15 @@ pub fn checkout_tree_for_move(
         old_budget: TreeBudget::default(),
         new_budget: TreeBudget::default(),
         wc_budget: TreeBudget::default(),
+        target_budget: TreeBudget::default(),
         warnings: Vec::new(),
     };
-    match mover.run(old_git_tree, parsed.tree, checkout.old_working_tree.clone())? {
+    match mover.run(
+        old_git_tree,
+        parsed.tree,
+        checkout.old_working_tree.clone(),
+        target_tree,
+    )? {
         MoveOutcome::Tree(tree) => {
             for warning in &mover.warnings {
                 print_warning(warning);

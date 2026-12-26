@@ -9,7 +9,9 @@ use pqvcs_cli_git::git::config::{self, GitConfig};
 use pqvcs_cli_git::git::convert::AttributeScratch;
 use pqvcs_cli_git::git::import::fast_files::{fast_files_state_with_mapping, FastFilesRead};
 use pqvcs_cli_git::git::import::import_tree::{flatten_tree, flatten_tree_cached};
-use pqvcs_cli_git::git::import::move_checkout::{checkout_tree_for_move, CheckoutMove};
+use pqvcs_cli_git::git::import::move_checkout::{
+    checkout_tree_for_move, CheckoutMove, TargetTreeReuse,
+};
 use pqvcs_cli_git::git::import::probe::ProbeCache;
 use pqvcs_cli_git::git::import::probe::{
     attribute_probe_tree, take_attribute_probe_tree_reads, take_conversion_dir_enters,

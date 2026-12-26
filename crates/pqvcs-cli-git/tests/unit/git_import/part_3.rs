@@ -178,6 +178,8 @@ fn checkout_tree_for_move_structural_diff_matches_reference_across_edge_cases() 
             new_commit: &c2,
             old_working_tree: &old_working_tree,
             fallback_tree: &empty_tree,
+            target_reuse: TargetTreeReuse::Disabled,
+            new_commit_has_foreign: true,
         },
         &mut probe_cache,
         &mut budget_cache,
@@ -200,6 +202,45 @@ fn checkout_tree_for_move_structural_diff_matches_reference_across_edge_cases() 
     assert_eq!(
         actual, expected,
         "structural diff tree must match reference flat-merge tree identically"
+    );
+
+    // Also verify exact parity when reusing a freshly converted target tree for c2.
+    let c2_converted = reference_checkout_tree_for_move(
+        &f.repo,
+        &git_bin,
+        &cfg,
+        &mut reader,
+        &empty_tree,
+        None,
+        &c2,
+        &empty_tree,
+        &empty_tree,
+    );
+    let actual_reused = checkout_tree_for_move(
+        &f.repo,
+        f.repo.store(),
+        &git_bin,
+        &cfg,
+        &mut reader,
+        &empty_tree,
+        CheckoutMove {
+            old_commit: Some(&c1),
+            new_commit: &c2,
+            old_working_tree: &old_working_tree,
+            fallback_tree: &c2_converted,
+            target_reuse: TargetTreeReuse::FreshInRun,
+            new_commit_has_foreign: true,
+        },
+        &mut probe_cache,
+        &mut budget_cache,
+        &mut tree_cache,
+        &mut attrs_loader,
+        &mut scratch,
+    )
+    .unwrap();
+    assert_eq!(
+        actual_reused, expected,
+        "structural diff with target tree reuse must match reference flat-merge tree identically"
     );
 
     let actual_flat = flat(&f, &actual);
@@ -322,6 +363,8 @@ fn checkout_tree_for_move_falls_back_when_needed_old_subtree_is_pruned() {
             new_commit: &c2_id,
             old_working_tree: &old_working_tree,
             fallback_tree: &fallback_tree,
+            target_reuse: TargetTreeReuse::Disabled,
+            new_commit_has_foreign: true,
         },
         &mut probe_cache,
         &mut budget_cache,
