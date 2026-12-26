@@ -35,8 +35,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         named = [line.strip() for line in invocations if "-ActiveUnitsFile" in line]
         self.assertEqual(
             len(named),
-            6,
-            f"expected six Windows check.ps1 invocations across five compile jobs to pass -ActiveUnitsFile (including doctests in windows_static, E5 in windows_e5, and split secondary builds), got: {invocations}",
+            7,
+            f"expected seven Windows check.ps1 invocations across six compile jobs to pass -ActiveUnitsFile (including doctests in windows_static, E5 in windows_e5, windows_pr_core_build, and split secondary builds), got: {invocations}",
         )
         for line in named:
             self.assertIn(
@@ -49,6 +49,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
+            "windows_pr_core_build",
             "windows_secondary_fault_build",
             "windows_secondary_no_default_build",
         )
@@ -200,7 +201,63 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
                     self._extract_check_workflow_job_body(workflow_text, job_name),
                 )
         linux_static_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
-        self.assertIn('scripts/check.sh --ci-static --scope-fault "${SCOPE_FAULT}" --scope-no-default "${SCOPE_NO_DEFAULT}"', linux_static_body)
+        self.assertIn("SCOPE_LINUX_RUST: ${{ needs.scope.outputs.linux_rust }}", linux_static_body)
+        self.assertIn(
+            'scripts/check.sh --ci-static --scope-linux-rust "${SCOPE_LINUX_RUST}" --scope-fault "${SCOPE_FAULT}" --scope-no-default "${SCOPE_NO_DEFAULT}"',
+            linux_static_body,
+        )
+        rust_guarded_steps = (
+            "Setup pinned Rust toolchain",
+            "Restore sccache cache",
+            "Check preinstalled sccache",
+            "Install sccache",
+            "Save sccache cache",
+            "Export GitHub Actions cache env",
+            "Configure sccache",
+            "Restore mold cache",
+            "Check preinstalled mold",
+            "Install mold",
+            "Save mold cache",
+            "Cache Cargo registry and tools",
+            "Configure mold",
+            "Compute AWS-LC prefix cache key",
+            "Restore AWS-LC static prefix cache",
+            "Activate AWS-LC static prefix",
+            "Restore target cache",
+            "Restore source mtimes from target cache",
+            "Prepare target cache pruning",
+            "Check preinstalled cargo-deny",
+            "Restore cargo-deny cache",
+            "Install cargo-deny",
+            "Save cargo-deny cache",
+            "Restore cargo-deny advisory-db cache",
+            "Run Linux doctests",
+            "Prune stale target artifacts",
+            "Save target cache",
+            "Save cargo-deny advisory-db cache",
+        )
+        for step_name in rust_guarded_steps:
+            with self.subTest(linux_static_step=step_name):
+                step_match = re.search(
+                    rf"^      - name: {re.escape(step_name)}\n(.*?)(?=^      - |\Z)",
+                    linux_static_body,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(step_match, f"missing step {step_name} in linux_static")
+                assert step_match is not None
+                if_line = next(
+                    (
+                        line.strip()
+                        for line in step_match.group(1).splitlines()
+                        if line.strip().startswith("if:")
+                    ),
+                    "",
+                )
+                self.assertIn(
+                    "needs.scope.outputs.linux_rust == 'true'",
+                    if_line,
+                    f"linux_static step {step_name!r} must be guarded by needs.scope.outputs.linux_rust == 'true', got: {if_line!r}",
+                )
         windows_static_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
         self.assertIn('./scripts/check.ps1 -CiStatic -ScopeFault "$env:SCOPE_FAULT" -ScopeNoDefault "$env:SCOPE_NO_DEFAULT"', windows_static_body)
 
@@ -355,7 +412,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
 
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows")
         self.assertIn(
-            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_secondary_fault_build, windows_secondary_fault_shard, windows_secondary_no_default_build, windows_secondary_no_default_shard, windows_shard, windows_sentry_sidecar]",
+            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core_build, windows_pr_core_shard, windows_secondary_fault_build, windows_secondary_fault_shard, windows_secondary_no_default_build, windows_secondary_no_default_shard, windows_shard, windows_sentry_sidecar]",
             windows_body,
         )
 
@@ -427,6 +484,11 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             ("non_rust_sign_action_pr_passes_when_sign_action_succeeds", non_rust_env(SCOPE_ACTIONS="true", SCOPE_SIGN_ACTION="true", LINUX_SIGN_ACTION_RESULT="success"), 0, "verify=false"),
             ("non_rust_sign_action_pr_fails_when_sign_action_skipped", non_rust_env(SCOPE_ACTIONS="true", SCOPE_SIGN_ACTION="true"), 1, None),
             ("non_rust_verify_proof_action_pr_passes_when_succeeds", non_rust_env(SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success"), 0, "verify=false"),
+            ("non_rust_verify_proof_action_pr_passes_when_cold_job_skipped", non_rust_env(SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="skipped"), 0, "verify=false"),
+            ("non_rust_verify_proof_action_full_ci_pr_fails_when_cold_job_skipped", non_rust_env(FULL_CI="true", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="skipped"), 1, None),
+            ("non_rust_verify_proof_action_full_ci_pr_passes_when_cold_job_succeeds", non_rust_env(FULL_CI="true", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="success"), 0, "verify=false"),
+            ("non_rust_verify_proof_action_push_fails_when_cold_job_skipped", non_rust_env(EVENT_NAME="push", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="skipped"), 1, None),
+            ("non_rust_verify_proof_action_push_passes_when_cold_job_succeeds", non_rust_env(EVENT_NAME="push", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="success"), 0, "verify=false"),
             ("non_rust_verify_proof_action_pr_fails_when_skipped", non_rust_env(SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true"), 1, None),
             ("non_rust_sign_action_pr_fails_when_sign_action_fails", non_rust_env(SCOPE_SIGN_ACTION="true", LINUX_SIGN_ACTION_RESULT="failure"), 1, None),
             ("non_rust_ready_pr_fails_when_automation_fails", non_rust_env(LINUX_AUTOMATION_RESULT="failure"), 1, None),
@@ -480,6 +542,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         self.assertIn("linux_sign_action", needs_jobs)
         self.assertIn("linux_sign_action_cold", needs_jobs)
         self.assertIn("linux_verify_proof_action", needs_jobs)
+        self.assertIn("linux_verify_proof_action_cold", needs_jobs)
 
     def test_check_workflow_linux_verify_proof_action_smoke_job(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")

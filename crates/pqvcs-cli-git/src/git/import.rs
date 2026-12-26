@@ -1,7 +1,6 @@
 //! Importing Git commits and managed refs before the working-copy snapshot.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use pqvcs_kernel::chunk::{store_file, ChunkerParams};
 use pqvcs_kernel::clock::{Clock, SystemClock};
@@ -31,6 +30,7 @@ use super::refs::{self, GitState};
 use super::{
     git_unavailable_error, GitUnavailablePolicy, MAX_GIT_CONFIG_BYTES, MAX_SHALLOW_FILE_BYTES,
 };
+use crate::bridge_context::{set_mapping_or_sync_point, BridgeContextGitExt};
 use pqvcs_cli_core::display::escape;
 use pqvcs_cli_core::keys::SignerProvider;
 use pqvcs_cli_core::ops::{record, OpIndex};
@@ -658,7 +658,7 @@ use move_checkout::{checkout_tree_for_move, CheckoutMove};
 
 #[doc(hidden)]
 pub mod import_tree;
-use import_tree::*;
+use import_tree::flatten_tree;
 
 fn latest_revisions(
     object_store: &dyn ObjectStore,
@@ -937,31 +937,7 @@ pub fn filter_wc_state(
     }
 }
 
-/// Summary of commits and parked refs imported from colocated Git.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ImportSummary {
-    /// Number of Git commits imported into the repository.
-    pub commits: usize,
-    /// Parked Git refs created during import (for example, `refs/ord/parked/main/1`).
-    pub parked_refs: Vec<Vec<u8>>,
-    /// Whether import was skipped because Git was unavailable or refused ownership.
-    pub unavailable: bool,
-}
-
-impl ImportSummary {
-    /// Returns `true` when no commits were imported, no refs were parked, and
-    /// Git did not degrade as unavailable.
-    pub fn is_empty(&self) -> bool {
-        self.commits == 0 && self.parked_refs.is_empty() && !self.unavailable
-    }
-
-    /// Merges another import summary into this one.
-    pub fn extend(&mut self, other: Self) {
-        self.commits = self.commits.saturating_add(other.commits);
-        self.parked_refs.extend(other.parked_refs);
-        self.unavailable |= other.unavailable;
-    }
-}
+pub use pqvcs_cli_bridge_api::ImportSummary;
 
 #[doc(hidden)]
 #[allow(missing_debug_implementations)]
@@ -1469,7 +1445,7 @@ fn import_impl(
             FastFilesRead::State(state) => {
                 if effective_sync.is_some_and(|sync| same_state(&state, sync)) {
                     if let Some(ctx) = ctx.as_deref_mut() {
-                        ctx.set_mapping_or_sync_point(idx, mapping, cached_sync);
+                        set_mapping_or_sync_point(ctx, idx, mapping, cached_sync);
                         ctx.set_git_state(state.clone());
                     }
                     return Ok(ImportOutcome::Synced(state, ImportSummary::default()));
@@ -1537,7 +1513,7 @@ fn import_impl(
         && same_state_for_sync(repo, idx, mapping.as_ref(), &state, sync, baseline, true)?
     {
         if let Some(ctx) = ctx.as_deref_mut() {
-            ctx.set_mapping_or_sync_point(idx, mapping, cached_sync);
+            set_mapping_or_sync_point(ctx, idx, mapping, cached_sync);
             ctx.set_git(git);
             ctx.set_config(cfg);
             ctx.set_git_state(state.clone());

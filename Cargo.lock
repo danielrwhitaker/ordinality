@@ -836,6 +836,7 @@ dependencies = [
  "hex",
  "libc",
  "pqvcs-cli-agent",
+ "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
  "pqvcs-cli-engine",
  "pqvcs-cli-git",
@@ -877,6 +878,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqvcs-cli-bridge-api"
+version = "0.1.0"
+dependencies = [
+ "pqvcs-cli-core",
+ "pqvcs-kernel",
+]
+
+[[package]]
 name = "pqvcs-cli-core"
 version = "0.1.0"
 dependencies = [
@@ -900,16 +909,14 @@ name = "pqvcs-cli-engine"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "clap",
  "getrandom 0.4.3",
  "hex",
+ "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
- "pqvcs-cli-git",
  "pqvcs-cli-runtime",
  "pqvcs-cli-wc",
  "pqvcs-kernel",
  "pqvcs-keystore",
- "pqvcs-wire-proofs",
  "rustix",
  "thiserror",
 ]
@@ -919,9 +926,9 @@ name = "pqvcs-cli-git"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
  "pqvcs-kernel",
- "rand",
  "rustix",
 ]
 
@@ -976,6 +983,7 @@ dependencies = [
 name = "pqvcs-cli-proof"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "clap",
  "hex",
  "pqvcs-cli-core",
@@ -988,6 +996,7 @@ dependencies = [
  "pqvcs-proof-verifier",
  "pqvcs-wire",
  "pqvcs-wire-proofs",
+ "thiserror",
 ]
 
 [[package]]
@@ -1002,6 +1011,7 @@ dependencies = [
  "pqvcs-cli-runtime",
  "pqvcs-cli-wc",
  "pqvcs-kernel",
+ "pqvcs-wire-proofs",
 ]
 
 [[package]]
@@ -1107,6 +1117,7 @@ dependencies = [
  "pqvcs-server-proofs",
  "pqvcs-server-sim",
  "pqvcs-wire",
+ "pqvcs-wire-proofs",
  "rcgen",
  "rustix",
  "serde_json",
@@ -1136,10 +1147,10 @@ dependencies = [
  "crc32c",
  "fastcdc",
  "hex",
+ "libc",
  "lz4_flex",
  "pqvcs-path-guard",
  "proptest",
- "rand",
  "rustix",
  "syn",
  "thiserror",
@@ -1223,7 +1234,7 @@ dependencies = [
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-server-governance",
- "pqvcs-server-hosted",
+ "pqvcs-server-hosted-types",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
  "pqvcs-server-proofs",
@@ -1277,11 +1288,24 @@ dependencies = [
  "aws-lc-rs",
  "pqvcs-server-error",
  "pqvcs-server-foundation",
+ "pqvcs-server-hosted-types",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
  "pqvcs-server-proofs",
  "pqvcs-wire",
  "pqvcs-wire-test-support",
+]
+
+[[package]]
+name = "pqvcs-server-hosted-types"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "pqvcs-server-error",
+ "pqvcs-server-foundation",
+ "pqvcs-server-identity",
+ "pqvcs-server-ops",
+ "pqvcs-server-proofs",
 ]
 
 [[package]]
@@ -1293,7 +1317,6 @@ dependencies = [
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-wire",
- "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",
  "zeroize",
 ]
@@ -1307,7 +1330,6 @@ dependencies = [
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-wire",
- "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",
 ]
 
@@ -1320,7 +1342,6 @@ dependencies = [
  "pqvcs-server-foundation",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
- "pqvcs-server-qualification",
  "pqvcs-wire",
  "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",

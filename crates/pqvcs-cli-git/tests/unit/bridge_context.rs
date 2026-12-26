@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use pqvcs_cli_core::ops::test_support::{fixture, init, Fixture};
 use pqvcs_cli_core::wc::ignore::ExcludeSource;
 
-use pqvcs_cli_git::bridge_context::{git_wc_rules, git_wc_rules_read_only, BridgeContext};
+use pqvcs_cli_git::bridge_context::{
+    git_wc_rules, git_wc_rules_read_only, BridgeContext, BridgeContextGitExt,
+};
 use pqvcs_cli_git::git::binary::test_support::{isolate_git_env, real_git, EnvGuard};
 use pqvcs_cli_git::git::{colocate, sync};
 

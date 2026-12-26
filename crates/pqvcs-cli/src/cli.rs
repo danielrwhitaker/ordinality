@@ -20,6 +20,8 @@ mod fast_path_tests;
 mod help;
 mod in_process;
 #[cfg(test)]
+mod shallow_help_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod version_tests;
@@ -335,7 +337,7 @@ enum Command {
 
 /// Builds the full top-level `clap::Command` definition for `ord`.
 pub(crate) fn build_cli_command() -> ClapCommand {
-    Cli::command()
+    help::with_categorized_help(Cli::command())
 }
 
 fn is_json_mode(cli: &Cli) -> bool {

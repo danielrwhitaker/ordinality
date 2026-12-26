@@ -1234,27 +1234,7 @@ pub struct LandRetryPolicy {
     pub strict_if_match: bool,
 }
 
-/// Next client action after a land outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LandNextAction {
-    /// Use the already verified exact receipt/cursor path.
-    Complete,
-    /// Retry/re-prepare on the actual head without another client signature.
-    ReprepareOnActualHead {
-        /// Always true: the original client signature is reused by the server-side re-prepare lane.
-        without_new_client_signature: bool,
-    },
-    /// Strict If-Match requires HTTP 412 instead of silent re-prepare.
-    StopPreconditionFailed,
-    /// Token/payload mismatch is HTTP 422 and must not be retried as success.
-    StopTokenPayloadMismatch,
-    /// Loss of authority terminates the retry lane.
-    StopAuthorityLost,
-    /// Retry the byte-exact durable intent or query its status.
-    RetryExactIntent,
-    /// Retry budget is exhausted.
-    StopRetryExhausted,
-}
+pub use pqvcs_server_hosted_types::LandNextAction;
 
 /// Classifies requirement-9.5 retry behavior without performing transport.
 pub fn classify_land_outcome(

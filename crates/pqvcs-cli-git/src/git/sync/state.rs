@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use pqvcs_kernel::git::{GitId, GitSyncRecord, HeadState, ObjectFormat};
 
 use super::{print_git_ownership_refused, print_git_unavailable, Interference, Marker};
-use crate::bridge_context::BridgeContext;
+use crate::bridge_context::{BridgeContext, BridgeContextGitExt};
 use crate::git::binary::Git;
 use crate::git::colocate;
 use crate::git::config::{self, FoundGitConfig, GitConfig};

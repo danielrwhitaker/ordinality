@@ -163,8 +163,8 @@ impl<'a> RevsetResolver<'a> {
     }
 
     /// Supplies pre-loaded remote-tracking branches so callers that already
-    /// loaded [`crate::git::mapping::Mapping`] (such as `ord log --all`) do
-    /// not decode `.ord/git/mapping-cache` a second time.
+    /// loaded Git mapping state (such as `ord log --all`) do not decode
+    /// `.ord/git/mapping-cache` a second time.
     pub fn with_remote_branches(mut self, remote_branches: BTreeMap<Vec<u8>, ObjectId>) -> Self {
         self.remote_ref_names = Some(remote_branches.keys().cloned().collect());
         self.remote_branches = Some(remote_branches);
@@ -284,8 +284,10 @@ impl<'a> RevsetResolver<'a> {
             let latest_sync = GitSyncRecord::decode(&self.store.get(latest_sync_id)?)
                 .map_err(KernelError::from)?;
             for (name, _) in latest_sync.refs() {
-                if let Some(short) = crate::git::drift::remote_branch_for_ref(name) {
-                    names.insert(short);
+                if pqvcs_kernel::git::is_remote_tracking_ref_name(name)
+                    && let Some(short) = name.strip_prefix(b"refs/remotes/")
+                {
+                    names.insert(short.to_vec());
                 }
             }
         }
@@ -323,7 +325,8 @@ impl<'a> RevsetResolver<'a> {
         {
             self.mapping_loads = self.mapping_loads.saturating_add(1);
         }
-        let branches = crate::git::mapping::load_read_only(self.repo, self.idx)?.remote_branches();
+        let branches =
+            pqvcs_cli_bridge_api::current_remote_branches(self.repo, self.store, self.idx)?;
         self.remote_branches = Some(branches);
         Ok(())
     }

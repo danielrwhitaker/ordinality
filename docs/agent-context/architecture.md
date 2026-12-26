@@ -8,16 +8,17 @@
 - `crates/pqvcs-sign-test-support/` - dev-only shared test helpers and smoke assertions for `pqvcs-sign` tests.
 - `crates/pqvcs-keystore/` - key storage and key lifecycle.
 - `crates/pqvcs-cli-core/` - shared CLI foundation: repository layout, keys, operation index, preferences, revsets, protected composition, errors, and core working-copy tree/state/conflict/ignore data models.
+- `crates/pqvcs-cli-bridge-api/` - thin Git bridge contract, `BridgeContext`, summary/policy types, and `OnceLock` provider registration hook decoupling `pqvcs-cli-engine` from `pqvcs-cli-git`.
 - `crates/pqvcs-cli-runtime/` - zero-git/zero-wc CLI runtime utilities: JSON envelope writer, terminal/pager styling, console prompts, trust store, operation resolution, and `RunContext`.
 - `crates/pqvcs-cli-hosted/` - zero-git/zero-wc hosted preview, enrollment, status, and config commands.
 - `crates/pqvcs-cli-wc/` - working-copy checkout, overlay, scanner, and 3-way tree merge.
-- `crates/pqvcs-cli-git/` - colocated Git bridge, hooks, and `BridgeContext`.
-- `crates/pqvcs-cli-engine/` - shared CLI command engine primitives: revsets, diff core/search, proof helpers, save/undo/integrate orchestration, lifecycle hooks, and external tool runners.
-- `crates/pqvcs-cli-proof/` - proof creation, verification, protection, inspection, and structured proof output commands.
-- `crates/pqvcs-cli-rehearse/` - rehearsal engine and `ord rehearse` commands.
-- `crates/pqvcs-cli-agent/` - `ord agent`, `ord undo --run`, and OS signal handling.
+- `crates/pqvcs-cli-git/` - colocated Git bridge, hooks, `BridgeProvider` implementation, and remote helpers.
+- `crates/pqvcs-cli-engine/` - lean shared CLI command engine primitives: revsets, diff core/search, working-copy scan/prepare/finish hooks, integrate/undo orchestration, and external tool runners (decoupled from `pqvcs-cli-git`).
+- `crates/pqvcs-cli-proof/` - proof construction/verification helpers, `ord proof` commands, and `ord save` / auto-pack commands.
+- `crates/pqvcs-cli-rehearse/` - rehearsal engine, forge integration, `ord pr`, and `ord rehearse` commands.
+- `crates/pqvcs-cli-agent/` - `ord agent`, `ord undo`, `ord redo`, and OS signal handling.
 - `crates/pqvcs-cli-inspect/` - read-only inspection, diff, log, status, verify, provenance, config, git, tag, key, gc, bugreport, and version commands.
-- `crates/pqvcs-cli-mutate/` - history-mutating and working-copy commands (`resolve`, `apply`, `restore`, `merge`, `rebase`, `duplicate`, `init`, `redo`).
+- `crates/pqvcs-cli-mutate/` - history-mutating and working-copy commands (`resolve`, `apply`, `restore`, `merge`, `rebase`, `duplicate`, `init`, `git`).
 - `crates/pqvcs-cli/` - thin `ord` binary, top-level CLI parsing and dispatch, compatibility re-exports, and integration tests.
 - `crates/pqvcs-cli-test-support/` - dev-only shared integration test harness for `pqvcs-cli`.
 - `crates/pqvcs-hosted-client/` - standalone hosted mTLS client transport (`pqvcs-hosted-net` + `pqvcs-wire`) kept out of `pqvcs-cli`.
@@ -30,6 +31,7 @@
 - `crates/pqvcs-server-foundation/` - sans-I/O server foundation types: identities, time, record codec, wire constants, config, seams, and storage.
 - `crates/pqvcs-server-governance/` - sans-I/O server governance workflows: reviews, carry-forward, holds, conflict resolution, detectors, and harnesses.
 - `crates/pqvcs-server-hosted/` - sans-I/O server hosted archive, exit, review, scope, backup, disposal, tombstones, and stop observation.
+- `crates/pqvcs-server-hosted-types/` - sans-I/O shared hosted core types (`stop_priority`, `prepare`, `git_closure_privacy`, `LandNextAction`) used by `pqvcs-server-hosted` and `pqvcs-server-admission`.
 - `crates/pqvcs-server-identity/` - sans-I/O server identity replay, certificates, signing, delegations, and hard authorization.
 - `crates/pqvcs-server-ops/` - sans-I/O server foundation-only operations: CAS, envelopes, merge, quota, holds, hosted incident, and operations.
 - `crates/pqvcs-server-proofs/` - sans-I/O server proof composition, change proofs, offline bundles, merkle projection, and witness quorum.

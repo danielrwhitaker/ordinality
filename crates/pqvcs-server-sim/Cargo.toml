@@ -62,3 +62,6 @@ serde_json.workspace = true
 pqvcs-kernel.workspace = true
 aws-lc-rs.workspace = true
 getrandom.workspace = true
+
+[lints]
+workspace = true

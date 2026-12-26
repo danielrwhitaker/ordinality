@@ -11,7 +11,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::commands::log_helpers::{device_key, RepoRevsetContext};
-use crate::commands::save::id_prefix;
+use crate::commands::save_helpers::id_prefix;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::ops::OpIndex;

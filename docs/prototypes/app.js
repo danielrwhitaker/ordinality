@@ -3727,12 +3727,12 @@
     }
 
     if (cmdHead === 'log') {
-      var actorIdx = args.indexOf('--actor');
+      var authorIdx = args.indexOf('--author');
       var nodeIdx = args.indexOf('--node');
-      if (actorIdx !== -1 && args[actorIdx + 1]) {
-        var reqActor = args[actorIdx + 1].toLowerCase();
-        if (['all', 'human', 'agent'].indexOf(reqActor) !== -1) {
-          state.actionLogFilter = reqActor;
+      if (authorIdx !== -1 && args[authorIdx + 1]) {
+        var reqAuthor = args[authorIdx + 1].toLowerCase();
+        if (['all', 'human', 'agent'].indexOf(reqAuthor) !== -1) {
+          state.actionLogFilter = reqAuthor;
           state.actionLogNode = 'all';
         }
       } else if (nodeIdx !== -1 && args[nodeIdx + 1]) {
@@ -3817,7 +3817,7 @@
     }
 
     var helpOut =
-      'Local prototype commands: ord status | ord log [--actor all|human|agent|bridge] | ord undo [--dry-run] [<op_id>|--op <op_id>|--run <run_id>] | ord proof verify --offline';
+      'Local prototype commands: ord status | ord log [--author all|human|agent|bridge] | ord undo [--dry-run] [--op <op_id>|--run <run_id>] | ord proof verify .ord/proofs/pcc_8f2a9c41.ocp';
     appendCliLog(displayCmd, helpOut);
     announceStatus(helpOut);
   }
@@ -4089,7 +4089,7 @@
             ' (ML-DSA-87 + ECDSA P-384 + SHA-384 + ACW ' +
             file.proof.warrantScope +
             ').';
-          appendCliLog('$ ord proof verify --offline .ord/proofs/' + bundleId + '.ocp', fallbackOut);
+          appendCliLog('$ ord proof verify .ord/proofs/' + bundleId + '.ocp', fallbackOut);
           announceStatus(fallbackOut);
           state.resolverProofStatus[bundleId] = {
             verdict: 'accepted',

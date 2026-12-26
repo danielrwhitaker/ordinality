@@ -444,10 +444,10 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         self.assertEqual(automation_md["tier"], "docs")
         self.assertEqual(automation_md["rust"], "false")
 
-        for path, expected_check_rust, expected_static_scripts, expected_cache_pruning in (
-            ("scripts/prune-gha-target-caches.py", "false", "false", "true"),
-            ("scripts/prune-target-cache.py", "false", "true", "true"),
-            ("scripts/prune_target_cache_units.py", "false", "true", "true"),
+        for path, expected_check_rust, expected_linux_rust, expected_static_scripts, expected_cache_pruning in (
+            ("scripts/prune-gha-target-caches.py", "false", "false", "false", "true"),
+            ("scripts/prune-target-cache.py", "true", "true", "true", "true"),
+            ("scripts/prune_target_cache_units.py", "true", "true", "true", "true"),
         ):
             with self.subTest(cache_or_mtime_script=path):
                 out_check = self.run_classify_stdin(
@@ -458,8 +458,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                     self.run_classify_stdin(f"{path}\n", mode="check"),
                     {
                         "rust": expected_check_rust,
-                        "linux_rust": expected_check_rust,
-                        "windows_rust": expected_check_rust,
+                        "linux_rust": expected_linux_rust,
+                        "windows_rust": "false",
                         "deps": "false",
                         "actions": "false",
                         "action_pins": "false",
@@ -497,8 +497,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 "scripts/prune-target-cache.py\nREADME.md\n", mode="check"
             ),
             {
-                "rust": "false",
-                "linux_rust": "false",
+                "rust": "true",
+                "linux_rust": "true",
                 "windows_rust": "false",
                 "deps": "false",
                 "actions": "false",
@@ -630,7 +630,6 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         linux_only_paths = (
             ("scripts/check.sh", "true", "true"),
             ("scripts/cargo-env.sh", "true", "false"),
-            ("scripts/sccache-probe.sh", "true", "false"),
         )
         for path, expected_automation, expected_cache_pruning in linux_only_paths:
             with self.subTest(linux_only=path):
@@ -652,11 +651,19 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                     },
                 )
 
-        onramp_out = self.run_classify_stdin("scripts/onramp-action-test.sh\n", mode="check", include_metadata=True)
-        self.assertEqual(onramp_out["rust"], "true")
-        self.assertEqual(onramp_out["linux_rust"], "true")
-        self.assertEqual(onramp_out["windows_rust"], "false")
-        self.assertEqual(onramp_out["macos_rust"], "true")
+        for unix_path, expected_automation in (
+            ("scripts/onramp-action-test.sh", "false"),
+            ("scripts/sccache-probe.sh", "true"),
+        ):
+            with self.subTest(linux_and_macos=unix_path):
+                unix_out = self.run_classify_stdin(f"{unix_path}\n", mode="check", include_metadata=True)
+                self.assertEqual(unix_out["rust"], "true")
+                self.assertEqual(unix_out["linux_rust"], "true")
+                self.assertEqual(unix_out["windows_rust"], "false")
+                self.assertEqual(unix_out["macos_rust"], "true")
+                self.assertEqual(unix_out["macos_specific"], "true")
+                self.assertEqual(unix_out["automation"], expected_automation)
+                self.assertEqual(unix_out["cache_pruning"], "false")
 
         self.assertEqual(
             self.run_classify_stdin("scripts/check.ps1\n", mode="check"),
