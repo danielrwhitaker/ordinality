@@ -444,8 +444,8 @@ fn sync_working_copy_to_view(
         Ok(state) if !state.records.is_empty() => {
             let flat: BTreeMap<Vec<u8>, Entry> = state
                 .records
-                .into_iter()
-                .filter_map(|(path, rec)| rec.state.entry().map(|entry| (path, entry)))
+                .iter()
+                .filter_map(|(path, rec)| rec.state.entry().map(|entry| (path.to_vec(), entry)))
                 .collect();
             repo.with_store_batch(|batch| build_tree(batch, &flat))?
         }

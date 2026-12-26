@@ -324,13 +324,29 @@ proptest! {
 
     #[test]
     fn portability_warnings_for_added_matches_full_scan_filtered(case in incremental_case()) {
+        use pqvcs_cli_core::wc::state::{Entry, FlatEntries};
+        use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
+        use pqvcs_kernel::history::EntryKind;
+
         let (root, old, new) = case;
         let all_paths: Vec<&[u8]> = new.keys().map(Vec::as_slice).collect();
         let want: Vec<(&[u8], Problem)> = portability_warnings(&root, &all_paths)
             .into_iter()
             .filter(|(p, _)| !old.contains_key(*p))
             .collect();
-        let got = portability_warnings_for_added(&root, &old, &new);
+        let dummy = Entry {
+            kind: EntryKind::File,
+            target: ObjectId::of_encoded(HashAlgorithm::Sha384, b""),
+        };
+        let mut flat_new = FlatEntries::new();
+        let mut added: Vec<&[u8]> = Vec::new();
+        for key in new.keys() {
+            flat_new.insert(key.as_slice(), dummy.clone());
+            if !old.contains_key(key) {
+                added.push(key.as_slice());
+            }
+        }
+        let got = portability_warnings_for_added(&root, &added, &flat_new);
         prop_assert_eq!(got, want, "root {:?}, old {:?}, new {:?}", root, old.keys().collect::<Vec<_>>(), new.keys().collect::<Vec<_>>());
     }
 }

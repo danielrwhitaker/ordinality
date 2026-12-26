@@ -1,7 +1,6 @@
 //! Snapshot: reading the working copy into a Tree (Requirements 8, 10.4 to
 //! 10.6, 10.9; design.md, "CLI: snapshot").
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
@@ -23,7 +22,7 @@ use crate::wc::ignore::{ExcludeSource, IgnoreRules};
 use crate::wc::portable::{is_hfs_repository_alias, portability_warnings_for_added, NameFolding};
 #[cfg(all(test, unix))]
 use crate::wc::state::mtime_ns;
-use crate::wc::state::{reason, Entry, PathState, WcRecord, WcState};
+use crate::wc::state::{reason, Entry, FlatEntries, PathState, WcRecord, WcState};
 use crate::wc::tree::{join, EmptyDirs, SnapshotTreeState, TreeCache};
 use pqvcs_cli_core::error::CliError;
 #[cfg(all(test, unix))]
@@ -60,6 +59,7 @@ fn scan_revision_with_store_and_rules_inner(
     git_rules: GitWcRules,
     cached_wc_state: Option<WcState>,
     check_portability: bool,
+    retain_snapshot_tree: bool,
 ) -> Result<RevisionScan, CliError> {
     let started = SystemClock.now();
     let store = repo.store();
@@ -73,11 +73,11 @@ fn scan_revision_with_store_and_rules_inner(
     let ws_rev = repo.checked_workspace_working_copy(&view)?.clone();
     let old_rev = Change::decode(&store.get(&ws_rev)?).map_err(KernelError::from)?;
     let mut tree_cache = TreeCache::new(store);
-    let mut old = BTreeMap::new();
+    let mut old = FlatEntries::new();
     let mut opaque = Vec::new();
     // Empty-directory markers can carry Git foreign-only structure that the
     // filesystem scan cannot observe; keep them as opaque entries.
-    tree_cache.flatten(&old_rev.tree, &mut old, Some(&mut opaque), EmptyDirs::Keep)?;
+    tree_cache.flatten_entries(&old_rev.tree, &mut old, Some(&mut opaque), EmptyDirs::Keep)?;
     let old_state_on_disk = match cached_wc_state {
         Some(state) => Some(state),
         None => WcState::load_optional(repo)?,
@@ -132,7 +132,8 @@ fn scan_revision_with_store_and_rules_inner(
         folding,
         skip_paths,
         skip_folded,
-        new: BTreeMap::new(),
+        visited_old: vec![false; old.len()],
+        entry_delta: BTreeMap::new(),
         visited_records: vec![false; old_state.records.len()],
         upserts: BTreeMap::new(),
         gains_freshness: false,
@@ -156,18 +157,23 @@ fn scan_revision_with_store_and_rules_inner(
     scan.add_back(&opaque);
     // Step 5.
     let Scan {
-        new,
+        visited_old,
+        mut entry_delta,
         visited_records,
         upserts,
         gains_freshness,
         mut report,
         ..
     } = scan;
-    let changed_parts = if new == old {
+    for (idx, &visited) in visited_old.iter().enumerate() {
+        if !visited && let Some((path, _)) = old.get_index(idx) {
+            entry_delta.insert(path.to_vec(), None);
+        }
+    }
+    let changed_parts = if entry_delta.is_empty() {
         None
     } else {
-        let delta = diff_flat_entries(&old, &new);
-        let root = tree_cache.patch_tree(scan_store, &old_rev.tree, &delta)?;
+        let root = tree_cache.patch_tree(scan_store, &old_rev.tree, &entry_delta)?;
         if root != old_rev.tree {
             let change = Change {
                 id: old_rev.id,
@@ -186,8 +192,21 @@ fn scan_revision_with_store_and_rules_inner(
         }
     };
     // Step 6.
-    if check_portability {
-        for (path, problem) in portability_warnings_for_added(repo.root(), &old, &new) {
+    let added_paths: Vec<Vec<u8>> = if check_portability && !entry_delta.is_empty() {
+        entry_delta
+            .iter()
+            .filter(|(path, entry)| entry.is_some() && !old.contains_key(path.as_slice()))
+            .map(|(path, _)| path.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if (retain_snapshot_tree || !added_paths.is_empty()) && !entry_delta.is_empty() {
+        old.apply_entry_delta(&entry_delta);
+    }
+    if check_portability && !added_paths.is_empty() {
+        let added_slices: Vec<&[u8]> = added_paths.iter().map(Vec::as_slice).collect();
+        for (path, problem) in portability_warnings_for_added(repo.root(), &added_slices, &old) {
             report.warnings.push(Warning::Portability {
                 path: path.to_vec(),
                 problem,
@@ -197,23 +216,23 @@ fn scan_revision_with_store_and_rules_inner(
     let (changed, snapshot_tree) = match changed_parts {
         Some((new_view_id, new_view, rev, change)) => (
             Some((new_view.clone(), rev)),
-            SnapshotTreeState {
+            retain_snapshot_tree.then(|| SnapshotTreeState {
                 view_id: new_view_id,
                 view: new_view,
                 working_copy: change,
-                entries: new,
+                entries: old,
                 cached_trees: tree_cache.into_cached_trees(),
-            },
+            }),
         ),
         None => (
             None,
-            SnapshotTreeState {
+            retain_snapshot_tree.then(|| SnapshotTreeState {
                 view_id,
                 view,
                 working_copy: old_rev,
                 entries: old,
                 cached_trees: tree_cache.into_cached_trees(),
-            },
+            }),
         ),
     };
     let (save_state, state_delta) = helpers::finalize_state_delta(
@@ -231,7 +250,7 @@ fn scan_revision_with_store_and_rules_inner(
         save_state,
         state_delta,
         report,
-        snapshot_tree: Some(snapshot_tree),
+        snapshot_tree,
     })
 }
 
@@ -251,7 +270,7 @@ struct Scan<'a> {
     max_new: u64,
     include: &'a [Vec<u8>],
     /// The Working_Copy_Change's Tree, by path.
-    old: &'a BTreeMap<Vec<u8>, Entry>,
+    old: &'a FlatEntries,
     old_state: &'a WcState,
     started: u64,
     rules: IgnoreRules,
@@ -265,8 +284,11 @@ struct Scan<'a> {
     skip_paths: BTreeSet<Vec<u8>>,
     /// Folded keys of `skip_paths` when `folding.any()` is true.
     skip_folded: BTreeSet<Vec<u8>>,
-    /// The new Tree, by path.
-    new: BTreeMap<Vec<u8>, Entry>,
+    /// Tracks which `old` indices remain live in the logical new Tree.
+    visited_old: Vec<bool>,
+    /// Added or modified entries relative to `old` during the walk and
+    /// `add_back`; missing-path deletions (`None`) are appended in Step 5.
+    entry_delta: BTreeMap<Vec<u8>, Option<Entry>>,
     /// Tracks which `old_state.records` indices remain live in the new state.
     visited_records: Vec<bool>,
     /// Added or modified `WcRecord`s relative to `old_state.records`.
@@ -325,7 +347,7 @@ impl<'a> Scan<'a> {
             if let Some(slot) = self.visited_records.get_mut(idx) {
                 *slot = true;
             }
-            if let Some((_, old_rec)) = self.old_state.records.as_slice().get(idx)
+            if let Some((_, old_rec)) = self.old_state.records.get_index(idx)
                 && *old_rec == new_rec
             {
                 self.upserts.remove(path);
@@ -366,30 +388,145 @@ impl<'a> Scan<'a> {
     /// `path` or below, or WC_State has a Checkout record there (a Pending_Path
     /// that Checkout wanted removed has no entry, but must still be looked at).
     fn tracked_under(&self, path: &[u8]) -> bool {
-        iter_under(self.old, path).any(|(_, entry)| entry.kind != EntryKind::Directory)
+        self.old
+            .any_under(path, |entry| entry.kind != EntryKind::Directory)
             || self
                 .old_state
                 .records
                 .any_under(path, |r| !matches!(r.state, PathState::Normal(_)))
     }
 
-    /// Puts `entry` at `path`, removing new entries and records at, below and
-    /// above it. Returns whether any were removed.
+    /// Returns the entry currently live at `path` in the logical new Tree.
+    fn logical_get(&self, path: &[u8]) -> Option<&Entry> {
+        if let Some(Some(entry)) = self.entry_delta.get(path) {
+            return Some(entry);
+        }
+        if let Some(idx) = self.old.index_of(path)
+            && self.visited_old.get(idx).copied().unwrap_or(false)
+        {
+            return self.old.get_index(idx).map(|(_, e)| e);
+        }
+        None
+    }
+
+    /// Whether `path` is currently live in the logical new Tree.
+    fn logical_contains(&self, path: &[u8]) -> bool {
+        if self.entry_delta.contains_key(path) {
+            return true;
+        }
+        self.old
+            .index_of(path)
+            .is_some_and(|idx| self.visited_old.get(idx).copied().unwrap_or(false))
+    }
+
+    /// Whether any entry at `path` or below it is currently live in the logical
+    /// new Tree.
+    fn logical_has_under(&self, path: &[u8]) -> bool {
+        if has_key_under(&self.entry_delta, path) {
+            return true;
+        }
+        if path.is_empty() {
+            return self.visited_old.iter().any(|&v| v);
+        }
+        if let Some(idx) = self.old.index_of(path)
+            && self.visited_old.get(idx).copied().unwrap_or(false)
+        {
+            return true;
+        }
+        let desc = self.old.descendant_indices(path);
+        self.visited_old
+            .get(desc)
+            .is_some_and(|slice| slice.iter().any(|&v| v))
+    }
+
+    /// Records `entry` at `path` in the logical new Tree without allocating or
+    /// inserting into `entry_delta` when it matches `old`.
+    pub(super) fn set_logical_entry(&mut self, path: Vec<u8>, entry: Entry) {
+        if let Some(idx) = self.old.index_of(&path) {
+            if let Some(slot) = self.visited_old.get_mut(idx) {
+                *slot = true;
+            }
+            if self
+                .old
+                .get_index(idx)
+                .is_some_and(|(_, old_entry)| *old_entry == entry)
+            {
+                self.entry_delta.remove(&path);
+                return;
+            }
+        }
+        self.entry_delta.insert(path, Some(entry));
+    }
+
+    /// Puts `entry` at `path`, removing logical new entries and records at,
+    /// below and above it. Returns whether any were removed.
     fn put_entry(&mut self, path: Vec<u8>, entry: Entry) -> bool {
-        let mut gone = keys_under(&self.new, &path);
-        gone.extend(
-            ancestors(&path)
-                .filter(|a| self.new.contains_key(*a))
-                .map(<[u8]>::to_vec),
-        );
-        for k in &gone {
-            self.new.remove(k);
+        let mut removed_any = false;
+        let delta_gone = keys_under(&self.entry_delta, &path);
+        for k in &delta_gone {
+            self.entry_delta.remove(k);
+            if let Some(idx) = self.old.index_of(k)
+                && let Some(slot) = self.visited_old.get_mut(idx)
+            {
+                *slot = false;
+            }
             // A record for displaced disk content would tell Checkout it is
             // stored in the Tree, so it would replace it without a rescue.
             self.remove_state_record(k);
+            removed_any = true;
         }
-        self.new.insert(path, entry);
-        !gone.is_empty()
+        if path.is_empty() {
+            for idx in 0..self.old.len() {
+                if self.visited_old.get(idx).copied().unwrap_or(false) {
+                    if let Some(slot) = self.visited_old.get_mut(idx) {
+                        *slot = false;
+                    }
+                    if let Some((k, _)) = self.old.get_index(idx) {
+                        self.remove_state_record(k);
+                    }
+                    removed_any = true;
+                }
+            }
+        } else {
+            if let Some(idx) = self.old.index_of(&path)
+                && self.visited_old.get(idx).copied().unwrap_or(false)
+            {
+                if let Some(slot) = self.visited_old.get_mut(idx) {
+                    *slot = false;
+                }
+                self.remove_state_record(&path);
+                removed_any = true;
+            }
+            let desc = self.old.descendant_indices(&path);
+            for idx in desc {
+                if self.visited_old.get(idx).copied().unwrap_or(false) {
+                    if let Some(slot) = self.visited_old.get_mut(idx) {
+                        *slot = false;
+                    }
+                    if let Some((k, _)) = self.old.get_index(idx) {
+                        self.remove_state_record(k);
+                    }
+                    removed_any = true;
+                }
+            }
+        }
+        for ancestor in ancestors(&path) {
+            let mut was_live = self.entry_delta.remove(ancestor).is_some();
+            if let Some(idx) = self.old.index_of(ancestor)
+                && self.visited_old.get(idx).copied().unwrap_or(false)
+            {
+                if let Some(slot) = self.visited_old.get_mut(idx) {
+                    *slot = false;
+                }
+                was_live = true;
+            }
+            if was_live {
+                self.remove_state_record(ancestor);
+                removed_any = true;
+            }
+        }
+        self.set_logical_entry(path, entry);
+        removed_any
     }
 
     /// Adds the Repository's Git exclude files, when it has a Colocated_Git
@@ -421,10 +558,10 @@ impl<'a> Scan<'a> {
     }
 
     /// Whether scanning or another keep rule already put a structurally
-    /// overlapping entry in the new Tree.
+    /// overlapping entry in the logical new Tree.
     fn overlaps_new_entry(&self, path: &[u8]) -> bool {
-        has_key_under(&self.new, path)
-            || ancestors(path).any(|ancestor| self.new.contains_key(ancestor))
+        self.logical_has_under(path)
+            || ancestors(path).any(|ancestor| self.logical_contains(ancestor))
     }
 
     /// Step 4, and the paths kept in step 3.
@@ -432,8 +569,8 @@ impl<'a> Scan<'a> {
         let old = self.old;
         let old_state = self.old_state;
         for prefix in std::mem::take(&mut self.kept) {
-            for (k, e) in iter_under(old, &prefix) {
-                self.put_entry(k.clone(), e.clone());
+            for (k, e) in old.iter_under(&prefix) {
+                self.put_entry(k.to_vec(), e.clone());
             }
             for k in old_state.records.keys_under(&prefix) {
                 if let Some(r) = old_state.records.get(&k) {
@@ -471,7 +608,7 @@ impl<'a> Scan<'a> {
                     _ => None,
                 })
                 .unwrap_or_else(|| reason::UNSUPPORTED_KIND.to_vec());
-            let kept = self.new.get(path) == Some(e);
+            let kept = self.logical_get(path) == Some(e);
             let displaced = self.put_entry(path.clone(), e.clone());
             if !kept && (displaced || self.seen.contains(path.as_slice())) {
                 self.warn(Warning::UnmaterializedKept { path: path.clone() });
@@ -489,16 +626,18 @@ impl<'a> Scan<'a> {
                 },
             );
         }
-        for (idx, (path, rec)) in old_state.records.as_slice().iter().enumerate() {
+        for (idx, (path, rec)) in old_state.records.iter().enumerate() {
             if self.visited_records.get(idx).copied().unwrap_or(false) {
                 continue;
             }
             let keep = match &rec.state {
                 // Requirement 8.9.
                 PathState::Unmaterialized { entry, .. } => {
-                    let displaced = self.put_entry(path.clone(), entry.clone());
-                    if displaced || self.seen.contains(path.as_slice()) {
-                        self.warn(Warning::UnmaterializedKept { path: path.clone() });
+                    let displaced = self.put_entry(path.to_vec(), entry.clone());
+                    if displaced || self.seen.contains(path) {
+                        self.warn(Warning::UnmaterializedKept {
+                            path: path.to_vec(),
+                        });
                     }
                     true
                 }
@@ -507,19 +646,19 @@ impl<'a> Scan<'a> {
                 // that Checkout wrote no file for is untouched (Requirement 8.10).
                 PathState::Pending {
                     wanted: Some(w), ..
-                } if !self.seen.contains(path.as_slice()) => {
-                    self.put_entry(path.clone(), w.clone());
+                } if !self.seen.contains(path) => {
+                    self.put_entry(path.to_vec(), w.clone());
                     true
                 }
                 PathState::ConflictWritten {
                     conflict,
                     written: None,
-                } if !self.seen.contains(path.as_slice()) => {
+                } if !self.seen.contains(path) => {
                     let entry = Entry {
                         kind: EntryKind::Conflict,
                         target: conflict.clone(),
                     };
-                    self.put_entry(path.clone(), entry);
+                    self.put_entry(path.to_vec(), entry);
                     true
                 }
                 _ => false,

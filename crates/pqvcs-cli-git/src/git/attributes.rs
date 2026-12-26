@@ -1,7 +1,7 @@
 //! Git attributes used at the import and export boundary.
 
 use std::borrow::Cow;
-use std::collections::{hash_map::Entry, BTreeMap, HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -279,12 +279,16 @@ impl Attributes {
     /// Loads rules from already-flattened working-copy entries and Git's
     /// attribute files, reading `.gitattributes` blobs from `blob_store`
     /// without walking or decoding [`Tree`] objects.
-    pub fn from_entries_in(
+    pub fn from_entries_in<'a, I, P>(
         repo: &Repo,
         blob_store: &dyn ObjectStore,
-        entries: &BTreeMap<Vec<u8>, WcEntry>,
+        entries: I,
         cfg: &GitConfig,
-    ) -> Result<Self, CliError> {
+    ) -> Result<Self, CliError>
+    where
+        I: IntoIterator<Item = (P, &'a WcEntry)>,
+        P: AsRef<[u8]>,
+    {
         let mut attrs = Self::new(cfg.ignorecase);
         if let Some(file) = &cfg.attributes_file {
             let global = read_optional(&repo.root().join(file), true)?;
@@ -298,7 +302,7 @@ impl Attributes {
             if !matches!(entry.kind, EntryKind::File | EntryKind::Executable) {
                 continue;
             }
-            let Some(dir) = gitattributes_dir(path) else {
+            let Some(dir) = gitattributes_dir(path.as_ref()) else {
                 continue;
             };
             let contents = match blob_cache.entry(entry.target.clone()) {

@@ -324,7 +324,7 @@ fn borrow_based_encode_matches_legacy_encoder_for_all_variants() {
     let legacy_encode = |state: &WcState| -> Vec<u8> {
         let mut e = Encoder::new(WcState::TAG);
         e.u64(state.written_ms);
-        let records: Vec<(&Vec<u8>, &WcRecord)> = state.records.iter().collect();
+        let records: Vec<(&[u8], &WcRecord)> = state.records.iter().collect();
         e.list(&records, |e, (path, rec)| {
             e.bytes(path);
             e.u64(rec.state.code());
@@ -519,7 +519,7 @@ fn wc_records_lookup_mutation_range_and_delta_merge() {
         records.insert(path, rec(PathState::Normal(entry(EntryKind::File, i))));
     }
     assert_eq!(records.len(), 40);
-    assert!(records.as_slice().windows(2).all(|w| w[0].0 < w[1].0));
+    assert!(records.keys().is_sorted());
     assert!(records.contains_key(&b"dir/file_05.txt"[..]));
     assert!(!records.contains_key(&b"dir/missing.txt"[..]));
     assert_eq!(records.index_of(&b"dir/file_00.txt"[..]), Some(0));
@@ -564,7 +564,7 @@ fn wc_records_lookup_mutation_range_and_delta_merge() {
         ));
     }
     records.apply_delta(&big_upserts, &big_deletes);
-    assert!(records.as_slice().windows(2).all(|w| w[0].0 < w[1].0));
+    assert!(records.keys().is_sorted());
     // 10..20 deleted; 20..25 both deleted and upserted -> upsert wins.
     for i in 10..20u8 {
         assert!(!records.contains_key(format!("dir/file_{i:02}.txt").as_bytes()));

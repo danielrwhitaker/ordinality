@@ -820,7 +820,7 @@ fn mark_plan_with_cache(
                 PathState::Unmaterialized { .. } | PathState::Pending { .. }
             )
         })
-        .map(|(path, _)| path.clone())
+        .map(|(path, _)| path.to_vec())
         .collect();
     let loaded_marked;
     let marked = match cached_marked {

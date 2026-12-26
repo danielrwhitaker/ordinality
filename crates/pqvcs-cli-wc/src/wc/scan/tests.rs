@@ -807,6 +807,7 @@ fn add_excludes_uses_pre_resolved_excludes_and_falls_back_when_unset() {
     assert!(t.contains_key("d.keep"));
 }
 
+mod delta_only;
 mod dirent_and_allocs;
 
 #[test]

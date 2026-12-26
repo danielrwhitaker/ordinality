@@ -361,12 +361,20 @@ fn precedence_across_shared_directories() {
 
 #[test]
 fn portability_warnings_for_added_handles_ancestors_and_sub_slash_siblings() {
+    use pqvcs_cli_core::wc::state::{Entry, FlatEntries};
+    use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
+    use pqvcs_kernel::history::EntryKind;
     use std::collections::BTreeMap;
 
+    let dummy = Entry {
+        kind: EntryKind::File,
+        target: ObjectId::of_encoded(HashAlgorithm::Sha384, b""),
+    };
     let root = PathBuf::from(format!("/{}", "r".repeat(240)));
     let long_clashing_child = format!("docs/{}", "f".repeat(30));
 
     let mut old: BTreeMap<Vec<u8>, ()> = BTreeMap::new();
+    let mut flat_old = FlatEntries::new();
     for p in [
         b"Docs/existing".as_slice(),
         b"a-1/file.txt".as_slice(),
@@ -376,12 +384,14 @@ fn portability_warnings_for_added_handles_ancestors_and_sub_slash_siblings() {
         b"unrelated/NUL".as_slice(),
     ] {
         old.insert(p.to_vec(), ());
+        flat_old.insert(p, dummy.clone());
     }
 
     // No newly added paths -> no warnings (existing `unrelated/NUL` is ignored).
-    assert!(portability_warnings_for_added(&root, &old, &old).is_empty());
+    assert!(portability_warnings_for_added(&root, &[], &flat_old).is_empty());
 
     let mut new = old.clone();
+    let mut flat_new = flat_old;
     // Add a sibling that clashes with `a-1` (byte `-` < `/`), a sibling under
     // losing directory `docs` with a Windows name error, a long path under
     // losing directory `docs`, and a clean path under `a`.
@@ -393,14 +403,20 @@ fn portability_warnings_for_added_handles_ancestors_and_sub_slash_siblings() {
         long_clashing_child.as_bytes(),
     ] {
         new.insert(p.to_vec(), ());
+        flat_new.insert(p, dummy.clone());
     }
 
     let all_paths: Vec<&[u8]> = new.keys().map(Vec::as_slice).collect();
+    let added: Vec<&[u8]> = new
+        .keys()
+        .filter(|k| !old.contains_key(*k))
+        .map(Vec::as_slice)
+        .collect();
     let expected: Vec<(&[u8], Problem)> = portability_warnings(&root, &all_paths)
         .into_iter()
         .filter(|(p, _)| !old.contains_key(*p))
         .collect();
-    let got = portability_warnings_for_added(&root, &old, &new);
+    let got = portability_warnings_for_added(&root, &added, &flat_new);
     assert_eq!(got, expected);
     // `A-1` wins in byte order over `a-1`, so `a-1/another.txt` loses with CaseClash;
     // `docs/nul` gets ReservedName (beats CaseClash); `docs/fff...` gets CaseClash (beats PathTooLong).
@@ -417,19 +433,31 @@ fn portability_warnings_for_added_handles_ancestors_and_sub_slash_siblings() {
 #[test]
 #[ignore = "manual scaling microbenchmark: run with -- --ignored --nocapture"]
 fn portability_warnings_for_added_10k_microbench() {
+    use pqvcs_cli_core::wc::state::{Entry, FlatEntries};
+    use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
+    use pqvcs_kernel::history::EntryKind;
     use std::collections::BTreeMap;
     use std::hint::black_box;
     use std::time::Instant;
 
+    let dummy = Entry {
+        kind: EntryKind::File,
+        target: ObjectId::of_encoded(HashAlgorithm::Sha384, b""),
+    };
     let root = Path::new("/repo");
     let mut old: BTreeMap<Vec<u8>, ()> = BTreeMap::new();
+    let mut flat_new = FlatEntries::new();
     for dir in 0..100u32 {
         for file in 0..100u32 {
-            old.insert(format!("dir_{dir:03}/file_{file:03}.rs").into_bytes(), ());
+            let p = format!("dir_{dir:03}/file_{file:03}.rs").into_bytes();
+            flat_new.insert(p.as_slice(), dummy.clone());
+            old.insert(p, ());
         }
     }
     let mut new = old.clone();
     new.insert(b"dir_042/new_file.rs".to_vec(), ());
+    flat_new.insert(b"dir_042/new_file.rs".as_slice(), dummy);
+    let added = [b"dir_042/new_file.rs".as_slice()];
 
     let iters = 200u32;
 
@@ -446,7 +474,7 @@ fn portability_warnings_for_added_10k_microbench() {
 
     let t_inc = Instant::now();
     for _ in 0..iters {
-        let res = portability_warnings_for_added(root, &old, &new);
+        let res = portability_warnings_for_added(root, &added, &flat_new);
         black_box(res);
     }
     let inc_us = t_inc.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
