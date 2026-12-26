@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,11 +12,14 @@ from ci_scope_test_support import (
     CHECK_WORKFLOW,
     CODEQL_CONFIG,
     CODEQL_WORKFLOW,
+    GRAPH_HELPER,
     LINUX_GATE_BASE_ENV,
+    ROOT,
     ZERO_OID,
     CiScopeTestBase,
     assert_docs_static_workflow_contract,
     git,
+    parse_kv,
 )
 
 
@@ -591,6 +595,40 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             "- crates/pqvcs-evidence-gate-adapter/**",
         ):
             self.assertIn(expected, config_lines)
+
+    def test_ignore_and_spannercgignore_route_to_navigation_hygiene_without_rust(self) -> None:
+        try:
+            from scripts.automation import run_tests
+        except ModuleNotFoundError:
+            import run_tests
+
+        for path in (".ignore", ".spannercgignore"):
+            with self.subTest(path=path):
+                for mode in ("check", "codeql"):
+                    parsed = self.run_classify_stdin(
+                        f"{path}\n", mode=mode, include_metadata=True
+                    )
+                    self.assertEqual(parsed["rust"], "false")
+                    self.assertEqual(parsed["linux_rust"], "false")
+                    self.assertEqual(parsed["windows_rust"], "false")
+                    self.assertEqual(parsed["deps"], "false")
+                    self.assertEqual(parsed["automation"], "true")
+                    self.assertEqual(parsed["tier"], "automation")
+
+                selected = run_tests.select_modules_for_paths([path])
+                self.assertEqual(selected, ["test_agent_navigation_hygiene"])
+
+                graph_proc = subprocess.run(
+                    [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)],
+                    input=f"{path}\n",
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    parse_kv(graph_proc.stdout),
+                    {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
+                )
 
 
 if __name__ == "__main__":
