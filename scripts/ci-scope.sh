@@ -283,6 +283,7 @@ classify_paths() {
                 ;;
         esac
         case "$path" in
+            crates/pqvcs-cli/tests/*|crates/pqvcs-cli/benches/*|crates/pqvcs-cli/examples/*) ;;
             actions/verify-proof/*|crates/pqvcs-cli/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|actions/setup-rust-toolchain/*)
                 verify_proof_action=true
                 ;;
