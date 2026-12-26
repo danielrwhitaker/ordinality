@@ -32,7 +32,7 @@ class IntegrationPortRegistrationPositiveTests(unittest.TestCase):
         ipr.validate_manifest(self.manifest, REPO)
 
     def test_integrator_inventory_counts_and_boundary_are_explicit(self) -> None:
-        self.assertEqual(51, len(self.manifest["ownership"]["ownedFiles"]))
+        self.assertEqual(52, len(self.manifest["ownership"]["ownedFiles"]))
         self.assertEqual(6, len(self.manifest["integrationPorts"]))
         self.assertEqual(2, len(self.manifest["dependencyQualification"]["cryptoProviders"]))
         self.assertEqual(2, len(self.manifest["dependencyQualification"]["transport"]["directDependencies"]))
