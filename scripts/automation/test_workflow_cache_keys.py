@@ -694,9 +694,9 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
-            self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-            self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-            self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+            self.assertNotIn("Restore target cache", body)
+            self.assertNotIn("key: rust-target-build-", body)
+            self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
@@ -706,6 +706,24 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIsNotNone(cache_block)
         assert cache_block is not None
         self.assertIn('default: "false"', cache_block.group(0))
+        for crate_dir in (
+            "crates/pqvcs-sign",
+            "crates/pqvcs-kernel",
+            "crates/pqvcs-keystore",
+            "crates/pqvcs-path-guard",
+        ):
+            self.assertIn(crate_dir, sign_action_text)
+        self.assertNotIn("find Cargo.toml crates ", sign_action_text)
+        self.assertNotIn("~/.cargo/registry/", sign_action_text)
+        self.assertNotIn("restore-keys:", sign_action_text)
+        self.assertIn(
+            "path: ${{ runner.temp }}/pqvcs-sign-target/release-dist/pqvcs-sign",
+            sign_action_text,
+        )
+        self.assertIn(
+            "(github.repository != 'Ordinality-Labs/ordinality' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))",
+            sign_action_text,
+        )
 
     def test_mtime_restore_steps_gated_on_cache_match_and_windows_cmd(self) -> None:
         assert_mtime_restore_contract(self)

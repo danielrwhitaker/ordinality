@@ -804,38 +804,10 @@ cat "{caches_file.as_posix()}"
 
     def test_concurrent_api_calls_preserve_deterministic_order_404_tolerance_and_error_exit(self) -> None:
         caches = [
-            {
-                "id": 6001,
-                "ref": "refs/pull/101/merge",
-                "key": "cargo-nextest-Linux-X64-0.9.152",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 10_000_000,
-            },
-            {
-                "id": 6002,
-                "ref": "refs/pull/102/merge",
-                "key": "mold-Linux-X64-3.0.0",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 20_000_000,
-            },
-            {
-                "id": 6003,
-                "ref": "refs/pull/103/merge",
-                "key": "cargo-deny-Linux-X64-0.22.3",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 15_000_000,
-            },
-            {
-                "id": 6004,
-                "ref": "refs/pull/104/merge",
-                "key": "rust-toolchain-Linux-X64-1.100.1",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 200_000_000,
-            },
+            self._cache_entry(6001, "refs/pull/101/merge", "cargo-nextest-Linux-X64-0.9.152", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 10_000_000),
+            self._cache_entry(6002, "refs/pull/102/merge", "mold-Linux-X64-3.0.0", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 20_000_000),
+            self._cache_entry(6003, "refs/pull/103/merge", "cargo-deny-Linux-X64-0.22.3", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 15_000_000),
+            self._cache_entry(6004, "refs/pull/104/merge", "rust-toolchain-Linux-X64-1.100.1", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 200_000_000),
         ]
         pr_states = {101: "closed", 102: "closed", 103: "closed", 104: "closed"}
 
@@ -975,6 +947,48 @@ cat "{caches_file.as_posix()}"
         self.assertIn("family=cargo-deny-advisory-db: keeping 2 (", live.stdout)
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
+
+    def test_deduplicates_open_pr_managed_caches_and_preserves_age_only_and_closed_pr_pruning(self) -> None:
+        mod = _load_prune_gha_module()
+        caches = [
+            self._cache_entry(9001, "refs/pull/610/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-src1", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 60_000_000),
+            self._cache_entry(9002, "refs/pull/610/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-src2", "2026-12-25T02:00:00Z", "2026-12-25T02:00:00Z", 60_000_000),
+            self._cache_entry(9003, "refs/pull/610/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-src3", "2026-12-25T03:00:00Z", "2026-12-25T03:00:00Z", 60_000_000),
+            self._cache_entry(9011, "refs/pull/610/merge", "rust-target-build-Linux-X64-tc1-lock1-src1", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 150_000_000),
+            self._cache_entry(9012, "refs/pull/610/merge", "rust-target-build-Linux-X64-tc1-lock1-src2", "2026-12-25T04:00:00Z", "2026-12-25T04:00:00Z", 150_000_000),
+            self._cache_entry(9021, "refs/pull/610/merge", "sccache-gha-Linux-X64-tc1-unit1", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 5_000_000),
+            self._cache_entry(9022, "refs/pull/610/merge", "sccache-gha-Linux-X64-tc1-unit2", "2026-12-25T02:00:00Z", "2026-12-25T02:00:00Z", 5_000_000),
+            self._cache_entry(9031, "refs/pull/610/merge", "mold-Linux-X64-3.0.0", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 20_000_000),
+            self._cache_entry(9032, "refs/pull/610/merge", "cargo-nextest-Linux-X64-0.9.152", "2026-12-25T02:00:00Z", "2026-12-25T02:00:00Z", 10_000_000),
+            self._cache_entry(9041, "refs/pull/611/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-src1", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 60_000_000),
+            self._cache_entry(9042, "refs/pull/611/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-src2", "2026-12-25T05:00:00Z", "2026-12-25T05:00:00Z", 60_000_000),
+            self._cache_entry(9051, "refs/pull/612/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-old", "2026-12-20T01:00:00Z", "2026-12-20T01:00:00Z", 60_000_000),
+            self._cache_entry(9061, "refs/pull/613/merge", "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-closed", "2026-12-25T06:00:00Z", "2026-12-25T06:00:00Z", 60_000_000),
+            self._cache_entry(9062, "refs/pull/613/merge", "sccache-gha-Linux-X64-tc1-closed", "2026-12-25T06:00:00Z", "2026-12-25T06:00:00Z", 5_000_000),
+        ]
+        pr_states = {610: "open", 611: "open", 612: "open", 613: "closed"}
+        now_dt = mod.parse_iso_timestamp("2026-12-26T00:00:00Z")
+
+        plan_keep1 = mod.plan_cache_pruning(caches, target_ref="refs/heads/main", keep=1, pr_states=pr_states, pr_max_age_days=3, now=now_dt)
+        self.assertEqual({entry["id"] for entry in plan_keep1.kept}, {9003, 9012, 9021, 9022, 9031, 9032, 9042})
+        self.assertEqual({action.entry["id"] for action in plan_keep1.to_delete}, {9001, 9002, 9011, 9041, 9051, 9061, 9062})
+        reasons = {action.entry["id"]: action.reason for action in plan_keep1.to_delete}
+        self.assertIn("superseded on PR #610 in pqvcs-sign-build-Linux-X64", reasons[9001])
+        self.assertIn("superseded on PR #610 in pqvcs-sign-build-Linux-X64", reasons[9002])
+        self.assertIn("superseded on PR #610 in rust-target-build-Linux-X64", reasons[9011])
+        self.assertIn("superseded on PR #611 in pqvcs-sign-build-Linux-X64", reasons[9041])
+        self.assertIn("inactive PR #612", reasons[9051])
+        self.assertEqual((reasons[9061], reasons[9062]), ("closed PR #613", "closed PR #613"))
+
+        plan_keep2 = mod.plan_cache_pruning(caches, target_ref="refs/heads/main", keep=2, pr_states=pr_states, pr_max_age_days=3, now=now_dt)
+        self.assertEqual({entry["id"] for entry in plan_keep2.kept}, {9002, 9003, 9011, 9012, 9021, 9022, 9031, 9032, 9041, 9042})
+        self.assertEqual({action.entry["id"] for action in plan_keep2.to_delete}, {9001, 9051, 9061, 9062})
+
+        env, deleted_log = self.make_gh_stub(caches, pr_states=pr_states)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--pr-max-age-days", "3", "--now", "2026-12-26T00:00:00Z")
+        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(set(deleted_ids), {"9001", "9002", "9011", "9041", "9051", "9061", "9062"})
 
 
 if __name__ == "__main__":
