@@ -2053,6 +2053,8 @@
           escapeHtml(entry.key) +
           '" data-check-key="' +
           escapeHtml(entry.checkKey) +
+          '" aria-pressed="' +
+          (highlighted ? 'true' : 'false') +
           '">' +
           escapeHtml(formatJsonEntry(entry.key, entry.value, isLast)) +
           '</button>'
@@ -2063,7 +2065,17 @@
 
     viewer.innerHTML = html;
 
-    viewer.querySelectorAll('.json-field-btn').forEach(function (btn) {
+    var jsonFieldBtns = viewer.querySelectorAll('.json-field-btn');
+    if (window.OrdAriaState && typeof window.OrdAriaState.syncPressedGroup === 'function') {
+      window.OrdAriaState.syncPressedGroup(jsonFieldBtns, function (btn) {
+        return (
+          btn.classList.contains('is-highlighted') ||
+          btn.classList.contains('is-highlighted-refused') ||
+          btn.classList.contains('is-highlighted-incomplete')
+        );
+      });
+    }
+    jsonFieldBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
         var checkKey = btn.getAttribute('data-check-key');
         state.proofHighlightKey = checkKey;
@@ -2750,15 +2762,18 @@
 
     /* Matrix Table */
     var tableEl = document.getElementById('rehearsal-matrix-table');
+    var tableCaption =
+      '<caption class="sr-only">Pairwise merge rehearsal compatibility matrix</caption>';
     if (active.length < 2) {
       tableEl.innerHTML =
+        tableCaption +
         '<tbody><tr><td style="padding: 20px;" class="text-muted">Select at least two ready candidates to rehearse pairwise merges.</td></tr></tbody>';
     } else {
       var headRow =
-        '<thead><tr><th>Pair</th>' +
+        '<thead><tr><th scope="col">Pair</th>' +
         active
           .map(function (c) {
-            return '<th>' + escapeHtml(c.id) + '</th>';
+            return '<th scope="col">' + escapeHtml(c.id) + '</th>';
           })
           .join('') +
         '</tr></thead>';
@@ -2790,11 +2805,15 @@
               if (isSel) {
                 btnCls += ' is-selected';
               }
+              var pairAriaLabel =
+                'Rehearse pair ' + rowCand.id + ' and ' + colCand.id + ': ' + label;
               return (
                 '<td><button type="button" class="' +
                 btnCls +
                 '" data-rehearse-pair="' +
                 escapeHtml(k) +
+                '" aria-label="' +
+                escapeHtml(pairAriaLabel) +
                 '" aria-pressed="' +
                 String(isSel) +
                 '">' +
@@ -2803,10 +2822,10 @@
               );
             })
             .join('');
-          return '<tr><th>' + escapeHtml(rowCand.id) + '</th>' + cells + '</tr>';
+          return '<tr><th scope="row">' + escapeHtml(rowCand.id) + '</th>' + cells + '</tr>';
         })
         .join('');
-      tableEl.innerHTML = headRow + '<tbody>' + bodyRows + '</tbody>';
+      tableEl.innerHTML = tableCaption + headRow + '<tbody>' + bodyRows + '</tbody>';
 
       tableEl.querySelectorAll('[data-rehearse-pair]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -2937,12 +2956,22 @@
             return r.status === state.agentStatusFilter;
           });
 
-    document.querySelectorAll('#agent-status-filters .status-chip-btn').forEach(function (btn) {
-      btn.classList.toggle(
-        'is-active',
-        btn.getAttribute('data-run-status') === state.agentStatusFilter
+    var agentFilterBtns = document.querySelectorAll('#agent-status-filters .status-chip-btn');
+    if (window.OrdAriaState && typeof window.OrdAriaState.syncPressedGroup === 'function') {
+      window.OrdAriaState.syncPressedGroup(
+        agentFilterBtns,
+        function (btn) {
+          return btn.getAttribute('data-run-status') === state.agentStatusFilter;
+        },
+        { activeClass: 'is-active' }
       );
-    });
+    } else {
+      agentFilterBtns.forEach(function (btn) {
+        var isActive = btn.getAttribute('data-run-status') === state.agentStatusFilter;
+        btn.classList.toggle('is-active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+    }
 
     document.getElementById('agent-run-count').textContent =
       filtered.length + (filtered.length === 1 ? ' run' : ' runs');
@@ -2988,7 +3017,28 @@
       })
       .join('');
 
-    listEl.querySelectorAll('[data-agent-run]').forEach(function (btn) {
+    var agentRunBtns = listEl.querySelectorAll('[data-agent-run]');
+    if (window.OrdAriaState && typeof window.OrdAriaState.syncCurrentGroup === 'function') {
+      window.OrdAriaState.syncCurrentGroup(
+        agentRunBtns,
+        function (btn) {
+          return selected && btn.getAttribute('data-agent-run') === selected.prefix;
+        },
+        { activeClass: 'is-selected', token: 'true' }
+      );
+    } else {
+      agentRunBtns.forEach(function (btn) {
+        var isSel = Boolean(selected && btn.getAttribute('data-agent-run') === selected.prefix);
+        btn.classList.toggle('is-selected', isSel);
+        if (isSel) {
+          btn.setAttribute('aria-current', 'true');
+        } else {
+          btn.removeAttribute('aria-current');
+        }
+      });
+    }
+
+    agentRunBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.selectedAgentRun = btn.getAttribute('data-agent-run');
         var run = ag.runs.find(function (item) {
@@ -3030,12 +3080,20 @@
         '</span></div>';
 
       var isDiff = state.agentPaneMode === 'diff';
-      document.getElementById('agent-mode-diff-btn').className = isDiff
-        ? 'btn btn-sm btn-primary'
-        : 'btn btn-sm';
-      document.getElementById('agent-mode-stat-btn').className = !isDiff
-        ? 'btn btn-sm btn-primary'
-        : 'btn btn-sm';
+      var agentDiffBtn = document.getElementById('agent-mode-diff-btn');
+      var agentStatBtn = document.getElementById('agent-mode-stat-btn');
+      if (window.OrdAriaState && typeof window.OrdAriaState.syncPressedGroup === 'function') {
+        window.OrdAriaState.syncPressedGroup(
+          [agentDiffBtn, agentStatBtn],
+          isDiff ? agentDiffBtn : agentStatBtn,
+          { activeClassName: 'btn btn-sm btn-primary', inactiveClassName: 'btn btn-sm' }
+        );
+      } else {
+        agentDiffBtn.className = isDiff ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+        agentDiffBtn.setAttribute('aria-pressed', isDiff ? 'true' : 'false');
+        agentStatBtn.className = !isDiff ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+        agentStatBtn.setAttribute('aria-pressed', !isDiff ? 'true' : 'false');
+      }
       document.getElementById('agent-pane-label').textContent = isDiff
         ? 'UNIFIED DIFF'
         : 'FILE STAT';
@@ -3152,7 +3210,28 @@
       })
       .join('');
 
-    opList.querySelectorAll('[data-oplog-id]').forEach(function (btn) {
+    var opLogBtns = opList.querySelectorAll('[data-oplog-id]');
+    if (window.OrdAriaState && typeof window.OrdAriaState.syncCurrentGroup === 'function') {
+      window.OrdAriaState.syncCurrentGroup(
+        opLogBtns,
+        function (btn) {
+          return btn.getAttribute('data-oplog-id') === state.selectedOpLogId;
+        },
+        { activeClass: 'is-selected', token: 'true' }
+      );
+    } else {
+      opLogBtns.forEach(function (btn) {
+        var isSel = btn.getAttribute('data-oplog-id') === state.selectedOpLogId;
+        btn.classList.toggle('is-selected', isSel);
+        if (isSel) {
+          btn.setAttribute('aria-current', 'true');
+        } else {
+          btn.removeAttribute('aria-current');
+        }
+      });
+    }
+
+    opLogBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.selectedOpLogId = btn.getAttribute('data-oplog-id');
         var op = data.operations.find(function (item) {
@@ -3261,12 +3340,16 @@
         var trustBadge = k.trusted
           ? '<span class="badge badge-ok">trusted (' + escapeHtml(k.scope) + ')</span>'
           : '<span class="badge badge-warn">untrusted</span>';
+        var actionLabel = k.trusted ? 'Untrust' : 'Trust';
+        var actionAriaLabel = actionLabel + ' ' + k.label + ' (' + k.short_id + ')';
         var actionBtn = k.active_device
           ? '<span class="code-chip">active device</span>'
           : '<button type="button" class="btn btn-sm" data-toggle-key-trust="' +
             escapeHtml(k.short_id) +
+            '" aria-label="' +
+            escapeHtml(actionAriaLabel) +
             '">' +
-            (k.trusted ? 'Untrust' : 'Trust') +
+            actionLabel +
             '</button>';
         return (
           '<div class="evolog-item">' +
