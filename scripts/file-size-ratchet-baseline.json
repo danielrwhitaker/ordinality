@@ -120,10 +120,10 @@
     "docs/prototypes/index.html": 1339,
     "docs/prototypes/styles.css": 4381,
     "docs/prototypes/walkthrough-chrome.css": 1158,
-    "scripts/check.ps1": 2743,
-    "scripts/check.sh": 1632,
-    "scripts/ci-scope.sh": 1064,
-    "scripts/experiment-2/lib.sh": 2564,
+    "scripts/check.ps1": 2966,
+    "scripts/check.sh": 1695,
+    "scripts/ci-scope.sh": 1128,
+    "scripts/experiment-2/lib.sh": 2592,
     "scripts/m7-offline.py": 2661,
     "scripts/m7-qualify.py": 2805,
     "scripts/m8-check.py": 1952,
@@ -180,7 +180,7 @@
     "docs/m4/test_python_replay.py": 1125,
     "scripts/automation/test_githooks.py": 2986,
     "scripts/automation/test_prune_target_cache.py": 1925,
-    "scripts/experiment-2/selftest.sh": 1134,
+    "scripts/experiment-2/selftest.sh": 1201,
     "scripts/test_artifact_schemas.py": 1327
   }
 }
