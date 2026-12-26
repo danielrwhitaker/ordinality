@@ -70,9 +70,15 @@ fn mapping_lacks_exportable_revision(
 /// Fast-path check that avoids loading `.ord/git/mapping-cache` or decoding
 /// `View`/`Change` when cheap preconditions prove no Git export is needed:
 /// a header-only `sync_point` is present, no export is pending, no explicit
-/// `desired_head` is set, the latest Git sync operation is `GIT_EXPORT` with
-/// `output_view == current_view`, and skip-worktree marks are up to date.
-fn can_skip_export_without_mapping(
+/// `desired_head` is set, skip-worktree marks are up to date, and either:
+/// - the latest Git sync operation is `GIT_EXPORT` followed only by zero or
+///   more `SNAPSHOT` operations (which never alter parents, branches, tags,
+///   or `HEAD`), or
+/// - the latest Git sync operation is `GIT_IMPORT` with only `{INIT, SNAPSHOT,
+///   GIT_IMPORT}` operations since the previous `GIT_EXPORT` (or start of log),
+///   only trailing `SNAPSHOT` operations after it, and every branch/tag in the
+///   cached `View` already present in `sync_point.refs()`.
+pub fn can_skip_export_without_mapping(
     repo: &Repo,
     idx: &OpIndex,
     mut ctx: Option<&mut BridgeContext>,
@@ -80,19 +86,62 @@ fn can_skip_export_without_mapping(
     let Some(ctx_ref) = ctx.as_deref() else {
         return Ok(false);
     };
-    if ctx_ref.sync_point(idx).is_none() || ctx_ref.desired_head().is_some() {
+    let Some(sync_point) = ctx_ref.sync_point(idx) else {
+        return Ok(false);
+    };
+    if ctx_ref.desired_head().is_some() {
         return Ok(false);
     }
     let current_id = idx.current_view().ok_or(KernelError::InvalidParams(
         "Git export needs a current view",
     ))?;
-    let exported_current_view = idx
-        .ops()
+    let ops = idx.ops();
+    let Some((last_git_pos, last_git_op)) = ops
         .iter()
+        .enumerate()
         .rev()
-        .find(|op| matches!(op.op_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT))
-        .is_some_and(|op| op.op_type == op_type::GIT_EXPORT && op.output_view == *current_id);
-    if !exported_current_view {
+        .find(|(_, op)| matches!(op.op_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT))
+    else {
+        return Ok(false);
+    };
+    let tail = ops
+        .get(last_git_pos.saturating_add(1)..)
+        .unwrap_or_default();
+    if !tail.iter().all(|op| op.op_type == op_type::SNAPSHOT) {
+        return Ok(false);
+    }
+    let sync_covers_current = if last_git_op.op_type == op_type::GIT_EXPORT {
+        last_git_op.output_view == *current_id || !tail.is_empty()
+    } else {
+        let since_prev_export = ops
+            .get(..last_git_pos)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(|op| op.op_type != op_type::GIT_EXPORT)
+            .all(|op| {
+                matches!(
+                    op.op_type,
+                    op_type::INIT | op_type::SNAPSHOT | op_type::GIT_IMPORT
+                )
+            });
+        since_prev_export
+            && ctx_ref.view_change(current_id).is_some_and(|(view, _)| {
+                let sync_refs = sync_point.refs();
+                let branches_synced = view.branches().iter().all(|(name, _)| {
+                    sync_refs.iter().any(|(ref_name, _)| {
+                        ref_name.strip_prefix(b"refs/heads/") == Some(name.as_slice())
+                    })
+                });
+                let tags_synced = view.tags().iter().all(|(name, _)| {
+                    sync_refs.iter().any(|(ref_name, _)| {
+                        ref_name.strip_prefix(b"refs/tags/") == Some(name.as_slice())
+                    })
+                });
+                branches_synced && tags_synced
+            })
+    };
+    if !sync_covers_current {
         return Ok(false);
     }
     if ctx.as_deref_mut().is_some_and(|c| c.export_pending(repo)) {

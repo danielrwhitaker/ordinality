@@ -28,6 +28,7 @@ fn test_config(autocrlf: AutoCrlf) -> GitConfig {
         non_deterministic_filters: std::collections::BTreeSet::new(),
         lfs_storage: None,
         hooks_path: None,
+        has_branch_upstream: false,
     }
 }
 
@@ -844,4 +845,46 @@ fn chunked_file_crlf_across_chunk_boundary_and_short_circuit() {
         lazy.loaded.is_none(),
         "short-circuited chunked mismatch must not load Git attributes"
     );
+}
+
+#[test]
+fn lazy_status_attributes_gate_skips_loading_without_attribute_files() {
+    let f = fixture();
+    let git_dir = f.repo.root().join(".git");
+    std::fs::create_dir_all(git_dir.join("info")).unwrap();
+    let current = BTreeMap::new();
+    let mut config = test_config(AutoCrlf::False);
+
+    let lazy = LazyStatusAttributes::with_common_dir(&f.repo, &current, &config, git_dir.clone());
+    assert!(
+        !lazy.may_have_lfs_attributes(),
+        "clean repo with no attribute files must skip LazyStatusAttributes::get()"
+    );
+
+    // Non-empty .git/info/attributes activates the gate.
+    let info_attrs = git_dir.join("info/attributes");
+    std::fs::write(&info_attrs, b"*.bin filter=lfs\n").unwrap();
+    let lazy_info =
+        LazyStatusAttributes::with_common_dir(&f.repo, &current, &config, git_dir.clone());
+    assert!(lazy_info.may_have_lfs_attributes());
+    std::fs::remove_file(&info_attrs).unwrap();
+
+    // Non-empty core.attributesFile activates the gate.
+    let ext_attrs = git_dir.join("ext-attrs");
+    std::fs::write(&ext_attrs, b"*.dat filter=lfs\n").unwrap();
+    config.attributes_file = Some(ext_attrs);
+    let lazy_ext =
+        LazyStatusAttributes::with_common_dir(&f.repo, &current, &config, git_dir.clone());
+    assert!(lazy_ext.may_have_lfs_attributes());
+    config.attributes_file = None;
+
+    // A .gitattributes entry in current_entries activates the gate.
+    let mut with_gitattrs = BTreeMap::new();
+    with_gitattrs.insert(
+        b".gitattributes".to_vec(),
+        file_entry(&f.repo, b"*.bin filter=lfs\n"),
+    );
+    let lazy_tree =
+        LazyStatusAttributes::with_common_dir(&f.repo, &with_gitattrs, &config, git_dir);
+    assert!(lazy_tree.may_have_lfs_attributes());
 }

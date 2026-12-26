@@ -37,7 +37,7 @@ pub fn write_cache(path: &Path, cache: &Cache) -> Result<(), CliError> {
 #[doc(hidden)]
 pub fn render_cache(cache: &Cache) -> String {
     let mut out = String::new();
-    line(&mut out, "format", "6");
+    line(&mut out, "format", "7");
     line(
         &mut out,
         "version",
@@ -120,6 +120,11 @@ pub fn render_cache(cache: &Cache) -> String {
         &mut out,
         "hooks_path",
         &render_option_path(&cache.config.hooks_path),
+    );
+    line(
+        &mut out,
+        "has_branch_upstream",
+        bool_text(cache.config.has_branch_upstream),
     );
     for (key, command) in &cache.config.filters {
         line(
@@ -243,6 +248,7 @@ pub fn parse_cache(bytes: &[u8]) -> Option<Cache> {
     let mut bare = None;
     let mut lfs_storage = None;
     let mut hooks_path = None;
+    let mut has_branch_upstream = None;
     let mut home = None;
     let mut xdg_config_home = None;
     let mut git_config_nosystem = None;
@@ -264,7 +270,7 @@ pub fn parse_cache(bytes: &[u8]) -> Option<Cache> {
         }
         let (key, value) = text_line.split_once(" = ")?;
         match key {
-            "format" => set_once(&mut format, parse_exact_bool_or_u64(value, "6")?)?,
+            "format" => set_once(&mut format, parse_exact_bool_or_u64(value, "7")?)?,
             "version" => set_once(&mut version, parse_cache_version(value)?)?,
             "binary" => set_once(&mut binary, parse_file_key(value)?)?,
             "autocrlf" => set_once(&mut autocrlf, parse_cache_autocrlf(value)?)?,
@@ -283,6 +289,7 @@ pub fn parse_cache(bytes: &[u8]) -> Option<Cache> {
             "bare" => set_once(&mut bare, parse_cache_bool(value)?)?,
             "lfs_storage" => set_once(&mut lfs_storage, parse_option_path(value)?)?,
             "hooks_path" => set_once(&mut hooks_path, parse_option_path(value)?)?,
+            "has_branch_upstream" => set_once(&mut has_branch_upstream, parse_cache_bool(value)?)?,
             "home" => set_once(&mut home, parse_option_bytes(value)?)?,
             "xdg_config_home" => set_once(&mut xdg_config_home, parse_option_bytes(value)?)?,
             "git_config_nosystem" => {
@@ -358,6 +365,7 @@ pub fn parse_cache(bytes: &[u8]) -> Option<Cache> {
             non_deterministic_filters,
             lfs_storage: lfs_storage?,
             hooks_path: hooks_path?,
+            has_branch_upstream: has_branch_upstream?,
         },
     })
 }

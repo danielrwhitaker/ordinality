@@ -47,6 +47,7 @@ pub(crate) fn config(autocrlf: AutoCrlf, eol: Eol) -> GitConfig {
         non_deterministic_filters: std::collections::BTreeSet::new(),
         lfs_storage: None,
         hooks_path: None,
+        has_branch_upstream: false,
     }
 }
 

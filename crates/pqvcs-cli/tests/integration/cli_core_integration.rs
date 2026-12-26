@@ -57,6 +57,7 @@ mod cli_save_editor;
 mod cli_shelve;
 mod cli_show_range_diff;
 mod cli_status;
+mod cli_status_read_first;
 mod cli_submodule;
 mod cli_tag;
 mod cli_undo;

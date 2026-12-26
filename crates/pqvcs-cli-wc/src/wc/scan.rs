@@ -41,7 +41,10 @@ use helpers::{build_watch_seen, list_dir};
 pub use helpers::{file_open_count, reset_file_open_count};
 pub use helpers::{record_scan, record_scan_returning_state, scan_revision};
 pub use helpers::{scan_revision_with_rules, scan_revision_with_store};
-pub use helpers::{scan_revision_with_store_and_rules, scan_revision_with_store_at};
+pub use helpers::{
+    scan_revision_with_store_and_rules, scan_revision_with_store_and_rules_options,
+    scan_revision_with_store_at,
+};
 pub use helpers::{snapshot, snapshot_preserving_conflicts, snapshot_with};
 pub use helpers::{snapshot_with_rules, snapshot_with_rules_and_options};
 #[cfg(test)]

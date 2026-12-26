@@ -159,6 +159,11 @@ impl RevisionScan {
     pub fn persist_state(&mut self, repo: &Repo) -> Result<(), CliError> {
         self.state.save_with_delta(repo, self.state_delta.as_ref())
     }
+
+    /// Takes the cached [`SnapshotTreeState`] retained from this scan, if any.
+    pub fn take_snapshot_tree(&mut self) -> Option<SnapshotTreeState> {
+        self.snapshot_tree.take()
+    }
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -686,7 +691,7 @@ pub fn scan_revision_with_store_and_rules(
     git_rules: GitWcRules,
     cached_wc_state: Option<WcState>,
 ) -> Result<RevisionScan, CliError> {
-    scan_revision_with_store_and_rules_inner(
+    scan_revision_with_store_and_rules_options(
         repo,
         idx,
         include,
@@ -696,6 +701,33 @@ pub fn scan_revision_with_store_and_rules(
         git_rules,
         cached_wc_state,
         true,
+    )
+}
+
+/// Same as [`scan_revision_with_store_and_rules`], with explicit control over
+/// whether Step 6 computes `portability_warnings`.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_revision_with_store_and_rules_options(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    preserve_conflicts: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
+    change_time: Option<u64>,
+    git_rules: GitWcRules,
+    cached_wc_state: Option<WcState>,
+    check_portability: bool,
+) -> Result<RevisionScan, CliError> {
+    scan_revision_with_store_and_rules_inner(
+        repo,
+        idx,
+        include,
+        preserve_conflicts,
+        scan_store,
+        change_time,
+        git_rules,
+        cached_wc_state,
+        check_portability,
     )
 }
 

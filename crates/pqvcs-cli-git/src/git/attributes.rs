@@ -276,6 +276,14 @@ impl Attributes {
         Self::from_tree_cached_with_blobs(repo, cache, blob_store, tree, cfg)
     }
 
+    /// Reports whether any file entry in `entries` is a `.gitattributes` file.
+    pub fn entries_have_gitattributes(entries: &BTreeMap<Vec<u8>, WcEntry>) -> bool {
+        entries.iter().any(|(path, entry)| {
+            matches!(entry.kind, EntryKind::File | EntryKind::Executable)
+                && gitattributes_dir(path).is_some()
+        })
+    }
+
     /// Loads rules from already-flattened working-copy entries and Git's
     /// attribute files, reading `.gitattributes` blobs from `blob_store`
     /// without walking or decoding [`Tree`] objects.
@@ -284,6 +292,35 @@ impl Attributes {
         blob_store: &dyn ObjectStore,
         entries: &BTreeMap<Vec<u8>, WcEntry>,
         cfg: &GitConfig,
+    ) -> Result<Self, CliError> {
+        let info_path = info_attributes_path(repo.root());
+        Self::from_entries_in_info_path(repo, blob_store, entries, cfg, &info_path)
+    }
+
+    /// Like [`Self::from_entries_in`], using an already-resolved Git common
+    /// directory to avoid repeating `.git` directory resolution.
+    pub fn from_entries_in_git_dir(
+        repo: &Repo,
+        blob_store: &dyn ObjectStore,
+        entries: &BTreeMap<Vec<u8>, WcEntry>,
+        cfg: &GitConfig,
+        common_dir: &Path,
+    ) -> Result<Self, CliError> {
+        Self::from_entries_in_info_path(
+            repo,
+            blob_store,
+            entries,
+            cfg,
+            &common_dir.join("info/attributes"),
+        )
+    }
+
+    fn from_entries_in_info_path(
+        repo: &Repo,
+        blob_store: &dyn ObjectStore,
+        entries: &BTreeMap<Vec<u8>, WcEntry>,
+        cfg: &GitConfig,
+        info_path: &Path,
     ) -> Result<Self, CliError> {
         let mut attrs = Self::new(cfg.ignorecase);
         if let Some(file) = &cfg.attributes_file {
@@ -308,7 +345,7 @@ impl Attributes {
             attrs.add_file(dir, contents);
             attrs.tree_files.push((dir.to_vec(), contents.clone()));
         }
-        let info = read_optional(&info_attributes_path(repo.root()), false)?;
+        let info = read_optional(info_path, false)?;
         attrs.info_bytes = info.clone();
         attrs.info = attrs.parse(&info, true);
         Ok(attrs)
