@@ -50,10 +50,14 @@ try:
         CLI_RS,
         FIREWALL_RS,
         HOME_STAGING_PATTERNS,
+        README_MD,
         audit_cli_commands,
         audit_forbidden_crypto,
+        audit_live_prototype_execution,
+        audit_readme_anchors,
         collect_prototype_files,
         extract_ord_commands_from_text,
+        github_heading_slugs,
         load_forbidden_crypto_tokens,
         load_ord_cli_schema,
         validate_ord_command,
@@ -73,10 +77,14 @@ except ModuleNotFoundError:
         CLI_RS,
         FIREWALL_RS,
         HOME_STAGING_PATTERNS,
+        README_MD,
         audit_cli_commands,
         audit_forbidden_crypto,
+        audit_live_prototype_execution,
+        audit_readme_anchors,
         collect_prototype_files,
         extract_ord_commands_from_text,
+        github_heading_slugs,
         load_forbidden_crypto_tokens,
         load_ord_cli_schema,
         validate_ord_command,
@@ -684,7 +692,7 @@ def audit_walkthrough_pages(prototype_dir: Path = PROTOTYPE_DIR) -> dict[str, ob
     }
 
 
-def audit() -> dict[str, object]:
+def audit(exec_ord_bin: Path | None = None) -> dict[str, object]:
     legacy_hits: list[dict[str, object]] = []
     honesty_hits: list[dict[str, object]] = []
     clutter_hits: list[dict[str, object]] = []
@@ -818,7 +826,10 @@ def audit() -> dict[str, object]:
     home_report = audit_home_workbench(PROTOTYPE_DIR)
     contrast_report = audit_token_contrast(PROTOTYPE_DIR / "tokens.css")
     crypto_report = audit_forbidden_crypto(PROTOTYPE_DIR, FIREWALL_RS)
-    cli_report = audit_cli_commands(PROTOTYPE_DIR, CLI_RS, CLI_COMMAND_DIRS)
+    cli_report = audit_cli_commands(
+        PROTOTYPE_DIR, CLI_RS, CLI_COMMAND_DIRS, exec_ord_bin=exec_ord_bin
+    )
+    readme_anchor_report = audit_readme_anchors(PROTOTYPE_DIR, README_MD)
     walkthrough_report = audit_walkthrough_pages(PROTOTYPE_DIR)
 
     passed = (
@@ -831,6 +842,7 @@ def audit() -> dict[str, object]:
         and bool(contrast_report["passed"])
         and bool(crypto_report["passed"])
         and bool(cli_report["passed"])
+        and bool(readme_anchor_report["passed"])
         and bool(walkthrough_report["passed"])
     )
 
@@ -847,6 +859,7 @@ def audit() -> dict[str, object]:
         "token_contrast": contrast_report,
         "forbidden_crypto": crypto_report,
         "cli_commands": cli_report,
+        "readme_anchors": readme_anchor_report,
         "walkthrough": walkthrough_report,
         "legacy_naming_count": len(legacy_hits),
         "legacy_naming_hits": legacy_hits,
@@ -862,6 +875,8 @@ def audit() -> dict[str, object]:
         "crypto_violations": crypto_report["violations"],
         "cli_error_count": cli_report["error_count"],
         "cli_errors": cli_report["errors"],
+        "readme_anchor_error_count": readme_anchor_report["error_count"],
+        "readme_anchor_errors": readme_anchor_report["errors"],
         "staging_violation_count": home_report["staging_violation_count"],
         "staging_violations": home_report["staging_violations"],
         "walkthrough_error_count": walkthrough_report["error_count"],
@@ -879,6 +894,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Emit the JSON audit report for the core workflow prototype suite.",
     )
     parser.add_argument(
+        "--exec-ord-bin",
+        type=Path,
+        default=None,
+        help="Optional path to a compiled `ord` binary for live execution of TryIt.html sequences and installer invocations.",
+    )
+    parser.add_argument(
         "paths",
         nargs="*",
         type=Path,
@@ -887,7 +908,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.json:
-        report = audit()
+        report = audit(exec_ord_bin=args.exec_ord_bin)
         print(json.dumps(report, indent=2))
         return 0 if report["passed"] else 1
 
@@ -914,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
     assert total_unshipped == 0, f"Expected total_unshipped == 0, found {total_unshipped}"
 
     if any(target.resolve() == PROTOTYPE_DIR for target in targets):
-        report = audit()
+        report = audit(exec_ord_bin=args.exec_ord_bin)
         cov = report["core_view_prototype_coverage"]
         print(
             f"CORE SUITE: coverage={cov['covered']}/{cov['total']} ({cov['percent']}%), "
@@ -925,6 +946,7 @@ def main(argv: list[str] | None = None) -> int:
             f"contrast={report['contrast_error_count']}, "
             f"crypto={report['crypto_violation_count']}, "
             f"cli={report['cli_error_count']}, "
+            f"anchors={report['readme_anchor_error_count']}, "
             f"staging={report['staging_violation_count']}, "
             f"walkthrough={report['walkthrough_error_count']}"
         )

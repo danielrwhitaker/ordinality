@@ -21,13 +21,17 @@ from docs.prototypes.prototype_audit import (
     audit_home_workbench,
     audit_html_icon_and_wordmark_a11y,
     audit_html_text,
+    audit_live_prototype_execution,
     audit_prototype_html_a11y,
+    audit_readme_anchors,
     audit_target_size_rules,
     audit_token_contrast,
     audit_walkthrough_pages,
     collect_css_files,
     collect_html_files,
     contrast_ratio,
+    extract_ord_commands_from_text,
+    github_heading_slugs,
     is_core_view_covered,
     load_ord_cli_schema,
     main,
@@ -794,6 +798,142 @@ class PrototypeAuditTest(unittest.TestCase):
         self.assertEqual(len(core_errors), 2, core_errors)
         self.assertTrue(any("index.html:1: generic <div>" in err for err in core_errors))
         self.assertTrue(any("app.js:2: generic <span>" in err for err in core_errors))
+
+    def test_extracts_quick_cmd_placeholder_and_multiline_script_commands(self) -> None:
+        html = (
+            '<button data-quick-cmd="ord log --actor agent">Bad</button>\n'
+            '<button data-quick-cmd="ord proof verify --offline">Bad2</button>\n'
+            '<input placeholder="Run ord command (e.g. ord status, ord undo op_91f4c2)...">\n'
+            "<script>\n"
+            "var qsData = {\n"
+            "  cli: '<div class=\"ord-cmd-line\"><span>$</span>ord log --bogus</div>',\n"
+            "  raw: 'ord init\\nord proof verify --offline bundle.ocp'\n"
+            "};\n"
+            "var tmpl = `ord status\nord undo --bogus-flag`;\n"
+            "</script>\n"
+        )
+        extracted = extract_ord_commands_from_text(Path("sample.html"), html)
+        cmds = [cmd for _, cmd in extracted]
+        self.assertIn("ord log --actor agent", cmds)
+        self.assertIn("ord proof verify --offline", cmds)
+        self.assertIn("ord status", cmds)
+        self.assertIn("ord undo op_91f4c2", cmds)
+        self.assertIn("ord log --bogus", cmds)
+        self.assertIn("ord proof verify --offline bundle.ocp", cmds)
+        self.assertIn("ord undo --bogus-flag", cmds)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / "bad.html").write_text(html, encoding="utf-8")
+            report = audit_cli_commands(tmp)
+            self.assertFalse(report["passed"])
+            self.assertGreaterEqual(report["error_count"], 5)
+            err_lines = {(e["file"], e["line"]) for e in report["errors"]}
+            self.assertIn(("bad.html", 1), err_lines)
+            self.assertIn(("bad.html", 3), err_lines)
+
+    def test_readme_anchor_audit_accepts_valid_and_rejects_dead_anchors(self) -> None:
+        slugs = github_heading_slugs("# Ordinality\n\n## Build from source\n\n```md\n## Ignored Heading\n```\n")
+        self.assertIn("build-from-source", slugs)
+        self.assertNotIn("ignored-heading", slugs)
+
+        shipped = audit_readme_anchors()
+        self.assertTrue(shipped["passed"], shipped)
+        self.assertGreaterEqual(shipped["checked_anchor_count"], 1)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            readme = tmp / "README.md"
+            readme.write_text("# Ordinality\n\n## Build from source\n", encoding="utf-8")
+            (tmp / "TryIt.html").write_text(
+                '<a href="https://github.com/Ordinality-Labs/ordinality#build-from-source">OK</a>\n'
+                '<a href="https://github.com/Ordinality-Labs/ordinality#building-from-source">Dead</a>\n',
+                encoding="utf-8",
+            )
+            report = audit_readme_anchors(tmp, readme)
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["checked_anchor_count"], 2)
+            self.assertEqual(report["error_count"], 1)
+            self.assertEqual(report["errors"][0]["file"], "TryIt.html")
+            self.assertEqual(report["errors"][0]["line"], 2)
+            self.assertEqual(report["errors"][0]["anchor"], "building-from-source")
+
+    def test_live_execution_runner_isolated_pass_and_failure_reporting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            repo_root = tmp / "repo"
+            scripts_dir = repo_root / "scripts"
+            proto_dir = tmp / "prototypes"
+            scripts_dir.mkdir(parents=True)
+            proto_dir.mkdir()
+
+            stub_ord = tmp / "fake-ord"
+            stub_ord.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                'if [ "${1-}" = "version" ]; then echo \'{"schema":"ordinality.cli.v1"}\'; exit 0; fi\n'
+                'if [ "${1-}" = "init" ]; then touch .ord_inited; exit 0; fi\n'
+                'if [ "${1-}" = "save" ]; then touch .ord_saved; exit 0; fi\n'
+                'if [ "${1-}" = "agent" ] && [ "${2-}" = "list" ]; then echo "deadbeef  ended  now"; exit 0; fi\n'
+                'if [ "${1-}" = "agent" ]; then exit 0; fi\n'
+                'if [ "${1-}" = "undo" ] || [ "${1-}" = "git" ] || [ "${1-}" = "status" ]; then exit 0; fi\n'
+                'if [ "${1-}" = "proof" ] && [ "${2-}" = "create" ]; then\n'
+                '  if [ -f .ord_saved ]; then echo "ord: nothing to save" >&2; exit 1; fi\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "${1-}" = "proof" ] && [ "${2-}" = "verify" ]; then exit 0; fi\n'
+                "exit 2\n",
+                encoding="utf-8",
+            )
+            stub_ord.chmod(0o755)
+
+            stub_installer = scripts_dir / "install-ord.sh"
+            stub_installer.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                'prefix=""\n'
+                'bin_path=""\n'
+                'while [ "$#" -gt 0 ]; do\n'
+                '  case "$1" in\n'
+                '    --prefix) prefix="$2"; shift ;;\n'
+                '    --bin) bin_path="$2"; shift ;;\n'
+                "  esac\n"
+                "  shift\n"
+                "done\n"
+                '[ -n "$prefix" ] || { echo "missing --prefix" >&2; exit 1; }\n'
+                '[ -n "$bin_path" ] || { echo "missing --bin" >&2; exit 1; }\n'
+                'cp "$bin_path" "$prefix/ordinality"\n'
+                'chmod +x "$prefix/ordinality"\n',
+                encoding="utf-8",
+            )
+            stub_installer.chmod(0o755)
+
+            good_tryit = (
+                "<pre>scripts/install-ord.sh --bin target/release/ord --alias-only &amp;&amp; ordinality version --json</pre>\n"
+                "<script>\n"
+                "var qsRaw = {\n"
+                "  install: 'git clone https://example.invalid/repo.git\\ncargo build --release\\n./target/release/ord version --json',\n"
+                "  cli: 'ord init\\nord agent --name coder -- sh -c \\'true\\'\\nord agent list && ord undo --run <run-prefix> --dry-run',\n"
+                "  proof: 'ord init\\nprintf \"hi\\\\n\" > NOTES.md && ord proof create -m \"checkpoint\" --output bundle.ocp\\nord proof verify --trust-anchors .ord/signers bundle.ocp'\n"
+                "};\n"
+                "</script>\n"
+            )
+            (proto_dir / "TryIt.html").write_text(good_tryit, encoding="utf-8")
+            pass_report = audit_live_prototype_execution(stub_ord, prototype_dir=proto_dir, repo_root=repo_root)
+            self.assertTrue(pass_report["passed"], pass_report)
+            self.assertGreaterEqual(pass_report["executed_step_count"], 7)
+
+            bad_tryit = good_tryit.replace(
+                "proof: 'ord init\\nprintf \"hi\\\\n\" > NOTES.md && ord proof create",
+                "proof: 'ord init\\nord save -m \"checkpoint\"\\nord proof create",
+            )
+            (proto_dir / "TryIt.html").write_text(bad_tryit, encoding="utf-8")
+            fail_report = audit_cli_commands(proto_dir, exec_ord_bin=stub_ord, repo_root=repo_root)
+            self.assertFalse(fail_report["passed"])
+            self.assertTrue(
+                any("nothing to save" in str(e["error"]) and e["file"] == "TryIt.html" for e in fail_report["errors"]),
+                fail_report,
+            )
 
 
 if __name__ == "__main__":

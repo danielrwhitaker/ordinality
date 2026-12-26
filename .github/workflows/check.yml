@@ -447,6 +447,10 @@ jobs:
           tool: nextest@0.9.152
       - name: Build Linux nextest archive
         run: scripts/check.sh --ci-build --archive-file "${RUNNER_TEMP}/linux-nextest-archive.tar.zst" --test-list-json "${RUNNER_TEMP}/linux-nextest-list.json" --firewall-graph-json "${RUNNER_TEMP}/linux-firewall-graph.json" --active-units-file "${CARGO_ACTIVE_UNITS_FILE:-}"
+      - name: Build release ord and run live prototype CLI audit
+        run: |
+          cargo build --locked --release -p pqvcs-cli --bin ord
+          python3 docs/prototypes/prototype_audit.py --exec-ord-bin target/release/ord
       - name: Upload Linux nextest archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
