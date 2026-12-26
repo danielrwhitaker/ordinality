@@ -14,7 +14,7 @@ use pqvcs_kernel::git::{git_object_id, GitObjectType, ObjectFormat};
 use proptest::prelude::*;
 use proptest::test_runner::{RngSeed, TestRunner};
 
-use crate::git_common::{
+use pqvcs_cli_test_support::git::{
     append_git_config, format_git_filter_command, git, init_git_on_branch, test_git_shim,
     RepoTemplate,
 };

@@ -233,7 +233,15 @@ def verify_other_prototypes_live_regions(browser, port: int) -> None:
     page.goto(f"http://127.0.0.1:{port}/index.html#conflict-resolver", wait_until="load")
     assert_live_regions_mounted(page, "index.html")
     assert_aria_state_api_mounted(page, "index.html")
-    # Initial page load must not announce status or alert messages
+    # Initial page load and view switches must not announce status or alert messages
+    page.wait_for_timeout(100)
+    assert (page.locator("#ord-live-status").text_content() or "") == ""
+    assert (page.locator("#ord-live-alert").text_content() or "") == ""
+    page.locator('button.nav-tab[data-view="working-copy"]').click()
+    page.wait_for_timeout(100)
+    assert (page.locator("#ord-live-status").text_content() or "") == ""
+    assert (page.locator("#ord-live-alert").text_content() or "") == ""
+    page.locator('button.nav-tab[data-view="conflict-resolver"]').click()
     page.wait_for_timeout(100)
     assert (page.locator("#ord-live-status").text_content() or "") == ""
     assert (page.locator("#ord-live-alert").text_content() or "") == ""
@@ -353,6 +361,91 @@ def verify_other_prototypes_live_regions(browser, port: int) -> None:
     page.locator("#preview-undo-btn").click()
     page.locator("#confirm-undo-btn").click()
     wait_for_live_text(page, "#ord-live-status", "ord undo --run 8f2a")
+
+    # Working Copy (#working-copy): selecting a file announces path and diff hunk count via #ord-live-status
+    page.locator('button.nav-tab[data-view="working-copy"]').click()
+    page.locator(".file-row[data-file='src/auth/session.rs']").click()
+    wait_for_live_text(page, "#ord-live-status", "Selected src/auth/session.rs (1 diff hunk).")
+
+    def open_more_view(view_id: str) -> None:
+        menu = page.locator("#more-views-menu")
+        if not menu.evaluate("el => el.open"):
+            menu.locator("summary").click()
+        page.locator(f'button.nav-tab[data-view="{view_id}"]').click()
+
+    # Rehearsal Matrix: candidate checkbox toggles and base branch selection announce via #ord-live-status without losing focus
+    open_more_view("rehearsal-matrix")
+    enabled_cbs = page.locator('#rehearsal-candidate-list input[data-rehearse-candidate]:not(:disabled)')
+    assert enabled_cbs.count() >= 3
+    first_cid = enabled_cbs.nth(0).get_attribute("data-rehearse-candidate")
+    second_cid = enabled_cbs.nth(1).get_attribute("data-rehearse-candidate")
+    enabled_cbs.nth(0).click()
+    wait_for_live_text(page, "#ord-live-status", "2 × 2 active matrix.")
+    assert (
+        page.evaluate(
+            "() => document.activeElement && document.activeElement.getAttribute('data-rehearse-candidate')"
+        )
+        == first_cid
+    )
+    page.locator(f'#rehearsal-candidate-list input[data-rehearse-candidate="{second_cid}"]').click()
+    wait_for_live_text(
+        page, "#ord-live-status", "Select at least two ready candidates to rehearse pairwise merges."
+    )
+    page.locator(f'#rehearsal-candidate-list input[data-rehearse-candidate="{first_cid}"]').click()
+    wait_for_live_text(page, "#ord-live-status", "2 × 2 active matrix.")
+    page.locator(f'#rehearsal-candidate-list input[data-rehearse-candidate="{second_cid}"]').click()
+    wait_for_live_text(page, "#ord-live-status", "3 × 3 active matrix.")
+    rehearsal_base = page.locator("#rehearsal-base-select")
+    rehearsal_base.focus()
+    rehearsal_base.select_option("release/1.4")
+    wait_for_live_text(page, "#ord-live-status", "Rehearsal base set to release/1.4 (3 pairs).")
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "rehearsal-base-select"
+
+    # Agent Guardrails: status filter chips, diff/stat mode buttons, and profile selector announce via #ord-live-status
+    open_more_view("agent-guardrails")
+    active_chip = page.locator('#agent-status-filters .status-chip-btn[data-run-status="active"]')
+    active_chip.click()
+    wait_for_live_text(page, "#ord-live-status", "Showing 1 run for active filter.")
+    assert (
+        page.evaluate(
+            "() => document.activeElement && document.activeElement.getAttribute('data-run-status')"
+        )
+        == "active"
+    )
+    page.locator('#agent-status-filters .status-chip-btn[data-run-status="all"]').click()
+    wait_for_live_text(page, "#ord-live-status", "Showing 4 runs for All filter.")
+    page.locator("#agent-mode-stat-btn").click()
+    wait_for_live_text(page, "#ord-live-status", "Showing File Stat for")
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "agent-mode-stat-btn"
+    page.locator("#agent-mode-diff-btn").click()
+    wait_for_live_text(page, "#ord-live-status", "Showing Unified Diff for")
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "agent-mode-diff-btn"
+    profile_select = page.locator("#agent-profile-select")
+    profile_select.focus()
+    profile_select.select_option("strict-auth")
+    wait_for_live_text(page, "#ord-live-status", "Loaded strict-auth guardrail profile")
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "agent-profile-select"
+
+    # Op Diff & Evolog: range and revision selectors announce via #ord-live-status
+    open_more_view("op-diff-evolog")
+    page.locator("#opdiff-range-select").select_option("op_91e902..op_91f3a8")
+    wait_for_live_text(page, "#ord-live-status", "Loaded operation diff op_91e902 to op_91f3a8")
+    page.locator("#evolog-rev-select").select_option("ord-change-4092")
+    wait_for_live_text(page, "#ord-live-status", "Loaded evolution log for ord-change-4092")
+
+    # Key Trust & Blame: blame file and provenance revset selectors announce via #ord-live-status
+    open_more_view("key-trust-blame")
+    page.locator("#blame-file-select").select_option("src/session/store.rs")
+    wait_for_live_text(page, "#ord-live-status", "Loaded blame for src/session/store.rs")
+    page.locator("#provenance-revset-select").select_option("HEAD~3..@")
+    wait_for_live_text(page, "#ord-live-status", "Loaded provenance for HEAD~3..@")
+
+    # Hosted Policy Gates: enrollment preview preset and policy release selectors announce via #ord-live-status
+    open_more_view("hosted-policy-gates")
+    page.locator("#hosted-preset-select").select_option("full-audit")
+    wait_for_live_text(page, "#ord-live-status", "Loaded enrollment preview for")
+    page.locator("#hosted-release-select").select_option("policy-release-v3.rec")
+    wait_for_live_text(page, "#ord-live-status", "Selected policy release policy-release-v3.rec")
 
     # Fixture reset announces via #ord-live-status
     page.locator("#toggle-settings-btn").click()

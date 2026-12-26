@@ -20,7 +20,7 @@ use pqvcs_server_proofs::projected_carrier::CarrierKind;
 use pqvcs_server_proofs::proof_preimage::{PreimageForm, PreimageItem};
 use pqvcs_server_sim::SimFs;
 
-use crate::common::RingNativeHasher as TestHasher;
+use pqvcs_server_sim_test_support::RingNativeHasher as TestHasher;
 const WIDTH: usize = 48;
 const DOMAIN: [u8; 16] = [9; 16];
 const JOURNAL: [u8; 16] = [8; 16];
