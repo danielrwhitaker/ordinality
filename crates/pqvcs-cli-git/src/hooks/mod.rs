@@ -33,6 +33,9 @@ use pqvcs_cli_core::repo::Config;
 
 #[doc(hidden)]
 pub use self::exec::verify_no_symlink_components;
+#[cfg(any(windows, debug_assertions))]
+#[doc(hidden)]
+pub use self::exec::{build_powershell_hook_command, windows_hook_candidates};
 use self::exec::{
     has_any_hook_candidate, hook_failed, resolve_hook_executable, run_hook_file, run_shell_command,
     TempHookMessageFile,

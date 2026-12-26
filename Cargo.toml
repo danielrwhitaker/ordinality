@@ -1,6 +1,38 @@
 [workspace]
 resolver = "3"
 members = ["crates/pqvcs-path-guard", "crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-sign-test-support", "crates/pqvcs-cli-core", "crates/pqvcs-cli-wc", "crates/pqvcs-cli-git", "crates/pqvcs-cli-runtime", "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate", "crates/pqvcs-cli", "crates/pqvcs-cli-test-support", "crates/pqvcs-hosted-client", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs", "crates/pqvcs-wire-test-support", "crates/pqvcs-proof-verifier", "crates/pqvcs-server-admission", "crates/pqvcs-server-concealment", "crates/pqvcs-server-foundation", "crates/pqvcs-server-governance", "crates/pqvcs-server-hosted", "crates/pqvcs-server-hosted-types", "crates/pqvcs-server-identity", "crates/pqvcs-server-ops", "crates/pqvcs-server-proofs", "crates/pqvcs-server-sim", "crates/pqvcs-server-sim-test-support", "crates/pqvcs-nextest-adapter-common", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service", "crates/pqvcs-m8-production-adapter", "crates/pqvcs-m8-production-service", "crates/pqvcs-test-git-shim"]
+default-members = [
+    "crates/pqvcs-path-guard",
+    "crates/pqvcs-kernel",
+    "crates/pqvcs-sign",
+    "crates/pqvcs-cli-core",
+    "crates/pqvcs-cli-wc",
+    "crates/pqvcs-cli-git",
+    "crates/pqvcs-cli-runtime",
+    "crates/pqvcs-cli-hosted",
+    "crates/pqvcs-cli-engine",
+    "crates/pqvcs-cli-proof",
+    "crates/pqvcs-cli-rehearse",
+    "crates/pqvcs-cli-agent",
+    "crates/pqvcs-cli-inspect",
+    "crates/pqvcs-cli-mutate",
+    "crates/pqvcs-cli",
+    "crates/pqvcs-hosted-client",
+    "crates/pqvcs-keystore",
+    "crates/pqvcs-server-error",
+    "crates/pqvcs-wire",
+    "crates/pqvcs-wire-proofs",
+    "crates/pqvcs-proof-verifier",
+    "crates/pqvcs-server-foundation",
+    "crates/pqvcs-server-hosted",
+    "crates/pqvcs-server-hosted-types",
+    "crates/pqvcs-server-identity",
+    "crates/pqvcs-server-ops",
+    "crates/pqvcs-server-proofs",
+    "crates/pqvcs-hosted-store",
+    "crates/pqvcs-hosted-net",
+    "crates/pqvcs-hosted-service",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,9 +56,8 @@ serde_json = "=1.0.157"
 crc32c = "=0.6.9"
 lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-rand = "=0.10.4"
 syn = { version = "=3.0.10", features = ["full", "visit-mut"] }
-getrandom = "=0.4.3"
+getrandom = { version = "=0.4.3", features = ["std", "sys_rng"] }
 clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "color"] }
 clap_complete = "=4.6.10"
 # Already in Cargo.lock through aws-lc-rs; pinned to that version (on-ramp Requirement 1.2).

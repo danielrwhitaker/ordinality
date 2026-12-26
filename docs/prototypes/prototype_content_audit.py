@@ -151,14 +151,23 @@ def audit_forbidden_crypto(
 ) -> dict[str, object]:
     """Recursively scan prototype assets for forbidden secondary crypto identifiers."""
     tokens = load_forbidden_crypto_tokens(firewall_path)
-    patterns: list[tuple[str, re.Pattern[str]]] = [
-        (
-            f"forbidden_crypto_{token}",
-            re.compile(rf"(?<![a-zA-Z0-9_-]){re.escape(token)}(?![a-zA-Z0-9_-])", re.IGNORECASE),
-        )
-        for token in tokens
+    token_set = frozenset(tokens)
+    sorted_tokens = sorted(tokens, key=len, reverse=True)
+    branches = [
+        r"(?P<blake3_prefix>blake3:)",
+        r"(?P<b3_prefix>b3:[0-9a-f]{4,})",
     ]
-    patterns.extend(_EXTRA_FORBIDDEN_CRYPTO_PATTERNS)
+    if sorted_tokens:
+        token_alt = "|".join(re.escape(token) for token in sorted_tokens)
+        branches.append(rf"(?P<token>{token_alt})(?![a-zA-Z0-9_-])")
+    use_word_boundary = all(token[0] != "-" for token in sorted_tokens)
+    prefix = r"\b" if use_word_boundary else r"(?<![a-zA-Z0-9_-])"
+    combined_pattern = re.compile(
+        rf"{prefix}(?:{'|'.join(branches)})",
+        re.IGNORECASE,
+    )
+
+    ident_token_re = re.compile(r"[a-z0-9_-]+")
 
     violations: list[dict[str, object]] = []
     scanned_files: list[str] = []
@@ -166,17 +175,59 @@ def audit_forbidden_crypto(
         rel = path.relative_to(prototype_dir).as_posix()
         scanned_files.append(rel)
         text = path.read_text(encoding="utf-8")
-        for line_no, line in enumerate(text.splitlines(), start=1):
-            for rule, pattern in patterns:
-                for match in pattern.finditer(line):
+        lowered = text.lower()
+        if (
+            "blake3:" not in lowered
+            and "b3:" not in lowered
+            and not (token_set and token_set.intersection(ident_token_re.findall(lowered)))
+        ):
+            continue
+        line_no = 1
+        prev_pos = 0
+        for match in combined_pattern.finditer(text):
+            start = match.start()
+            if use_word_boundary and start > 0 and text[start - 1] == "-":
+                continue
+            line_no += text.count("\n", prev_pos, start)
+            prev_pos = start
+            group = match.lastgroup
+            matched_text = match.group(0)
+            if group == "blake3_prefix":
+                if "blake3" in token_set:
                     violations.append(
                         {
                             "file": rel,
                             "line": line_no,
-                            "rule": rule,
-                            "match": match.group(0),
+                            "rule": "forbidden_crypto_blake3",
+                            "match": matched_text[:-1],
                         }
                     )
+                violations.append(
+                    {
+                        "file": rel,
+                        "line": line_no,
+                        "rule": "forbidden_crypto_blake3_prefix",
+                        "match": matched_text,
+                    }
+                )
+            elif group == "b3_prefix":
+                violations.append(
+                    {
+                        "file": rel,
+                        "line": line_no,
+                        "rule": "forbidden_crypto_b3_prefix",
+                        "match": matched_text,
+                    }
+                )
+            else:
+                violations.append(
+                    {
+                        "file": rel,
+                        "line": line_no,
+                        "rule": f"forbidden_crypto_{matched_text.lower()}",
+                        "match": matched_text,
+                    }
+                )
 
     return {
         "passed": len(violations) == 0,
@@ -205,6 +256,31 @@ class CommandSpec:
     subcommands: dict[str, "CommandSpec"]
 
 
+_STRUCT_DEF_RE = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z][A-Za-z0-9_]*)\s*\{")
+_ENUM_DEF_RE = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?enum\s+([A-Z][A-Za-z0-9_]*)\s*\{")
+_FIELD_DECL_RE = re.compile(
+    r"^(?:pub(?:\([^)]*\))?\s+)?(?:r#)?([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+)$",
+    re.DOTALL,
+)
+_WHITESPACE_RE = re.compile(r"\s+")
+_CMD_SUBCOMMAND_RE = re.compile(r"#\[command\([^)]*\bsubcommand\b")
+_CMD_FLATTEN_RE = re.compile(r"#\[command\([^)]*\bflatten\b")
+_CMD_NAME_RE = re.compile(r'#\[command\([^)]*\bname\s*=\s*"([^"]+)"')
+_CMD_ALIAS_RE = re.compile(r'#\[command\([^)]*\b(?:visible_)?alias\s*=\s*"([^"]+)"')
+_SUBCMD_TYPE_RE = re.compile(r"(?:Option\s*<\s*)?(?:Box\s*<\s*)?([A-Z][A-Za-z0-9_]*)")
+_BOX_TYPE_RE = re.compile(r"(?:Box\s*<\s*)?([A-Z][A-Za-z0-9_]*)")
+_IDENT_TYPE_RE = re.compile(r"([A-Z][A-Za-z0-9_]*)")
+_ARG_ATTR_RE = re.compile(r"#\[arg\((.*?)\)\]", flags=re.DOTALL)
+_ARG_LONG_VAL_RE = re.compile(r'\blong\s*=\s*"([^"]+)"')
+_ARG_LONG_FLAG_RE = re.compile(r'(?<![a-zA-Z0-9_])long(?![a-zA-Z0-9_="])')
+_ARG_ALIAS_RE = re.compile(r'\b(?:visible_)?alias\s*=\s*"([^"]+)"')
+_ARG_SHORT_VAL_RE = re.compile(r"\bshort\s*=\s*'([^'])'")
+_ARG_SHORT_FLAG_RE = re.compile(r"(?<![a-zA-Z0-9_])short(?![a-zA-Z0-9_='])")
+_ARG_BOOL_ACTION_RE = re.compile(r"ArgAction::(?:SetTrue|SetFalse|Count)")
+_ARG_REQUIRES_RE = re.compile(r'\brequires\s*=\s*"([^"]+)"')
+_VARIANT_DECL_RE = re.compile(r"^([A-Z][A-Za-z0-9_]*)\s*(?:\(([^)]*)\)|\{.*\})?$", re.DOTALL)
+
+
 def _parse_rust_structs_and_enums(
     cli_rs: Path,
     commands_dir: Path | Sequence[Path],
@@ -223,7 +299,7 @@ def _parse_rust_structs_and_enums(
             continue
         text = _strip_rust_comments(rs_path.read_text(encoding="utf-8"))
 
-        for sm in re.finditer(r"\b(?:pub(?:\([^)]*\))?\s+)?struct\s+([A-Z][A-Za-z0-9_]*)\s*\{", text):
+        for sm in _STRUCT_DEF_RE.finditer(text):
             struct_name = sm.group(1)
             body = _extract_brace_block(text, sm.end() - 1)
             flags: dict[str, bool] = {}
@@ -276,50 +352,47 @@ def _parse_rust_structs_and_enums(
                 attr_blob = "\n".join(attrs)
                 attrs = []
 
-                fm = re.match(
-                    r"^(?:pub(?:\([^)]*\))?\s+)?(?:r#)?([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+)$",
-                    field_decl,
-                    re.DOTALL,
-                )
+                fm = _FIELD_DECL_RE.match(field_decl)
                 if not fm:
                     continue
                 field_name = fm.group(1)
-                field_type = re.sub(r"\s+", " ", fm.group(2).strip())
+                field_type = _WHITESPACE_RE.sub(" ", fm.group(2).strip())
 
-                if re.search(r"#\[command\([^)]*\bsubcommand\b", attr_blob):
-                    tm = re.search(r"(?:Option\s*<\s*)?(?:Box\s*<\s*)?([A-Z][A-Za-z0-9_]*)", field_type)
+                if "subcommand" in attr_blob and _CMD_SUBCOMMAND_RE.search(attr_blob):
+                    tm = _SUBCMD_TYPE_RE.search(field_type)
                     if tm:
                         subcommand_enum = tm.group(1)
                     continue
 
-                if re.search(r"#\[command\([^)]*\bflatten\b", attr_blob):
-                    tm = re.search(r"([A-Z][A-Za-z0-9_]*)", field_type)
+                if "flatten" in attr_blob and _CMD_FLATTEN_RE.search(attr_blob):
+                    tm = _IDENT_TYPE_RE.search(field_type)
                     if tm:
                         flattened.append(tm.group(1))
                     continue
 
-                arg_attrs = re.findall(r"#\[arg\((.*?)\)\]", attr_blob, flags=re.DOTALL)
+                arg_attrs = _ARG_ATTR_RE.findall(attr_blob) if "#[arg(" in attr_blob else []
                 combined_arg = ", ".join(arg_attrs)
 
                 longs: set[str] = set()
                 shorts: set[str] = set()
 
-                for lm in re.finditer(r'\blong\s*=\s*"([^"]+)"', combined_arg):
-                    longs.add("--" + lm.group(1))
-                if re.search(r"(?<![a-zA-Z0-9_])long(?![a-zA-Z0-9_=\"])", combined_arg):
-                    longs.add("--" + field_name.replace("_", "-"))
+                if combined_arg:
+                    for lm in _ARG_LONG_VAL_RE.finditer(combined_arg):
+                        longs.add("--" + lm.group(1))
+                    if _ARG_LONG_FLAG_RE.search(combined_arg):
+                        longs.add("--" + field_name.replace("_", "-"))
 
-                for am in re.finditer(r'\b(?:visible_)?alias\s*=\s*"([^"]+)"', combined_arg):
-                    alias = am.group(1)
-                    longs.add("--" + alias if not alias.startswith("-") else alias)
+                    for am in _ARG_ALIAS_RE.finditer(combined_arg):
+                        alias = am.group(1)
+                        longs.add("--" + alias if not alias.startswith("-") else alias)
 
-                for shm in re.finditer(r"\bshort\s*=\s*'([^'])'", combined_arg):
-                    shorts.add("-" + shm.group(1))
-                if re.search(r"(?<![a-zA-Z0-9_])short(?![a-zA-Z0-9_='])", combined_arg):
-                    shorts.add("-" + field_name[0])
+                    for shm in _ARG_SHORT_VAL_RE.finditer(combined_arg):
+                        shorts.add("-" + shm.group(1))
+                    if _ARG_SHORT_FLAG_RE.search(combined_arg):
+                        shorts.add("-" + field_name[0])
 
                 is_bool_action = bool(
-                    re.search(r"ArgAction::(?:SetTrue|SetFalse|Count)", combined_arg)
+                    (combined_arg and _ARG_BOOL_ACTION_RE.search(combined_arg))
                     or field_type == "bool"
                 )
                 takes_value = not is_bool_action
@@ -329,9 +402,10 @@ def _parse_rust_structs_and_enums(
                         flags[flag] = takes_value
                 else:
                     has_positional = True
-                    req_match = re.search(r'\brequires\s*=\s*"([^"]+)"', combined_arg)
-                    if req_match:
-                        positional_requires = "--" + req_match.group(1).replace("_", "-")
+                    if combined_arg:
+                        req_match = _ARG_REQUIRES_RE.search(combined_arg)
+                        if req_match:
+                            positional_requires = "--" + req_match.group(1).replace("_", "-")
 
             structs[struct_name] = _StructSpec(
                 flags=flags,
@@ -341,7 +415,7 @@ def _parse_rust_structs_and_enums(
                 flattened_structs=flattened,
             )
 
-        for em in re.finditer(r"\b(?:pub(?:\([^)]*\))?\s+)?enum\s+([A-Z][A-Za-z0-9_]*)\s*\{", text):
+        for em in _ENUM_DEF_RE.finditer(text):
             enum_name = em.group(1)
             body = _extract_brace_block(text, em.end() - 1)
             variants: dict[str, tuple[str | None, bool]] = {}
@@ -390,25 +464,26 @@ def _parse_rust_structs_and_enums(
                 attr_blob = "\n".join(attrs)
                 attrs = []
 
-                vm = re.match(r"^([A-Z][A-Za-z0-9_]*)\s*(?:\(([^)]*)\)|\{.*\})?$", variant_decl, re.DOTALL)
+                vm = _VARIANT_DECL_RE.match(variant_decl)
                 if not vm:
                     continue
                 variant_ident = vm.group(1)
                 payload_raw = (vm.group(2) or "").strip()
 
-                name_override = re.search(r'#\[command\([^)]*\bname\s*=\s*"([^"]+)"', attr_blob)
+                name_override = _CMD_NAME_RE.search(attr_blob) if attr_blob else None
                 cmd_name = name_override.group(1) if name_override else _pascal_to_kebab(variant_ident)
-                is_subcmd = bool(re.search(r"#\[command\([^)]*\bsubcommand\b", attr_blob))
+                is_subcmd = bool(attr_blob and _CMD_SUBCOMMAND_RE.search(attr_blob))
 
                 payload_type: str | None = None
                 if payload_raw:
-                    pm = re.search(r"(?:Box\s*<\s*)?([A-Z][A-Za-z0-9_]*)", payload_raw)
+                    pm = _BOX_TYPE_RE.search(payload_raw)
                     if pm:
                         payload_type = pm.group(1)
 
                 variants[cmd_name] = (payload_type, is_subcmd)
-                for am in re.finditer(r'#\[command\([^)]*\b(?:visible_)?alias\s*=\s*"([^"]+)"', attr_blob):
-                    variants[am.group(1)] = (payload_type, is_subcmd)
+                if attr_blob and "alias" in attr_blob:
+                    for am in _CMD_ALIAS_RE.finditer(attr_blob):
+                        variants[am.group(1)] = (payload_type, is_subcmd)
 
             if variants:
                 enums[enum_name] = variants
