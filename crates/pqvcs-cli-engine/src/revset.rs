@@ -447,13 +447,11 @@ fn by_revision_prefix(
     full_expr: &str,
     digits: &str,
 ) -> Result<ObjectId, CliError> {
-    let revisions = idx.revisions()?;
-    let extra_wc = view
-        .map(|v| &v.working_copy)
-        .filter(|wc| !revisions.contains(wc));
-    let matches: Vec<&ObjectId> = revisions
+    let revs = idx.revisions()?;
+    let extra = view.map(|v| &v.working_copy).filter(|w| !revs.contains(w));
+    let matches: Vec<&ObjectId> = revs
         .iter()
-        .chain(extra_wc)
+        .chain(extra)
         .filter(|r| hex::encode(r.digest()).starts_with(digits))
         .collect();
     match matches.as_slice() {

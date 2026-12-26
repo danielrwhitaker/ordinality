@@ -775,7 +775,7 @@ pub(super) fn write_op_metadata_fields<S: json::JsonSink>(
         .as_deref()
         .and_then(|run| listing.workload(op, run))
         .map(|w| escape(&w));
-    let created = listing.idx().created_revisions(op.position)?;
+    let created = listing.idx.created_revisions(op.position)?;
     let git_sync = listing.git_operation_info(op)?;
 
     let op_id = op.op_id.render();

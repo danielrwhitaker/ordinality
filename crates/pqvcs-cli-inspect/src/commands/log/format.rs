@@ -9,7 +9,8 @@ use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::Change;
-use pqvcs_kernel::record::op_type;
+use pqvcs_kernel::record::{op_type, DelegationRecord, StoredRecord};
+use pqvcs_kernel::regular_file::{self, BoundedFile};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
@@ -19,6 +20,7 @@ use super::{hex_prefix, prefix, CHANGE_PREFIX, HEX_PREFIX, RUN_PREFIX};
 use crate::display::escape;
 use crate::error::CliError;
 use crate::git::mapping::{self, Mapping};
+use crate::keys::delegation_path;
 use crate::ops::OpIndex;
 use crate::repo::Repo;
 use crate::term::Style;
@@ -419,6 +421,37 @@ pub(super) fn revision_patch_lines(
     let mut rendered = String::new();
     super::super::diff::render_patches_styled(&mut rendered, &diffs, style);
     Ok(rendered.lines().map(str::to_owned).collect())
+}
+
+/// Largest Delegation file read. A composite Delegation is about 6 KB.
+const MAX_DELEGATION_FILE_LEN: u64 = 64 * 1024;
+
+/// The decoded [`DelegationRecord`] in `.ord/runs/<run>/delegation`, only if
+/// its Entry_ID is `named`, the Delegation the Operation says it ran under.
+fn read_delegation_record(repo: &Repo, run: &[u8], named: &[u8]) -> Option<DelegationRecord> {
+    let run: [u8; 16] = run.try_into().ok()?;
+    let BoundedFile::Bytes(bytes) = regular_file::read_bounded_following_symlinks(
+        &delegation_path(repo, &run),
+        MAX_DELEGATION_FILE_LEN,
+    )
+    .ok()?
+    else {
+        return None;
+    };
+    let signed = StoredRecord::decode(&bytes)
+        .ok()?
+        .to_signed::<DelegationRecord>()
+        .ok()?;
+    if signed.entry_id(repo.config().hash) != named {
+        return None;
+    }
+    signed.decode_record().ok()
+}
+
+/// The workload ID in `.ord/runs/<run>/delegation`, only if its Entry_ID is
+/// `named`, the Delegation the Operation says it ran under.
+pub(crate) fn read_workload(repo: &Repo, run: &[u8], named: &[u8]) -> Option<Vec<u8>> {
+    Some(read_delegation_record(repo, run, named)?.workload)
 }
 
 #[cfg(test)]
