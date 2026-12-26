@@ -24,12 +24,19 @@ use super::helpers::{
     has_nested_repository, list_dir, nested_repository, symlink_metadata, Warning,
 };
 use super::paths::{folded_path_key, os_bytes, store_blob, under};
-use super::Scan;
+use super::{Scan, ScopeMatch};
 
 impl<'a> Scan<'a> {
     /// Steps 1 to 3 for the directory `abs`, at `rel` (`b""` for the root).
-    /// `ignored` says whether an ancestor is ignored.
-    pub(super) fn walk(&mut self, abs: &Path, rel: &[u8], ignored: bool) -> Result<(), CliError> {
+    /// `ignored` says whether an ancestor is ignored. `in_scope` is `true`
+    /// when the entire subtree under `rel` is within [`Scan::path_scope`].
+    pub(super) fn walk(
+        &mut self,
+        abs: &Path,
+        rel: &[u8],
+        ignored: bool,
+        in_scope: bool,
+    ) -> Result<(), CliError> {
         let names = match list_dir(abs) {
             Ok(n) => n,
             Err(e) if !rel.is_empty() && e.kind() == io::ErrorKind::NotFound => {
@@ -109,10 +116,12 @@ impl<'a> Scan<'a> {
         let mut result = Ok(());
         for mut dir_entry in names {
             let Some(name) = dir_entry.name.take() else {
-                let lossy = dir_entry.os.to_string_lossy().into_owned().into_bytes();
-                self.warn(Warning::BadName {
-                    path: join(rel, &lossy),
-                });
+                if in_scope {
+                    let lossy = dir_entry.os.to_string_lossy().into_owned().into_bytes();
+                    self.warn(Warning::BadName {
+                        path: join(rel, &lossy),
+                    });
+                }
                 continue;
             };
             if name == b".ord"
@@ -122,6 +131,14 @@ impl<'a> Scan<'a> {
                 continue;
             }
             let path = join(rel, &name);
+            let entry_scope = if in_scope {
+                ScopeMatch::InScope
+            } else {
+                self.scope_match(&path)
+            };
+            if entry_scope == ScopeMatch::Outside {
+                continue;
+            }
             let hfs_alias = is_hfs_repository_alias(&name);
             if check_entry_name(&name).is_err() || hfs_alias {
                 if hfs_alias && self.tracked_under(&path) {
@@ -133,14 +150,26 @@ impl<'a> Scan<'a> {
             let basename_start = path.len().saturating_sub(name.len());
             let cached_ft = dir_entry.file_type;
             let cached_meta = dir_entry.take_metadata();
-            if let Err(e) = self.entry(
-                &abs.join(&dir_entry.os),
-                path,
-                basename_start,
-                ignored,
-                cached_ft,
-                cached_meta,
-            ) {
+            let entry_res = if entry_scope == ScopeMatch::AncestorOnly {
+                self.descend_ancestor_dir(
+                    &abs.join(&dir_entry.os),
+                    path,
+                    basename_start,
+                    ignored,
+                    cached_ft,
+                    cached_meta,
+                )
+            } else {
+                self.entry(
+                    &abs.join(&dir_entry.os),
+                    path,
+                    basename_start,
+                    ignored,
+                    cached_ft,
+                    cached_meta,
+                )
+            };
+            if let Err(e) = entry_res {
                 result = Err(e);
                 break;
             }
@@ -149,6 +178,47 @@ impl<'a> Scan<'a> {
             self.rules.pop_scope();
         }
         result
+    }
+
+    /// Descends into a proper ancestor directory of [`Scan::path_scope`]
+    /// without scanning non-directory entries at the ancestor path itself.
+    fn descend_ancestor_dir(
+        &mut self,
+        abs: &Path,
+        path: Vec<u8>,
+        basename_start: usize,
+        ignored: bool,
+        cached_ft: Option<fs::FileType>,
+        cached_meta: Option<Metadata>,
+    ) -> Result<(), CliError> {
+        if self.is_skipped(&path) {
+            return Ok(());
+        }
+        if let Some(ft) = cached_ft {
+            if ft.is_dir() && !ft.is_symlink() {
+                self.mark_seen(&path);
+                return self.entry_dir(abs, path, basename_start, ignored, false);
+            }
+            return Ok(());
+        }
+        let meta = match cached_meta {
+            Some(m) => m,
+            None => match symlink_metadata(abs) {
+                Ok(m) => m,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => {
+                    self.mark_seen(&path);
+                    self.unreadable(&path, &e);
+                    return Ok(());
+                }
+            },
+        };
+        let ft = meta.file_type();
+        if ft.is_dir() && !ft.is_symlink() {
+            self.mark_seen(&path);
+            return self.entry_dir(abs, path, basename_start, ignored, false);
+        }
+        Ok(())
     }
 
     /// Whether `path` matches a skip-worktree or preserved-conflict entry
@@ -174,6 +244,7 @@ impl<'a> Scan<'a> {
         path: Vec<u8>,
         basename_start: usize,
         ignored: bool,
+        in_scope: bool,
     ) -> Result<(), CliError> {
         // A Submodule_Entry is kept whole and its path is not entered,
         // whatever the submodule checkout holds (Requirement 11.2). Check
@@ -205,7 +276,7 @@ impl<'a> Scan<'a> {
         if ignored && !self.tracked_under(&path) {
             return Ok(());
         }
-        self.walk(abs, &path, ignored)
+        self.walk(abs, &path, ignored, in_scope)
     }
 
     /// Step 3 for one directory entry.
@@ -228,7 +299,7 @@ impl<'a> Scan<'a> {
         if let Some(ft) = cached_ft {
             if ft.is_dir() && !ft.is_symlink() {
                 self.mark_seen(&path);
-                return self.entry_dir(abs, path, basename_start, ignored);
+                return self.entry_dir(abs, path, basename_start, ignored, true);
             }
             if ft.is_file() || ft.is_symlink() {
                 // A file or link has nothing below it, so only an entry or a
@@ -270,7 +341,7 @@ impl<'a> Scan<'a> {
         self.mark_seen(&path);
         let ft = meta.file_type();
         if ft.is_dir() && !ft.is_symlink() {
-            return self.entry_dir(abs, path, basename_start, ignored);
+            return self.entry_dir(abs, path, basename_start, ignored, true);
         }
         let (old_entry, old_rec) = match prechecked {
             Some(pair) => pair,
