@@ -46,6 +46,7 @@ NO_DEFAULT_ROOTS = frozenset(
         "pqvcs-kernel",
         "pqvcs-sign",
         "pqvcs-cli-core",
+        "pqvcs-cli-bridge-api",
         "pqvcs-cli-runtime",
         "pqvcs-cli-hosted",
         "pqvcs-cli-wc",
@@ -95,8 +96,13 @@ FAIL_CLOSED_PATTERNS = (
     "scripts/check.ps1",
     "scripts/ci-scope.sh",
     "scripts/ci-scope-graph.py",
-    "docs/onramp/format.md",
     ".github/workflows/check.yml",
+)
+
+# Non-crate fixture paths consumed exclusively by a single crate's tests/.
+SINGLE_CRATE_FIXTURE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("docs/onramp/format.md", "pqvcs-sign"),
+    ("artifacts/*/*.schema.json", "pqvcs-evidence-gate-adapter"),
 )
 
 # Binary replay inputs exercised by the E5 lane (docs/m8/test_qualification_cases.py).
@@ -169,8 +175,6 @@ NON_RUST_ALLOWLIST_PATTERNS = (
     "Dockerfile",
     ".dockerignore",
     ".devcontainer/*",
-    "scripts/check_fmt.py",
-    "scripts/test_check_fmt.py",
     "scripts/naming-guard.py",
     "scripts/naming-guard-baseline.json",
     "scripts/check-no-path-attrs.py",
@@ -179,21 +183,29 @@ NON_RUST_ALLOWLIST_PATTERNS = (
     "scripts/check-python-imports.py",
     "scripts/test_check_python_imports.py",
     "scripts/check-cli-mldsa-cfg.py",
+    "scripts/check-archive-bin-allowlist.py",
     "scripts/check-file-size-ratchet.py",
     "scripts/file-size-ratchet-baseline.json",
     "scripts/check-visibility-ratchet.py",
     "scripts/visibility-ratchet-baseline.json",
     "scripts/check-cli-docs-coverage.py",
-    "scripts/prune-target-cache.py",
-    "scripts/prune_target_cache_units.py",
     "scripts/test_artifact_schemas.py",
     "scripts/test_artifact_schemas_batch.py",
     "scripts/validate_artifact_schemas.py",
     "scripts/test_doc_honesty.py",
     "examples/ci/*",
     "actions/compare-repro-records/*",
+    "actions/fetch-preview-binary.sh",
     "actions/sign/*",
     "actions/verify-proof/*",
+    "deploy/appliance/*",
+    "packaging/homebrew/*",
+    "pyproject.toml",
+    "scripts/__init__.py",
+    "scripts/render-homebrew-formula.py",
+    "scripts/fetch-release-binary.sh",
+    "scripts/test_preview_release.py",
+    "scripts/test_release_distribution.py",
     "sidecars/sentry-telemetry/*",
 )
 
@@ -216,6 +228,13 @@ LANE_ALIASES: dict[str, str] = {
 
 def _matches_any(path: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatchcase(path, pat) for pat in patterns)
+
+
+def _match_single_crate_fixture(path: str) -> str | None:
+    for pat, crate_name in SINGLE_CRATE_FIXTURE_PATTERNS:
+        if fnmatch.fnmatchcase(path, pat):
+            return crate_name
+    return None
 
 
 def _load_toml(path: Path) -> dict:
@@ -466,6 +485,17 @@ def _classify_lanes_for_graph(
                 lanes["e5"] = True
             continue
 
+        fixture_crate = _match_single_crate_fixture(path)
+        if fixture_crate is not None:
+            pkg = member_dir_to_pkg.get(f"crates/{fixture_crate}")
+            if pkg is None:
+                return {key: True for key in lane_keys}
+            for lane_name in lane_keys:
+                roots, _non_root_deps = closures[lane_name]
+                if pkg in roots:
+                    lanes[lane_name] = True
+            continue
+
         if _matches_any(path, NON_RUST_ALLOWLIST_PATTERNS):
             continue
 
@@ -616,7 +646,14 @@ def compute_worker_plan(repo_root: Path, paths: Iterable[str]) -> WorkerPlan:
         if _matches_any(path, FAIL_CLOSED_PATTERNS):
             fail_closed = True
             break
-        if _matches_any(path, NON_RUST_ALLOWLIST_PATTERNS):
+        fixture_crate = _match_single_crate_fixture(path)
+        if fixture_crate is not None:
+            if (resolved_root / "crates" / fixture_crate / "Cargo.toml").is_file():
+                changed_crates.add(fixture_crate)
+            else:
+                fail_closed = True
+                break
+        elif _matches_any(path, NON_RUST_ALLOWLIST_PATTERNS):
             pass
         else:
             parts = path.split("/")

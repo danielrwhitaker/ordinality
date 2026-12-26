@@ -234,23 +234,40 @@ pub fn resolve(args: &ResolveArgs, ctx: &RunContext) -> Result<(), CliError> {
             args.all,
             &effective_paths,
             explicit_tool,
+            None,
         );
     }
     if args.all {
-        let repo_dir = Repo::discover_dir(ctx.repo_dir())?;
-        let prefs = LayeredPreferences::load(repo_dir.as_deref())?;
-        let configured_cmd = prefs
-            .configured_get(&PrefKey::MergeToolCmd)
-            .map(|(v, _)| v.to_owned());
         let env_template = crate::env::var(mergetool::MERGETOOL_ENV)
             .ok()
             .filter(|s| !s.trim().is_empty());
-        if env_template.is_some()
-            || prefs.configured_get(&PrefKey::MergeTool).is_some()
-            || configured_cmd.is_some()
-        {
-            return apply_tool_workflow(ctx, rev_expr, args.force, args.all, &args.paths, None);
+        if env_template.is_some() {
+            return apply_tool_workflow(
+                ctx,
+                rev_expr,
+                args.force,
+                args.all,
+                &args.paths,
+                None,
+                None,
+            );
         }
+        let repo = ctx.open_repo(LockMode::Write)?;
+        let prefs = LayeredPreferences::load(Some(repo.dir()))?;
+        if prefs.configured_get(&PrefKey::MergeTool).is_some()
+            || prefs.configured_get(&PrefKey::MergeToolCmd).is_some()
+        {
+            return apply_tool_workflow(
+                ctx,
+                rev_expr,
+                args.force,
+                args.all,
+                &args.paths,
+                None,
+                Some((repo, Some(prefs))),
+            );
+        }
+        drop(repo);
     }
     if rev_expr.is_some() {
         let mut out = render_conflict_list(ctx, rev_expr, &args.paths)?;
@@ -641,8 +658,7 @@ fn apply_resolution(
     };
 
     // Run recovery, dead-run cleanup, and Git import before inspecting conflicts.
-    let mut bridge =
-        super::prepare_before_snapshot(&repo, &mut idx, &signer, signer.verified_key_store())?;
+    let mut bridge = super::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
 
     let pre_target = load_target_revision(&repo, &idx, rev_expr)?;
     if !pre_target.is_wc && matches!(mode, ResolutionMode::MarkResolved { .. }) {
@@ -844,51 +860,6 @@ fn apply_resolution(
         })
 }
 
-fn resolve_configured_tool(
-    ctx: &RunContext,
-    explicit_tool: Option<&str>,
-) -> Result<(String, Option<String>), CliError> {
-    let repo_dir = Repo::discover_dir(ctx.repo_dir())?;
-    let prefs = LayeredPreferences::load(repo_dir.as_deref())?;
-    let configured_cmd = prefs
-        .configured_get(&PrefKey::MergeToolCmd)
-        .map(|(v, _)| v.to_owned());
-
-    if let Some(name) = explicit_tool.map(str::trim).filter(|s| !s.is_empty()) {
-        return Ok((name.to_owned(), configured_cmd));
-    }
-
-    let config_mergetool = {
-        let repo = ctx.open_repo(LockMode::Read)?;
-        repo.config().mergetool.clone()
-    };
-    if let Some(name) = config_mergetool
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Ok((name.to_owned(), configured_cmd));
-    }
-
-    let env_template = crate::env::var(mergetool::MERGETOOL_ENV)
-        .ok()
-        .filter(|s| !s.trim().is_empty());
-    if env_template.is_some() {
-        return Ok(("env".to_owned(), configured_cmd));
-    }
-
-    if let Some((tool, _)) = prefs.configured_get(&PrefKey::MergeTool) {
-        return Ok((tool.to_owned(), configured_cmd));
-    }
-
-    if configured_cmd.is_some() {
-        return Ok(("custom".to_owned(), configured_cmd));
-    }
-
-    let tool = mergetool::resolve_tool_name(None, None, None)?;
-    Ok((tool, configured_cmd))
-}
-
 fn apply_tool_workflow(
     ctx: &RunContext,
     rev_expr: Option<&str>,
@@ -896,6 +867,7 @@ fn apply_tool_workflow(
     all: bool,
     raw_paths: &[PathBuf],
     explicit_tool: Option<&str>,
+    preopened: Option<(Repo, Option<LayeredPreferences>)>,
 ) -> Result<(), CliError> {
     if all && !raw_paths.is_empty() {
         return Err(CliError::Resolve(
@@ -908,15 +880,20 @@ fn apply_tool_workflow(
         ));
     }
 
-    // Resolve and validate tool selection and $ORD_MERGETOOL / merge.tool_cmd before
-    // opening for writing or snapshotting so mistyped/missing tools fail fast cleanly.
-    let (tool, configured_cmd) = resolve_configured_tool(ctx, explicit_tool)?;
-    mergetool::validate_tool(&tool, configured_cmd.as_deref())?;
-
-    let key_store = crate::keys::device_key_store()?;
+    let key_store;
     let verified;
-    let (mut current_target_rev, is_wc, resolved_paths, snapshot_op) = {
-        let repo = ctx.open_repo(LockMode::Write)?;
+    let (tool, configured_cmd, mut current_target_rev, is_wc, resolved_paths, snapshot_op) = {
+        let (repo, preloaded_prefs) = match preopened {
+            Some((repo, prefs)) => (repo, prefs),
+            None => (ctx.open_repo(LockMode::Write)?, None),
+        };
+        // Resolve and validate tool selection and $ORD_MERGETOOL / merge.tool_cmd before
+        // snapshotting so mistyped/missing tools fail fast cleanly with zero history mutations.
+        let (tool, configured_cmd) =
+            resolve_configured_tool(&repo, explicit_tool, preloaded_prefs.as_ref())?;
+        mergetool::validate_tool(&tool, configured_cmd.as_deref())?;
+
+        key_store = crate::keys::device_key_store()?;
         super::undo::refuse_git_in_progress(&repo, force)?;
         let mut idx = super::open_index_write(&repo)?;
         verified = ensure_key_store_outside_repo(repo.root(), &key_store)?;
@@ -979,7 +956,14 @@ fn apply_tool_workflow(
         } else {
             pre_target.rev_id
         };
-        (target_rev, pre_target.is_wc, resolved_paths, report.op)
+        (
+            tool,
+            configured_cmd,
+            target_rev,
+            pre_target.is_wc,
+            resolved_paths,
+            report.op,
+        )
     };
     // `repo` and its OS file lock are now dropped before any external merge tool runs.
 
@@ -2244,6 +2228,6 @@ use interactive::{resolve_interactive, show_conflicts};
 
 mod json_output;
 mod tool_mode;
-use tool_mode::{resolve_tool_entry_kind, validate_tool_conflict};
+use tool_mode::{resolve_configured_tool, resolve_tool_entry_kind, validate_tool_conflict};
 #[cfg(test)]
 mod tests;

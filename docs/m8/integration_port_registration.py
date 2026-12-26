@@ -9,8 +9,9 @@ for the checked-in baseline; it is not production or external-lane evidence.
 
 from __future__ import annotations
 
-import functools
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -496,13 +497,98 @@ def _validate_dependency_inputs(root: Path, manifest: dict) -> None:
     expect_equal(cli.get("forbiddenDefaultNormalDependencies"), DEFAULT_VERIFIER_FORBIDDEN, "cliHostedClient.forbiddenDefaultNormalDependencies")
 
 
-@functools.lru_cache(maxsize=8)
+ENV_CARGO_METADATA_PATH = "ORD_CARGO_METADATA_PATH"
+_CARGO_METADATA_CACHE: dict[tuple[str, bool], dict] = {}
+
+
+def _manifest_fingerprint(root: Path) -> str:
+    hasher = hashlib.sha384()
+    cargo_toml_path = root / "Cargo.toml"
+    cargo_lock_path = root / "Cargo.lock"
+    member_manifests: list[Path] = []
+    if cargo_toml_path.is_file():
+        cargo_toml_bytes = cargo_toml_path.read_bytes()
+        hasher.update(b"Cargo.toml\0")
+        hasher.update(len(cargo_toml_bytes).to_bytes(8, "big"))
+        hasher.update(cargo_toml_bytes)
+        try:
+            parsed = tomllib.loads(cargo_toml_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+            parsed = {}
+        workspace = parsed.get("workspace")
+        if isinstance(workspace, dict):
+            members = workspace.get("members")
+            if isinstance(members, list):
+                seen: set[Path] = set()
+                for pattern in members:
+                    if not isinstance(pattern, str):
+                        continue
+                    matched = sorted(root.glob(pattern)) if any(ch in pattern for ch in "*?[") else [root / pattern]
+                    for member_dir in matched:
+                        manifest = member_dir / "Cargo.toml"
+                        if manifest.is_file() and manifest not in seen:
+                            seen.add(manifest)
+                            member_manifests.append(manifest)
+    else:
+        hasher.update(b"Cargo.toml:missing\0")
+    if cargo_lock_path.is_file():
+        cargo_lock_bytes = cargo_lock_path.read_bytes()
+        hasher.update(b"Cargo.lock\0")
+        hasher.update(len(cargo_lock_bytes).to_bytes(8, "big"))
+        hasher.update(cargo_lock_bytes)
+    else:
+        hasher.update(b"Cargo.lock:missing\0")
+    for manifest in sorted(member_manifests, key=lambda p: p.relative_to(root).as_posix()):
+        rel = manifest.relative_to(root).as_posix().encode("utf-8")
+        data = manifest.read_bytes()
+        hasher.update(b"member\0")
+        hasher.update(rel)
+        hasher.update(b"\0")
+        hasher.update(len(data).to_bytes(8, "big"))
+        hasher.update(data)
+    return hasher.hexdigest()
+
+
+def _load_env_cargo_metadata(root: Path) -> dict | None:
+    raw_path = os.environ.get(ENV_CARGO_METADATA_PATH, "").strip()
+    if not raw_path:
+        return None
+    metadata_path = Path(raw_path)
+    if not metadata_path.is_file():
+        return None
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(metadata, dict):
+        return None
+    workspace_root = metadata.get("workspace_root")
+    if not isinstance(workspace_root, str) or not workspace_root:
+        return None
+    try:
+        if Path(workspace_root).resolve() != root.resolve():
+            return None
+    except OSError:
+        return None
+    return metadata
+
+
 def _cargo_metadata(root_text: str, all_features: bool) -> dict:
-    command = ["cargo", "metadata", "--format-version", "1", "--locked"]
+    root = Path(root_text)
+    cache_key = (_manifest_fingerprint(root), all_features)
+    cached = _CARGO_METADATA_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     if all_features:
-        command.append("--all-features")
+        env_metadata = _load_env_cargo_metadata(root)
+        if env_metadata is not None:
+            _CARGO_METADATA_CACHE[cache_key] = env_metadata
+            return env_metadata
+    base_command = ["cargo", "metadata", "--format-version", "1", "--locked"]
+    if all_features:
+        base_command.append("--all-features")
     completed = subprocess.run(
-        command,
+        [*base_command, "--offline"],
         cwd=root_text,
         check=False,
         stdout=subprocess.PIPE,
@@ -510,8 +596,19 @@ def _cargo_metadata(root_text: str, all_features: bool) -> dict:
         text=True,
     )
     if completed.returncode != 0:
+        completed = subprocess.run(
+            base_command,
+            cwd=root_text,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    if completed.returncode != 0:
         fail("cargo metadata failed: " + completed.stderr.strip())
-    return json.loads(completed.stdout)
+    metadata = json.loads(completed.stdout)
+    _CARGO_METADATA_CACHE[cache_key] = metadata
+    return metadata
 
 
 def _metadata_parts(metadata: dict) -> tuple[dict[str, dict], dict[str, dict]]:
@@ -568,6 +665,7 @@ def _validate_graph_proofs(root: Path, manifest: dict) -> None:
         [
             "mldsa-context",
             "pqvcs-cli-core/default",
+            "pqvcs-cli-bridge-api/default",
             "pqvcs-cli-wc/default",
             "pqvcs-cli-git/default",
             "pqvcs-cli-runtime/default",

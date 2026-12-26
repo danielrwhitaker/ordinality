@@ -171,6 +171,18 @@ impl OrphanItem {
     }
 }
 
+/// Health status of local working-copy metadata observed during [`scan_repo`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WorkingCopyMetadataStatus {
+    /// Local working-copy metadata is healthy.
+    Ok,
+    /// `.ord/wc-state.journal` had a truncated or damaged tail frame that was
+    /// discarded during replay and will be compacted on the next write.
+    Warn(String),
+    /// One or more local working-copy metadata files are corrupt.
+    Error(String),
+}
+
 /// Read-only diagnostic report produced by [`scan_repo`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrphanReport {
@@ -182,6 +194,8 @@ pub(crate) struct OrphanReport {
     pub items: Vec<OrphanItem>,
     /// Repository-relative paths with unsaved working-copy edits on disk.
     pub unsaved_paths: Vec<Vec<u8>>,
+    /// Health status of local working-copy metadata files.
+    pub metadata_status: WorkingCopyMetadataStatus,
 }
 
 impl OrphanReport {
@@ -224,12 +238,17 @@ pub(crate) fn scan_repo(
     let colocated = colocate::is_colocated(repo);
     let mut items = Vec::new();
     let mut unsaved_paths = Vec::new();
+    let mut metadata_errors = Vec::new();
+    let mut journal_truncated_tail = false;
 
     // Class 1: Dead agent wrappers.
     let known_run_hexes = scan_dead_agent_runs(repo, idx, &mut items)?;
 
     // Class 2: Unsaved working-copy files (ephemeral ScanOverlayStore).
-    scan_unsaved_files(repo, idx, &mut items, &mut unsaved_paths)?;
+    match scan_unsaved_files(repo, idx, &mut items, &mut unsaved_paths) {
+        Ok(truncated_tail) => journal_truncated_tail = truncated_tail,
+        Err(err) => metadata_errors.push(err.to_string()),
+    }
 
     // Shared read-only Git context for Classes 3 and 6 (if colocated).
     let git_ctx = if colocated {
@@ -242,7 +261,7 @@ pub(crate) fn scan_repo(
     scan_unpublished_revisions(repo, idx, colocated, git_ctx.as_ref(), &mut items)?;
 
     // Class 4: Interrupted checkouts.
-    scan_interrupted_checkout(repo, &mut items);
+    scan_interrupted_checkout(repo, &mut items, &mut metadata_errors);
 
     // Class 5: Interrupted Git exports.
     scan_interrupted_git_export(repo, &mut items);
@@ -260,11 +279,23 @@ pub(crate) fn scan_repo(
         &mut items,
     )?;
 
+    let metadata_status = if !metadata_errors.is_empty() {
+        WorkingCopyMetadataStatus::Error(metadata_errors.join("; "))
+    } else if journal_truncated_tail {
+        WorkingCopyMetadataStatus::Warn(
+            ".ord/wc-state.journal has a truncated or damaged tail frame (valid prefix replayed)"
+                .to_owned(),
+        )
+    } else {
+        WorkingCopyMetadataStatus::Ok
+    };
+
     Ok(OrphanReport {
         root: repo.root().to_path_buf(),
         colocated,
         items,
         unsaved_paths,
+        metadata_status,
     })
 }
 
@@ -416,32 +447,34 @@ fn scan_dead_agent_runs(
 }
 
 /// Class 2: Unsaved working-copy files via an ephemeral [`ScanOverlayStore`]
-/// scan against `.ord/wc-state`.
+/// scan against `.ord/wc-state`. Returns whether `.ord/wc-state.journal` had a
+/// truncated or damaged tail frame during replay.
 fn scan_unsaved_files(
     repo: &Repo,
     idx: &OpIndex,
     items: &mut Vec<OrphanItem>,
     unsaved_paths: &mut Vec<Vec<u8>>,
-) -> Result<(), CliError> {
+) -> Result<bool, CliError> {
     let Some(view_id) = idx.current_view() else {
-        return Ok(());
+        return Ok(false);
     };
     let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
     let scan = scan_revision_with_store(repo, idx, &[], &overlay)?;
+    let truncated_tail = scan.state.journal_had_truncated_tail();
     let Some((_, snap_rev)) = scan.changed else {
-        return Ok(());
+        return Ok(truncated_tail);
     };
     let recorded_view = load_view(&overlay, view_id)?;
     let recorded_change =
         Change::decode(&overlay.get(&recorded_view.working_copy)?).map_err(KernelError::from)?;
     let scanned_change = Change::decode(&overlay.get(&snap_rev)?).map_err(KernelError::from)?;
     if recorded_change.tree == scanned_change.tree {
-        return Ok(());
+        return Ok(truncated_tail);
     }
     let mut cache = TreeCache::new(&overlay);
     let diff = cache.diff_trees(&recorded_change.tree, &scanned_change.tree)?;
     if diff.is_empty() {
-        return Ok(());
+        return Ok(truncated_tail);
     }
     let mut paths: Vec<Vec<u8>> = diff.into_keys().collect();
     paths.sort();
@@ -466,7 +499,7 @@ fn scan_unsaved_files(
         recovery: RecoveryGuidance::command("ord save -m \"save working copy\""),
         blocks_gc: true,
     });
-    Ok(())
+    Ok(truncated_tail)
 }
 
 /// Class 3: Unpublished revisions not reachable from any exported Git ref or
@@ -645,18 +678,37 @@ fn change_differs_from_parent(repo: &Repo, change: &Change, empty_tree: &ObjectI
 }
 
 /// Class 4: Interrupted checkouts via `.ord/checkout-pending`.
-fn scan_interrupted_checkout(repo: &Repo, items: &mut Vec<OrphanItem>) {
-    let marker = checkout::marker_path(repo);
-    if marker.exists() {
-        items.push(OrphanItem {
-            class: OrphanClass::InterruptedCheckout,
-            id: checkout::MARKER.to_owned(),
-            summary: "an interrupted checkout marker (.ord/checkout-pending) is present".to_owned(),
-            reachable_elsewhere: false,
-            reachability_locations: Vec::new(),
-            recovery: RecoveryGuidance::command("ord status"),
-            blocks_gc: true,
-        });
+fn scan_interrupted_checkout(
+    repo: &Repo,
+    items: &mut Vec<OrphanItem>,
+    metadata_errors: &mut Vec<String>,
+) {
+    match pqvcs_cli_wc::wc::checkout::validate_marker(repo) {
+        Ok(false) => {}
+        Ok(true) => {
+            items.push(OrphanItem {
+                class: OrphanClass::InterruptedCheckout,
+                id: checkout::MARKER.to_owned(),
+                summary: "an interrupted checkout marker (.ord/checkout-pending) is present"
+                    .to_owned(),
+                reachable_elsewhere: false,
+                reachability_locations: Vec::new(),
+                recovery: RecoveryGuidance::command("ord status"),
+                blocks_gc: true,
+            });
+        }
+        Err(err) => {
+            metadata_errors.push(err.to_string());
+            items.push(OrphanItem {
+                class: OrphanClass::InterruptedCheckout,
+                id: checkout::MARKER.to_owned(),
+                summary: "corrupt checkout marker (.ord/checkout-pending) is present".to_owned(),
+                reachable_elsewhere: false,
+                reachability_locations: Vec::new(),
+                recovery: RecoveryGuidance::command("ord verify --repair"),
+                blocks_gc: true,
+            });
+        }
     }
 }
 

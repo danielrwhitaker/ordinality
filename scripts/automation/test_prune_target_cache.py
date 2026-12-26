@@ -15,9 +15,10 @@ from unittest import mock
 
 try:
     from scripts.automation.prune_target_cache_clippy_test import PruneTargetCacheClippyMixin
+    from scripts.automation.prune_target_cache_macos_test import PruneTargetCacheMacosMixin
 except ModuleNotFoundError:
     from prune_target_cache_clippy_test import PruneTargetCacheClippyMixin
-
+    from prune_target_cache_macos_test import PruneTargetCacheMacosMixin
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "prune-target-cache.py"
 _PRUNE_MODULE = None
@@ -47,12 +48,11 @@ def _git_commit_all(repo: Path, message: str) -> None:
     subprocess.run(["git", "commit", "-q", "-m", message], cwd=repo, check=True)
 
 
-class PruneTargetCacheTest(PruneTargetCacheClippyMixin, unittest.TestCase):
+class PruneTargetCacheTest(PruneTargetCacheMacosMixin, PruneTargetCacheClippyMixin, unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.tmp_root = Path(self.tmp.name)
-
     def run_script(self, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         mod = _load_prune_module()
         stdout_buf = io.StringIO()

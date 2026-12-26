@@ -99,6 +99,7 @@ pub fn state_path(repo: &Repo) -> PathBuf {
 #[cfg(debug_assertions)]
 std::thread_local! {
     static READ_MARKED_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REPLACEMENT_REF_PROBE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(debug_assertions)]
@@ -111,6 +112,18 @@ pub fn reset_read_marked_count() {
 #[doc(hidden)]
 pub fn read_marked_count() -> usize {
     READ_MARKED_CALLS.with(std::cell::Cell::get)
+}
+
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn reset_replacement_ref_probe_count() {
+    REPLACEMENT_REF_PROBE_CALLS.with(|count| count.set(0));
+}
+
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn replacement_ref_probe_count() -> usize {
+    REPLACEMENT_REF_PROBE_CALLS.with(std::cell::Cell::get)
 }
 
 /// Reads the remembered skip-worktree set; empty when the file is missing.
@@ -147,48 +160,24 @@ pub(crate) fn replacement_refs_may_apply(git: &Git, cfg: &GitConfig) -> bool {
     if !matches!(cfg.ref_storage, RefStorage::Files) {
         return true;
     }
-    loose_replacement_refs_may_apply(git)
+    loose_replacement_refs_may_apply_in(git.common_dir())
 }
 
 /// Conservative check for whether Git replacement refs might apply when
 /// [`GitConfig`] is unavailable. Treats reftable repositories (or unreadable
 /// metadata) as potentially having replacement refs.
 pub(crate) fn replacement_refs_may_apply_without_config(git: &Git) -> bool {
-    let common = resolve_common_dir_for_replace(git);
-    let Some(common) = common else {
-        return true;
-    };
+    let common = git.common_dir();
     match common.join("reftable").try_exists() {
         Ok(false) => {}
         _ => return true,
     }
-    loose_replacement_refs_may_apply_in(&common)
-}
-
-fn resolve_common_dir_for_replace(git: &Git) -> Option<PathBuf> {
-    let git_dir = git.git_dir();
-    match fs::read_to_string(git_dir.join("commondir")) {
-        Ok(text) => {
-            let dir = PathBuf::from(text.trim_end_matches(['\r', '\n']));
-            Some(if dir.is_absolute() {
-                dir
-            } else {
-                git_dir.join(dir)
-            })
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Some(git_dir.to_path_buf()),
-        Err(_) => None,
-    }
-}
-
-fn loose_replacement_refs_may_apply(git: &Git) -> bool {
-    let Some(common) = resolve_common_dir_for_replace(git) else {
-        return true;
-    };
-    loose_replacement_refs_may_apply_in(&common)
+    loose_replacement_refs_may_apply_in(common)
 }
 
 fn loose_replacement_refs_may_apply_in(common: &Path) -> bool {
+    #[cfg(debug_assertions)]
+    REPLACEMENT_REF_PROBE_CALLS.with(|count| count.set(count.get().saturating_add(1)));
     match fs::read_dir(common.join("refs").join("replace")) {
         Ok(mut entries) => {
             if entries.next().is_some() {

@@ -18,10 +18,14 @@
 #![warn(missing_docs, missing_debug_implementations)]
 
 pub mod bridge_context;
+mod bridge_provider;
 pub mod git;
 pub mod hooks;
 
-pub use bridge_context::{git_wc_rules, git_wc_rules_read_only, BridgeContext, DesiredHead};
+pub use bridge_context::{
+    git_wc_rules, git_wc_rules_read_only, BridgeContext, BridgeContextGitExt, DesiredHead,
+};
+pub use bridge_provider::register_bridge_provider;
 
 #[cfg(all(debug_assertions, unix))]
 #[doc(hidden)]

@@ -1,6 +1,6 @@
 [package]
 name = "pqvcs-cli-engine"
-description = "Shared working-copy scan, revset, diff, proof, lifecycle, and command engine primitives for pqvcs-cli"
+description = "Lean shared working-copy scan, revset, diff, lifecycle, and command engine primitives for pqvcs-cli"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,32 +14,30 @@ doctest = false
 # --no-default-features gives the Interim_Build (interim algorithm ID).
 default = [
     "mldsa-context",
+    "pqvcs-cli-bridge-api/default",
     "pqvcs-cli-runtime/default",
     "pqvcs-cli-core/default",
     "pqvcs-cli-wc/default",
-    "pqvcs-cli-git/default",
     "pqvcs-kernel/default",
     "pqvcs-keystore/default",
 ]
 mldsa-context = [
+    "pqvcs-cli-bridge-api/mldsa-context",
     "pqvcs-cli-runtime/mldsa-context",
     "pqvcs-cli-core/mldsa-context",
     "pqvcs-cli-wc/mldsa-context",
-    "pqvcs-cli-git/mldsa-context",
     "pqvcs-kernel/mldsa-context",
     "pqvcs-keystore/mldsa-context",
 ]
-fault-injection = ["pqvcs-cli-wc/fault-injection", "pqvcs-cli-git/fault-injection"]
+fault-injection = ["pqvcs-cli-wc/fault-injection"]
 
 [dependencies]
+pqvcs-cli-bridge-api = { path = "../pqvcs-cli-bridge-api", default-features = false }
 pqvcs-cli-runtime = { path = "../pqvcs-cli-runtime", default-features = false }
 pqvcs-cli-core = { path = "../pqvcs-cli-core", default-features = false }
 pqvcs-cli-wc = { path = "../pqvcs-cli-wc", default-features = false }
-pqvcs-cli-git = { path = "../pqvcs-cli-git", default-features = false }
 pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
 pqvcs-keystore = { path = "../pqvcs-keystore", default-features = false }
-pqvcs-wire-proofs.workspace = true
-clap.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 thiserror.workspace = true
@@ -49,3 +47,6 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 aws-lc-rs.workspace = true
+
+[lints]
+workspace = true

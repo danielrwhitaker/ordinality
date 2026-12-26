@@ -21,14 +21,15 @@
 #![warn(missing_docs, missing_debug_implementations)]
 
 #[macro_use]
-pub mod output;
+pub(crate) mod output;
 pub(crate) mod base64;
+pub(crate) mod cli;
 pub mod display;
-pub mod error;
-pub mod git_signer;
+pub(crate) mod error;
+pub(crate) mod git_signer;
 pub(crate) mod https;
 pub(crate) mod https_kms;
-pub mod json;
+pub(crate) mod json;
 pub(crate) mod json_parse;
 pub mod keys;
 pub(crate) mod oidc;
@@ -36,12 +37,17 @@ pub(crate) mod oidc_jwks;
 mod regular_file;
 pub(crate) mod revocation;
 pub(crate) mod rfc3161;
-pub mod setup_ci;
+pub(crate) mod setup_ci;
 pub mod sign;
 pub(crate) mod sign_plan;
 pub mod tlog;
-pub mod verify;
+pub(crate) mod verify;
 pub(crate) mod verify_output;
-pub mod version;
+pub(crate) mod version;
 
 pub use error::ToolError;
+
+/// Runs the `pqvcs-sign` CLI binary using process arguments and returns its exit code.
+pub fn run_binary() -> std::process::ExitCode {
+    cli::run_binary()
+}

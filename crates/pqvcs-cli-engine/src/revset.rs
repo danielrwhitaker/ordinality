@@ -34,7 +34,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use pqvcs_cli_core::diag::{closest_match, format_span_diagnostic};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{Change, ChangeId, Tree, View};
 use pqvcs_kernel::store::ObjectStore;
@@ -539,19 +538,7 @@ fn current_remote_branches(
     store: &dyn ObjectStore,
     idx: &OpIndex,
 ) -> Result<BTreeMap<Vec<u8>, ObjectId>, CliError> {
-    let Some(latest_sync_id) = idx.git_syncs().last() else {
-        return Ok(BTreeMap::new());
-    };
-    let latest_sync =
-        GitSyncRecord::decode(&store.get(latest_sync_id)?).map_err(KernelError::from)?;
-    if !latest_sync
-        .refs()
-        .iter()
-        .any(|(name, _)| crate::git::drift::remote_branch_for_ref(name).is_some())
-    {
-        return Ok(BTreeMap::new());
-    }
-    Ok(crate::git::mapping::load(repo, idx)?.remote_branches())
+    pqvcs_cli_bridge_api::current_remote_branches(repo, store, idx)
 }
 
 /// Metadata lookup used by revset predicates such as `author(...)`, `mine()`,
@@ -780,6 +767,7 @@ pub fn resolve_set_with(
     let mut eval = Evaluator {
         store,
         hash: repo.config().hash,
+        case_insensitive: repo.config().case_insensitive,
         workspace_name: repo.workspace_name().as_bytes(),
         idx,
         view,
@@ -832,6 +820,7 @@ pub fn resolve_log_set_cached(
     let mut eval = Evaluator {
         store,
         hash: repo.config().hash,
+        case_insensitive: repo.config().case_insensitive,
         workspace_name: repo.workspace_name().as_bytes(),
         idx,
         view: view.as_ref(),
@@ -1689,6 +1678,7 @@ fn find_diff_tilde(word: &str) -> Option<usize> {
 struct Evaluator<'a, C: RevsetContext> {
     store: &'a dyn ObjectStore,
     hash: HashAlgorithm,
+    case_insensitive: bool,
     workspace_name: &'a [u8],
     idx: &'a OpIndex,
     view: Option<&'a View>,
@@ -1846,12 +1836,9 @@ impl<C: RevsetContext> Evaluator<'_, C> {
                 let mut lookup_cache: HashMap<ObjectId, TreeEntry> = HashMap::new();
                 let mut matched = HashSet::new();
                 for id in universe {
-                    let (tree, parents) = {
-                        let change = load_change_cached(self.store, &id, self.changes)?;
-                        (change.tree.clone(), change.parents.clone())
-                    };
-                    let here =
-                        cached_tree_lookup(self.store, &tree, path_names, &mut lookup_cache)?;
+                    let change = load_change_cached(self.store, &id, self.changes)?;
+                    let (tree, parents) = (change.tree.clone(), change.parents.clone());
+                    let here = self.cached_tree_lookup(&tree, path_names, &mut lookup_cache)?;
                     let changed = if parents.is_empty() {
                         here.is_some()
                     } else {
@@ -1861,8 +1848,7 @@ impl<C: RevsetContext> Evaluator<'_, C> {
                                 load_change_cached(self.store, parent_id, self.changes)?
                                     .tree
                                     .clone();
-                            let before = cached_tree_lookup(
-                                self.store,
+                            let before = self.cached_tree_lookup(
                                 &parent_tree,
                                 path_names,
                                 &mut lookup_cache,
@@ -1893,6 +1879,7 @@ impl<C: RevsetContext> Evaluator<'_, C> {
                         self.changes,
                         &mut tree_cache,
                         path_filters,
+                        self.case_insensitive,
                     )? {
                         matched.insert(id);
                     }
@@ -2057,20 +2044,20 @@ impl<C: RevsetContext> Evaluator<'_, C> {
             }
         }
     }
-}
 
-fn cached_tree_lookup(
-    store: &dyn ObjectStore,
-    root: &ObjectId,
-    names: &[Vec<u8>],
-    cache: &mut HashMap<ObjectId, TreeEntry>,
-) -> Result<TreeEntry, CliError> {
-    if let Some(entry) = cache.get(root) {
-        return Ok(entry.clone());
+    fn cached_tree_lookup(
+        &self,
+        root: &ObjectId,
+        names: &[Vec<u8>],
+        cache: &mut HashMap<ObjectId, TreeEntry>,
+    ) -> Result<TreeEntry, CliError> {
+        if let Some(entry) = cache.get(root) {
+            return Ok(entry.clone());
+        }
+        let entry = tree_path::lookup_in_store(self.store, root, names, self.case_insensitive)?;
+        cache.insert(root.clone(), entry.clone());
+        Ok(entry)
     }
-    let entry = tree_path::lookup_in_store(store, root, names)?;
-    cache.insert(root.clone(), entry.clone());
-    Ok(entry)
 }
 
 /// Signature-dependent tests: they record signed Operations, so they run in

@@ -39,6 +39,8 @@ class CheckShDebugInfoTest(unittest.TestCase):
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
+        (repo / ".config").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / ".config" / "nextest-archive-bins.txt", repo / ".config" / "nextest-archive-bins.txt")
         (repo / "scripts" / "cargo-env.sh").write_text("# stub\n", encoding="utf-8")
         (target_dir / "debug" / "pqvcs-build-firewall").write_text(
             "#!/usr/bin/env bash\nexit 0\n",

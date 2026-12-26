@@ -31,6 +31,8 @@ pub(crate) fn target_args(kind: RunKind) -> &'static [&'static str] {
             "--test",
             "integration",
             "--test",
+            "unit_backend",
+            "--test",
             "backend_integration",
         ],
         RunKind::FaultInjection => &["--test", "fault_integration"],

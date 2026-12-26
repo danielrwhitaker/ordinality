@@ -14,10 +14,11 @@ use super::super::{git_unavailable_error, index, refs, GitUnavailablePolicy};
 use super::{
     copy_state, detect_interference, export_operation_sync, finish_interrupted_refs, head_commit,
     import_interference_if_needed, load, marker_exists, marker_observed_state, parse_marker,
-    perform_index_update, planned_interference, print_git_ownership_refused, print_git_unavailable,
-    print_warning, record_export_operation, remove_marker, same_git_state, state_from_sync,
-    sync_ref_map, write_marker, Marker,
+    perform_index_update_with_barrier, planned_interference, print_git_ownership_refused,
+    print_git_unavailable, print_warning, record_export_operation, remove_marker, same_git_state,
+    state_from_sync, sync_ref_map, write_marker, Marker,
 };
+use crate::bridge_context::BridgeContextGitExt;
 
 /// Whether `.ord/git/export-pending` is currently present on disk.
 pub fn has_pending_export(repo: &Repo) -> bool {
@@ -240,7 +241,7 @@ fn resume_export_with_policy(
             .as_ref()
             .and_then(|sync| head_commit(&sync.head, &sync_ref_map(sync)))
     };
-    let pending = perform_index_update(
+    let pending = perform_index_update_with_barrier(
         repo,
         idx,
         signer,
@@ -250,6 +251,8 @@ fn resume_export_with_policy(
         &_mapping,
         &planned,
         &mut marker,
+        None,
+        false,
         None,
     )?;
 
