@@ -3,129 +3,14 @@ use std::ffi::OsString;
 use clap::{Command as ClapCommand, CommandFactory, FromArgMatches};
 
 use super::dispatch::{
-    build_scoped_command, build_shallow_top_level_command, is_top_level_help_request,
-    parse_cli_from, scan_stage_one, NestedChild, TopCommand,
+    build_scoped_command, parse_cli_from, scan_stage_one, NestedChild, TopCommand,
 };
 use super::{
-    expand_cli_aliases_from, help_topic_text, match_fast_path, parse_lock_timeout,
-    scan_leading_for_alias, Cli, FastPath,
+    expand_cli_aliases_from, help_topic_text, parse_lock_timeout, scan_leading_for_alias, Cli,
 };
 
 fn os_args(items: &[&str]) -> Vec<OsString> {
     items.iter().map(OsString::from).collect()
-}
-
-#[test]
-fn fast_path_matches_exact_commands() {
-    assert_eq!(
-        match_fast_path(&os_args(&["version"])),
-        Some(FastPath::Version { json: false })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["--version"])),
-        Some(FastPath::Version { json: false })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["-V"])),
-        Some(FastPath::Version { json: false })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["version", "--json"])),
-        Some(FastPath::Version { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["--json", "version"])),
-        Some(FastPath::Version { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["status"])),
-        Some(FastPath::Status { json: false })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["status", "--json"])),
-        Some(FastPath::Status { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["--json", "status"])),
-        Some(FastPath::Status { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["config", "list"])),
-        Some(FastPath::ConfigList { json: false })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["config", "list", "--json"])),
-        Some(FastPath::ConfigList { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["--json", "config", "list"])),
-        Some(FastPath::ConfigList { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["config", "path"])),
-        Some(FastPath::ConfigPath { json: false })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["config", "path", "--json"])),
-        Some(FastPath::ConfigPath { json: true })
-    );
-    assert_eq!(
-        match_fast_path(&os_args(&["--json", "config", "path"])),
-        Some(FastPath::ConfigPath { json: true })
-    );
-}
-
-#[test]
-fn fast_path_falls_through_for_flags_help_and_extra_args() {
-    for args in [
-        &[][..],
-        &["-h"],
-        &["--help"],
-        &["version", "--help"],
-        &["version", "-h"],
-        &["version", "--json", "--json"],
-        &["-C", ".", "version"],
-        &["-C", ".", "--version"],
-        &["-C", ".", "-V"],
-        &["--version", "--extra"],
-        &["-V", "--extra"],
-        &["-R", ".", "version"],
-        &["--repository", ".", "version"],
-        &["status", "--help"],
-        &["-q", "version"],
-        &["--quiet", "version"],
-        &["-v", "version"],
-        &["--verbose", "version"],
-        &["-q", "status"],
-        &["-v", "status"],
-        &["-C", ".", "status"],
-        &["-R", ".", "status"],
-        &["config"],
-        &["config", "--help"],
-        &["config", "list", "--help"],
-        &["config", "list", "--json", "--extra"],
-        &["config", "path", "--help"],
-        &["config", "get", "format"],
-        &["save", "-m", "hi"],
-    ] {
-        assert_eq!(match_fast_path(&os_args(args)), None, "args={args:?}");
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn fast_path_rejects_non_utf8_trailing_arg() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-    let bad = OsStr::from_bytes(b"\xff").to_os_string();
-    assert_eq!(
-        match_fast_path(&[OsString::from("version"), bad.clone()]),
-        None
-    );
-    assert_eq!(
-        match_fast_path(&[OsString::from("config"), OsString::from("list"), bad]),
-        None
-    );
 }
 
 #[test]
@@ -231,24 +116,45 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
         let top = TopCommand::from_name(top_name)
             .unwrap_or_else(|| panic!("TopCommand missing top-level subcommand {top_name:?}"));
         assert_eq!(top.cli_name(), top_name);
+
         for alias in top_sub.get_visible_aliases() {
-            assert_eq!(
-                TopCommand::from_name(alias),
-                Some(top),
-                "TopCommand::from_name missing visible alias {alias:?} for {top_name:?}"
-            );
+            let alias_top = TopCommand::from_name(alias).unwrap_or_else(|| {
+                panic!("TopCommand missing visible alias {alias:?} for {top_name:?}")
+            });
+            assert_eq!(alias_top, top);
+            let stage_one = scan_stage_one(&os_args(&["ord", alias])).unwrap_or_else(|| {
+                panic!("scan_stage_one returned None for visible alias {alias:?}")
+            });
+            assert_eq!(stage_one.top(), top);
+            assert_eq!(stage_one.child(), None);
         }
 
-        if top.is_group() {
+        if top_sub.has_subcommands() {
+            assert!(
+                top.has_subcommands(),
+                "TopCommand::{top:?} ({top_name}) has clap subcommands but has_subcommands() is false"
+            );
             for child_sub in top_sub.get_subcommands() {
                 let child_name = child_sub.get_name();
                 if child_name == "help" {
                     continue;
                 }
-                assert!(
-                    NestedChild::from_group_and_name(top, child_name).is_some(),
-                    "NestedChild missing {top_name} {child_name}"
-                );
+                let nested = NestedChild::from_group_and_name(top, child_name)
+                    .unwrap_or_else(|| panic!("NestedChild missing {top_name} {child_name}"));
+                let stage_one = scan_stage_one(&os_args(&["ord", top_name, child_name]))
+                    .unwrap_or_else(|| {
+                        panic!("scan_stage_one returned None for {top_name} {child_name}")
+                    });
+                assert_eq!(stage_one.top(), top);
+                assert_eq!(stage_one.child(), Some(nested));
+                for alias in top_sub.get_visible_aliases() {
+                    let alias_stage = scan_stage_one(&os_args(&["ord", alias, child_name]))
+                        .unwrap_or_else(|| {
+                            panic!("scan_stage_one returned None for {alias} {child_name}")
+                        });
+                    assert_eq!(alias_stage.top(), top);
+                    assert_eq!(alias_stage.child(), Some(nested));
+                }
             }
         }
     }
@@ -264,39 +170,53 @@ fn differential_all_top_and_nested_help_and_errors() {
     let mut full = Cli::command();
     full.build();
 
-    let subcommands: Vec<(String, bool, Vec<String>)> = full
+    let subcommands: Vec<(String, Vec<String>, bool, Vec<String>)> = full
         .get_subcommands()
         .filter(|sub| sub.get_name() != "help")
         .map(|sub| {
+            let aliases = sub.get_visible_aliases().map(str::to_owned).collect();
             let children = sub
                 .get_subcommands()
                 .filter(|child| child.get_name() != "help")
                 .map(|child| child.get_name().to_owned())
                 .collect();
-            (sub.get_name().to_owned(), sub.has_subcommands(), children)
+            (
+                sub.get_name().to_owned(),
+                aliases,
+                sub.has_subcommands(),
+                children,
+            )
         })
         .collect();
 
-    for (top_name, has_subcommands, children) in &subcommands {
-        assert_parse_matches_full_cli(&mut full, &[top_name, "--help"]);
-        assert_parse_matches_full_cli(&mut full, &[top_name, "-h"]);
-        assert_parse_matches_full_cli(&mut full, &[top_name, "--no-such-flag-xyz"]);
-        assert_parse_matches_full_cli(&mut full, &[top_name, "-V"]);
-        assert_parse_matches_full_cli(&mut full, &["-C", ".", top_name, "--help"]);
+    for (top_name, aliases, has_subcommands, children) in &subcommands {
+        for invocation_name in std::iter::once(top_name).chain(aliases.iter()) {
+            assert_parse_matches_full_cli(&mut full, &[invocation_name, "--help"]);
+            assert_parse_matches_full_cli(&mut full, &[invocation_name, "-h"]);
+            assert_parse_matches_full_cli(&mut full, &[invocation_name, "--no-such-flag-xyz"]);
+            assert_parse_matches_full_cli(&mut full, &[invocation_name, "-V"]);
+            assert_parse_matches_full_cli(&mut full, &["-C", ".", invocation_name, "--help"]);
 
-        if *has_subcommands {
-            assert_parse_matches_full_cli(&mut full, &[top_name]);
-            assert_parse_matches_full_cli(&mut full, &[top_name, "help"]);
-            assert_parse_matches_full_cli(&mut full, &[top_name, "no-such-child"]);
-            for child_name in children {
-                assert_parse_matches_full_cli(&mut full, &[top_name, child_name, "--help"]);
-                assert_parse_matches_full_cli(&mut full, &[top_name, child_name, "-h"]);
-                assert_parse_matches_full_cli(
-                    &mut full,
-                    &[top_name, child_name, "--no-such-flag-xyz"],
-                );
-                assert_parse_matches_full_cli(&mut full, &[top_name, child_name, "-V"]);
-                assert_parse_matches_full_cli(&mut full, &[top_name, "help", child_name]);
+            if *has_subcommands {
+                assert_parse_matches_full_cli(&mut full, &[invocation_name]);
+                assert_parse_matches_full_cli(&mut full, &[invocation_name, "help"]);
+                assert_parse_matches_full_cli(&mut full, &[invocation_name, "no-such-child"]);
+                for child_name in children {
+                    assert_parse_matches_full_cli(
+                        &mut full,
+                        &[invocation_name, child_name, "--help"],
+                    );
+                    assert_parse_matches_full_cli(&mut full, &[invocation_name, child_name, "-h"]);
+                    assert_parse_matches_full_cli(
+                        &mut full,
+                        &[invocation_name, child_name, "--no-such-flag-xyz"],
+                    );
+                    assert_parse_matches_full_cli(&mut full, &[invocation_name, child_name, "-V"]);
+                    assert_parse_matches_full_cli(
+                        &mut full,
+                        &[invocation_name, "help", child_name],
+                    );
+                }
             }
         }
     }
@@ -406,16 +326,33 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["file", "annotate", "README.md"],
         &["file", "search", "pattern"],
         &["blame", "README.md"],
+        &["branch"],
+        &["branch", "--json"],
         &["branch", "list", "--json"],
-        &["bookmark", "list", "--json"],
-        &["bookmark", "--help"],
+        &["branch", "create", "feat"],
+        &["branch", "create", "feat", "-r", "@-"],
         &["branch", "set", "feat"],
         &["branch", "delete", "feat", "--force"],
+        &["bookmark"],
+        &["bookmark", "--help"],
+        &["bookmark", "--json"],
+        &["bookmark", "list", "--json"],
+        &["bookmark", "create", "feat"],
+        &["bookmark", "set", "feat", "-f"],
+        &["bookmark", "delete", "feat", "--force"],
         &["switch", "feat"],
-        &["checkout", "feat"],
-        &["checkout", "--help"],
         &["switch", "-c", "feat", "--dry-run", "--json"],
         &["switch", "--detach", "@-"],
+        &["checkout", "feat"],
+        &["checkout", "--help"],
+        &["checkout", "-c", "feat", "--dry-run", "--json"],
+        &["checkout", "--detach", "@-"],
+        &["stash"],
+        &["stash", "--json"],
+        &["stash", "push", "-m", "wip"],
+        &["stash", "list", "--json"],
+        &["stash", "pop", "--dry-run"],
+        &["stash", "drop", "0"],
         &["tag", "list", "--json"],
         &["tag", "set", "v1"],
         &["tag", "delete", "v1"],
@@ -427,6 +364,11 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["agent", "--name", "bot", "--hours", "2", "--", "true"],
         &["agent", "--allow-expired-exit", "--", "true"],
         &["agent", "--", "echo", "-h", "--no-pager"],
+        &["agent", "--", "list"],
+        &["agent", "-C", ".", "--", "list"],
+        &["agent", "--name", "bot", "list"],
+        &["agent", "list", "--name", "bot"],
+        &["agent", "-C", ".", "list", "--json"],
         &["agent", "list", "--json"],
         &["agent", "show", "abcd", "--stat"],
         &["agent", "diff", "abcd"],
@@ -465,11 +407,16 @@ fn non_fast_path_commands_build_scoped_tree_not_full_tree() {
         (&["ord", "-q", "version"], 1),
         (&["ord", "--verbose", "doctor", "--json"], 1),
         (&["ord", "completions", "bash"], 1),
-        (&["ord", "branch", "list", "--json"], 5),
-        (&["ord", "bookmark", "list", "--json"], 5),
-        (&["ord", "bookmark", "--help"], 5),
+        (&["ord", "checkout", "main"], 1),
         (&["ord", "checkout", "--help"], 1),
-        (&["ord", "checkout", "feat"], 1),
+        (&["ord", "branch", "list"], 2),
+        (&["ord", "bookmark", "list"], 2),
+        (&["ord", "bookmark", "create", "feat"], 2),
+        (&["ord", "stash", "pop"], 2),
+        (&["ord", "stash", "list"], 2),
+        (&["ord", "agent", "list"], 2),
+        (&["ord", "-C", ".", "agent", "policy"], 2),
+        (&["ord", "agent", "close", "--all"], 2),
     ] {
         let os = os_args(args);
         let stage_one =
@@ -481,41 +428,30 @@ fn non_fast_path_commands_build_scoped_tree_not_full_tree() {
             "expected scoped tree of {expected_subcommands} subcommands for {args:?}, got {scoped_count} (full={full_count})"
         );
     }
-}
 
-#[test]
-fn shallow_top_level_help_has_no_nested_subcommands_or_extra_args() {
-    let shallow = build_shallow_top_level_command();
-    assert_eq!(count_subcommands(&shallow), TopCommand::ALL.len());
-    for sub in shallow.get_subcommands() {
-        assert_eq!(count_subcommands(sub), 0, "sub={:?}", sub.get_name());
-        assert_eq!(sub.get_arguments().count(), 0, "sub={:?}", sub.get_name());
-        let expect_hidden = matches!(sub.get_name(), "hosted" | "rehearse");
-        assert_eq!(sub.is_hide_set(), expect_hidden, "sub={:?}", sub.get_name());
-    }
-    for yes in [
-        &["ord"][..],
-        &["ord", "-h"],
-        &["ord", "--help"],
-        &["ord", "help"],
-        &["ord", "--color", "never", "--help"],
-        &["ord", "-C", ".", "-h"],
-        &["ord", "-C", ".", "help"],
+    // Hybrid groups fall back to eager group args (child == None) when bare,
+    // when a help flag appears before `--`, or when agent run flags / `--` precede.
+    for args in [
+        &["ord", "branch"][..],
+        &["ord", "bookmark"],
+        &["ord", "bookmark", "--help"],
+        &["ord", "branch", "list", "--help"],
+        &["ord", "stash"],
+        &["ord", "stash", "--json"],
+        &["ord", "agent", "--", "true"],
+        &["ord", "agent", "--", "list"],
+        &["ord", "agent", "--name", "bot", "--", "true"],
+        &["ord", "agent", "--name", "bot", "list"],
+        &["ord", "agent", "-C", ".", "policy"],
+        &["ord", "agent", "list", "--help"],
     ] {
-        assert!(is_top_level_help_request(&os_args(yes)), "args={yes:?}");
-    }
-    for no in [
-        &["ord", "help", "status"][..],
-        &["ord", "help", "revsets"],
-        &["ord", "status", "--help"],
-        &["ord", "-C", "-h"],
-        &["ord", "--unknown", "--help"],
-        &["ord", "--version"],
-        &["ord", "-V"],
-        &["ord", "--color", "invalid"],
-        &["ord", "completions", "bash"],
-    ] {
-        assert!(!is_top_level_help_request(&os_args(no)), "args={no:?}");
+        let stage_one = scan_stage_one(&os_args(args))
+            .unwrap_or_else(|| panic!("expected stage_one match for {args:?}"));
+        assert_eq!(
+            stage_one.child(),
+            None,
+            "expected eager hybrid group fallback (child=None) for {args:?}"
+        );
     }
 }
 
@@ -555,6 +491,62 @@ fn run_in_process_captures_plain_json_and_error_output() {
     assert_eq!(usage.exit_code, 2);
     assert!(usage.stdout.is_empty());
     assert!(!usage.stderr.is_empty());
+
+    // Fast-path with -C / -R and --no-snapshot against an initialized repo.
+    let repo_dir = dir.join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let init = super::run_in_process(&repo_dir, ["init"]);
+    assert_eq!(
+        init.exit_code,
+        0,
+        "init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let repo_str = repo_dir.to_str().unwrap();
+
+    let status_c =
+        super::run_in_process(&dir, ["-C", repo_str, "status", "--no-snapshot", "--json"]);
+    assert_eq!(
+        status_c.exit_code,
+        0,
+        "status failed: {}",
+        String::from_utf8_lossy(&status_c.stderr)
+    );
+    assert!(String::from_utf8_lossy(&status_c.stdout).contains("\"command\":\"status\""));
+    assert!(status_c.stderr.is_empty());
+
+    let cfg_path_r = super::run_in_process(&dir, ["-R", repo_str, "config", "path", "--json"]);
+    assert_eq!(cfg_path_r.exit_code, 0);
+    assert!(String::from_utf8_lossy(&cfg_path_r.stdout).contains("\"command\":\"config path\""));
+    assert!(cfg_path_r.stderr.is_empty());
+
+    let ver_c = super::run_in_process(&dir, ["-C", repo_str, "version", "--json"]);
+    assert_eq!(ver_c.exit_code, 0);
+    assert!(String::from_utf8_lossy(&ver_c.stdout).contains("\"command\":\"version\""));
+    assert!(ver_c.stderr.is_empty());
+
+    // Invalid -C on JSON fast path still emits JSON error envelope on stderr.
+    let missing_dir = dir.join("does-not-exist");
+    let missing_str = missing_dir.to_str().unwrap();
+    let bad_c_status = super::run_in_process(&dir, ["-C", missing_str, "status", "--json"]);
+    assert_eq!(bad_c_status.exit_code, 1);
+    assert!(bad_c_status.stdout.is_empty());
+    let bad_c_stderr = String::from_utf8_lossy(&bad_c_status.stderr);
+    assert!(bad_c_stderr.contains("\"command\":\"status\""));
+    assert!(bad_c_stderr.contains("\"ok\":false"));
+
+    let bad_c_ver = super::run_in_process(&dir, ["-C", missing_str, "version", "--json"]);
+    assert_eq!(bad_c_ver.exit_code, 1);
+    assert!(bad_c_ver.stdout.is_empty());
+    let bad_c_ver_stderr = String::from_utf8_lossy(&bad_c_ver.stderr);
+    assert!(bad_c_ver_stderr.contains("\"command\":\"version\""));
+    assert!(bad_c_ver_stderr.contains("\"ok\":false"));
+
+    // Conflicting -C and -R falls through to clap usage error (exit code 2).
+    let conflict = super::run_in_process(&dir, ["-C", repo_str, "-R", repo_str, "status"]);
+    assert_eq!(conflict.exit_code, 2);
+    assert!(conflict.stdout.is_empty());
+    assert!(!conflict.stderr.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

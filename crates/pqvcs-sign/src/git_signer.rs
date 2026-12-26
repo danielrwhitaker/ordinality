@@ -21,7 +21,10 @@ use pqvcs_kernel::hash::HashAlgorithm;
 use crate::base64::{decode_standard_whitespace, encode_standard_wrapped};
 use crate::display::{escape, utc_time};
 use crate::error::ToolError;
-use crate::keys::{profile_name, select_signer_with_env_and_mode, ProfileArg, SignerBackendArg};
+use crate::keys::{
+    profile_name, select_existing_signer_key_id_with_env_and_mode, select_signer_with_env_and_mode,
+    ProfileArg, SignerBackendArg,
+};
 use crate::output::OutputMode;
 use crate::revocation::{load_revocation_manifest, RevocationManifest};
 use crate::verify::{load_key_file_public, parse_key_id};
@@ -32,6 +35,7 @@ const GIT_OBJECT_CLAIM_NAME: &[u8] = b"git-object";
 const ALLOWED_KEYS_VAR: &str = "PQVCS_GIT_ALLOWED_KEYS";
 const ALLOWED_KEYS_FILE_VAR: &str = "PQVCS_GIT_ALLOWED_KEYS_FILE";
 const REVOCATION_FILE_VAR: &str = "PQVCS_REVOCATION_FILE";
+const REVOCATION_AUTHORITIES_VAR: &str = "PQVCS_REVOCATION_AUTHORITIES";
 const GIT_PROFILE_VAR: &str = "PQVCS_GIT_PROFILE";
 /// Maximum Git commit/tag payload size accepted (4 MiB).
 const MAX_GIT_PAYLOAD_LEN: u64 = 4 * 1024 * 1024;
@@ -101,6 +105,9 @@ pub struct GitSignerArgs {
     /// Signed revocation manifest to check when verifying.
     #[arg(long = "revocation-file", value_name = "PATH")]
     pub revocation_file: Option<PathBuf>,
+    /// Pinned revocation authority Key_ID allowed to sign revocations for other keys (repeatable).
+    #[arg(long = "revocation-authority", value_name = "KEY_ID", value_parser = parse_key_id)]
+    pub revocation_authorities: Vec<KeyId>,
     /// Positional files (`<sig_file> <payload_file>` for `--verify`, or `[payload_file]` for sign).
     #[arg(value_name = "FILES")]
     pub files: Vec<PathBuf>,
@@ -361,7 +368,7 @@ fn resolve_verify_pins(args: &GitSignerArgs) -> Result<Vec<KeyId>, ToolError> {
     }
     if pins.is_empty() {
         let profile = resolve_profile(args.profile)?;
-        let selected = select_signer_with_env_and_mode(
+        let key_id = select_existing_signer_key_id_with_env_and_mode(
             args.signer_backend,
             args.key_uri.as_deref(),
             args.key_file.as_deref(),
@@ -370,21 +377,51 @@ fn resolve_verify_pins(args: &GitSignerArgs) -> Result<Vec<KeyId>, ToolError> {
             |name| std::env::var_os(name),
             OutputMode::Quiet,
         )?;
-        pins.push(selected.signer.key_id());
+        pins.push(key_id);
     }
     Ok(pins)
+}
+
+fn resolve_revocation_authorities(args: &GitSignerArgs) -> Result<Vec<KeyId>, ToolError> {
+    let mut authorities = args.revocation_authorities.clone();
+    match std::env::var(REVOCATION_AUTHORITIES_VAR) {
+        Ok(env_keys) => {
+            for token in env_keys.split(|c: char| c.is_whitespace() || c == ',') {
+                let trimmed = token.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let id = parse_key_id(trimmed).map_err(ToolError::GitSigner)?;
+                if !authorities.contains(&id) {
+                    authorities.push(id);
+                }
+            }
+        }
+        Err(std::env::VarError::NotPresent) => {}
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(ToolError::GitSigner(format!(
+                "{REVOCATION_AUTHORITIES_VAR} is not valid UTF-8"
+            )));
+        }
+    }
+    Ok(authorities)
 }
 
 fn load_optional_revocations(
     args: &GitSignerArgs,
 ) -> Result<Option<RevocationManifest>, ToolError> {
-    if let Some(path) = &args.revocation_file {
-        return load_revocation_manifest(path).map(Some);
-    }
-    if let Some(env_path) = std::env::var_os(REVOCATION_FILE_VAR).filter(|v| !v.is_empty()) {
-        return load_revocation_manifest(Path::new(&env_path)).map(Some);
-    }
-    Ok(None)
+    let manifest_path = if let Some(path) = &args.revocation_file {
+        Some(path.clone())
+    } else {
+        std::env::var_os(REVOCATION_FILE_VAR)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let Some(path) = manifest_path else {
+        return Ok(None);
+    };
+    let authorities = resolve_revocation_authorities(args)?;
+    load_revocation_manifest(&path, &authorities).map(Some)
 }
 
 fn run_verify(args: &GitSignerArgs, status: &mut StatusSink) -> Result<(), ToolError> {

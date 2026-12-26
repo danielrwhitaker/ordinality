@@ -153,12 +153,12 @@ fn commit_import_without_drift_skips_parked_numbering() {
     assert_eq!(take_import_caches_inits(), 1);
     assert_eq!(mapped_git(&f, &branch_revision(&f, b"main")), c2);
 
-    // Repacked objects must transparently fall back to git cat-file --batch.
+    // Repacked objects are read in-process without spawning git cat-file --batch.
     let c3 = commit_empty(&f, "c3");
     git(&root, &["gc", "--quiet", "--prune=now"]);
     reset_lazy_import_counters();
     import_now(&mut f);
-    assert_eq!(pqvcs_cli_git::git::objects::take_cat_file_starts(), 1);
+    assert_eq!(pqvcs_cli_git::git::objects::take_cat_file_starts(), 0);
     assert_eq!(mapped_git(&f, &branch_revision(&f, b"main")), c3);
 }
 

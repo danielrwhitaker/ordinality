@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./walkthrough-chrome.css">
 </head>
 <body class="ord-page">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
 
   <!-- Flat Opaque Sticky Header -->
   <header class="ord-header">
@@ -86,7 +87,7 @@
     </div>
   </div>
 
-  <main class="ord-main">
+  <main id="main-content" tabindex="-1" class="ord-main">
     <!-- Hero + Flat Hairline Command Deck -->
     <section class="ord-hero-section">
       <div class="ord-container ord-hero-grid">
@@ -124,7 +125,7 @@
               <button type="button" data-qs="git" class="qs-tab ord-tab-btn" aria-pressed="false">3. Sync .git</button>
               <button type="button" data-qs="proof" class="qs-tab ord-tab-btn" aria-pressed="false">4. Verify Offline</button>
             </div>
-            <button id="qs-copy-btn" type="button" aria-label="Copy commands" class="ord-btn ord-btn-sm">
+            <button id="qs-copy-btn" type="button" class="ord-btn ord-btn-sm">
               <svg class="ord-icon ord-icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                 <rect x="5" y="5" width="8" height="9" rx="1"></rect>
                 <path d="M3 11V3a1 1 0 0 1 1-1h7"></path>
@@ -331,30 +332,11 @@ scripts/install-ord.sh --alias-only &amp;&amp; ordinality version --json</pre>
   <script src="./aria-state.js"></script>
   <script>
     var ariaState = window.OrdAriaState;
-    var menuBtn = document.getElementById('mobile-menu-btn');
-    var mobileMenu = document.getElementById('mobile-menu');
-    if (menuBtn && mobileMenu) {
-      if (ariaState) {
-        ariaState.syncDisclosure(menuBtn, mobileMenu);
-      }
-      menuBtn.addEventListener('click', function () {
-        var willExpand = mobileMenu.classList.contains('hidden');
-        if (ariaState) {
-          ariaState.syncDisclosure(menuBtn, mobileMenu, willExpand);
-        } else {
-          mobileMenu.classList.toggle('hidden', !willExpand);
-          menuBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
-        }
-      });
-      document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && !mobileMenu.classList.contains('hidden')) {
-          var focusInMenu = mobileMenu.contains(document.activeElement);
-          mobileMenu.classList.add('hidden');
-          menuBtn.setAttribute('aria-expanded', 'false');
-          if (focusInMenu) {
-            menuBtn.focus();
-          }
-        }
+    if (ariaState && typeof ariaState.bindStickyMobileMenu === 'function') {
+      ariaState.bindStickyMobileMenu({
+        trigger: document.getElementById('mobile-menu-btn'),
+        panel: document.getElementById('mobile-menu'),
+        header: document.querySelector('.ord-header')
       });
     }
 

@@ -120,10 +120,173 @@
     return normalized;
   }
 
+  function resolveElement(target, fallbackSelector) {
+    if (target && typeof target === 'object' && target.nodeType === 1) {
+      return target;
+    }
+    if (!global.document) {
+      return null;
+    }
+    if (typeof target === 'string' && target) {
+      return global.document.querySelector(target);
+    }
+    if (typeof fallbackSelector === 'string' && fallbackSelector) {
+      return global.document.querySelector(fallbackSelector);
+    }
+    return null;
+  }
+
+  function bindStickyMobileMenu(options) {
+    if (!global.document) {
+      return null;
+    }
+    var doc = global.document;
+    var root = doc.documentElement;
+    var opts = options || {};
+    var trigger = resolveElement(opts.trigger, '#mobile-menu-btn');
+    var panel = resolveElement(opts.panel, '#mobile-menu');
+    if (!trigger || !panel) {
+      return null;
+    }
+    var header = resolveElement(opts.header, '.ord-header');
+    if (!header && typeof trigger.closest === 'function') {
+      header = trigger.closest('header');
+    }
+    var hiddenClass = typeof opts.hiddenClass === 'string' && opts.hiddenClass ? opts.hiddenClass : 'hidden';
+    var desktopBreakpoint = typeof opts.desktopBreakpoint === 'number' && opts.desktopBreakpoint > 0
+      ? opts.desktopBreakpoint
+      : 900;
+    var offsetPadding = typeof opts.offsetPadding === 'number' && opts.offsetPadding >= 0
+      ? opts.offsetPadding
+      : 16;
+
+    function isExpanded() {
+      return !panel.classList.contains(hiddenClass);
+    }
+
+    function clearStickyOffset() {
+      if (root && root.style) {
+        root.style.removeProperty('--sticky-header-offset');
+      }
+    }
+
+    function isHeaderSticky() {
+      if (!header || typeof global.getComputedStyle !== 'function') {
+        return false;
+      }
+      var position = global.getComputedStyle(header).position;
+      return position === 'sticky' || position === 'fixed';
+    }
+
+    function syncStickyOffset() {
+      if (!isExpanded() || !header || !root || !root.style) {
+        clearStickyOffset();
+        return;
+      }
+      if (typeof global.innerWidth === 'number' && global.innerWidth >= desktopBreakpoint) {
+        clearStickyOffset();
+        return;
+      }
+      if (!isHeaderSticky()) {
+        clearStickyOffset();
+        return;
+      }
+      var rect = header.getBoundingClientRect();
+      var height = Math.ceil(rect ? rect.height : 0);
+      if (height > 0) {
+        root.style.setProperty('--sticky-header-offset', (height + offsetPadding) + 'px');
+      } else {
+        clearStickyOffset();
+      }
+    }
+
+    function setExpanded(expanded) {
+      var nextState = syncDisclosure(trigger, panel, Boolean(expanded), { hiddenClass: hiddenClass });
+      syncStickyOffset();
+      return nextState;
+    }
+
+    syncDisclosure(trigger, panel, undefined, { hiddenClass: hiddenClass });
+    syncStickyOffset();
+
+    function onTriggerClick() {
+      setExpanded(!isExpanded());
+    }
+
+    function onDocumentKeydown(event) {
+      if (event.key === 'Escape' && isExpanded()) {
+        var focusInMenu = panel.contains(doc.activeElement);
+        setExpanded(false);
+        if (focusInMenu) {
+          trigger.focus();
+        }
+      }
+    }
+
+    function onHeaderFocusout(event) {
+      if (!isExpanded() || !header) {
+        return;
+      }
+      var nextTarget = event.relatedTarget;
+      if (nextTarget && typeof header.contains === 'function' && header.contains(nextTarget)) {
+        return;
+      }
+      if (nextTarget) {
+        setExpanded(false);
+      }
+    }
+
+    function onDocumentFocusin(event) {
+      if (!isExpanded() || !header) {
+        return;
+      }
+      if (event.target && typeof header.contains === 'function' && !header.contains(event.target)) {
+        setExpanded(false);
+      }
+    }
+
+    function onWindowResize() {
+      if (isExpanded() && typeof global.innerWidth === 'number' && global.innerWidth >= desktopBreakpoint) {
+        setExpanded(false);
+        return;
+      }
+      syncStickyOffset();
+    }
+
+    trigger.addEventListener('click', onTriggerClick);
+    doc.addEventListener('keydown', onDocumentKeydown);
+    doc.addEventListener('focusin', onDocumentFocusin);
+    if (header) {
+      header.addEventListener('focusout', onHeaderFocusout);
+    }
+    if (typeof global.addEventListener === 'function') {
+      global.addEventListener('resize', onWindowResize);
+    }
+
+    return {
+      isExpanded: isExpanded,
+      setExpanded: setExpanded,
+      syncOffset: syncStickyOffset,
+      destroy: function () {
+        trigger.removeEventListener('click', onTriggerClick);
+        doc.removeEventListener('keydown', onDocumentKeydown);
+        doc.removeEventListener('focusin', onDocumentFocusin);
+        if (header) {
+          header.removeEventListener('focusout', onHeaderFocusout);
+        }
+        if (typeof global.removeEventListener === 'function') {
+          global.removeEventListener('resize', onWindowResize);
+        }
+        clearStickyOffset();
+      },
+    };
+  }
+
   global.OrdAriaState = {
     syncPressedGroup: syncPressedGroup,
     syncCurrentGroup: syncCurrentGroup,
     syncDisclosure: syncDisclosure,
     syncRangeValueText: syncRangeValueText,
+    bindStickyMobileMenu: bindStickyMobileMenu,
   };
 })(window);
