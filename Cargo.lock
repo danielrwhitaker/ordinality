@@ -1119,6 +1119,7 @@ dependencies = [
  "pqvcs-server-proofs",
  "pqvcs-server-sim",
  "pqvcs-wire",
+ "pqvcs-wire-proofs",
  "rcgen",
  "rustix",
  "serde_json",
@@ -1235,7 +1236,7 @@ dependencies = [
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-server-governance",
- "pqvcs-server-hosted",
+ "pqvcs-server-hosted-types",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
  "pqvcs-server-proofs",
@@ -1289,11 +1290,24 @@ dependencies = [
  "aws-lc-rs",
  "pqvcs-server-error",
  "pqvcs-server-foundation",
+ "pqvcs-server-hosted-types",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
  "pqvcs-server-proofs",
  "pqvcs-wire",
  "pqvcs-wire-test-support",
+]
+
+[[package]]
+name = "pqvcs-server-hosted-types"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "pqvcs-server-error",
+ "pqvcs-server-foundation",
+ "pqvcs-server-identity",
+ "pqvcs-server-ops",
+ "pqvcs-server-proofs",
 ]
 
 [[package]]
@@ -1305,7 +1319,6 @@ dependencies = [
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-wire",
- "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",
  "zeroize",
 ]
@@ -1319,7 +1332,6 @@ dependencies = [
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-wire",
- "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",
 ]
 

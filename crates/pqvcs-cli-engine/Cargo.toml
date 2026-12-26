@@ -48,3 +48,6 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 aws-lc-rs.workspace = true
+
+[lints]
+workspace = true

@@ -29,8 +29,8 @@ use pqvcs_server_governance::closed_run_admission::{
     ClosedRunAdmission, ClosedRunAdmissionError, ClosedRunAdmissionInput, ClosedRunTransition,
 };
 use pqvcs_server_governance::preseal::{PresealError, StoredPreseal};
-use pqvcs_server_hosted::prepare::{PrepareError, PreparePrestate, PreparedCandidate};
-use pqvcs_server_hosted::stop_priority::{StopPriorityError, StopPriorityIntake};
+use pqvcs_server_hosted_types::prepare::{PrepareError, PreparePrestate, PreparedCandidate};
+use pqvcs_server_hosted_types::stop_priority::{StopPriorityError, StopPriorityIntake};
 use pqvcs_server_identity::authority_event::{
     self, AuthorityEvent, Body, EventType, PolicyBody, ProjectionBody,
 };
@@ -95,19 +95,19 @@ pub trait StopFenceLane {
     /// Purely checks whether a first ordinary install may publish this fence.
     fn check_ordinary_admission(
         &self,
-        fence: &pqvcs_server_hosted::stop_priority::OrdinaryInstallFence,
+        fence: &pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence,
         new_hwm: &pqvcs_server_ops::group_boundary::Tuple,
     ) -> Result<(), StopPriorityError>;
     /// Compare-and-advance the joint ordinary-install fence.
     fn commit_ordinary_fence(
         &mut self,
-        fence: &pqvcs_server_hosted::stop_priority::OrdinaryInstallFence,
+        fence: &pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence,
         new_hwm: pqvcs_server_ops::group_boundary::Tuple,
     ) -> Result<PublishReceipt, StopPriorityError>;
     /// Completes the fence after the exact group was already proven durable.
     fn complete_interrupted_ordinary_fence(
         &mut self,
-        fence: &pqvcs_server_hosted::stop_priority::OrdinaryInstallFence,
+        fence: &pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence,
         new_hwm: pqvcs_server_ops::group_boundary::Tuple,
     ) -> Result<PublishReceipt, StopPriorityError>;
 }
@@ -125,7 +125,7 @@ impl<S: pqvcs_server_proofs::floor_custody::FloorStorageFs> StopFenceLane
 
     fn check_ordinary_admission(
         &self,
-        fence: &pqvcs_server_hosted::stop_priority::OrdinaryInstallFence,
+        fence: &pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence,
         new_hwm: &pqvcs_server_ops::group_boundary::Tuple,
     ) -> Result<(), StopPriorityError> {
         self.check_ordinary_land_admission(fence, new_hwm)
@@ -133,7 +133,7 @@ impl<S: pqvcs_server_proofs::floor_custody::FloorStorageFs> StopFenceLane
 
     fn commit_ordinary_fence(
         &mut self,
-        fence: &pqvcs_server_hosted::stop_priority::OrdinaryInstallFence,
+        fence: &pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence,
         new_hwm: pqvcs_server_ops::group_boundary::Tuple,
     ) -> Result<PublishReceipt, StopPriorityError> {
         self.install_ordinary_land(fence, new_hwm)
@@ -141,7 +141,7 @@ impl<S: pqvcs_server_proofs::floor_custody::FloorStorageFs> StopFenceLane
 
     fn complete_interrupted_ordinary_fence(
         &mut self,
-        fence: &pqvcs_server_hosted::stop_priority::OrdinaryInstallFence,
+        fence: &pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence,
         new_hwm: pqvcs_server_ops::group_boundary::Tuple,
     ) -> Result<PublishReceipt, StopPriorityError> {
         self.complete_interrupted_ordinary_land(fence, new_hwm)
@@ -716,7 +716,7 @@ fn validate_continuation_prestate(
     let continued_hwm = tuple_strictly_past(&current.hwm, &input.group.descriptor().new);
     if !original_hwm && !installed_hwm && !continued_hwm {
         return Err(PrepareError::PreconditionFailed(
-            pqvcs_server_hosted::prepare::PreconditionDimension::Hwm,
+            pqvcs_server_hosted_types::prepare::PreconditionDimension::Hwm,
         ));
     }
     let original_head = current.head == *conditional.expected_head();
@@ -725,22 +725,22 @@ fn validate_continuation_prestate(
         && current.head.entry_id == projection.projection.new_head;
     if !original_head && !installed_land_head && !continued_hwm {
         return Err(PrepareError::PreconditionFailed(
-            pqvcs_server_hosted::prepare::PreconditionDimension::ExpectedHead,
+            pqvcs_server_hosted_types::prepare::PreconditionDimension::ExpectedHead,
         ));
     }
     if current.head_metadata != conditional.head_object() && !continued_hwm {
         return Err(PrepareError::PreconditionFailed(
-            pqvcs_server_hosted::prepare::PreconditionDimension::HeadObject,
+            pqvcs_server_hosted_types::prepare::PreconditionDimension::HeadObject,
         ));
     }
     if current.deny_generation != conditional.deny_generation() && !continued_hwm {
         return Err(PrepareError::PreconditionFailed(
-            pqvcs_server_hosted::prepare::PreconditionDimension::DenyGeneration,
+            pqvcs_server_hosted_types::prepare::PreconditionDimension::DenyGeneration,
         ));
     }
     if current.policy_generation != conditional.policy_generation() && !continued_hwm {
         return Err(PrepareError::PreconditionFailed(
-            pqvcs_server_hosted::prepare::PreconditionDimension::PolicyGeneration,
+            pqvcs_server_hosted_types::prepare::PreconditionDimension::PolicyGeneration,
         ));
     }
     let _ = exact_terminal_commit;

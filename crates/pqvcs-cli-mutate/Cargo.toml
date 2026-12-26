@@ -45,3 +45,6 @@ hex.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
+
+[lints]
+workspace = true

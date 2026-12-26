@@ -38,6 +38,7 @@ rustix.workspace = true
 
 [dev-dependencies]
 pqvcs-server-sim = { path = "../pqvcs-server-sim", default-features = false }
+pqvcs-wire-proofs.workspace = true
 
 [[bin]]
 name = "pqvcs-appliance"
@@ -54,3 +55,6 @@ bench = false
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
+
+[lints]
+workspace = true
