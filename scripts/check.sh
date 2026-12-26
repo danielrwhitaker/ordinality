@@ -402,19 +402,21 @@ record_cargo_json_units() {
     fi
 }
 
-run_adapter_lib_tests_rc() {
-    if [[ -z "$active_units_file" ]]; then
-        step_tests_rc "cargo test (adapter crates)" cargo test --locked -p pqvcs-e5-test-adapter -p pqvcs-feature-qualification-adapter --lib
-        return $?
+run_recorded_cargo_tests_rc() {
+    local label="$1"
+    shift
+    local build_args=()
+    while [[ "$#" -gt 0 && "$1" != "::" ]]; do build_args+=("$1"); shift; done
+    shift
+    if [[ -n "$active_units_file" ]]; then
+        local build_rc=0
+        record_cargo_json_units_rc "build and record active Cargo units ($label)" cargo test --locked --no-run --message-format=json-render-diagnostics "${build_args[@]}" || build_rc=$?
+        (( build_rc == 0 )) || return "$build_rc"
     fi
-    local build_rc=0
-    record_cargo_json_units_rc "build and record active Cargo units (adapter crates)" \
-        cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-e5-test-adapter -p pqvcs-feature-qualification-adapter --lib || build_rc=$?
-    if [[ "$build_rc" -ne 0 ]]; then
-        return "$build_rc"
-    fi
-    step_tests_rc "cargo test (adapter crates)" cargo test --locked -p pqvcs-e5-test-adapter -p pqvcs-feature-qualification-adapter --lib
+    step_tests_rc "cargo test ($label)" cargo test --locked "${build_args[@]}" "$@"
 }
+run_adapter_lib_tests_rc() { run_recorded_cargo_tests_rc "adapter crates" -p pqvcs-e5-test-adapter -p pqvcs-feature-qualification-adapter --lib ::; }
+run_firewall_provenance_tests_rc() { run_recorded_cargo_tests_rc "pqvcs-build-firewall provenance" -p pqvcs-build-firewall --features provenance --test integration :: -- at_c20_provenance provenance_bounded_reads; }
 
 # Swatinem/rust-cache removes config.json from sparse registry indices.
 # Restore it before Cargo runs in CI modes so warm registry caches skip
@@ -913,9 +915,9 @@ if [[ -n "$ci_static" ]]; then
     run_bg_step "$static_tmp/metadata" generate_static_cargo_metadata "$static_metadata_json" &
     pid_metadata=$!
     if [[ -n "$active_units_file" ]]; then
-        record_cargo_json_units "cargo build (pqvcs-build-firewall)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features
+        record_cargo_json_units "cargo build (pqvcs-build-firewall)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall
     else
-        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
     fi
     wait "$pid_metadata" || true
     pid_metadata=""
@@ -1007,6 +1009,7 @@ if [[ -n "$ci_static" ]]; then
             printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
         fi
     fi
+    if [[ "$fg_rc" -eq 0 ]]; then record_cargo_json_units_rc "cargo clippy (pqvcs-build-firewall provenance)" cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?; fi
 
     onramp_launched=0
     onramp_bash=""
@@ -1033,9 +1036,8 @@ if [[ -n "$ci_static" ]]; then
         fi
     fi
 
-    if [[ "$fg_rc" -eq 0 ]]; then
-        run_adapter_lib_tests_rc || fg_rc=$?
-    fi
+    if [[ "$fg_rc" -eq 0 ]]; then run_adapter_lib_tests_rc || fg_rc=$?; fi
+    if [[ "$fg_rc" -eq 0 ]]; then run_firewall_provenance_tests_rc || fg_rc=$?; fi
 
     wait "$pid_a" || true
     pid_a=""
@@ -1334,7 +1336,7 @@ if (( ${#worker_tests[@]} )); then
         worker_metadata_json="$worker_tmp/cargo-metadata.json"
         run_bg_step "$worker_tmp/metadata" generate_static_cargo_metadata "$worker_metadata_json" &
         worker_metadata_pid=$!
-        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
         wait "$worker_metadata_pid" || true
         worker_metadata_pid=""
         worker_metadata_rc=0
@@ -1487,7 +1489,7 @@ mkdir -p "$local_static_tmp/pre"
 local_metadata_prefix="$local_static_tmp/pre/metadata"
 run_bg_step "$local_metadata_prefix" generate_static_cargo_metadata "$local_static_metadata_json" &
 local_metadata_pid=$!
-step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
 wait "$local_metadata_pid" || true
 local_metadata_pid=""
 local_metadata_rc=0
@@ -1533,16 +1535,13 @@ step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --
 # scripts/check-cli-mldsa-cfg.py) and remain built and tested under
 # --no-default-features via `interim` below. Extend these target lists if new
 # fault-injection or mldsa-context-gated targets are added.
-if [[ "$local_fg_rc" -eq 0 ]]; then
-    step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?
-fi
+if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?; fi
 # The interim (no context-string) backend must keep building and linting
 # in the three crates that gate on mldsa-context (pqvcs-kernel, pqvcs-sign,
 # pqvcs-keystore). Run all three packages in one Cargo invocation so dependency
 # features unify instead of rebuilding aws-lc-sys and syn per crate.
-if [[ "$local_fg_rc" -eq 0 ]]; then
-    step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?
-fi
+if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?; fi
+if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (pqvcs-build-firewall provenance)" cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings || local_fg_rc=$?; fi
 
 wait "$local_static_pid" || true
 local_static_pid=""
@@ -1563,12 +1562,8 @@ if [[ -z "$compile_only" ]]; then
     flush_bg_step "cargo deny check" "$local_static_tmp/deny" || local_static_bg_rc=$?
 fi
 
-if [[ "$local_fg_rc" -ne 0 ]]; then
-    exit "$local_fg_rc"
-fi
-if [[ "$local_static_bg_rc" -ne 0 ]]; then
-    exit "$local_static_bg_rc"
-fi
+if [[ "$local_fg_rc" -ne 0 ]]; then exit "$local_fg_rc"; fi
+if [[ "$local_static_bg_rc" -ne 0 ]]; then exit "$local_static_bg_rc"; fi
 # The interim build reruns only the tests whose behavior depends on the active
 # signature build (issue #20, .kiro/steering/rust-kernel.md): those under a
 # module named `backend_tests` (unit tests) or `backend_*` (modules of
@@ -1579,6 +1574,7 @@ if command -v cargo-nextest >/dev/null 2>&1; then
         step "cargo nextest run (compile only)" "${nextest[@]}" --workspace ${feature_args[@]+"${feature_args[@]}"}
         step "cargo nextest run (compile only, no default features)" "${nextest[@]}" "${interim[@]}" --lib --test integration --test backend_integration -E 'test(backend_)'
         step "cargo nextest run (compile only, fault-injection)" "${nextest[@]}" -p pqvcs-cli-core -p pqvcs-cli --features fault-injection --lib --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
+        step "cargo nextest run (compile only, pqvcs-build-firewall provenance)" "${nextest[@]}" -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)'
     else
         # Extra caller-selected features are outside the canonical qualification matrix.
         if [[ ${#feature_args[@]} -gt 0 ]]; then
@@ -1624,6 +1620,7 @@ if command -v cargo-nextest >/dev/null 2>&1; then
             fi
             step "cargo test --doc" run_doctests
         fi
+        step_tests "cargo nextest run (pqvcs-build-firewall provenance)" "${nextest[@]}" -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)'
         if [[ -n "${EVIDENCE_GATE_ARTIFACTS:-}" ]]; then
             step "evidence-only gate artifact validation" bash scripts/evidence-gate.sh "$EVIDENCE_GATE_ARTIFACTS"
         fi
@@ -1632,11 +1629,13 @@ elif [[ -n "$compile_only" ]]; then
     step "cargo test --no-run" cargo test --locked --no-run --workspace ${feature_args[@]+"${feature_args[@]}"}
     step "cargo test --no-run (no default features)" cargo test --locked --no-run "${interim[@]}" --lib --test integration --test backend_integration
     step "cargo test --no-run (fault-injection)" cargo test --locked --no-run -p pqvcs-cli-core -p pqvcs-cli --features fault-injection --lib --test fault_integration
+    step "cargo test --no-run (pqvcs-build-firewall provenance)" cargo test --locked --no-run -p pqvcs-build-firewall --features provenance --test integration
 else
     printf '\033[33m==> cargo-nextest not found; falling back to cargo test\033[0m\n'
     step_tests "cargo test" cargo test --locked --workspace ${feature_args[@]+"${feature_args[@]}"}
     step_tests "cargo test (no default features, backend_ tests)" cargo test --locked "${interim[@]}" --lib --test integration --test backend_integration backend_
     step_tests "cargo test (checkout, bridge and export fault injection)" cargo test --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env
+    step_tests "cargo test (pqvcs-build-firewall provenance)" cargo test --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads
 fi
 if [[ -n "$compile_only" ]]; then
     step "cargo test --doc (compile only)" run_doctests -- --list
