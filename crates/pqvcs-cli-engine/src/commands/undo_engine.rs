@@ -20,7 +20,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::commands::diff_core::{collect_matching_paths, resolve_changed_filter};
-use crate::commands::undo::UNDO_JSON_SCHEMA;
+use crate::commands::undo_helpers::UNDO_JSON_SCHEMA;
 use crate::display::escape;
 use crate::error::CliError;
 use crate::helpers::{load_change_from_store, load_view};

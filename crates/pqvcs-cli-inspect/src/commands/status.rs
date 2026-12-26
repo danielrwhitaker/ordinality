@@ -6,7 +6,7 @@ use std::io::Write;
 
 use clap::Args;
 use pqvcs_cli_core::wc::portable::portability_warnings;
-use pqvcs_cli_git::git::lfs;
+use pqvcs_cli_git::{git::lfs, BridgeContextGitExt};
 use pqvcs_kernel::chunk::{open_file, read_file};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::git::{GitId, HeadState};
@@ -90,7 +90,7 @@ fn status_with_output(
     let key_store = ctx.key_store()?;
     let signer = ctx.lazy_signer(&repo, &key_store, SystemClock.now())?;
     let ops_before = idx.ops().len();
-    let snapshot = super::prepare_for_status(&repo, &mut idx, &signer, signer.verified_key_store());
+    let snapshot = super::prepare_for_status(&repo, &mut idx, &signer, &signer);
     let snapshot_op = if idx.ops().len() == ops_before {
         None
     } else {

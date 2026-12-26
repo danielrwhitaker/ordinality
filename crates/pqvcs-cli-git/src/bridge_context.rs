@@ -1,18 +1,17 @@
 //! Cached per-invocation Git bridge state and working-copy Git rules.
 
-use std::collections::BTreeSet;
+use std::any::Any;
 use std::path::{Path, PathBuf};
 
+use pqvcs_cli_bridge_api::GitBridgeCache;
+pub use pqvcs_cli_bridge_api::{BridgeContext, DesiredHead};
 use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::wc::ignore::ExcludeSource;
-use pqvcs_cli_core::wc::state::WcState;
-use pqvcs_cli_core::wc::tree::SnapshotTreeState;
 use pqvcs_cli_core::wc::GitWcRules;
 use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::ObjectId;
-use pqvcs_kernel::history::{Change, View};
 
 use crate::git::binary::Git;
 use crate::git::colocate::{self, BridgeConfig, ResolvedGitDirs};
@@ -32,92 +31,185 @@ struct ColocatedProbes {
     export_pending: Option<bool>,
 }
 
-/// Explicit `HEAD` attachment preference for a colocated Git export (e.g. from
-/// `ord switch` or `ord undo` reversing a switch).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DesiredHead {
-    /// Attach `HEAD` to this full ref name (e.g. `refs/heads/feat/login`) when
-    /// it points to the exported working-copy parent commit.
-    Attached(Vec<u8>),
-    /// Detach `HEAD` at the exported working-copy parent commit.
-    Detached,
-}
-
-/// Cached per-invocation Git bridge and working-copy state shared across
-/// command preparation, rendering, and completion so routine colocated
-/// commands avoid repeating Git discovery, config reads, ref scans, mapping
-/// replays, working-copy state loads, and bridge-mark loads.
+/// Concrete Git-specific cache stored inside [`BridgeContext`].
 #[derive(Debug, Default)]
-pub struct BridgeContext {
+struct GitBridgeState {
     probes: ColocatedProbes,
     mapping: Option<(usize, Option<ObjectId>, Mapping)>,
     sync_point: Option<(usize, Option<ObjectId>, GitSyncRecord)>,
     git: Option<Git>,
     config: Option<GitConfig>,
     git_state: Option<GitState>,
-    wc_state: Option<WcState>,
-    snapshot_tree: Option<SnapshotTreeState>,
-    view_change: Option<(ObjectId, View, Change)>,
-    bridge_marked: Option<BTreeSet<Vec<u8>>>,
-    desired_head: Option<DesiredHead>,
 }
 
-impl BridgeContext {
+impl GitBridgeCache for GitBridgeState {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+
+    fn invalidate_after_export(&mut self) {
+        self.mapping = None;
+        self.sync_point = None;
+        self.git_state = None;
+        self.probes.export_pending = None;
+    }
+}
+
+fn state_ref(ctx: &BridgeContext) -> Option<&GitBridgeState> {
+    ctx.git_cache()?.as_any().downcast_ref::<GitBridgeState>()
+}
+
+fn state_mut(ctx: &mut BridgeContext) -> &mut GitBridgeState {
+    if ctx
+        .git_cache()
+        .is_some_and(|cache| !cache.as_any().is::<GitBridgeState>())
+    {
+        *ctx = BridgeContext::default();
+    }
+    let cache = ctx.get_or_insert_git_cache(|| Box::<GitBridgeState>::default());
+    #[allow(clippy::expect_used)]
+    cache
+        .as_any_mut()
+        .downcast_mut::<GitBridgeState>()
+        .expect("GitBridgeState initialized by pqvcs-cli-git")
+}
+
+/// Git-specific cached state accessors on [`BridgeContext`].
+pub trait BridgeContextGitExt {
     /// Whether `repo` is colocated, caching the `.ord/git/config` probe (and
     /// parsed [`BridgeConfig`] when valid) for this invocation.
-    pub fn is_colocated(&mut self, repo: &Repo) -> bool {
-        if let Some(colocated) = self.probes.colocated {
-            return colocated;
-        }
-        let colocated = match colocate::read_config(repo) {
-            Ok(Some(cfg)) => {
-                self.probes.bridge_config = Some(Some(cfg));
-                true
-            }
-            Ok(None) => {
-                self.probes.bridge_config = Some(None);
-                false
-            }
-            Err(_) => colocate::is_colocated(repo),
-        };
-        self.probes.colocated = Some(colocated);
-        colocated
-    }
+    fn is_colocated(&mut self, repo: &Repo) -> bool;
 
     /// Reads `.ord/git/config`, reusing the cached [`BridgeConfig`] when
     /// already loaded in this invocation.
-    pub fn bridge_config(&mut self, repo: &Repo) -> Result<Option<BridgeConfig>, CliError> {
-        if let Some(cfg) = self.probes.bridge_config {
-            return Ok(cfg);
-        }
-        let cfg = colocate::read_config(repo)?;
-        self.probes.colocated = Some(cfg.is_some());
-        self.probes.bridge_config = Some(cfg);
-        Ok(cfg)
-    }
+    fn bridge_config(&mut self, repo: &Repo) -> Result<Option<BridgeConfig>, CliError>;
 
     /// Validates `<root>/.git` once and caches its resolved `git_dir` and
     /// `common_dir` for this invocation. Always fails closed on invalid `.git`
     /// directories.
-    pub fn resolved_git_dirs(&mut self, repo: &Repo) -> Result<ResolvedGitDirs, CliError> {
-        if let Some(git_dirs) = &self.probes.git_dirs {
-            return Ok(git_dirs.clone());
-        }
-        let git_dirs = colocate::resolve_git_dirs(repo.root())?;
-        self.probes.git_dirs = Some(git_dirs.clone());
-        Ok(git_dirs)
-    }
+    fn resolved_git_dirs(&mut self, repo: &Repo) -> Result<ResolvedGitDirs, CliError>;
 
     /// Validates `<root>/.git` once and caches its path for this invocation.
     /// Always fails closed on invalid `.git` directories.
-    pub fn validated_dot_git(&mut self, repo: &Repo) -> Result<PathBuf, CliError> {
-        self.resolved_git_dirs(repo).map(|dirs| dirs.git_dir)
-    }
+    fn validated_dot_git(&mut self, repo: &Repo) -> Result<PathBuf, CliError>;
 
     /// Whether `<dot_git>/info/sparse-checkout` exists, cached for this
     /// invocation.
-    pub fn sparse_checkout_exists(&mut self, dot_git: &Path) -> bool {
-        if let Some(exists) = self.probes.sparse_checkout {
+    fn sparse_checkout_exists(&mut self, dot_git: &Path) -> bool;
+
+    /// Whether `.ord/git/export-pending` is currently present on disk, cached
+    /// until invalidated by export recovery, export execution, or index update.
+    fn export_pending(&mut self, repo: &Repo) -> bool;
+
+    /// Returns the currently cached `export-pending` probe result, if any.
+    fn cached_export_pending(&self) -> Option<bool>;
+
+    /// Clears the cached `.ord/git/export-pending` probe result.
+    fn invalidate_export_pending(&mut self);
+
+    /// Stores a [`Mapping`] keyed by the current `idx.git_syncs()` snapshot.
+    fn set_mapping(&mut self, idx: &OpIndex, mapping: Mapping);
+
+    /// Stores a header-only [`GitSyncRecord`] keyed by the current
+    /// `idx.git_syncs()` snapshot.
+    fn set_sync_point(&mut self, idx: &OpIndex, sync_point: GitSyncRecord);
+
+    /// Returns the cached [`GitSyncRecord`] if `idx.git_syncs()` has not
+    /// changed since it was cached, consulting any fresh [`Mapping`] first.
+    fn sync_point(&self, idx: &OpIndex) -> Option<&GitSyncRecord>;
+
+    /// Returns the cached [`Mapping`] if `idx.git_syncs()` has not changed
+    /// since it was cached.
+    fn mapping(&self, idx: &OpIndex) -> Option<&Mapping>;
+
+    /// Takes the cached [`Mapping`] if `idx.git_syncs()` has not changed,
+    /// clearing any stale entry.
+    fn take_mapping(&mut self, idx: &OpIndex) -> Option<Mapping>;
+
+    /// Returns the cached [`Git`] handle, if any.
+    fn git(&self) -> Option<&Git>;
+
+    /// Takes the cached [`Git`] handle, if any.
+    fn take_git(&mut self) -> Option<Git>;
+
+    /// Stores a [`Git`] handle for reuse in this command.
+    fn set_git(&mut self, git: Git);
+
+    /// Returns the cached [`GitConfig`], if any.
+    fn config(&self) -> Option<&GitConfig>;
+
+    /// Takes the cached [`GitConfig`], if any.
+    fn take_config(&mut self) -> Option<GitConfig>;
+
+    /// Stores a [`GitConfig`] for reuse in this command.
+    fn set_config(&mut self, config: GitConfig);
+
+    /// Returns the cached [`GitState`], if any.
+    fn git_state(&self) -> Option<&GitState>;
+
+    /// Takes the cached [`GitState`], if any.
+    fn take_git_state(&mut self) -> Option<GitState>;
+
+    /// Stores a [`GitState`] for reuse in this command.
+    fn set_git_state(&mut self, state: GitState);
+
+    /// Clears the cached [`Mapping`] and header-only sync point.
+    fn invalidate_mapping(&mut self);
+}
+
+impl BridgeContextGitExt for BridgeContext {
+    fn is_colocated(&mut self, repo: &Repo) -> bool {
+        let state = state_mut(self);
+        if let Some(colocated) = state.probes.colocated {
+            return colocated;
+        }
+        let colocated = match colocate::read_config(repo) {
+            Ok(Some(cfg)) => {
+                state.probes.bridge_config = Some(Some(cfg));
+                true
+            }
+            Ok(None) => {
+                state.probes.bridge_config = Some(None);
+                false
+            }
+            Err(_) => colocate::is_colocated(repo),
+        };
+        state.probes.colocated = Some(colocated);
+        colocated
+    }
+
+    fn bridge_config(&mut self, repo: &Repo) -> Result<Option<BridgeConfig>, CliError> {
+        let state = state_mut(self);
+        if let Some(cfg) = state.probes.bridge_config {
+            return Ok(cfg);
+        }
+        let cfg = colocate::read_config(repo)?;
+        state.probes.colocated = Some(cfg.is_some());
+        state.probes.bridge_config = Some(cfg);
+        Ok(cfg)
+    }
+
+    fn resolved_git_dirs(&mut self, repo: &Repo) -> Result<ResolvedGitDirs, CliError> {
+        let state = state_mut(self);
+        if let Some(git_dirs) = &state.probes.git_dirs {
+            return Ok(git_dirs.clone());
+        }
+        let git_dirs = colocate::resolve_git_dirs(repo.root())?;
+        state.probes.git_dirs = Some(git_dirs.clone());
+        Ok(git_dirs)
+    }
+
+    fn validated_dot_git(&mut self, repo: &Repo) -> Result<PathBuf, CliError> {
+        self.resolved_git_dirs(repo).map(|dirs| dirs.git_dir)
+    }
+
+    fn sparse_checkout_exists(&mut self, dot_git: &Path) -> bool {
+        let state = state_mut(self);
+        if let Some(exists) = state.probes.sparse_checkout {
             return exists;
         }
         let exists = dot_git
@@ -125,240 +217,129 @@ impl BridgeContext {
             .join("sparse-checkout")
             .try_exists()
             .unwrap_or(false);
-        self.probes.sparse_checkout = Some(exists);
+        state.probes.sparse_checkout = Some(exists);
         exists
     }
 
-    /// Whether `.ord/git/export-pending` is currently present on disk, cached
-    /// until invalidated by export recovery, export execution, or index update.
-    pub fn export_pending(&mut self, repo: &Repo) -> bool {
-        if let Some(present) = self.probes.export_pending {
+    fn export_pending(&mut self, repo: &Repo) -> bool {
+        let state = state_mut(self);
+        if let Some(present) = state.probes.export_pending {
             return present;
         }
         let present = sync::has_pending_export(repo);
-        self.probes.export_pending = Some(present);
+        state.probes.export_pending = Some(present);
         present
     }
 
-    /// Returns the currently cached `export-pending` probe result, if any.
-    pub fn cached_export_pending(&self) -> Option<bool> {
-        self.probes.export_pending
+    fn cached_export_pending(&self) -> Option<bool> {
+        state_ref(self)?.probes.export_pending
     }
 
-    /// Clears the cached `.ord/git/export-pending` probe result.
-    pub fn invalidate_export_pending(&mut self) {
-        self.probes.export_pending = None;
-    }
-
-    /// Stores a [`Mapping`] keyed by the current `idx.git_syncs()` snapshot.
-    pub fn set_mapping(&mut self, idx: &OpIndex, mapping: Mapping) {
-        let syncs = idx.git_syncs();
-        self.mapping = Some((syncs.len(), syncs.last().cloned(), mapping));
-        self.sync_point = None;
-    }
-
-    /// Stores a header-only [`GitSyncRecord`] keyed by the current
-    /// `idx.git_syncs()` snapshot.
-    pub fn set_sync_point(&mut self, idx: &OpIndex, sync_point: GitSyncRecord) {
-        let syncs = idx.git_syncs();
-        self.sync_point = Some((syncs.len(), syncs.last().cloned(), sync_point));
-    }
-
-    /// Stores `mapping` when present, otherwise stores the header-only
-    /// `sync_point` when present.
-    pub(crate) fn set_mapping_or_sync_point(
-        &mut self,
-        idx: &OpIndex,
-        mapping: Option<Mapping>,
-        sync_point: Option<GitSyncRecord>,
-    ) {
-        if let Some(mapping) = mapping {
-            self.set_mapping(idx, mapping);
-        } else if let Some(sync) = sync_point {
-            self.set_sync_point(idx, sync);
+    fn invalidate_export_pending(&mut self) {
+        if let Some(cache) = self.git_cache_mut()
+            && let Some(state) = cache.as_any_mut().downcast_mut::<GitBridgeState>()
+        {
+            state.probes.export_pending = None;
         }
     }
 
-    /// Returns the cached [`GitSyncRecord`] if `idx.git_syncs()` has not
-    /// changed since it was cached, consulting any fresh [`Mapping`] first.
-    pub fn sync_point(&self, idx: &OpIndex) -> Option<&GitSyncRecord> {
+    fn set_mapping(&mut self, idx: &OpIndex, mapping: Mapping) {
+        let state = state_mut(self);
+        let syncs = idx.git_syncs();
+        state.mapping = Some((syncs.len(), syncs.last().cloned(), mapping));
+        state.sync_point = None;
+    }
+
+    fn set_sync_point(&mut self, idx: &OpIndex, sync_point: GitSyncRecord) {
+        let state = state_mut(self);
+        let syncs = idx.git_syncs();
+        state.sync_point = Some((syncs.len(), syncs.last().cloned(), sync_point));
+    }
+
+    fn sync_point(&self, idx: &OpIndex) -> Option<&GitSyncRecord> {
         if let Some(mapping) = self.mapping(idx) {
             return mapping.sync_point();
         }
-        let (count, last, sync_point) = self.sync_point.as_ref()?;
+        let (count, last, sync_point) = state_ref(self)?.sync_point.as_ref()?;
         let syncs = idx.git_syncs();
         (*count == syncs.len() && last.as_ref() == syncs.last()).then_some(sync_point)
     }
 
-    /// Returns the cached [`Mapping`] if `idx.git_syncs()` has not changed
-    /// since it was cached.
-    pub fn mapping(&self, idx: &OpIndex) -> Option<&Mapping> {
-        let (count, last, mapping) = self.mapping.as_ref()?;
+    fn mapping(&self, idx: &OpIndex) -> Option<&Mapping> {
+        let (count, last, mapping) = state_ref(self)?.mapping.as_ref()?;
         let syncs = idx.git_syncs();
         (*count == syncs.len() && last.as_ref() == syncs.last()).then_some(mapping)
     }
 
-    /// Takes the cached [`Mapping`] if `idx.git_syncs()` has not changed,
-    /// clearing any stale entry.
-    pub fn take_mapping(&mut self, idx: &OpIndex) -> Option<Mapping> {
+    fn take_mapping(&mut self, idx: &OpIndex) -> Option<Mapping> {
         let fresh = self.mapping(idx).is_some();
+        let state = state_mut(self);
         if fresh {
-            self.mapping.take().map(|(_, _, mapping)| mapping)
+            state.mapping.take().map(|(_, _, mapping)| mapping)
         } else {
-            self.mapping = None;
+            state.mapping = None;
             None
         }
     }
 
-    /// Returns the cached [`Git`] handle, if any.
-    pub fn git(&self) -> Option<&Git> {
-        self.git.as_ref()
+    fn git(&self) -> Option<&Git> {
+        state_ref(self)?.git.as_ref()
     }
 
-    /// Takes the cached [`Git`] handle, if any.
-    pub fn take_git(&mut self) -> Option<Git> {
-        self.git.take()
+    fn take_git(&mut self) -> Option<Git> {
+        state_mut(self).git.take()
     }
 
-    /// Stores a [`Git`] handle for reuse in this command.
-    pub fn set_git(&mut self, git: Git) {
-        self.git = Some(git);
+    fn set_git(&mut self, git: Git) {
+        state_mut(self).git = Some(git);
     }
 
-    /// Returns the cached [`GitConfig`], if any.
-    pub fn config(&self) -> Option<&GitConfig> {
-        self.config.as_ref()
+    fn config(&self) -> Option<&GitConfig> {
+        state_ref(self)?.config.as_ref()
     }
 
-    /// Takes the cached [`GitConfig`], if any.
-    pub fn take_config(&mut self) -> Option<GitConfig> {
-        self.config.take()
+    fn take_config(&mut self) -> Option<GitConfig> {
+        state_mut(self).config.take()
     }
 
-    /// Stores a [`GitConfig`] for reuse in this command.
-    pub fn set_config(&mut self, config: GitConfig) {
-        self.config = Some(config);
+    fn set_config(&mut self, config: GitConfig) {
+        state_mut(self).config = Some(config);
     }
 
-    /// Returns the cached [`GitState`], if any.
-    pub fn git_state(&self) -> Option<&GitState> {
-        self.git_state.as_ref()
+    fn git_state(&self) -> Option<&GitState> {
+        state_ref(self)?.git_state.as_ref()
     }
 
-    /// Takes the cached [`GitState`], if any.
-    pub fn take_git_state(&mut self) -> Option<GitState> {
-        self.git_state.take()
+    fn take_git_state(&mut self) -> Option<GitState> {
+        state_mut(self).git_state.take()
     }
 
-    /// Stores a [`GitState`] for reuse in this command.
-    pub fn set_git_state(&mut self, state: GitState) {
-        self.git_state = Some(state);
+    fn set_git_state(&mut self, state: GitState) {
+        state_mut(self).git_state = Some(state);
     }
 
-    /// Returns the cached [`WcState`], if any.
-    pub fn wc_state(&self) -> Option<&WcState> {
-        self.wc_state.as_ref()
-    }
-
-    /// Takes the cached [`WcState`], if any.
-    pub fn take_wc_state(&mut self) -> Option<WcState> {
-        self.wc_state.take()
-    }
-
-    /// Stores a [`WcState`] for reuse in this command.
-    pub fn set_wc_state(&mut self, state: WcState) {
-        self.wc_state = Some(state);
-    }
-
-    /// Returns the cached [`SnapshotTreeState`], if any.
-    pub fn snapshot_tree(&self) -> Option<&SnapshotTreeState> {
-        self.snapshot_tree.as_ref()
-    }
-
-    /// Takes the cached [`SnapshotTreeState`], if any.
-    pub fn take_snapshot_tree(&mut self) -> Option<SnapshotTreeState> {
-        self.snapshot_tree.take()
-    }
-
-    /// Stores a [`SnapshotTreeState`] for downstream reuse in this command.
-    pub fn set_snapshot_tree(&mut self, snapshot: SnapshotTreeState) {
-        self.snapshot_tree = Some(snapshot);
-    }
-
-    /// Clears the cached [`SnapshotTreeState`].
-    pub fn invalidate_snapshot_tree(&mut self) {
-        self.snapshot_tree = None;
-    }
-
-    /// Stores the decoded [`View`] and working-copy [`Change`] for `view_id`
-    /// so later phases (such as `finish_with_context`) avoid re-decoding them.
-    pub fn set_view_change(&mut self, view_id: ObjectId, view: View, working_copy: Change) {
-        self.view_change = Some((view_id, view, working_copy));
-    }
-
-    /// Returns the cached [`View`] and working-copy [`Change`] for `view_id`,
-    /// consulting any matching [`SnapshotTreeState`] first.
-    pub fn view_change(&self, view_id: &ObjectId) -> Option<(&View, &Change)> {
-        if let Some(snapshot) = self
-            .snapshot_tree
-            .as_ref()
-            .filter(|snapshot| snapshot.view_id == *view_id)
+    fn invalidate_mapping(&mut self) {
+        if let Some(cache) = self.git_cache_mut()
+            && let Some(state) = cache.as_any_mut().downcast_mut::<GitBridgeState>()
         {
-            return Some((&snapshot.view, &snapshot.working_copy));
+            state.mapping = None;
+            state.sync_point = None;
         }
-        self.view_change
-            .as_ref()
-            .filter(|(id, _, _)| id == view_id)
-            .map(|(_, view, change)| (view, change))
     }
+}
 
-    /// Returns the cached bridge-marked paths, if any.
-    pub fn bridge_marked(&self) -> Option<&BTreeSet<Vec<u8>>> {
-        self.bridge_marked.as_ref()
-    }
-
-    /// Stores bridge-marked paths for reuse in this command.
-    pub fn set_bridge_marked(&mut self, marked: BTreeSet<Vec<u8>>) {
-        self.bridge_marked = Some(marked);
-    }
-
-    /// Returns the explicit `HEAD` attachment preference for the next export, if any.
-    pub fn desired_head(&self) -> Option<&DesiredHead> {
-        self.desired_head.as_ref()
-    }
-
-    /// Takes the explicit `HEAD` attachment preference for the next export, if any.
-    pub fn take_desired_head(&mut self) -> Option<DesiredHead> {
-        self.desired_head.take()
-    }
-
-    /// Sets an explicit `HEAD` attachment preference for the next colocated Git export.
-    pub fn set_desired_head(&mut self, head: DesiredHead) {
-        self.desired_head = Some(head);
-    }
-
-    /// Clears the cached [`Mapping`] and header-only sync point.
-    pub fn invalidate_mapping(&mut self) {
-        self.mapping = None;
-        self.sync_point = None;
-    }
-
-    /// Clears the cached [`WcState`].
-    pub fn invalidate_wc_state(&mut self) {
-        self.wc_state = None;
-    }
-
-    /// Clears state that a Git export mutates (`Mapping`, `sync_point`,
-    /// `GitState`, `snapshot_tree`, `view_change`, `bridge_marked`, and
-    /// `export_pending`).
-    pub fn invalidate_after_export(&mut self) {
-        self.mapping = None;
-        self.sync_point = None;
-        self.git_state = None;
-        self.snapshot_tree = None;
-        self.view_change = None;
-        self.bridge_marked = None;
-        self.probes.export_pending = None;
+/// Stores `mapping` when present, otherwise stores the header-only
+/// `sync_point` when present.
+pub(crate) fn set_mapping_or_sync_point(
+    ctx: &mut BridgeContext,
+    idx: &OpIndex,
+    mapping: Option<Mapping>,
+    sync_point: Option<GitSyncRecord>,
+) {
+    if let Some(mapping) = mapping {
+        ctx.set_mapping(idx, mapping);
+    } else if let Some(sync) = sync_point {
+        ctx.set_sync_point(idx, sync);
     }
 }
 
@@ -409,8 +390,9 @@ fn git_wc_rules_inner(
         None => colocate::validate_dot_git(repo.root())?,
     };
     let cached = match (
-        ctx.as_deref_mut().and_then(BridgeContext::take_git),
-        ctx.as_deref_mut().and_then(BridgeContext::take_config),
+        ctx.as_deref_mut().and_then(BridgeContextGitExt::take_git),
+        ctx.as_deref_mut()
+            .and_then(BridgeContextGitExt::take_config),
     ) {
         (git, Some(cfg)) => {
             colocate::validate_supported_layout(&cfg)?;
@@ -462,7 +444,7 @@ fn git_wc_rules_inner(
         };
         (git, cfg)
     } else {
-        let (git, cfg) = match ctx.as_deref_mut().and_then(BridgeContext::take_git) {
+        let (git, cfg) = match ctx.as_deref_mut().and_then(BridgeContextGitExt::take_git) {
             Some(git) => match config::read(&git, repo) {
                 Ok(cfg) => (git, cfg),
                 Err(CliError::GitOwnershipRefused(_)) => {

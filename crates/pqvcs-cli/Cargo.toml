@@ -57,6 +57,7 @@ required-features = ["fault-injection"]
 default = [
     "mldsa-context",
     "pqvcs-cli-core/default",
+    "pqvcs-cli-bridge-api/default",
     "pqvcs-cli-wc/default",
     "pqvcs-cli-git/default",
     "pqvcs-cli-runtime/default",
@@ -73,6 +74,7 @@ default = [
 ]
 mldsa-context = [
     "pqvcs-cli-core/mldsa-context",
+    "pqvcs-cli-bridge-api/mldsa-context",
     "pqvcs-cli-wc/mldsa-context",
     "pqvcs-cli-git/mldsa-context",
     "pqvcs-cli-runtime/mldsa-context",
@@ -109,6 +111,7 @@ hosted-client = ["pqvcs-cli-hosted/hosted-client"]
 # Lower-level domain crates with features forwarded as above so leaf command
 # edits do not recompile the engine or secondary feature builds.
 pqvcs-cli-core = { path = "../pqvcs-cli-core", default-features = false }
+pqvcs-cli-bridge-api = { path = "../pqvcs-cli-bridge-api", default-features = false }
 pqvcs-cli-wc = { path = "../pqvcs-cli-wc", default-features = false }
 pqvcs-cli-git = { path = "../pqvcs-cli-git", default-features = false }
 pqvcs-cli-runtime = { path = "../pqvcs-cli-runtime", default-features = false }

@@ -20,6 +20,7 @@ use pqvcs_cli::keys::device_signer;
 use pqvcs_cli::ops::{record, OpIndex};
 use pqvcs_cli::repo::Repo;
 use pqvcs_cli::wc::scan::snapshot_with;
+use pqvcs_cli::BridgeContextGitExt;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::Profile;
 use pqvcs_kernel::encoding::Canonical;

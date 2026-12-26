@@ -24,7 +24,7 @@ use crate::real_process_recorder::{
     InvocationOperation, OperationClass, PostRecoveryReadKind, RealProcessEvent,
     RealProcessEventKind, RealProcessHistory, RealProcessRequestId, ResponseOutcomeClass,
 };
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_governance::request_index::RequestToken;
 use pqvcs_server_hosted_types::prepare::HeadPosition;
@@ -126,21 +126,23 @@ impl HistoryCheckerErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// Exact checker input refusal with stable field and zero-based event position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct HistoryCheckerError {
-        /// Failure family.
-        pub kind: HistoryCheckerErrorKind,
-        /// Responsible field.
-        pub field: &'static str,
-        /// Zero-based event position, or zero for configuration.
-        pub position: usize,
-    }
-    format: "{} at {} position {}",
+/// Exact checker input refusal with stable field and zero-based event position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistoryCheckerError {
+    /// Failure family.
+    pub kind: HistoryCheckerErrorKind,
+    /// Responsible field.
+    pub field: &'static str,
+    /// Zero-based event position, or zero for configuration.
+    pub position: usize,
 }
 
 impl HistoryCheckerError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(kind: HistoryCheckerErrorKind, field: &'static str, position: usize) -> Self {
         Self {
             kind,
@@ -149,6 +151,8 @@ impl HistoryCheckerError {
         }
     }
 }
+
+impl_positioned_error!(HistoryCheckerError, position, "{} at {} position {}");
 
 /// Dimension that made the check inconclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1267,12 +1271,8 @@ pub fn check_real_process_history(
         if let Some(legal) = legal {
             domains.push(legal);
         }
-        if first_contradiction.is_none() {
-            first_contradiction = contradiction;
-        }
-        if first_inconclusive.is_none() {
-            first_inconclusive = inconclusive;
-        }
+        first_contradiction = first_contradiction.or(contradiction);
+        first_inconclusive = first_inconclusive.or(inconclusive);
     }
 
     if let Some(contradiction) = first_contradiction {
@@ -1281,26 +1281,22 @@ pub fn check_real_process_history(
     if let Some(inconclusive) = first_inconclusive {
         return Ok(HistoryCheckOutcome::Inconclusive(inconclusive));
     }
+    if operations.is_empty() {
+        return Ok(HistoryCheckOutcome::Inconclusive(HistoryInconclusive {
+            dimension: HistoryInconclusiveDimension::InsufficientEvidence,
+            domain: None,
+            detail: "history contains no operations",
+            events_checked: events.len(),
+            operations_checked: 0,
+            pending_unknowns: all_pending,
+        }));
+    }
     Ok(HistoryCheckOutcome::Legal(HistoryLinearization {
         schema: HISTORY_CHECKER_SCHEMA,
         domains,
         events_checked: events.len(),
         operations_checked: operations.len(),
     }))
-    .map(|outcome| {
-        if matches!(outcome, HistoryCheckOutcome::Legal(_)) && operations.is_empty() {
-            HistoryCheckOutcome::Inconclusive(HistoryInconclusive {
-                dimension: HistoryInconclusiveDimension::InsufficientEvidence,
-                domain: None,
-                detail: "history contains no operations",
-                events_checked: events.len(),
-                operations_checked: 0,
-                pending_unknowns: all_pending,
-            })
-        } else {
-            outcome
-        }
-    })
 }
 
 #[cfg(test)]

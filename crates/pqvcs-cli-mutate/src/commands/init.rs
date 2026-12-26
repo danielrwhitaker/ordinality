@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use pqvcs_cli_core::keys::{device_signer_for_profile, VerifiedKeyStore};
+use pqvcs_cli_git::BridgeContextGitExt;
 use pqvcs_kernel::atomic_rename::rename_with_retry;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::keys::Profile;
@@ -378,7 +379,7 @@ fn format_init_summary(
         style.revision_id_unique(key_prefix),
         style.header("tracked files:"),
         style.header("next:"),
-        style.dim("ord status, ord save -m \"<message>\", ord verify"),
+        style.dim("ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify"),
     )
 }
 
@@ -451,7 +452,7 @@ mod tests {
                 "  signing profile: default\n",
                 "  device key: 000000000001\n",
                 "  tracked files: 3\n",
-                "next: ord status, ord save -m \"<message>\", ord verify\n",
+                "next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n",
             )
         );
         assert!(!plain.contains('\x1b'));
@@ -470,6 +471,9 @@ mod tests {
         assert!(colored.contains("\x1b[1mgit colocation:\x1b[0m \x1b[1;32mactive\x1b[0m"));
         assert!(colored.contains("\x1b[1;34m000000000001\x1b[0m"));
         assert!(colored.contains("\x1b[1mnext:\x1b[0m"));
+        assert!(colored.contains(
+            "\x1b[2mord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\x1b[0m"
+        ));
 
         let off = format_init_summary(
             root,

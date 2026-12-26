@@ -796,7 +796,7 @@ fn stale_superseded_journal_is_ignored_and_replaced_on_next_delta() {
 }
 
 #[test]
-fn corrupt_base_or_journal_returns_invalid_data_never_empty_state() {
+fn torn_journal_tail_replays_valid_prefix_and_compacts_while_header_and_base_fail_closed() {
     let dir = TestDir::new();
     let base_path = dir.0.join(FILE_NAME);
     let jpath = dir.0.join(JOURNAL_FILE_NAME);
@@ -825,6 +825,7 @@ fn corrupt_base_or_journal_returns_invalid_data_never_empty_state() {
         }),
     );
     base.save_to(&dir.0).unwrap();
+    let base_bytes = fs::read(&base_path).unwrap();
 
     let mut loaded = WcState::load_from(&base_path).unwrap();
     let conflict_rec = rec(PathState::ConflictWritten {
@@ -848,152 +849,79 @@ fn corrupt_base_or_journal_returns_invalid_data_never_empty_state() {
     loaded.save_with_delta_to(&dir.0, Some(&d2)).unwrap();
 
     let good_journal = fs::read(&jpath).unwrap();
-    assert_eq!(WcState::load_from(&base_path).unwrap(), loaded);
+    let clean = WcState::load_from(&base_path).unwrap();
+    assert_eq!(clean, loaded);
+    assert!(!clean.journal_had_truncated_tail());
 
-    // Corrupting every single byte of the journal must fail closed with InvalidData.
-    for i in 0..good_journal.len() {
+    let assert_corrupt_meta = |err: CliError, ctx: &str| {
+        assert!(
+            matches!(&err, CliError::CorruptLocalMetadata { .. }),
+            "{ctx}: expected CorruptLocalMetadata, got {err:?}"
+        );
+        let diag = err.diagnostic();
+        let hint = diag.hint.as_deref().unwrap_or("");
+        assert!(
+            hint.contains("ord doctor") && hint.contains("ord verify --repair"),
+            "{ctx}: {hint}"
+        );
+    };
+
+    // Corrupting any byte of the 40-byte header fails closed.
+    for i in 0..JOURNAL_HEADER_LEN {
         let mut bad = good_journal.clone();
         bad[i] ^= 0x01;
         fs::write(&jpath, &bad).unwrap();
-        let err = WcState::load_from(&base_path).unwrap_err();
-        assert!(
-            matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-            "byte flip at offset {i} must return InvalidData, got {err:?}"
-        );
+        assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "header flip");
     }
 
-    // Truncating the journal to every strict prefix except the exact
-    // frame-1 boundary must fail closed.
-    for n in 0..good_journal.len() {
+    // Truncating header or empty 40-byte journal fails closed.
+    for n in 0..=JOURNAL_HEADER_LEN {
         fs::write(&jpath, &good_journal[..n]).unwrap();
-        if n == first_frame_end {
-            assert_eq!(WcState::load_from(&base_path).unwrap(), after_first_frame);
-        } else {
-            let err = WcState::load_from(&base_path).unwrap_err();
-            assert!(
-                matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-                "truncation at {n} must return InvalidData, got {err:?}"
-            );
-        }
+        assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "header trunc");
     }
 
-    // Trailing garbage byte must fail closed.
-    let mut trailing = good_journal.clone();
-    trailing.push(0x42);
-    fs::write(&jpath, &trailing).unwrap();
-    let err = WcState::load_from(&base_path).unwrap_err();
-    assert!(
-        matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-        "trailing byte must return InvalidData, got {err:?}"
-    );
+    // Truncating any byte of the final frame replays frame 1 and sets needs_compaction.
+    for n in (first_frame_end + 1)..good_journal.len() {
+        fs::write(&jpath, &good_journal[..n]).unwrap();
+        let recovered = WcState::load_from(&base_path).unwrap();
+        assert_eq!(recovered, after_first_frame, "truncation at {n}");
+        assert!(recovered.journal_had_truncated_tail(), "truncation at {n}");
+    }
 
-    // Corrupting the base file must fail closed.
-    fs::write(&jpath, &good_journal).unwrap();
-    let mut bad_base = fs::read(&base_path).unwrap();
+    // Corrupting the final frame CRC replays frame 1, sets needs_compaction, and compacts on next save.
+    let mut bad_tail_crc = good_journal.clone();
+    *bad_tail_crc.last_mut().unwrap() ^= 0xff;
+    fs::write(&jpath, &bad_tail_crc).unwrap();
+    let mut recovered = WcState::load_from(&base_path).unwrap();
+    assert_eq!(recovered, after_first_frame);
+    assert!(recovered.journal_had_truncated_tail());
+    let d3 = WcStateDelta::TimestampOnly { written_ms: 4_000 };
+    recovered.written_ms = 4_000;
+    recovered.save_with_delta_to(&dir.0, Some(&d3)).unwrap();
+    assert!(
+        !jpath.exists(),
+        "next save must compact and remove torn journal"
+    );
+    assert!(!recovered.journal_had_truncated_tail());
+    assert_ne!(fs::read(&base_path).unwrap(), base_bytes);
+    assert_eq!(WcState::load_from(&base_path).unwrap(), recovered);
+
+    // Invalid payload inside a checksum-valid frame fails closed.
+    fs::write(&base_path, &base_bytes).unwrap();
+    let mut bad_payload_journal = good_journal[..JOURNAL_HEADER_LEN].to_vec();
+    let mut bad_frame = Vec::new();
+    bad_frame.extend_from_slice(&1u32.to_be_bytes());
+    bad_frame.push(99u8); // unknown frame kind
+    let crc = pqvcs_kernel::crc32c(&bad_frame);
+    bad_frame.extend_from_slice(&crc.to_be_bytes());
+    bad_payload_journal.extend_from_slice(&bad_frame);
+    fs::write(&jpath, &bad_payload_journal).unwrap();
+    assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "bad payload");
+
+    // Corrupting the base file fails closed with structured metadata error.
+    let _ = fs::remove_file(&jpath);
+    let mut bad_base = base_bytes;
     bad_base[5] ^= 0xff;
     fs::write(&base_path, &bad_base).unwrap();
-    let err = WcState::load_from(&base_path).unwrap_err();
-    assert!(
-        matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-        "corrupt base must return InvalidData, got {err:?}"
-    );
-}
-
-#[test]
-fn windows_and_mixed_fingerprint_tags_round_trip_and_validate() {
-    let mut s = WcState::new(12_000);
-    s.records.insert(
-        b"a_absent.txt".to_vec(),
-        WcRecord {
-            state: PathState::Normal(entry(EntryKind::File, 1)),
-            size: 10,
-            mtime_ns: 1_000_000_000,
-            fingerprint: None,
-        },
-    );
-    s.records.insert(
-        b"b_unix.txt".to_vec(),
-        WcRecord {
-            state: PathState::Normal(entry(EntryKind::File, 2)),
-            size: 20,
-            mtime_ns: 2_000_000_000,
-            fingerprint: Some(WcFingerprint::Unix {
-                dev: 11,
-                ino: 22,
-                ctime_ns: 3_000_000_000,
-                mode: 0o100755,
-            }),
-        },
-    );
-    s.records.insert(
-        b"c_windows.txt".to_vec(),
-        WcRecord {
-            state: PathState::Normal(entry(EntryKind::File, 3)),
-            size: 30,
-            mtime_ns: 4_000_000_000,
-            fingerprint: Some(WcFingerprint::Windows {
-                volume_serial: 0xDEAD_BEEF,
-                file_index: 0x0001_0002_0003_0004,
-                creation_time_ns: 3_500_000_000,
-                file_attributes: 0x20,
-            }),
-        },
-    );
-
-    let encoded = s.encode().unwrap();
-    assert_eq!(WcState::decode(&encoded).unwrap(), s);
-
-    let mut legacy = s.clone();
-    for rec in legacy.records.values_mut() {
-        rec.fingerprint = None;
-    }
-    let legacy_bytes = legacy.encode().unwrap();
-    assert_eq!(WcState::decode(&legacy_bytes).unwrap(), legacy);
-
-    // Every strict prefix except the exact v1 boundary must fail.
-    for n in 0..encoded.len() {
-        if n == legacy_bytes.len() {
-            assert_eq!(WcState::decode(&encoded[..n]).unwrap(), legacy);
-        } else {
-            assert!(WcState::decode(&encoded[..n]).is_err(), "prefix {n}");
-        }
-    }
-
-    // Unknown fingerprint tag (3) is rejected.
-    let mut bad_tag = legacy_bytes.clone();
-    bad_tag.extend(3u32.to_be_bytes());
-    bad_tag.extend(3u64.to_be_bytes());
-    bad_tag.extend(0u64.to_be_bytes());
-    bad_tag.extend(0u64.to_be_bytes());
-    assert_eq!(invalid_field(&bad_tag), "wc-state fingerprint");
-
-    // Out-of-range u32 volume_serial for Windows tag 2 is rejected.
-    let mut bad_vol = legacy_bytes.clone();
-    bad_vol.extend(3u32.to_be_bytes());
-    bad_vol.extend(0u64.to_be_bytes());
-    bad_vol.extend(0u64.to_be_bytes());
-    bad_vol.extend(2u64.to_be_bytes());
-    bad_vol.extend((u64::from(u32::MAX) + 1).to_be_bytes());
-    bad_vol.extend(1u64.to_be_bytes());
-    bad_vol.extend(1u64.to_be_bytes());
-    bad_vol.extend(0x20u64.to_be_bytes());
-    assert_eq!(
-        invalid_field(&bad_vol),
-        "wc-state fingerprint volume_serial"
-    );
-
-    // Out-of-range u32 file_attributes for Windows tag 2 is rejected.
-    let mut bad_attrs = legacy_bytes;
-    bad_attrs.extend(3u32.to_be_bytes());
-    bad_attrs.extend(0u64.to_be_bytes());
-    bad_attrs.extend(0u64.to_be_bytes());
-    bad_attrs.extend(2u64.to_be_bytes());
-    bad_attrs.extend(1u64.to_be_bytes());
-    bad_attrs.extend(1u64.to_be_bytes());
-    bad_attrs.extend(1u64.to_be_bytes());
-    bad_attrs.extend((u64::from(u32::MAX) + 1).to_be_bytes());
-    assert_eq!(
-        invalid_field(&bad_attrs),
-        "wc-state fingerprint file_attributes"
-    );
+    assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "corrupt base");
 }

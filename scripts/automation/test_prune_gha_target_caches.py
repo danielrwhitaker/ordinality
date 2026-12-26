@@ -626,38 +626,10 @@ cat "{caches_file.as_posix()}"
 
     def test_concurrent_api_calls_preserve_deterministic_order_404_tolerance_and_error_exit(self) -> None:
         caches = [
-            {
-                "id": 6001,
-                "ref": "refs/pull/101/merge",
-                "key": "cargo-nextest-Linux-X64-0.9.152",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 10_000_000,
-            },
-            {
-                "id": 6002,
-                "ref": "refs/pull/102/merge",
-                "key": "mold-Linux-X64-3.0.0",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 20_000_000,
-            },
-            {
-                "id": 6003,
-                "ref": "refs/pull/103/merge",
-                "key": "cargo-deny-Linux-X64-0.22.3",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 15_000_000,
-            },
-            {
-                "id": 6004,
-                "ref": "refs/pull/104/merge",
-                "key": "rust-toolchain-Linux-X64-1.100.1",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 200_000_000,
-            },
+            self._cache_entry(6001, "refs/pull/101/merge", "cargo-nextest-Linux-X64-0.9.152", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 10_000_000),
+            self._cache_entry(6002, "refs/pull/102/merge", "mold-Linux-X64-3.0.0", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 20_000_000),
+            self._cache_entry(6003, "refs/pull/103/merge", "cargo-deny-Linux-X64-0.22.3", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 15_000_000),
+            self._cache_entry(6004, "refs/pull/104/merge", "rust-toolchain-Linux-X64-1.100.1", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 200_000_000),
         ]
         pr_states = {101: "closed", 102: "closed", 103: "closed", 104: "closed"}
 
@@ -798,6 +770,33 @@ cat "{caches_file.as_posix()}"
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
 
+    def test_classify_and_prune_packed_registry_and_aws_lc_prefix_caches(self) -> None:
+        mod = _load_prune_gha_module()
+        for key, expected in (
+            ("cargo-registry-packed-Windows-X64-tc1-lock1", ("cargo-registry-packed", "cargo-registry-packed-Windows-X64")),
+            ("aws-lc-prefix-v1-Linux-X64-0.47.0-abc123", ("aws-lc-prefix", "aws-lc-prefix-Linux-X64")),
+            ("aws-lc-prefix-macOS-ARM64-0.47.0-def456", ("aws-lc-prefix", "aws-lc-prefix-macOS-ARM64")),
+        ):
+            self.assertEqual(mod.classify_cache_key(key), expected)
+        for unmanaged in ("playwright-chromium-Linux-X64-1.65.2", "sccache-Linux-X64-0.21.0", "aws-lc-prefix-v1-Linux-X64", "cargo-registry-packed-Windows-X64"):
+            self.assertIsNone(mod.classify_cache_key(unmanaged), unmanaged)
+        caches = [
+            self._cache_entry(9021, "refs/heads/main", "cargo-registry-packed-Windows-X64-tc1-l1", "2026-12-22T01:00:00Z", "2026-12-22T01:00:00Z", 70_000_000),
+            self._cache_entry(9022, "refs/heads/main", "cargo-registry-packed-Windows-X64-tc1-l2", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 70_000_000),
+            self._cache_entry(9031, "refs/heads/main", "aws-lc-prefix-v1-Linux-X64-0.46.0-aaa", "2026-12-22T01:00:00Z", "2026-12-22T01:00:00Z", 4_000_000),
+            self._cache_entry(9032, "refs/heads/main", "aws-lc-prefix-v2-Linux-X64-0.47.0-bbb", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 4_000_000),
+            self._cache_entry(9041, "refs/heads/main", "aws-lc-prefix-v1-Windows-X64-0.47.0-stale", "2026-12-10T01:00:00Z", "2026-12-10T01:00:00Z", 4_000_000),
+            self._cache_entry(9101, "refs/heads/main", "playwright-chromium-Linux-X64-1.65.2", "2026-11-20T01:00:00Z", "2026-11-20T01:00:00Z", 150_000_000),
+        ]
+        env, deleted_log = self.make_gh_stub(caches)
+        dry = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--dry-run", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        for expected in ("family=cargo-registry-packed:", "family=aws-lc-prefix:", "stale main cache in aws-lc-prefix-Windows-X64"):
+            self.assertIn(expected, dry.stdout)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        self.assertEqual({line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()}, {"9021", "9031", "9041"})
+
     def test_classify_and_prune_cargo_registry_packed_caches(self) -> None:
         mod = _load_prune_gha_module()
         platforms = ("Linux-X64", "macOS-ARM64", "Windows-X64")
@@ -815,6 +814,29 @@ cat "{caches_file.as_posix()}"
         self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
         self.assertIn("family=cargo-registry-packed: keeping 3 (", live.stdout)
         self.assertEqual(set(deleted_log.read_text(encoding="utf-8").splitlines()), {"8201", "8211", "8221"})
+
+    def test_sccache_classification_budget_eviction_and_pr_cleanup(self) -> None:
+        mod, mib = _load_prune_gha_module(), 1024 * 1024
+        self.assertEqual(mod.classify_cache_key("sccache/a/b/obj1"), ("sccache-gha", "sccache/"))
+        for tool in ("sccache-Linux-X64-0.21.0", "sccache-Windows-X64-0.21.0", "sccache-macOS-ARM64-0.21.0"):
+            self.assertIsNone(mod.classify_cache_key(tool), tool)
+        caches = [
+            self._cache_entry(9001, "refs/heads/main", "sccache/expired", "2026-12-10T00:00:00Z", "2026-12-10T00:00:00Z", 4 * mib),
+            self._cache_entry(9002, "refs/heads/main", "sccache/lru", "2026-12-22T00:00:00Z", "2026-12-22T01:00:00Z", 4 * mib),
+            self._cache_entry(9003, "refs/heads/main", "sccache/mru", "2026-12-21T00:00:00Z", "2026-12-23T06:00:00Z", 4 * mib),
+            self._cache_entry(9004, "refs/heads/main", "sccache-macOS-ARM64-0.21.0", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 20 * mib),
+            self._cache_entry(9005, "refs/pull/1885/merge", "sccache/pr-closed", "2026-12-23T11:00:00Z", "2026-12-23T11:00:00Z", 4 * mib),
+            self._cache_entry(9006, "refs/pull/1887/merge", "sccache/pr-open", "2026-12-23T11:55:00Z", "2026-12-23T11:55:00Z", 4 * mib),
+            self._cache_entry(9007, "refs/pull/1887/merge", "cargo-nextest-Linux-X64-0.9.152", "2026-12-23T11:55:00Z", "2026-12-23T11:55:00Z", 10 * mib),
+        ]
+        env, deleted_log = self.make_gh_stub(caches, pr_states={1885: "closed", 1887: "open"})
+        self.assertEqual(self.run_script(env, "--sccache-max-mib", "-1").returncode, 2)
+        self.assertEqual(self.run_script(env, "--sccache-max-mib", "0", "--now", "2026-12-23T12:00:00Z").returncode, 0)
+        self.assertEqual(set(deleted_log.read_text(encoding="utf-8").splitlines()), {"9001", "9005", "9006"})
+        deleted_log.write_text("", encoding="utf-8")
+        proc = self.run_script(env, "--sccache-max-mib", "5", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(set(deleted_log.read_text(encoding="utf-8").splitlines()), {"9001", "9002", "9005", "9006"})
 
     def test_classify_and_prune_sentry_sidecar_caches(self) -> None:
         mod = _load_prune_gha_module()

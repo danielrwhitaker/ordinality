@@ -2,7 +2,6 @@
 
 pub mod agent_scope;
 pub mod apply_core;
-pub(crate) mod auto_pack;
 mod bridge_finish;
 /// Active-bisect guard and random-bytes helper shared by CLI command crates.
 pub mod bisect {
@@ -32,43 +31,38 @@ pub mod editor;
 pub(crate) mod ext_tool;
 pub mod file_diff;
 pub mod file_search;
-pub mod git_notices;
-pub mod git_remotes;
 pub mod integrate;
 pub mod log_graph;
 pub mod log_helpers;
 pub mod mergetool;
-pub mod pr;
 pub mod restore_paths;
-pub mod save;
+pub mod save_helpers;
 pub mod shelve_store;
-pub mod undo;
 pub mod undo_engine;
-pub mod undo_revision;
-pub(crate) mod undo_selective;
+pub mod undo_helpers;
 
+use std::path::Path;
 use std::sync::OnceLock;
 
 pub use self::bridge_finish::{
     finish, finish_sync_with_context, finish_with_context, has_colocated_git,
 };
-pub use crate::bridge_context::BridgeContext;
 use crate::error::CliError;
-use crate::git::import::ImportSummary;
-use crate::git::GitUnavailablePolicy;
-use crate::keys::{SignerProvider, VerifiedKeyStore};
+use crate::keys::{KeyStoreProvider, SignerProvider, VerifiedKeyStore};
 use crate::ops::OpIndex;
 pub use crate::ops::{open_index_read_only, open_index_write};
 use crate::repo::Repo;
 use crate::wc;
 use crate::wc::scan::SnapshotReport;
+pub use pqvcs_cli_bridge_api::BridgeContext;
+use pqvcs_cli_bridge_api::{ExportResumePolicy, GitUnavailablePolicy, ImportSummary};
 pub use pqvcs_cli_runtime::RunContext;
 
 /// Callback hook for closing dead agent runs during pre-snapshot recovery,
 /// injected by the CLI facade from `pqvcs-cli-agent` so `pqvcs-cli-engine`
 /// does not depend on `pqvcs-cli-agent`.
 pub type DeadRunCloser =
-    fn(&Repo, &mut OpIndex, &VerifiedKeyStore<'_>, &dyn SignerProvider) -> Result<(), CliError>;
+    fn(&Repo, &mut OpIndex, &dyn KeyStoreProvider, &dyn SignerProvider) -> Result<(), CliError>;
 
 static DEAD_RUN_CLOSER: OnceLock<DeadRunCloser> = OnceLock::new();
 
@@ -81,16 +75,29 @@ pub fn register_dead_run_closer(closer: DeadRunCloser) {
 fn close_dead_runs_via_hook(
     repo: &Repo,
     idx: &mut OpIndex,
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
     signer: &(impl SignerProvider + ?Sized),
 ) -> Result<(), CliError> {
     if let Some(closer) = DEAD_RUN_CLOSER.get() {
-        closer(repo, idx, key_store, &DynSignerAdapter(signer))?;
+        closer(
+            repo,
+            idx,
+            &DynKeyStoreAdapter(key_store),
+            &DynSignerAdapter(signer),
+        )?;
     }
     Ok(())
 }
 
-struct DynSignerAdapter<'a, S: SignerProvider + ?Sized>(&'a S);
+struct DynKeyStoreAdapter<'a, K: KeyStoreProvider + ?Sized>(&'a K);
+
+impl<K: KeyStoreProvider + ?Sized> KeyStoreProvider for DynKeyStoreAdapter<'_, K> {
+    fn verify_for_repo(&self, repo_root: &Path) -> Result<VerifiedKeyStore<'_>, CliError> {
+        self.0.verify_for_repo(repo_root)
+    }
+}
+
+pub(super) struct DynSignerAdapter<'a, S: SignerProvider + ?Sized>(pub(super) &'a S);
 
 impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerAdapter<'_, S> {
     fn resolve(&self) -> Result<&crate::keys::Signer, CliError> {
@@ -102,22 +109,17 @@ impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerAdapter<'_, S> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExportResumePolicy {
-    Strict,
-    AllowRecoverySupersede,
-}
-
 /// Pre-snapshot recovery and colocated Git import run before scanning the
-/// working copy (M3 design.md, "Architecture"): verify the key store is
-/// outside the repository, retry Pending_Paths, resume a pending Checkout,
-/// resume a colocated Git export, close dead Agent_Runs (signed by the
-/// Device_Key from `key_store`), and import from colocated Git.
+/// working copy (M3 design.md, "Architecture"): retry Pending_Paths, resume a
+/// pending Checkout, resume a colocated Git export, close dead Agent_Runs
+/// (verifying and loading the Device_Key from `key_store` only if recovery
+/// actually runs), and import from colocated Git. Key-store boundary validation
+/// is deferred until an operation actually needs a device key.
 pub fn prepare_before_snapshot(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
 ) -> Result<BridgeContext, CliError> {
     prepare_before_snapshot_with_policy(
         repo,
@@ -131,44 +133,37 @@ pub fn prepare_before_snapshot(
     .map(|(_, ctx)| ctx)
 }
 
-fn prepare_before_snapshot_with_policy<S, F>(
+fn prepare_before_snapshot_with_policy<S, K, F>(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &S,
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &K,
     resume_policy: ExportResumePolicy,
     unavailable_policy: GitUnavailablePolicy,
     close_dead_runs: F,
 ) -> Result<(ImportSummary, BridgeContext), CliError>
 where
     S: SignerProvider + ?Sized,
-    F: FnOnce(&Repo, &mut OpIndex, &VerifiedKeyStore<'_>, &S) -> Result<(), CliError>,
+    K: KeyStoreProvider + ?Sized,
+    F: FnOnce(&Repo, &mut OpIndex, &K, &S) -> Result<(), CliError>,
 {
-    key_store.ensure_for_repo(repo.root())?;
     let (_, mut cached_state) = wc::checkout::retry_pending_with_state(repo, idx, signer)?;
     if wc::checkout::resume_report(repo, idx, signer)?.is_some() {
         cached_state = None;
     }
     let mut ctx = BridgeContext::default();
-    let colocated = ctx.is_colocated(repo);
+    let colocated = pqvcs_cli_bridge_api::is_colocated(repo, Some(&mut ctx));
+    let dyn_signer = DynSignerAdapter(signer);
     if colocated {
         let ops_before = idx.ops().len();
-        match resume_policy {
-            ExportResumePolicy::Strict => {
-                crate::git::sync::resume_export_with_context_and_unavailable_policy(
-                    repo,
-                    idx,
-                    signer,
-                    &mut ctx,
-                    unavailable_policy,
-                )?;
-            }
-            ExportResumePolicy::AllowRecoverySupersede => {
-                crate::git::sync::resume_export_for_recovery_with_context(
-                    repo, idx, signer, &mut ctx,
-                )?;
-            }
-        }
+        pqvcs_cli_bridge_api::resume_export(
+            repo,
+            idx,
+            &dyn_signer,
+            &mut ctx,
+            resume_policy,
+            unavailable_policy,
+        )?;
         if idx.ops().len() != ops_before {
             cached_state = None;
         }
@@ -183,10 +178,10 @@ where
     }
     let summary = if colocated {
         let ops_before = idx.ops().len();
-        let summary = crate::git::sync::import_before_snapshot_with_context_and_policy(
+        let summary = pqvcs_cli_bridge_api::import_before_snapshot(
             repo,
             idx,
-            signer,
+            &dyn_signer,
             &mut ctx,
             unavailable_policy,
         )?;
@@ -210,7 +205,7 @@ pub fn prepare(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
     include: &[Vec<u8>],
 ) -> Result<(SnapshotReport, BridgeContext), CliError> {
     let mut ctx = prepare_before_snapshot(repo, idx, signer, key_store)?;
@@ -226,7 +221,7 @@ pub fn prepare_for_status(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
 ) -> Result<(SnapshotReport, BridgeContext), CliError> {
     let mut ctx = prepare_before_snapshot(repo, idx, signer, key_store)?;
     let report =
@@ -242,7 +237,7 @@ pub fn prepare_for_recovery(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
     include: &[Vec<u8>],
 ) -> Result<(SnapshotReport, BridgeContext), CliError> {
     let (_, mut ctx) = prepare_before_snapshot_with_policy(
@@ -264,7 +259,7 @@ pub fn prepare_sync(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
     unavailable_policy: GitUnavailablePolicy,
 ) -> Result<(SnapshotReport, ImportSummary, BridgeContext), CliError> {
     let (import_summary, mut ctx) = prepare_before_snapshot_with_policy(
