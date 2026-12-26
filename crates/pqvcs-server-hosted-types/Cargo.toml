@@ -1,0 +1,22 @@
+[package]
+name = "pqvcs-server-hosted-types"
+description = "Sans-I/O server hosted core types: stop priority, prepare, Git closure privacy and land next action"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+aws-lc-rs.workspace = true
+pqvcs-server-error.workspace = true
+pqvcs-server-foundation.workspace = true
+pqvcs-server-identity.workspace = true
+pqvcs-server-ops.workspace = true
+pqvcs-server-proofs.workspace = true
+
+[lints]
+workspace = true

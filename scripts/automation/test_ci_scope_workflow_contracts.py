@@ -712,7 +712,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
             macos_build_body,
         )
         for snippet in (
-            "cargo build --locked --workspace --all-targets",
+            "cargo build --locked --workspace --lib --bins --tests --examples",
             "cargo nextest archive",
             "compression-level: 0",
             "rust-target-macosbuild-",
@@ -734,7 +734,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         for snippet in (
             "needs: [scope]",
             "rust-target-macosclippy-",
-            "cargo clippy --locked --workspace --all-targets",
+            "cargo clippy --locked --workspace --lib --bins --tests --examples",
             "-- -D warnings",
         ):
             self.assertIn(snippet, macos_clippy_body)
@@ -858,11 +858,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
-                job_match = re.search(
-                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                    workflow_text,
-                    flags=re.MULTILINE | re.DOTALL,
-                )
+                job_match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
                 self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
                 assert job_match is not None
                 job_body = job_match.group(1)
@@ -878,26 +874,18 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_shard"):
             with self.subTest(job=job_name):
-                job_match = re.search(
-                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                    workflow_text,
-                    flags=re.MULTILINE | re.DOTALL,
-                )
+                job_match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
                 self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
                 assert job_match is not None
                 job_body = job_match.group(1)
                 self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
                 self.assertNotIn("Swatinem/rust-cache", job_body)
-                self.assertIn(
-                    'if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ',
-                    job_body,
-                )
+                self.assertIn('if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ', job_body)
                 self.assertNotIn("cargo nextest --version", job_body)
 
     def test_secondary_jobs_restore_cargo_nextest_cache_before_probing(self) -> None:
         import test_workflow_cache_keys  # noqa: E402
         test_workflow_cache_keys.assert_secondary_jobs_restore_cargo_nextest_cache(self)
-
 
 if __name__ == "__main__":
     unittest.main()
