@@ -890,32 +890,16 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
             if job_name in windows_jobs:
                 test_case.assertIn("shell: cmd", step_body)
                 test_case.assertNotIn("shell: pwsh", step_body)
-                test_case.assertIn(
-                    "run: python scripts/prune-target-cache.py --restore-mtimes --target target",
-                    step_body,
-                )
+                test_case.assertIn("run: python scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
             else:
-                test_case.assertIn(
-                    "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
-                    step_body,
-                )
+                test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
 
     bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
-    bencher_step = re.search(
-        r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)",
-        bencher_text,
-        flags=re.MULTILINE,
-    )
+    bencher_step = re.search(r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)", bencher_text, flags=re.MULTILINE)
     test_case.assertIsNotNone(bencher_step, "missing mtime restore step in bencher.yml")
     assert bencher_step is not None
-    test_case.assertIn(
-        "if: steps.target_cache.outputs.cache-matched-key != ''",
-        bencher_step.group(1),
-    )
-    test_case.assertIn(
-        "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
-        bencher_step.group(1),
-    )
+    test_case.assertIn("if: steps.target_cache.outputs.cache-matched-key != ''", bencher_step.group(1))
+    test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", bencher_step.group(1))
 
 
 def assert_secondary_jobs_restore_cargo_nextest_cache(
