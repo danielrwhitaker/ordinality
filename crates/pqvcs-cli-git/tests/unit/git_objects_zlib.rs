@@ -398,3 +398,115 @@ fn cat_file_falls_back_on_packed_replaced_oversized_and_corrupt_loose_objects() 
     );
     assert_eq!(take_cat_file_starts(), 1);
 }
+
+#[test]
+fn cat_file_in_linked_worktree_resolves_loose_and_packed_replacement_refs_via_common_dir() {
+    let dir = Scratch::new();
+    let main_repo = dir.0.join("main");
+    let wt_repo = dir.0.join("linked-wt");
+    fs::create_dir_all(&main_repo).unwrap();
+    let main_git = init_git_repo(&main_repo);
+
+    let blob_a_body = b"linked worktree original\n".to_vec();
+    let blob_b_body = b"linked worktree replacement\n".to_vec();
+    fs::write(main_repo.join("a.txt"), &blob_a_body).unwrap();
+    fs::write(main_repo.join("b.txt"), &blob_b_body).unwrap();
+    main_git
+        .run(
+            &[OsStr::new("add"), OsStr::new("a.txt"), OsStr::new("b.txt")],
+            b"",
+        )
+        .unwrap();
+    main_git
+        .run(
+            &[
+                OsStr::new("commit"),
+                OsStr::new("-q"),
+                OsStr::new("-m"),
+                OsStr::new("initial"),
+            ],
+            b"",
+        )
+        .unwrap();
+    main_git
+        .run(
+            &[
+                OsStr::new("worktree"),
+                OsStr::new("add"),
+                OsStr::new("-q"),
+                OsStr::new("-b"),
+                OsStr::new("wt-branch"),
+                wt_repo.as_os_str(),
+            ],
+            b"",
+        )
+        .unwrap();
+
+    let wt_git = Git::find(&wt_repo).unwrap();
+    assert_ne!(
+        wt_git.git_dir(),
+        wt_git.common_dir(),
+        "linked worktree must have distinct git_dir and common_dir"
+    );
+
+    let blob_a_id = parse_sha1_id(
+        &wt_git
+            .run(&[OsStr::new("rev-parse"), OsStr::new("HEAD:a.txt")], b"")
+            .unwrap(),
+    );
+    let blob_b_id = parse_sha1_id(
+        &wt_git
+            .run(&[OsStr::new("rev-parse"), OsStr::new("HEAD:b.txt")], b"")
+            .unwrap(),
+    );
+
+    // 1. Loose replacement ref in common_dir is honored from the linked worktree.
+    main_git
+        .run(
+            &[
+                OsStr::new("replace"),
+                OsStr::new(&hex::encode(blob_a_id.bytes())),
+                OsStr::new(&hex::encode(blob_b_id.bytes())),
+            ],
+            b"",
+        )
+        .unwrap();
+    let _ = take_cat_file_starts();
+    let mut loose_reader = CatFile::start(&wt_git).unwrap();
+    assert_eq!(
+        loose_reader.read(&blob_a_id).unwrap(),
+        Some((GitObjectType::Blob, blob_b_body.clone()))
+    );
+    assert_eq!(take_cat_file_starts(), 1);
+
+    // 2. Packed replacement ref in common_dir/packed-refs is honored from the linked worktree.
+    main_git
+        .run(&[OsStr::new("pack-refs"), OsStr::new("--all")], b"")
+        .unwrap();
+    let _ = take_cat_file_starts();
+    let mut packed_reader = CatFile::start(&wt_git).unwrap();
+    assert_eq!(
+        packed_reader.read(&blob_a_id).unwrap(),
+        Some((GitObjectType::Blob, blob_b_body))
+    );
+    assert_eq!(take_cat_file_starts(), 1);
+
+    // 3. After removing the replacement ref, linked worktree reads loose objects in-process.
+    main_git
+        .run(
+            &[
+                OsStr::new("replace"),
+                OsStr::new("-d"),
+                OsStr::new(&hex::encode(blob_a_id.bytes())),
+            ],
+            b"",
+        )
+        .unwrap();
+    let _ = take_cat_file_starts();
+    let mut direct_reader = CatFile::start(&wt_git).unwrap();
+    assert_eq!(
+        direct_reader.read(&blob_a_id).unwrap(),
+        Some((GitObjectType::Blob, blob_a_body))
+    );
+    assert_eq!(take_cat_file_starts(), 0);
+}

@@ -625,13 +625,13 @@ impl From<KernelError> for AttemptError {
 
 fn commit_tree_with(
     git: &Git,
-    cfg: &GitConfig,
+    allow_recorded: bool,
     reader: &mut Option<CatFile>,
     id: &GitId,
 ) -> Result<Option<GitId>, CliError> {
     let reader = match reader {
         Some(reader) => reader,
-        slot => slot.insert(CatFile::start_with_config(git, cfg)?),
+        slot => slot.insert(CatFile::start_with_allow_in_process(git, allow_recorded)),
     };
     let body = match reader.read(id)? {
         Some((GitObjectType::Commit, body)) => body,
@@ -664,7 +664,7 @@ fn resolve_commit_tree(
     {
         return Ok(Some(tree));
     }
-    commit_tree_with(git, cfg, reader, commit)
+    commit_tree_with(git, allow_recorded, reader, commit)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -874,35 +874,6 @@ pub fn head_matches_plan(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn perform_index_update(
-    repo: &Repo,
-    idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
-    git: &Git,
-    cfg: &GitConfig,
-    old_commit: Option<&GitId>,
-    mapping: &Mapping,
-    planned: &GitSyncRecord,
-    marker: &mut Marker,
-    cached_marks: Option<&MarkPlan>,
-) -> Result<bool, CliError> {
-    perform_index_update_with_barrier(
-        repo,
-        idx,
-        signer,
-        git,
-        cfg,
-        old_commit,
-        mapping,
-        planned,
-        marker,
-        cached_marks,
-        false,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 fn perform_index_update_with_barrier(
     repo: &Repo,
     idx: &mut OpIndex,
@@ -915,7 +886,7 @@ fn perform_index_update_with_barrier(
     marker: &mut Marker,
     cached_marks: Option<&MarkPlan>,
     defer_barrier: bool,
-    cat_file: Option<CatFile>,
+    mut cat_file: Option<CatFile>,
 ) -> Result<bool, CliError> {
     const MAX_CHANGED_RETRIES: usize = 5;
 
@@ -939,14 +910,14 @@ fn perform_index_update_with_barrier(
     let target = new_commit
         .clone()
         .map_or(ResetTarget::Empty, ResetTarget::Commit);
-    let mut session = index::IndexSession::new();
+    let replacements_may_apply = cat_file.as_ref().map(|reader| !reader.allow_in_process());
+    let mut session = index::IndexSession::with_replacements_may_apply(replacements_may_apply);
 
     if (head_changed || reset_was_pending)
         && stage != Some(PendingStage::Mark)
         && head_still_matches()?
     {
-        let allow_recorded = !index::replacement_refs_may_apply(git, cfg);
-        let mut cat_file = cat_file;
+        let allow_recorded = !session.replacements_may_apply(git, cfg);
         if stage == Some(PendingStage::Reset) {
             let pending = marker
                 .index

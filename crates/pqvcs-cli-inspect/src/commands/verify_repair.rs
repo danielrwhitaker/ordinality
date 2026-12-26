@@ -24,14 +24,15 @@ use std::path::{Path, PathBuf};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
-use pqvcs_kernel::history::Tree;
+use pqvcs_kernel::history::{Change, Tree};
 use pqvcs_kernel::store::ObjectStore;
+use pqvcs_kernel::KernelError;
 
 use super::log::print as print_stdout;
 use super::undo::working_copy_tree;
 use super::verify::{diagnose_repo_with_len, verify_repo_with_progress, Summary, VerifyArgs};
 use super::verify_output::{render_styled, summary_json};
-use super::{open_index_write, RunContext};
+use super::{open_index_read_only, open_index_write, RunContext};
 use crate::display::escape;
 use crate::error::CliError;
 use crate::helpers::load_view;
@@ -39,8 +40,10 @@ use crate::json::{self, Json};
 use crate::keys::LazySigner;
 use crate::repo::{flush_dir, LockMode, Repo};
 use crate::wc::checkout;
-use crate::wc::state::{Entry, WcState};
-use crate::wc::tree::build_tree;
+use crate::wc::overlay::ScanOverlayStore;
+use crate::wc::scan::scan_revision_with_store;
+use crate::wc::state::{self as wc_state, Entry, WcRecords, WcState};
+use crate::wc::tree::{build_tree, EmptyDirs, TreeCache};
 
 const MAX_BACKUP_ATTEMPTS: u32 = 1000;
 
@@ -117,6 +120,71 @@ fn diagnose_repo(repo: &Repo, local_trust_only: bool) -> Result<RepairDiagnosis,
     diagnose_repo_with_len(repo, oplog_len, local_trust_only)
 }
 
+#[derive(Debug)]
+enum WcStateIssue {
+    Corrupt(String),
+    TruncatedJournalTail,
+}
+
+#[derive(Debug, Default)]
+struct LocalMetadataIssues {
+    wc_state_issue: Option<WcStateIssue>,
+    wc_rev_corrupt: Option<String>,
+    checkout_pending_corrupt: Option<String>,
+}
+
+impl LocalMetadataIssues {
+    fn is_empty(&self) -> bool {
+        self.wc_state_issue.is_none()
+            && self.wc_rev_corrupt.is_none()
+            && self.checkout_pending_corrupt.is_none()
+    }
+
+    fn rebuilds_wc_state_from_scratch(&self) -> bool {
+        matches!(self.wc_state_issue, Some(WcStateIssue::Corrupt(_)))
+    }
+
+    fn describe_items(&self) -> Vec<String> {
+        let mut items = Vec::new();
+        if let Some(ref reason) = self.wc_rev_corrupt {
+            items.push(format!(".ord/wc-rev ({reason})"));
+        }
+        if let Some(ref reason) = self.checkout_pending_corrupt {
+            items.push(format!(".ord/checkout-pending ({reason})"));
+        }
+        match &self.wc_state_issue {
+            Some(WcStateIssue::TruncatedJournalTail) => {
+                items.push(".ord/wc-state.journal (truncated or damaged tail frame)".to_owned());
+            }
+            Some(WcStateIssue::Corrupt(reason)) => {
+                items.push(format!(".ord/wc-state ({reason})"));
+            }
+            None => {}
+        }
+        items
+    }
+}
+
+fn inspect_local_metadata(repo: &Repo) -> LocalMetadataIssues {
+    let mut issues = LocalMetadataIssues::default();
+    match WcState::load_optional(repo) {
+        Ok(Some(state)) if state.journal_had_truncated_tail() => {
+            issues.wc_state_issue = Some(WcStateIssue::TruncatedJournalTail);
+        }
+        Ok(_) => {}
+        Err(err) => {
+            issues.wc_state_issue = Some(WcStateIssue::Corrupt(err.to_string()));
+        }
+    }
+    if let Err(err) = repo.read_wc_rev() {
+        issues.wc_rev_corrupt = Some(err.to_string());
+    }
+    if let Err(err) = checkout::validate_marker(repo) {
+        issues.checkout_pending_corrupt = Some(err.to_string());
+    }
+    issues
+}
+
 /// Entry point for `ord verify --repair [--dry-run] [--yes]`.
 pub(crate) fn repair(args: &VerifyArgs, ctx: &RunContext) -> Result<(), CliError> {
     if args.dry_run {
@@ -126,6 +194,10 @@ pub(crate) fn repair(args: &VerifyArgs, ctx: &RunContext) -> Result<(), CliError
     let diagnosis = diagnose_repo(&repo, args.local_trust_only)?;
     match diagnosis {
         RepairDiagnosis::Healthy(summary) => {
+            let issues = inspect_local_metadata(&repo);
+            if !issues.is_empty() {
+                return apply_local_metadata_repair(&repo, args, ctx, &issues);
+            }
             if ctx.is_json() {
                 return print_stdout(
                     &json::success(
@@ -217,6 +289,10 @@ fn repair_dry_run(args: &VerifyArgs, ctx: &RunContext) -> Result<(), CliError> {
     let diagnosis = diagnose_repo(&repo, args.local_trust_only)?;
     match diagnosis {
         RepairDiagnosis::Healthy(summary) => {
+            let issues = inspect_local_metadata(&repo);
+            if !issues.is_empty() {
+                return report_local_metadata_dry_run(ctx, &summary, &issues);
+            }
             if ctx.is_json() {
                 return print_stdout(
                     &json::success(
@@ -460,4 +536,233 @@ fn sync_working_copy_to_view(
     checkout::begin(repo, &from_tree, &target_tree)?;
     let _ = checkout::checkout(repo, &mut idx, &signer, &from_tree, &target_tree)?;
     Ok(())
+}
+
+fn report_local_metadata_dry_run(
+    ctx: &RunContext,
+    summary: &Summary,
+    issues: &LocalMetadataIssues,
+) -> Result<(), CliError> {
+    let items = issues.describe_items();
+    if ctx.is_json() {
+        return print_stdout(
+            &json::success(
+                "verify",
+                Json::Object(vec![
+                    ("status", Json::text("repairable_local_metadata")),
+                    ("dry_run", Json::Bool(true)),
+                    ("salvageable", Json::Bool(true)),
+                    (
+                        "local_metadata_issues",
+                        Json::Array(items.iter().map(Json::text).collect()),
+                    ),
+                    (
+                        "rebuilds_wc_state",
+                        Json::Bool(issues.rebuilds_wc_state_from_scratch()),
+                    ),
+                    ("summary", summary_json(summary)),
+                ]),
+            ),
+            ctx,
+        );
+    }
+    let mut out = String::from(
+        "oplog and object store are valid, but local working-copy metadata is damaged:\n",
+    );
+    for item in &items {
+        out.push_str(&format!("  - {item}\n"));
+    }
+    if issues.rebuilds_wc_state_from_scratch() {
+        out.push_str(
+            "warning: rebuilding .ord/wc-state from scratch cannot recover unmaterialized, pending, or conflict-written cache records if any existed; .ord will be backed up before any changes\n",
+        );
+    }
+    out.push_str(
+        "dry-run: no changes made; run 'ord verify --repair --yes' to back up .ord and repair local working-copy metadata\n",
+    );
+    print_stdout(&out, ctx)
+}
+
+fn confirm_local_metadata_repair(
+    ctx: &RunContext,
+    yes: bool,
+    issues: &LocalMetadataIssues,
+) -> Result<bool, CliError> {
+    if yes {
+        return Ok(true);
+    }
+    if ctx.is_json() || !(io::stdin().is_terminal() && ctx.stdout_is_terminal()) {
+        return Err(CliError::NeedsYes);
+    }
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let mut output = ctx.stdout_writer();
+    let items = issues.describe_items().join(", ");
+    let warning = if issues.rebuilds_wc_state_from_scratch() {
+        "\nWarning: rebuilding .ord/wc-state from scratch cannot recover unmaterialized, pending, or conflict-written cache records if any existed."
+    } else {
+        ""
+    };
+    let prompt = format!(
+        "Repair will back up .ord and rebuild damaged local working-copy metadata ({items}).{warning}\nProceed? [y/N] "
+    );
+    output
+        .write_all(prompt.as_bytes())
+        .and_then(|()| output.flush())
+        .map_err(|source| CliError::Io {
+            path: PathBuf::from("<standard output>"),
+            source,
+        })?;
+    let mut answer = String::new();
+    input
+        .read_line(&mut answer)
+        .map_err(|source| CliError::Io {
+            path: PathBuf::from("<standard input>"),
+            source,
+        })?;
+    let accepted = matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes");
+    if !accepted {
+        output
+            .write_all(b"repair cancelled; .ord was not modified\n")
+            .and_then(|()| output.flush())
+            .map_err(|source| CliError::Io {
+                path: PathBuf::from("<standard output>"),
+                source,
+            })?;
+    }
+    Ok(accepted)
+}
+
+fn apply_local_metadata_repair(
+    repo: &Repo,
+    args: &VerifyArgs,
+    ctx: &RunContext,
+    issues: &LocalMetadataIssues,
+) -> Result<(), CliError> {
+    if !confirm_local_metadata_repair(ctx, args.yes, issues)? {
+        return Ok(());
+    }
+    let backup_dir = backup_dot_ord(repo)?;
+    let backup_display = escape(backup_dir.as_os_str().as_encoded_bytes());
+    let mut repaired_items = Vec::new();
+
+    let idx = open_index_read_only(repo)?;
+    let current_view = match idx.current_view() {
+        Some(view_id) => Some(load_view(repo.store(), view_id)?),
+        None => None,
+    };
+
+    if issues.wc_rev_corrupt.is_some()
+        && let Some(ref view) = current_view
+    {
+        let ws_rev = repo.workspace_working_copy(view)?;
+        repo.write_wc_rev(ws_rev)?;
+        repaired_items.push("rebuilt .ord/wc-rev from current view".to_owned());
+    }
+
+    if issues.checkout_pending_corrupt.is_some() {
+        let marker = checkout::marker_path(repo);
+        match fs::remove_file(&marker) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(CliError::Io {
+                    path: marker,
+                    source,
+                });
+            }
+        }
+        flush_dir(repo.workspace_dir())?;
+        repaired_items.push("removed corrupt .ord/checkout-pending".to_owned());
+    }
+
+    match &issues.wc_state_issue {
+        Some(WcStateIssue::TruncatedJournalTail) => {
+            if let Some(state) = WcState::load_optional(repo)? {
+                state.save(repo)?;
+                repaired_items.push(
+                    "compacted .ord/wc-state and removed damaged .ord/wc-state.journal".to_owned(),
+                );
+            }
+        }
+        Some(WcStateIssue::Corrupt(_)) => {
+            if !ctx.is_json() {
+                ctx.write_warning(&format!(
+                    "rebuilding .ord/wc-state from scratch (backup saved at {backup_display}); any unmaterialized, pending, or conflict-written cache records cannot be recovered from the damaged cache"
+                ));
+            }
+            rebuild_wc_state_from_view_and_disk(repo, &idx, current_view.as_ref())?;
+            repaired_items.push(
+                "rebuilt .ord/wc-state atomically from current view and working copy".to_owned(),
+            );
+        }
+        None => {}
+    }
+
+    let verified = verify_repo_with_progress(repo, args.local_trust_only, &mut |_| {})?;
+    if ctx.is_json() {
+        return print_stdout(
+            &json::success(
+                "verify",
+                Json::Object(vec![
+                    ("status", Json::text("repaired")),
+                    ("repaired", Json::Bool(true)),
+                    (
+                        "repaired_items",
+                        Json::Array(repaired_items.iter().map(Json::text).collect()),
+                    ),
+                    ("backup_path", Json::text(&backup_display)),
+                    ("summary", summary_json(&verified)),
+                ]),
+            ),
+            ctx,
+        );
+    }
+
+    let mut out = format!("backed up .ord to {backup_display}\n");
+    for item in &repaired_items {
+        out.push_str(&format!("repaired: {item}\n"));
+    }
+    out.push_str(&render_styled(&verified, ctx.presentation().style()));
+    print_stdout(&out, ctx)
+}
+
+fn rebuild_wc_state_from_view_and_disk(
+    repo: &Repo,
+    idx: &crate::ops::OpIndex,
+    current_view: Option<&pqvcs_kernel::history::View>,
+) -> Result<(), CliError> {
+    let state_path = wc_state::path(repo);
+    let journal_path = repo.workspace_dir().join("wc-state.journal");
+    for p in [&state_path, &journal_path] {
+        match fs::remove_file(p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(CliError::Io {
+                    path: p.to_path_buf(),
+                    source,
+                });
+            }
+        }
+    }
+    let Some(view) = current_view else {
+        WcState::new(SystemClock.now()).save(repo)?;
+        return Ok(());
+    };
+    let ws_rev = repo.workspace_working_copy(view)?;
+    let old_rev = Change::decode(&repo.store().get(ws_rev)?).map_err(KernelError::from)?;
+    let mut tree_cache = TreeCache::new(repo.store());
+    let mut old_entries = BTreeMap::new();
+    tree_cache.flatten(&old_rev.tree, &mut old_entries, None, EmptyDirs::Keep)?;
+
+    let overlay = ScanOverlayStore::new(repo.store(), repo.config().hash);
+    let scan = scan_revision_with_store(repo, idx, &[], &overlay)?;
+    let mut kept_records = WcRecords::new();
+    for (path, rec) in scan.state.records.into_iter() {
+        if old_entries.get(path.as_slice()) == rec.state.entry().as_ref() {
+            kept_records.insert(path, rec);
+        }
+    }
+    WcState::from_parts(scan.state.written_ms, kept_records).save(repo)
 }
