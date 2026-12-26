@@ -24,7 +24,9 @@ use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::{OpLogFile, OpenReport, ReadReport};
-use pqvcs_kernel::record::{op_id, op_type, LocalOperationRecord, SignedRecord, StoredRecord};
+use pqvcs_kernel::record::{
+    op_id, op_type, LocalOperationRecord, OpLogCheckpoint, SignedRecord, StoredRecord,
+};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
@@ -70,23 +72,23 @@ pub struct IndexedOp {
 /// their stored bytes is attached.
 #[derive(Debug, Default)]
 pub(crate) struct IndexData {
-    ops: Vec<IndexedOp>,
+    pub(crate) ops: Vec<IndexedOp>,
     /// Op_Log_Head_Hash per signer.
-    heads: HashMap<KeyId, Vec<u8>>,
+    pub(crate) heads: HashMap<KeyId, Vec<u8>>,
     /// Which Operation created each Revision.
-    revision_creator: HashMap<ObjectId, usize>,
+    pub(crate) revision_creator: HashMap<ObjectId, usize>,
     /// Every created Revision, in the order created.
-    revisions: Vec<ObjectId>,
+    pub(crate) revisions: Vec<ObjectId>,
     /// Git_Sync_Record outputs, in log order (including undone imports).
-    git_syncs: Vec<ObjectId>,
+    pub(crate) git_syncs: Vec<ObjectId>,
     /// `(operation_type, Git_Sync_Record Object_ID)` pairs, in log order.
-    git_sync_entries: Vec<(u64, ObjectId)>,
+    pub(crate) git_sync_entries: Vec<(u64, ObjectId)>,
     /// Position of each Op_ID.
-    positions: HashMap<ObjectId, usize>,
+    pub(crate) positions: HashMap<ObjectId, usize>,
     /// For each Operation, the undo Operations whose marks make it undone.
-    marked_by: Vec<Vec<usize>>,
+    pub(crate) marked_by: Vec<Vec<usize>>,
     /// For each undo Operation position, the Operation positions it marked.
-    marks_set_by: HashMap<usize, Vec<usize>>,
+    pub(crate) marks_set_by: HashMap<usize, Vec<usize>>,
 }
 
 /// The replayed Operation_Log, and the open log that [`record`] appends to.
@@ -105,18 +107,47 @@ pub struct OpIndex {
 
 impl IndexData {
     /// Adds the next Operation to the index, using its decoded Git_Sync_Record
-    /// for the created Revisions of a git import or git export.
+    /// for the created Revisions of a git import or git export, or its decoded
+    /// [`OpLogCheckpoint`] when seeding from a compacted log checkpoint.
     pub(crate) fn apply(
         &mut self,
         id: ObjectId,
         op: LocalOperationRecord,
         git_sync: Option<(ObjectId, GitSyncRecord)>,
+        checkpoint: Option<OpLogCheckpoint>,
     ) {
         let position = self.ops.len();
         let mut outputs = op.outputs.into_iter();
         let Some(output_view) = outputs.next() else {
             return;
         };
+        if op.operation_type == op_type::CHECKPOINT {
+            if let Some(cp) = checkpoint {
+                for (signer, head) in cp.signer_heads {
+                    self.heads.insert(signer, head);
+                }
+                for (sync_op_type, sync_id) in cp.git_sync_entries {
+                    self.git_syncs.push(sync_id.clone());
+                    self.git_sync_entries.push((sync_op_type, sync_id));
+                }
+            }
+            self.positions.insert(id.clone(), position);
+            self.marked_by.push(Vec::new());
+            self.ops.push(IndexedOp {
+                position,
+                op_id: id,
+                signer: op.signer,
+                op_type: op.operation_type,
+                run: op.agent_run,
+                input_view: None,
+                second_input: None,
+                output_view,
+                created: Vec::new(),
+                client_time: op.client_time,
+                undone: false,
+            });
+            return;
+        }
         let created = if let Some((sync_id, sync)) = git_sync {
             self.git_sync_entries
                 .push((op.operation_type, sync_id.clone()));
@@ -219,8 +250,45 @@ impl OpIndex {
         repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Write)?;
         let path = repo.dir().join("oplog");
-        let mut index = IndexData::default();
         let alg = repo.config().hash;
+        if let Some(cached) = crate::ops_cache::read_cache(repo) {
+            let mut index = cached.index;
+            let cached_end = cached.cached_end;
+            let cached_count = cached.frames.len();
+            if let Some((log, report, replay_err)) = OpLogFile::open_from_cached_and_stream(
+                &path,
+                cached.frames,
+                cached_end,
+                alg,
+                &cached.first_op_digest,
+                &cached.last_op_digest,
+                |position, payload, op| {
+                    crate::ops_rebase::apply_streamed_op(
+                        repo, alg, &mut index, position, payload, op,
+                    )
+                },
+            )? {
+                if let Some(err) = replay_err {
+                    return Err(err);
+                }
+                crate::ops_cache::note_cache_hit();
+                if log.frames().len() != cached_count || log.end_offset() != cached_end {
+                    crate::ops_cache::write_cache(repo, log.frames(), log.end_offset(), &index);
+                }
+                let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                return Ok((
+                    Self {
+                        log,
+                        index,
+                        log_file_len,
+                        git_recovery_interference: false,
+                    },
+                    report,
+                ));
+            }
+        }
+        crate::ops_cache::note_cache_miss();
+        let mut index = IndexData::default();
         let (log, report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
                 crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
@@ -228,6 +296,7 @@ impl OpIndex {
         if let Some(err) = replay_err {
             return Err(err);
         }
+        crate::ops_cache::write_cache(repo, log.frames(), log.end_offset(), &index);
         let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         Ok((
             Self {
@@ -247,19 +316,56 @@ impl OpIndex {
         repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Read)?;
         let path = repo.dir().join("oplog");
-        let mut index = IndexData::default();
         let alg = repo.config().hash;
+        let map_io = |e: KernelError| match e {
+            KernelError::Io(source) => CliError::Io {
+                path: path.clone(),
+                source,
+            },
+            other => other.into(),
+        };
+        if let Some(cached) = crate::ops_cache::read_cache(repo) {
+            let mut index = cached.index;
+            let cached_end = cached.cached_end;
+            if let Some((log, report, replay_err)) =
+                OpLogFile::open_read_only_from_cached_and_stream(
+                    &path,
+                    cached.frames,
+                    cached_end,
+                    alg,
+                    &cached.first_op_digest,
+                    &cached.last_op_digest,
+                    |position, payload, op| {
+                        crate::ops_rebase::apply_streamed_op(
+                            repo, alg, &mut index, position, payload, op,
+                        )
+                    },
+                )
+                .map_err(&map_io)?
+            {
+                if let Some(err) = replay_err {
+                    return Err(err);
+                }
+                crate::ops_cache::note_cache_hit();
+                let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                return Ok((
+                    Self {
+                        log,
+                        index,
+                        log_file_len,
+                        git_recovery_interference: false,
+                    },
+                    report,
+                ));
+            }
+        }
+        crate::ops_cache::note_cache_miss();
+        let mut index = IndexData::default();
         let (log, report, replay_err) =
             OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
                 crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
             })
-            .map_err(|e| match e {
-                KernelError::Io(source) => CliError::Io {
-                    path: path.clone(),
-                    source,
-                },
-                other => other.into(),
-            })?;
+            .map_err(map_io)?;
         if let Some(err) = replay_err {
             return Err(err);
         }
@@ -300,7 +406,7 @@ impl OpIndex {
         op: LocalOperationRecord,
         git_sync: Option<(ObjectId, GitSyncRecord)>,
     ) {
-        self.index.apply(id, op, git_sync);
+        self.index.apply(id, op, git_sync, None);
     }
 
     /// Reads the single [`StoredRecord`] at `position` from `.ord/oplog` on demand.
@@ -462,6 +568,28 @@ pub(crate) fn read_git_sync(
     Ok(Some((sync_id.clone(), sync)))
 }
 
+/// Reads an [`OpLogCheckpoint`] output when replaying a `CHECKPOINT` operation.
+pub(crate) fn read_checkpoint(
+    repo: &Repo,
+    op: &LocalOperationRecord,
+) -> Result<Option<OpLogCheckpoint>, KernelError> {
+    if op.operation_type != op_type::CHECKPOINT {
+        return Ok(None);
+    }
+    let ([], [output_view, cp_id]) = (op.inputs.as_slice(), op.outputs.as_slice()) else {
+        return Err(KernelError::InvalidParams(
+            "checkpoint operations require zero inputs and two outputs",
+        ));
+    };
+    let cp = OpLogCheckpoint::decode(&repo.store().get(cp_id)?)?;
+    if &cp.view != output_view {
+        return Err(KernelError::InvalidParams(
+            "checkpoint view does not match operation output view",
+        ));
+    }
+    Ok(Some(cp))
+}
+
 /// Allowed number of outputs after the View.
 enum OutputCount {
     Exact(&'static [usize]),
@@ -497,7 +625,9 @@ fn shape(t: u64) -> Option<Shape> {
         agent,
     };
     Some(match t {
-        op_type::INIT => s(OutputCount::Exact(&[1]), false, false, Some(false)),
+        op_type::INIT | op_type::CHECKPOINT => {
+            s(OutputCount::Exact(&[1]), false, false, Some(false))
+        }
         op_type::SNAPSHOT | op_type::RESTORE | op_type::GIT_IMPORT | op_type::SWITCH => {
             s(OutputCount::Exact(&[1]), false, false, None)
         }
@@ -676,6 +806,9 @@ pub fn record_batch_coalesced(
         if shape.agent.is_some_and(|a| a != is_agent) {
             return Err(bad("this operation type can't be signed by this signer"));
         }
+        if spec.op_type == op_type::CHECKPOINT {
+            return Err(bad("checkpoint operations cannot be appended via record"));
+        }
         if (spec.op_type == op_type::INIT) != previous_view.is_none() {
             return Err(bad("init must be the first operation, and only init"));
         }
@@ -834,6 +967,7 @@ pub fn record_batch_coalesced(
         idx.apply(id.clone(), op, git_sync);
         ids.push(id);
     }
+    crate::ops_cache::write_cache(repo, idx.log.frames(), idx.log.end_offset(), &idx.index);
     Ok(ids)
 }
 

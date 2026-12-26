@@ -41,7 +41,10 @@ use helpers::{build_watch_seen, list_dir};
 pub use helpers::{file_open_count, reset_file_open_count};
 pub use helpers::{record_scan, record_scan_returning_state, scan_revision};
 pub use helpers::{scan_revision_with_rules, scan_revision_with_store};
-pub use helpers::{scan_revision_with_store_and_rules, scan_revision_with_store_at};
+pub use helpers::{
+    scan_revision_with_store_and_rules, scan_revision_with_store_and_rules_options,
+    scan_revision_with_store_at,
+};
 pub use helpers::{snapshot, snapshot_preserving_conflicts, snapshot_with};
 pub use helpers::{snapshot_with_rules, snapshot_with_rules_and_options};
 #[cfg(test)]
@@ -60,6 +63,7 @@ fn scan_revision_with_store_and_rules_inner(
     git_rules: GitWcRules,
     cached_wc_state: Option<WcState>,
     check_portability: bool,
+    persist_snapshot_records: bool,
 ) -> Result<RevisionScan, CliError> {
     let started = SystemClock.now();
     let store = repo.store();
@@ -177,9 +181,19 @@ fn scan_revision_with_store_and_rules_inner(
                 description: old_rev.description.clone(),
                 time: change_time.unwrap_or_else(|| SystemClock.now()),
             };
-            let rev = scan_store.put(&change.encode()?)?;
+            let encoded_change = change.encode()?;
+            let rev = if persist_snapshot_records {
+                scan_store.put(&encoded_change)?
+            } else {
+                ObjectId::of_encoded(repo.config().hash, &encoded_change)
+            };
             let new_view = repo.with_workspace_revision(&view, rev.clone())?;
-            let new_view_id = scan_store.put(&new_view.encode()?)?;
+            let encoded_view = new_view.encode()?;
+            let new_view_id = if persist_snapshot_records {
+                scan_store.put(&encoded_view)?
+            } else {
+                ObjectId::of_encoded(repo.config().hash, &encoded_view)
+            };
             Some((new_view_id, new_view, rev, change))
         } else {
             None

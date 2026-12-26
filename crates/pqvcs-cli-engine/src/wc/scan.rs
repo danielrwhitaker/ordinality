@@ -186,11 +186,24 @@ pub fn scan_revision_with_store_and_context(
     idx: &OpIndex,
     include: &[Vec<u8>],
     scan_store: &dyn ObjectStore,
+    ctx: Option<&mut BridgeContext>,
+) -> Result<RevisionScan, CliError> {
+    scan_revision_for_save_with_context(repo, idx, include, scan_store, ctx, true)
+}
+
+/// Like [`scan_revision_with_store_and_context`], controlling whether the
+/// intermediate snapshot `Change` and `View` objects are persisted to `scan_store`.
+pub fn scan_revision_for_save_with_context(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
     mut ctx: Option<&mut BridgeContext>,
+    persist_snapshot_records: bool,
 ) -> Result<RevisionScan, CliError> {
     let cached_wc_state = ctx.as_deref_mut().and_then(BridgeContext::take_wc_state);
     let rules = git_wc_rules(repo, ctx)?;
-    scan_revision_with_store_and_rules(
+    pqvcs_cli_wc::wc::scan::scan_revision_with_store_and_rules_options(
         repo,
         idx,
         include,
@@ -199,6 +212,30 @@ pub fn scan_revision_with_store_and_context(
         None,
         rules,
         cached_wc_state,
+        persist_snapshot_records,
+    )
+}
+
+/// Read-only variant of [`scan_revision_for_save_with_context`] for pre-editor
+/// scans under `LockMode::Read` that must not write `.ord/git/config-cache`.
+pub fn scan_revision_for_save_read_only(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
+    persist_snapshot_records: bool,
+) -> Result<RevisionScan, CliError> {
+    let rules = git_wc_rules_read_only(repo)?;
+    pqvcs_cli_wc::wc::scan::scan_revision_with_store_and_rules_options(
+        repo,
+        idx,
+        include,
+        &[],
+        scan_store,
+        None,
+        rules,
+        None,
+        persist_snapshot_records,
     )
 }
 

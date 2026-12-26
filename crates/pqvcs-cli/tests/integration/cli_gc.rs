@@ -817,8 +817,9 @@ fn save_auto_packs_loose_objects_past_threshold_and_reduces_disk_blocks() {
             fs::write(src_dir.join(format!("mod_{i:02}.rs")), content).unwrap();
         }
         common::git::save_message_in_process(ord, "initial tree", false);
-        // 30 more saves (31 total) cross the default 256 loose-object threshold.
-        for save_idx in 1..=30 {
+        // 40 more saves (41 total) cross the default 256 loose-object threshold
+        // now that full-tree saves skip intermediate snapshot Change/View objects.
+        for save_idx in 1..=40 {
             let target = src_dir.join(format!("mod_{:02}.rs", save_idx % 20));
             let mut text = fs::read_to_string(&target).unwrap();
             text.push_str(&format!("// edit {save_idx}\n"));

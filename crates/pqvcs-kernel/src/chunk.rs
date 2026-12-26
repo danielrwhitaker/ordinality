@@ -452,6 +452,9 @@ fn non_file_object_error(kind: ObjectKind) -> KernelError {
         ObjectKind::AgentChangeWarrant => {
             KernelError::InvalidParams("object is a proof object, not a file")
         }
+        ObjectKind::OpLogCheckpoint => {
+            KernelError::InvalidParams("object is a checkpoint object, not a file")
+        }
         ObjectKind::Blob | ObjectKind::FileManifest => {
             KernelError::InvalidParams("unexpected file object kind")
         }
@@ -573,6 +576,9 @@ pub fn read_file(store: &dyn ObjectStore, id: &ObjectId) -> Result<Vec<u8>, Kern
         ),
         ObjectKind::AgentChangeWarrant => Err(KernelError::InvalidParams(
             "object is a proof object, not a file",
+        )),
+        ObjectKind::OpLogCheckpoint => Err(KernelError::InvalidParams(
+            "object is a checkpoint object, not a file",
         )),
     }
 }

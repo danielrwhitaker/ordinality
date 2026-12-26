@@ -40,7 +40,7 @@ use pqvcs_kernel::identity::delegation_covers;
 use pqvcs_kernel::log::{OpLogFile, ReadReport};
 use pqvcs_kernel::record::{
     op_id, op_type, ActionRecord, ActionScope, ActionType, DelegationRecord, LocalOperationRecord,
-    PublicKeyFile, SignedHeader, SignedRecord, StoredRecord,
+    OpLogCheckpoint, PublicKeyFile, SignedHeader, SignedRecord, StoredRecord,
 };
 use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::verify::{BorrowedLocalOp, Verifier};
@@ -131,6 +131,9 @@ pub struct VerifyArgs {
     /// Apply `ord verify --repair` without asking for interactive confirmation.
     #[arg(long, requires = "repair")]
     pub yes: bool,
+    /// Also verify archived pre-checkpoint oplog prefixes under `.ord/oplog-archive/`.
+    #[arg(long)]
+    pub full: bool,
 }
 
 /// Checks the repository around the resolved context directory under the read
@@ -142,7 +145,7 @@ pub fn verify(args: &VerifyArgs, ctx: &RunContext) -> Result<(), CliError> {
     let is_json = ctx.is_json();
     let repo = ctx.open_repo(LockMode::Read)?;
     let show_progress = !is_json && ctx.stderr_is_terminal();
-    let summary = verify_repo_with_progress(&repo, args.local_trust_only, &mut |step| {
+    let summary = verify_repo_with_options(&repo, args.local_trust_only, args.full, &mut |step| {
         if show_progress {
             ctx.write_stderr_line(&format!("ord: {step}"));
         }
@@ -197,7 +200,7 @@ pub(crate) fn diagnose_repo_with_len(
     } = v.open_log_with_prefix()?;
     let corrupted = corruption_info.is_some();
     let keys = v.load_signers(&ops, corrupted)?;
-    let (signers, agent_delegations) = v.check_signatures(&ops, &keys)?;
+    let (signers, agent_delegations, _checkpoint) = v.check_signatures(&ops, &keys)?;
     v.check_chain(&ops);
     let walk = v.check_objects(&ops)?;
     v.check_agent_scopes(&ops, &agent_delegations)?;
@@ -266,16 +269,37 @@ fn build_summary(
     })
 }
 
+type CheckedSignatures = (
+    Vec<VerifiedSigner>,
+    HashMap<KeyId, DelegationRecord>,
+    Option<OpLogCheckpoint>,
+);
+
 /// Runs the seven checks on `repo`. [`CliError::Verify`] names the first
 /// failing Operation and the reason; other errors are I/O failures that
 /// stopped the check.
 pub fn verify_repo(repo: &Repo) -> Result<Summary, CliError> {
-    verify_repo_with_progress(repo, false, &mut |_| {})
+    verify_repo_with_options(repo, false, false, &mut |_| {})
+}
+
+/// Like [`verify_repo`], also verifying any archived pre-checkpoint oplog
+/// prefixes under `.ord/oplog-archive/` (`ord verify --full`).
+pub fn verify_repo_full(repo: &Repo) -> Result<Summary, CliError> {
+    verify_repo_with_options(repo, false, true, &mut |_| {})
 }
 
 pub(crate) fn verify_repo_with_progress(
     repo: &Repo,
     local_trust_only: bool,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Summary, CliError> {
+    verify_repo_with_options(repo, local_trust_only, false, progress)
+}
+
+fn verify_repo_with_options(
+    repo: &Repo,
+    local_trust_only: bool,
+    full: bool,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Summary, CliError> {
     let mut v = Verify::new(repo);
@@ -287,7 +311,7 @@ pub(crate) fn verify_repo_with_progress(
     let keys = v.load_signers(&ops, corrupted)?;
     // Steps 3 and 4.
     progress("verifying signatures...");
-    let (signers, agent_delegations) = v.check_signatures(&ops, &keys)?;
+    let (signers, agent_delegations, checkpoint) = v.check_signatures(&ops, &keys)?;
     // Step 5.
     progress("verifying view chain...");
     v.check_chain(&ops);
@@ -299,6 +323,15 @@ pub(crate) fn verify_repo_with_progress(
     // The M3 bridge checks, after M2's object checks.
     progress("verifying git bridge...");
     v.check_bridge(&ops, &walk)?;
+    // Optional full-history verification across archived pre-checkpoint prefixes.
+    let mut verified_archived_ops: u64 = 0;
+    if full
+        && v.first.is_none()
+        && let Some(cp) = checkpoint.as_ref()
+    {
+        progress("verifying archived oplog prefixes...");
+        verified_archived_ops = archive::verify_archived_prefixes(&mut v, cp, &keys)?;
+    }
     // Step 7.
     if let Some((position, reason)) = v.first {
         return Err(CliError::Verify {
@@ -306,7 +339,9 @@ pub(crate) fn verify_repo_with_progress(
             reason,
         });
     }
-    build_summary(repo, ops.len(), signers, walk, report, local_trust_only)
+    let mut summary = build_summary(repo, ops.len(), signers, walk, report, local_trust_only)?;
+    summary.operations = summary.operations.saturating_add(verified_archived_ops);
+    Ok(summary)
 }
 
 /// One decoded Operation.
@@ -515,10 +550,41 @@ impl<'a> Verify<'a> {
         &mut self,
         ops: &[Op],
         keys: &SignerKeys,
-    ) -> Result<(Vec<VerifiedSigner>, HashMap<KeyId, DelegationRecord>), CliError> {
+    ) -> Result<CheckedSignatures, CliError> {
+        let config = self.repo.config();
+        let verifier = Verifier::new(config.profile, config.hash);
+
+        let mut checkpoint: Option<OpLogCheckpoint> = None;
+        let has_checkpoint = ops
+            .first()
+            .is_some_and(|op| op.rec.operation_type == op_type::CHECKPOINT);
+        if has_checkpoint && let Some(first) = ops.first() {
+            if !first.rec.inputs.is_empty() || first.rec.outputs.len() != 2 {
+                self.fail(
+                    0,
+                    "checkpoint operation has the wrong number of inputs or outputs",
+                );
+            } else if first.is_agent() {
+                self.fail(0, "checkpoint operation can't be signed by an agent key");
+            } else if let Some(cp_id) = first.rec.outputs.get(1) {
+                match decode_stored::<OpLogCheckpoint>(self.repo.store(), cp_id)? {
+                    Ok(cp) => {
+                        if first.rec.outputs.first() != Some(&cp.view) {
+                            self.fail(0, "checkpoint view does not match operation output view");
+                        } else {
+                            checkpoint = Some(cp);
+                        }
+                    }
+                    Err(reason) => self.fail(0, reason),
+                }
+            }
+        }
+
+        let start_idx = usize::from(has_checkpoint);
         let mut order: Vec<KeyId> = Vec::new();
         let mut groups: HashMap<KeyId, Vec<usize>> = HashMap::new();
-        for (position, op) in ops.iter().enumerate() {
+        for (offset, op) in ops.iter().skip(start_idx).enumerate() {
+            let position = offset.saturating_add(start_idx);
             let group = groups.entry(op.rec.signer).or_insert_with(|| {
                 order.push(op.rec.signer);
                 Vec::new()
@@ -538,9 +604,6 @@ impl<'a> Verify<'a> {
             })
             .map(|(k, _)| *k)
             .collect();
-
-        let config = self.repo.config();
-        let verifier = Verifier::new(config.profile, config.hash);
 
         enum Pass1Slot<'k> {
             Device {
@@ -622,12 +685,50 @@ impl<'a> Verify<'a> {
         struct SurvivingChain<'o> {
             signer: KeyId,
             key: PublicKey,
+            positions: Vec<usize>,
             borrowed_ops: Vec<BorrowedLocalOp<'o>>,
         }
 
-        let mut signers = Vec::with_capacity(slots.len());
+        let mut signers = Vec::with_capacity(slots.len().saturating_add(1));
+        let mut seen_device_signers: HashSet<KeyId> = HashSet::new();
         let mut agent_delegations = HashMap::new();
-        let mut surviving_chains: Vec<SurvivingChain<'_>> = Vec::with_capacity(slots.len());
+        let mut surviving_chains: Vec<SurvivingChain<'_>> =
+            Vec::with_capacity(slots.len().saturating_add(1));
+
+        // If position 0 is a CHECKPOINT, verify its device signature and previous head first.
+        if has_checkpoint
+            && let Some(cp_op) = ops.first()
+            && !cp_op.is_agent()
+        {
+            let signer = cp_op.rec.signer;
+            let shown = hex::encode(signer.as_bytes());
+            match keys.keys.get(&signer) {
+                Some(key) => {
+                    surviving_chains.push(SurvivingChain {
+                        signer,
+                        key: key.clone(),
+                        positions: vec![0],
+                        borrowed_ops: vec![BorrowedLocalOp {
+                            signed: &cp_op.signed,
+                            header: &cp_op.header,
+                            record: &cp_op.rec,
+                        }],
+                    });
+                    if seen_device_signers.insert(signer) {
+                        signers.push(VerifiedSigner {
+                            key_id: signer,
+                            kind: SignerKind::Device,
+                            delegator: None,
+                            label: None,
+                            trusted: false,
+                        });
+                    }
+                }
+                None => {
+                    self.fail(0, format!("no signer file for key {shown}"));
+                }
+            }
+        }
 
         for slot in slots {
             match slot {
@@ -648,15 +749,18 @@ impl<'a> Verify<'a> {
                     surviving_chains.push(SurvivingChain {
                         signer,
                         key,
+                        positions: group.clone(),
                         borrowed_ops,
                     });
-                    signers.push(VerifiedSigner {
-                        key_id: signer,
-                        kind: SignerKind::Device,
-                        delegator: None,
-                        label: None,
-                        trusted: false,
-                    });
+                    if seen_device_signers.insert(signer) {
+                        signers.push(VerifiedSigner {
+                            key_id: signer,
+                            kind: SignerKind::Device,
+                            delegator: None,
+                            label: None,
+                            trusted: false,
+                        });
+                    }
                 }
                 Pass1Slot::AgentCandidate {
                     signer,
@@ -701,6 +805,7 @@ impl<'a> Verify<'a> {
                     surviving_chains.push(SurvivingChain {
                         signer,
                         key,
+                        positions: group.clone(),
                         borrowed_ops,
                     });
                     signers.push(VerifiedSigner {
@@ -715,21 +820,24 @@ impl<'a> Verify<'a> {
         }
 
         // Pass 2: verify all surviving device and agent signer chains in one batched call.
-        let op_batches: Vec<(&[BorrowedLocalOp<'_>], &PublicKey)> = surviving_chains
+        let op_batches: Vec<_> = surviving_chains
             .iter()
-            .map(|chain| (chain.borrowed_ops.as_slice(), &chain.key))
+            .map(|chain| {
+                let initial_head = checkpoint
+                    .as_ref()
+                    .and_then(|cp| cp.signer_head(&chain.signer));
+                (chain.borrowed_ops.as_slice(), &chain.key, initial_head)
+            })
             .collect();
-        let batch_results = verifier.verify_local_ops_batches_decoded(&op_batches);
+        let batch_results = verifier.verify_local_ops_batches_decoded_with_heads(&op_batches);
 
         for (chain, result) in surviving_chains.iter().zip(batch_results) {
-            if let Err((position, err)) = result
-                && let Some(group) = groups.get(&chain.signer)
-            {
-                self.report_chain_failure(ops, group, &chain.key, position, err);
+            if let Err((position, err)) = result {
+                self.report_chain_failure(ops, &chain.positions, &chain.key, position, err);
             }
         }
 
-        Ok((signers, agent_delegations))
+        Ok((signers, agent_delegations, checkpoint))
     }
 
     /// Checks every agent-signed Operation's changed paths against its signed
@@ -943,13 +1051,10 @@ impl<'a> Verify<'a> {
     fn check_objects(&mut self, ops: &[Op]) -> Result<Walk<'a>, CliError> {
         let mut walk = Walk::new(self.repo);
         for (k, op) in ops.iter().enumerate().take(self.limit(ops.len())) {
-            let secondary = if matches!(
-                op.rec.operation_type,
-                op_type::GIT_IMPORT | op_type::GIT_EXPORT
-            ) {
-                Expect::GitSync
-            } else {
-                Expect::Change
+            let secondary = match op.rec.operation_type {
+                op_type::GIT_IMPORT | op_type::GIT_EXPORT => Expect::GitSync,
+                op_type::CHECKPOINT => Expect::OpLogCheckpoint,
+                _ => Expect::Change,
             };
             let mut outputs = op.rec.outputs.iter();
             let roots = outputs
@@ -995,11 +1100,22 @@ impl<'a> Verify<'a> {
         }
         for (k, op) in ops.iter().enumerate().take(self.limit(ops.len())) {
             let mut in_sync: HashSet<&ObjectId> = HashSet::new();
-            if matches!(
+            let sync_entries: Vec<(u64, &ObjectId)> = if op.rec.operation_type
+                == op_type::CHECKPOINT
+                && let Some(cp_id) = op.rec.outputs.get(1)
+                && let Some(cp) = walk.checkpoints.get(cp_id)
+            {
+                cp.git_sync_entries.iter().map(|(t, id)| (*t, id)).collect()
+            } else if matches!(
                 op.rec.operation_type,
                 op_type::GIT_IMPORT | op_type::GIT_EXPORT
             ) && let Some(sync_id) = op.rec.outputs.get(1)
             {
+                vec![(op.rec.operation_type, sync_id)]
+            } else {
+                Vec::new()
+            };
+            for (sync_op_type, sync_id) in sync_entries {
                 let Some(sync) = walk.git_syncs.get(sync_id) else {
                     self.fail(k, format!("missing object {}", sync_id.render()));
                     return Ok(());
@@ -1024,12 +1140,12 @@ impl<'a> Verify<'a> {
                     decoded_commits.push(commit.clone());
                 }
                 if let Err(violation) =
-                    validate::validate_sync_revisions(op.rec.operation_type, sync, &decoded_commits)
+                    validate::validate_sync_revisions(sync_op_type, sync, &decoded_commits)
                 {
                     self.fail(k, violation.to_string());
                     return Ok(());
                 }
-                let expected_origin = validate::expected_origin(op.rec.operation_type);
+                let expected_origin = validate::expected_origin(sync_op_type);
                 for (commit_id, commit) in sync.commits.iter().zip(&decoded_commits) {
                     let Some(change) = walk.changes.get(&commit.revision) else {
                         self.fail(k, format!("missing object {}", commit.revision.render()));
@@ -1141,7 +1257,7 @@ fn shape(op: &Op, position: usize) -> Result<(), String> {
     // (inputs, (min_created, max_created), signer: Some(true) agent only, Some(false) device only)
     let (inputs, (min_created, max_created), agent): (usize, (usize, Option<usize>), Option<bool>) =
         match t {
-            op_type::INIT => (0, (1, Some(1)), Some(false)),
+            op_type::INIT | op_type::CHECKPOINT => (0, (1, Some(1)), Some(false)),
             op_type::SNAPSHOT
             | op_type::RESTORE
             | op_type::RESCUE
@@ -1160,8 +1276,9 @@ fn shape(op: &Op, position: usize) -> Result<(), String> {
             op_type::WORKSPACE => (1, (0, Some(1)), None),
             _ => return Err(format!("unknown operation type {t}")),
         };
-    if (position == 0) != (t == op_type::INIT) {
-        return Err("init must be the first operation, and only the first".into());
+    let is_base = matches!(t, op_type::INIT | op_type::CHECKPOINT);
+    if (position == 0) != is_base {
+        return Err("init or checkpoint must be the first operation, and only the first".into());
     }
     if rec.inputs.len() != inputs {
         return Err(format!("operation type {t} has the wrong number of inputs"));
@@ -1194,6 +1311,7 @@ fn shape(op: &Op, position: usize) -> Result<(), String> {
     Ok(())
 }
 
+mod archive;
 mod signatures;
 mod walk;
 use walk::{Expect, Walk};

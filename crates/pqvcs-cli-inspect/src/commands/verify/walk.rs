@@ -6,6 +6,7 @@ use pqvcs_kernel::git::{GitCommitRecord, GitLink, GitSyncRecord};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::Change;
 use pqvcs_kernel::object::{inspect_object, ChildExpect, InspectedObject, ObjectKind};
+use pqvcs_kernel::record::OpLogCheckpoint;
 use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::{DecodeError, KernelError};
 
@@ -22,6 +23,7 @@ pub(super) enum Expect {
     Chunk { len: u64 },
     GitSync,
     GitCommit,
+    OpLogCheckpoint,
     Any,
 }
 
@@ -34,6 +36,7 @@ impl Expect {
             Self::Chunk { .. } => kind == Some(ObjectKind::Chunk),
             Self::GitSync => kind == Some(ObjectKind::GitSync),
             Self::GitCommit => kind == Some(ObjectKind::GitCommit),
+            Self::OpLogCheckpoint => kind == Some(ObjectKind::OpLogCheckpoint),
             Self::Any => true,
         }
     }
@@ -46,6 +49,7 @@ impl Expect {
             Self::Chunk { .. } => "a chunk",
             Self::GitSync => "a git sync record",
             Self::GitCommit => "a git commit record",
+            Self::OpLogCheckpoint => "an oplog checkpoint",
             Self::Any => "an object",
         }
     }
@@ -61,9 +65,11 @@ impl Expect {
 impl From<ChildExpect> for Expect {
     fn from(expect: ChildExpect) -> Self {
         match expect {
+            ChildExpect::View => Self::View,
             ChildExpect::Change => Self::Change,
             ChildExpect::Tree => Self::Tree,
             ChildExpect::Chunk { len } => Self::Chunk { len },
+            ChildExpect::GitSync => Self::GitSync,
             ChildExpect::GitCommit => Self::GitCommit,
             ChildExpect::Any => Self::Any,
         }
@@ -91,6 +97,7 @@ enum RetainedObject {
     GitCommit(GitCommitRecord),
     GitLink(GitLink),
     Change(Change),
+    OpLogCheckpoint(OpLogCheckpoint),
 }
 
 struct InspectedEntry {
@@ -115,6 +122,7 @@ pub(super) struct Walk<'a> {
     pub(super) git_commit_records: HashMap<ObjectId, GitCommitRecord>,
     pub(super) git_link_records: HashMap<ObjectId, GitLink>,
     pub(super) changes: HashMap<ObjectId, Change>,
+    pub(super) checkpoints: HashMap<ObjectId, OpLogCheckpoint>,
 }
 
 impl<'a> Walk<'a> {
@@ -129,6 +137,7 @@ impl<'a> Walk<'a> {
             git_commit_records: HashMap::new(),
             git_link_records: HashMap::new(),
             changes: HashMap::new(),
+            checkpoints: HashMap::new(),
         }
     }
 
@@ -240,6 +249,9 @@ impl<'a> Walk<'a> {
                         }
                         RetainedObject::Change(change) => {
                             self.changes.insert(id.clone(), change);
+                        }
+                        RetainedObject::OpLogCheckpoint(checkpoint) => {
+                            self.checkpoints.insert(id.clone(), checkpoint);
                         }
                     }
                 }
@@ -367,6 +379,7 @@ fn extract_inspected(inspected: InspectedObject) -> InspectedEntry {
         InspectedObject::Change(change) => (None, Some(RetainedObject::Change(change))),
         InspectedObject::GitSync(sync) => (None, Some(RetainedObject::GitSync(sync))),
         InspectedObject::GitCommit(commit) => (None, Some(RetainedObject::GitCommit(commit))),
+        InspectedObject::OpLogCheckpoint(cp) => (None, Some(RetainedObject::OpLogCheckpoint(cp))),
         InspectedObject::Blob { .. }
         | InspectedObject::AgentChangeWarrant(_)
         | InspectedObject::View(_)

@@ -156,7 +156,7 @@ fn save_records_two_revisions_description_main_and_escaped_output() {
     assert!(id.bytes().all(|b| (b'k'..=b'z').contains(&b)));
 
     let types = op_types(&ord);
-    assert_eq!(types, [op_type::INIT, op_type::SNAPSHOT, op_type::SAVE]);
+    assert_eq!(types, [op_type::INIT, op_type::SAVE]);
     let (described, child, view) = saved_description_and_child(&ord);
     assert_eq!(described.description, b"first\nmessage");
     assert_eq!(described.predecessors.len(), 1);
@@ -543,20 +543,30 @@ fn undo_after_save_restores_snapshot_view_with_edits_intact_and_verifies() {
     ok(ord.run_in_process(["save", "-m", "second"]));
     assert_eq!(
         op_types(&ord),
-        [
-            op_type::INIT,
-            op_type::SNAPSHOT,
-            op_type::SAVE,
-            op_type::SNAPSHOT,
-            op_type::SAVE,
-        ]
+        [op_type::INIT, op_type::SAVE, op_type::SAVE]
     );
 
-    // First undo reverts op_type::SAVE back to the op_type::SNAPSHOT view,
-    // leaving working-copy edits intact on disk.
+    // Undo reverts consolidated op_type::SAVE back to the exact pre-save view,
+    // and redo restores the saved working copy.
     ok(ord.run_in_process(["undo"]));
+    assert_eq!(fs::read(ord.work().join("a.txt")).unwrap(), b"v1\n");
+    assert!(!ord.work().join("b.txt").exists());
+    ok(ord.run_in_process(["redo"]));
     assert_eq!(fs::read(ord.work().join("a.txt")).unwrap(), b"v2\n");
     assert_eq!(fs::read(ord.work().join("b.txt")).unwrap(), b"added\n");
+
+    // Partial-path save still records an intermediate op_type::SNAPSHOT so
+    // undo restores the snapshot view with edits intact.
+    write(&ord, "a.txt", b"v3\n");
+    write(&ord, "c.txt", b"partial\n");
+    ok(ord.run_in_process(["save", "a.txt", "-m", "partial"]));
+    assert_eq!(
+        op_types(&ord).last_chunk::<2>(),
+        Some(&[op_type::SNAPSHOT, op_type::SAVE])
+    );
+    ok(ord.run_in_process(["undo"]));
+    assert_eq!(fs::read(ord.work().join("a.txt")).unwrap(), b"v3\n");
+    assert_eq!(fs::read(ord.work().join("c.txt")).unwrap(), b"partial\n");
 
     // Repository passes full verification.
     ok(ord.run_in_process(["verify"]));

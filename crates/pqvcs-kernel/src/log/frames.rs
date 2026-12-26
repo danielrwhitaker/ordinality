@@ -212,21 +212,27 @@ struct Scan<T> {
     corruption: Option<u64>,
 }
 
-/// Reads every frame, stopping at an unacknowledged tail. A frame is good
-/// when its CRC is valid and `decode` returns `Some`.
-fn scan<T>(
+/// Reads every frame starting at `start_pos` (with frame index `start_index`),
+/// stopping at an unacknowledged tail. A frame is good when its CRC is valid
+/// and `decode` returns `Some`.
+fn scan_from<T>(
     file: &File,
     file_len: u64,
+    start_pos: u64,
+    start_index: u64,
     decode: &mut impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<Scan<T>, KernelError> {
     let mut reader = BufReader::with_capacity(SCAN_READ_BUF_CAPACITY, file);
+    if start_pos > 0 {
+        reader.seek(SeekFrom::Start(start_pos))?;
+    }
     let mut frames = Vec::new();
     let mut bodies = Vec::new();
     let mut scratch = Vec::new();
     let mut corruption = None;
-    let mut pos: u64 = 0;
+    let mut pos: u64 = start_pos;
     loop {
-        let index = frame_index(&frames);
+        let index = start_index.saturating_add(frame_index(&frames));
         let remaining = file_len.saturating_sub(pos);
         if remaining < PREFIX_LEN {
             break;
@@ -487,15 +493,17 @@ fn strict_tail_ok(
     Ok(!hides_a_frame(&tail, body_prefix))
 }
 
-/// Scans `file` and applies `rule`'s corruption boundary without changing anything.
-/// Returns the scan and the file's length.
-fn scan_checked<T>(
+/// Scans `file` starting from `start_pos` and applies `rule`'s corruption
+/// boundary without changing anything. Returns the scan and the file's length.
+fn scan_checked_from<T>(
     file: &File,
     rule: TailRule,
+    start_pos: u64,
+    start_index: u64,
     decode: &mut impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<(Scan<T>, u64), KernelError> {
     let file_len = file.metadata()?.len();
-    let mut scanned = scan(file, file_len, decode)?;
+    let mut scanned = scan_from(file, file_len, start_pos, start_index, decode)?;
     if scanned.corruption.is_none()
         && let TailRule::Strict {
             max_tail,
@@ -504,9 +512,19 @@ fn scan_checked<T>(
         && file_len > scanned.end
         && !strict_tail_ok(file, scanned.end, file_len, max_tail, body_prefix)?
     {
-        scanned.corruption = Some(frame_index(&scanned.frames));
+        scanned.corruption = Some(start_index.saturating_add(frame_index(&scanned.frames)));
     }
     Ok((scanned, file_len))
+}
+
+/// Scans `file` and applies `rule`'s corruption boundary without changing anything.
+/// Returns the scan and the file's length.
+fn scan_checked<T>(
+    file: &File,
+    rule: TailRule,
+    decode: &mut impl FnMut(&[u8]) -> Option<T>,
+) -> Result<(Scan<T>, u64), KernelError> {
+    scan_checked_from(file, rule, 0, 0, decode)
 }
 
 /// Opens the existing frame file at `path` for reading only and scans it.
@@ -695,6 +713,106 @@ pub(crate) fn read_prefix<T>(
         report: read_report(scan.end, file_len, corruption),
         corruption,
     })
+}
+
+/// Opens `file` (already opened for reading and writing) starting from a
+/// pre-validated offset `start_pos` and frame index `start_index`, scanning
+/// only tail frames and applying `rule`'s recovery semantics.
+pub(crate) fn open_file_from_offset<T>(
+    file: File,
+    path: &Path,
+    rule: TailRule,
+    start_pos: u64,
+    start_index: u64,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<Opened<T>, KernelError> {
+    let (
+        Scan {
+            frames,
+            end,
+            bodies,
+            corruption,
+        },
+        file_len,
+    ) = scan_checked_from(&file, rule, start_pos, start_index, &mut decode)?;
+    if let Some(index) = corruption {
+        return Err(KernelError::Corrupt { index });
+    }
+    let discarded_tail_bytes = file_len.saturating_sub(end);
+    let sidecar = if discarded_tail_bytes > 0 {
+        let sidecar = save_tail(&file, path, end, discarded_tail_bytes)?;
+        file.set_len(end)?;
+        file.sync_data()?;
+        Some(sidecar)
+    } else {
+        None
+    };
+    Ok(Opened {
+        file,
+        frames,
+        end,
+        bodies,
+        report: OpenReport {
+            discarded_tail_bytes,
+            discarded_tail_offset: end,
+            sidecar,
+        },
+    })
+}
+
+/// Reads `file` (already opened read-only) starting from a pre-validated
+/// offset `start_pos` and frame index `start_index`, scanning only tail frames
+/// and applying `rule` without modifying the file.
+pub(crate) fn read_file_from_offset<T>(
+    file: File,
+    rule: TailRule,
+    start_pos: u64,
+    start_index: u64,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<ReadOnly<T>, KernelError> {
+    let (scan, file_len) = scan_checked_from(&file, rule, start_pos, start_index, &mut decode)?;
+    if let Some(index) = scan.corruption {
+        return Err(KernelError::Corrupt { index });
+    }
+    Ok(ReadOnly {
+        file,
+        frames: scan.frames,
+        bodies: scan.bodies,
+        report: read_report(scan.end, file_len, None),
+    })
+}
+
+/// Decodes an exact sequence of complete, CRC-valid frames from an in-memory
+/// byte slice (used for verifying archived oplog prefixes). Any trailing or
+/// damaged byte returns [`KernelError::Corrupt`].
+pub(crate) fn scan_slice<T>(
+    bytes: &[u8],
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<Vec<T>, KernelError> {
+    let mut out = Vec::new();
+    let mut rest = bytes;
+    let mut index: u64 = 0;
+    while !rest.is_empty() {
+        let Some((prefix, after_prefix)) = rest.split_first_chunk::<4>() else {
+            return Err(KernelError::Corrupt { index });
+        };
+        let len = usize::try_from(u32::from_be_bytes(*prefix))
+            .map_err(|_| KernelError::Corrupt { index })?;
+        let Some((body, after_body)) = after_prefix.split_at_checked(len) else {
+            return Err(KernelError::Corrupt { index });
+        };
+        let Some((crc, next)) = after_body.split_first_chunk::<4>() else {
+            return Err(KernelError::Corrupt { index });
+        };
+        if crc32c::crc32c(body) != u32::from_be_bytes(*crc) {
+            return Err(KernelError::Corrupt { index });
+        }
+        let decoded = decode(body).ok_or(KernelError::Corrupt { index })?;
+        out.push(decoded);
+        rest = next;
+        index = index.saturating_add(1);
+    }
+    Ok(out)
 }
 
 /// The size of a frame buffer in memory, guarding against `usize` overflow on

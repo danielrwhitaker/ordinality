@@ -17,7 +17,9 @@ use pqvcs_kernel::record::LocalOperationRecord;
 use pqvcs_kernel::store::{FsStore, PackIndexSnapshot, PreparedObject};
 use pqvcs_kernel::{DecodeError, KernelError};
 
+mod compact;
 mod guard;
+pub use compact::{archive_filename, DEFAULT_KEEP_OPS, OPLOG_ARCHIVE_DIR};
 
 use super::orphan::OrphanItem;
 use super::RunContext;
@@ -71,6 +73,16 @@ pub struct GcArgs {
     /// unsaved working-copy files before pruning).
     #[arg(long)]
     pub force: bool,
+    /// Number of recent operations to keep in `.ord/oplog` after checkpoint compaction.
+    #[arg(
+        long = "keep-ops",
+        value_name = "N",
+        default_value_t = DEFAULT_KEEP_OPS
+    )]
+    pub keep_ops: usize,
+    /// Remove archived oplog prefix files under `.ord/oplog-archive/`.
+    #[arg(long = "prune-archive")]
+    pub prune_archive: bool,
 }
 
 /// Summary of what `ord gc` did (or would do under `--dry-run`).
@@ -118,6 +130,18 @@ pub struct GcSummary {
     pub(crate) blocking_orphans: Vec<OrphanItem>,
     /// Revision ID prefix of the `RESCUE` (9) operation recorded under `--force`, if any.
     pub rescued_revision: Option<String>,
+    /// Number of operations compacted into a `CHECKPOINT` (or that would be compacted on `--dry-run`).
+    pub oplog_ops_compacted: u64,
+    /// Size of `.ord/oplog` in bytes before compaction.
+    pub oplog_bytes_before: u64,
+    /// Size of `.ord/oplog` in bytes after compaction (same as before on `--dry-run`).
+    pub oplog_bytes_after: u64,
+    /// Bytes reclaimed from `.ord/oplog` by compaction (0 on `--dry-run`).
+    pub oplog_bytes_reclaimed: u64,
+    /// Number of archived oplog prefix files removed (or to be removed) by `--prune-archive`.
+    pub archives_pruned: u64,
+    /// Bytes of archived oplog prefix files removed (or to be removed) by `--prune-archive`.
+    pub archive_bytes_pruned: u64,
 }
 
 /// Runs `ord gc` on the repository around `ctx.repo_dir()`.
@@ -157,6 +181,10 @@ fn gc_repo_with_key_store(
         rescued_revision,
     } = guard::evaluate_guard(repo, args, now_ms, key_store_dir)?;
 
+    let (metadata_bytes_before, metadata_files_before) = dir_usage(repo.dir())?;
+    let compaction =
+        compact::compact_oplog(repo, args.keep_ops, args.dry_run, now_ms, key_store_dir)?;
+
     let oplog_path = repo.dir().join("oplog");
     let ops: Vec<LocalOperationRecord> = if args.dry_run {
         let (_log, _report, operations) = OpLogFile::open_read_only_with_operations(&oplog_path)
@@ -173,7 +201,6 @@ fn gc_repo_with_key_store(
         operations
     };
 
-    let (metadata_bytes_before, metadata_files_before) = dir_usage(repo.dir())?;
     let store = repo.store();
     let loose = store.list_loose_objects()?;
     let pack_snapshot = store.pack_index_snapshot()?;
@@ -228,6 +255,15 @@ fn gc_repo_with_key_store(
         .iter()
         .fold(0u64, |acc, (_, len)| acc.saturating_add(*len));
 
+    let archives_to_prune = if args.prune_archive {
+        compact::list_oplog_archives(repo.dir())?
+    } else {
+        Vec::new()
+    };
+    let archive_bytes_planned: u64 = archives_to_prune
+        .iter()
+        .fold(0u64, |acc, (_, len)| acc.saturating_add(*len));
+
     if args.dry_run {
         return Ok(GcSummary {
             dry_run: true,
@@ -251,6 +287,12 @@ fn gc_repo_with_key_store(
             guard_blocked,
             blocking_orphans,
             rescued_revision: None,
+            oplog_ops_compacted: compaction.ops_compacted,
+            oplog_bytes_before: compaction.bytes_before,
+            oplog_bytes_after: compaction.bytes_after,
+            oplog_bytes_reclaimed: compaction.bytes_reclaimed,
+            archives_pruned: to_u64(archives_to_prune.len()),
+            archive_bytes_pruned: archive_bytes_planned,
         });
     }
 
@@ -306,6 +348,13 @@ fn gc_repo_with_key_store(
         store.remove_files(&discarded_paths)?
     };
 
+    let archive_paths: Vec<PathBuf> = archives_to_prune.into_iter().map(|(p, _)| p).collect();
+    let archive_stats = if archive_paths.is_empty() {
+        Default::default()
+    } else {
+        store.remove_files(&archive_paths)?
+    };
+
     let (metadata_bytes_after, metadata_files_after) = dir_usage(repo.dir())?;
 
     Ok(GcSummary {
@@ -332,6 +381,12 @@ fn gc_repo_with_key_store(
         guard_blocked,
         blocking_orphans,
         rescued_revision,
+        oplog_ops_compacted: compaction.ops_compacted,
+        oplog_bytes_before: compaction.bytes_before,
+        oplog_bytes_after: compaction.bytes_after,
+        oplog_bytes_reclaimed: compaction.bytes_reclaimed,
+        archives_pruned: archive_stats.files_removed,
+        archive_bytes_pruned: archive_stats.bytes_removed,
     })
 }
 
@@ -695,6 +750,20 @@ pub fn render(summary: &GcSummary) -> String {
             total_removable_files,
             total_removable_bytes,
         );
+        if summary.oplog_ops_compacted > 0 {
+            let _ = writeln!(
+                out,
+                "oplog: would compact {} operations into a checkpoint ({} bytes currently)",
+                summary.oplog_ops_compacted, summary.oplog_bytes_before,
+            );
+        }
+        if summary.archives_pruned > 0 {
+            let _ = writeln!(
+                out,
+                "oplog-archive: would prune {} archived prefix(es) ({} bytes)",
+                summary.archives_pruned, summary.archive_bytes_pruned,
+            );
+        }
         if summary.guard_blocked {
             let _ = writeln!(
                 out,
@@ -727,6 +796,23 @@ pub fn render(summary: &GcSummary) -> String {
             summary.metadata_files_before,
             summary.metadata_files_after,
         );
+        if summary.oplog_ops_compacted > 0 {
+            let _ = writeln!(
+                out,
+                "oplog: compacted {} operations ({} -> {} bytes, reclaimed {} bytes)",
+                summary.oplog_ops_compacted,
+                summary.oplog_bytes_before,
+                summary.oplog_bytes_after,
+                summary.oplog_bytes_reclaimed,
+            );
+        }
+        if summary.archives_pruned > 0 {
+            let _ = writeln!(
+                out,
+                "oplog-archive: pruned {} archived prefix(es) ({} bytes)",
+                summary.archives_pruned, summary.archive_bytes_pruned,
+            );
+        }
         if let Some(rev) = &summary.rescued_revision {
             let _ = writeln!(
                 out,
@@ -792,6 +878,12 @@ pub(crate) fn write_summary_json<S: json::JsonSink>(
             }
         });
         obj.field_opt_str("rescued_revision", summary.rescued_revision.as_deref());
+        obj.field_u64("oplog_ops_compacted", summary.oplog_ops_compacted);
+        obj.field_u64("oplog_bytes_before", summary.oplog_bytes_before);
+        obj.field_u64("oplog_bytes_after", summary.oplog_bytes_after);
+        obj.field_u64("oplog_bytes_reclaimed", summary.oplog_bytes_reclaimed);
+        obj.field_u64("archives_pruned", summary.archives_pruned);
+        obj.field_u64("archive_bytes_pruned", summary.archive_bytes_pruned);
     });
 }
 
@@ -872,6 +964,24 @@ pub fn summary_json(summary: &GcSummary) -> Json {
                 Some(rev) => Json::text(rev),
                 None => Json::Null,
             },
+        ),
+        (
+            "oplog_ops_compacted",
+            Json::Number(summary.oplog_ops_compacted),
+        ),
+        (
+            "oplog_bytes_before",
+            Json::Number(summary.oplog_bytes_before),
+        ),
+        ("oplog_bytes_after", Json::Number(summary.oplog_bytes_after)),
+        (
+            "oplog_bytes_reclaimed",
+            Json::Number(summary.oplog_bytes_reclaimed),
+        ),
+        ("archives_pruned", Json::Number(summary.archives_pruned)),
+        (
+            "archive_bytes_pruned",
+            Json::Number(summary.archive_bytes_pruned),
         ),
     ])
 }

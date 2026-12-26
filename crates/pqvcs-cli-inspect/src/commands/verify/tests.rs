@@ -62,12 +62,17 @@ fn operation_shape_rejects_each_malformed_operation_class() {
         (
             operation(op_type::INIT, vec![], ids(1..=2), None, None),
             1,
-            "init must be the first operation, and only the first",
+            "init or checkpoint must be the first operation, and only the first",
+        ),
+        (
+            operation(op_type::CHECKPOINT, vec![], ids(1..=2), None, None),
+            1,
+            "init or checkpoint must be the first operation, and only the first",
         ),
         (
             operation(op_type::SNAPSHOT, ids(1..=1), ids(2..=3), None, None),
             0,
-            "init must be the first operation, and only the first",
+            "init or checkpoint must be the first operation, and only the first",
         ),
         (
             operation(op_type::SNAPSHOT, vec![], ids(2..=3), None, None),

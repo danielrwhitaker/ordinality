@@ -34,6 +34,7 @@ use super::frames::{self, AppendState, Frame, OpenReport, ReadReport, TailRule, 
 use super::index_out_of_range;
 use crate::encoding::Canonical;
 use crate::error::KernelError;
+use crate::hash::HashAlgorithm;
 use crate::record::{LocalOperationRecord, Payload, SignedRecord, StoredRecord};
 use crate::regular_file;
 
@@ -484,6 +485,266 @@ impl OpLogFile {
         self.frames.is_empty()
     }
 
+    /// Frame `(offset, len)` table for every acknowledged frame in log order.
+    #[doc(hidden)]
+    pub fn frames(&self) -> &[Frame] {
+        &self.frames
+    }
+
+    /// Byte offset immediately after the last acknowledged frame.
+    #[doc(hidden)]
+    pub fn end_offset(&self) -> u64 {
+        self.end
+    }
+
+    /// Validates a single frame at `frame` in `file` and checks that its signed
+    /// payload digest matches `expected_digest` under `alg`.
+    fn validate_cached_endpoint(
+        file: &File,
+        frame: Frame,
+        index: u64,
+        alg: HashAlgorithm,
+        expected_digest: &[u8],
+    ) -> bool {
+        let mut buf = Vec::new();
+        let body = {
+            #[cfg(unix)]
+            {
+                frames::read_frame_at_into(file, &mut buf, frame.offset, index, frame.len)
+            }
+            #[cfg(not(unix))]
+            {
+                let mut f = file;
+                if f.seek(SeekFrom::Start(frame.offset)).is_err() {
+                    return false;
+                }
+                frames::read_frame_into(&mut f, &mut buf, index, frame.len)
+            }
+        };
+        let Ok(body) = body else {
+            return false;
+        };
+        let Ok((payload, _)) =
+            StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+        else {
+            return false;
+        };
+        alg.digest(payload).as_slice() == expected_digest
+    }
+
+    /// Opens `.ord/oplog` for writing using pre-cached `frames` up to
+    /// `cached_end`, validating frame 0 and the last cached frame in O(1)
+    /// before streaming only tail frames appended after `cached_end`.
+    ///
+    /// Returns `Ok(None)` when the on-disk file does not match the cached
+    /// prefix (for example after compaction or truncation), signalling the
+    /// caller to fall back to [`open_and_stream`](Self::open_and_stream).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub fn open_from_cached_and_stream<E>(
+        path: impl AsRef<Path>,
+        mut cached_frames: Vec<Frame>,
+        cached_end: u64,
+        alg: HashAlgorithm,
+        first_op_digest: &[u8],
+        last_op_digest: &[u8],
+        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<Option<(Self, OpenReport, Option<E>)>, KernelError> {
+        if cached_frames.is_empty() || cached_end == 0 {
+            return Ok(None);
+        }
+        let path = path.as_ref().to_path_buf();
+        let file = regular_file::open(&path, true)?;
+        let file_len = file.metadata()?.len();
+        if file_len < cached_end {
+            return Ok(None);
+        }
+        let Some(&first_frame) = cached_frames.first() else {
+            return Ok(None);
+        };
+        let Some(&last_frame) = cached_frames.last() else {
+            return Ok(None);
+        };
+        let last_idx = u64::try_from(cached_frames.len().saturating_sub(1)).unwrap_or(u64::MAX);
+        if !Self::validate_cached_endpoint(&file, first_frame, 0, alg, first_op_digest) {
+            return Ok(None);
+        }
+        if cached_frames.len() > 1
+            && !Self::validate_cached_endpoint(&file, last_frame, last_idx, alg, last_op_digest)
+        {
+            return Ok(None);
+        }
+        if file_len == cached_end {
+            return Ok(Some((
+                Self {
+                    path,
+                    file: Some(file),
+                    writable: true,
+                    frames: cached_frames,
+                    end: cached_end,
+                    append_state: AppendState::default(),
+                },
+                OpenReport {
+                    discarded_tail_bytes: 0,
+                    discarded_tail_offset: cached_end,
+                    sidecar: None,
+                },
+                None,
+            )));
+        }
+        let mut position = cached_frames.len();
+        let start_index = u64::try_from(position).unwrap_or(u64::MAX);
+        let mut first_err: Option<E> = None;
+        let opened = frames::open_file_from_offset(
+            file,
+            &path,
+            STRICT_TAIL_RULE,
+            cached_end,
+            start_index,
+            |body| {
+                let (payload, decoded) =
+                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+                        .ok()?;
+                if first_err.is_none()
+                    && let Err(err) = visit(position, payload, decoded.record)
+                {
+                    first_err = Some(err);
+                }
+                position = position.saturating_add(1);
+                Some(())
+            },
+        )?;
+        cached_frames.extend(opened.frames);
+        Ok(Some((
+            Self {
+                path,
+                file: Some(opened.file),
+                writable: true,
+                frames: cached_frames,
+                end: opened.end,
+                append_state: AppendState::default(),
+            },
+            opened.report,
+            first_err,
+        )))
+    }
+
+    /// Read-only counterpart to [`open_from_cached_and_stream`](Self::open_from_cached_and_stream).
+    /// Never creates, writes, or truncates `.ord/oplog`.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub fn open_read_only_from_cached_and_stream<E>(
+        path: impl AsRef<Path>,
+        mut cached_frames: Vec<Frame>,
+        cached_end: u64,
+        alg: HashAlgorithm,
+        first_op_digest: &[u8],
+        last_op_digest: &[u8],
+        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<Option<(Self, ReadReport, Option<E>)>, KernelError> {
+        if cached_frames.is_empty() || cached_end == 0 {
+            return Ok(None);
+        }
+        let path = path.as_ref().to_path_buf();
+        let file = regular_file::open(&path, false)?;
+        let file_len = file.metadata()?.len();
+        if file_len < cached_end {
+            return Ok(None);
+        }
+        let Some(&first_frame) = cached_frames.first() else {
+            return Ok(None);
+        };
+        let Some(&last_frame) = cached_frames.last() else {
+            return Ok(None);
+        };
+        let last_idx = u64::try_from(cached_frames.len().saturating_sub(1)).unwrap_or(u64::MAX);
+        if !Self::validate_cached_endpoint(&file, first_frame, 0, alg, first_op_digest) {
+            return Ok(None);
+        }
+        if cached_frames.len() > 1
+            && !Self::validate_cached_endpoint(&file, last_frame, last_idx, alg, last_op_digest)
+        {
+            return Ok(None);
+        }
+        if file_len == cached_end {
+            return Ok(Some((
+                Self {
+                    path,
+                    file: Some(file),
+                    writable: false,
+                    frames: cached_frames,
+                    end: cached_end,
+                    append_state: AppendState::default(),
+                },
+                ReadReport {
+                    unrecovered_tail_bytes: 0,
+                    unrecovered_tail_offset: cached_end,
+                },
+                None,
+            )));
+        }
+        let mut position = cached_frames.len();
+        let start_index = u64::try_from(position).unwrap_or(u64::MAX);
+        let mut first_err: Option<E> = None;
+        let read = frames::read_file_from_offset(
+            file,
+            STRICT_TAIL_RULE,
+            cached_end,
+            start_index,
+            |body| {
+                let (payload, decoded) =
+                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+                        .ok()?;
+                if first_err.is_none()
+                    && let Err(err) = visit(position, payload, decoded.record)
+                {
+                    first_err = Some(err);
+                }
+                position = position.saturating_add(1);
+                Some(())
+            },
+        )?;
+        cached_frames.extend(read.frames);
+        Ok(Some((
+            Self {
+                path,
+                file: Some(read.file),
+                writable: false,
+                frames: cached_frames,
+                end: read.report.unrecovered_tail_offset,
+                append_state: AppendState::default(),
+            },
+            read.report,
+            first_err,
+        )))
+    }
+
+    /// Validates and encodes a single `StoredRecord` into a framed oplog byte
+    /// sequence (`u32 BE len || body || u32 BE CRC32C`), suitable for writing
+    /// a compacted oplog file starting with a `CHECKPOINT` frame.
+    #[doc(hidden)]
+    pub fn encode_frame_record(record: &StoredRecord) -> Result<Vec<u8>, KernelError> {
+        let body = record.encode()?;
+        if body.len() > MAX_OP_RECORD {
+            return Err(KernelError::InvalidParams(
+                "operation record is longer than 64 KiB",
+            ));
+        }
+        if validate_operation(&body).is_none() {
+            return Err(KernelError::InvalidParams(
+                "not a stored local operation record",
+            ));
+        }
+        frames::encode_frame(&body).map(|(frame, _)| frame)
+    }
+
+    /// Decodes an in-memory sequence of complete oplog frames (such as a
+    /// decompressed archived oplog prefix) into [`DecodedOpLogEntry`] values.
+    #[doc(hidden)]
+    pub fn scan_bytes_decoded(bytes: &[u8]) -> Result<Vec<DecodedOpLogEntry>, KernelError> {
+        frames::scan_slice(bytes, decode_signed_operation_entry)
+    }
+
     fn read_frame_body<'a>(
         &self,
         position: usize,
@@ -574,4 +835,71 @@ impl<F: FnMut(&File) -> io::Result<()>> frames::AppendIo for CustomSyncFile<'_, 
         self.rolling_back = true;
         frames::AppendIo::truncate(self.file, len)
     }
+}
+
+/// Magic header for compressed `.ord/oplog-archive/*.oplog.lz4` segments.
+const OPLOG_ARCHIVE_MAGIC: &[u8; 8] = b"ORDARC\x00\x01";
+
+/// Maximum uncompressed size of a single archived oplog segment (512 MiB).
+const MAX_OPLOG_ARCHIVE_UNCOMPRESSED: usize = 512 * 1024 * 1024;
+
+/// Computes the Castagnoli CRC32C checksum of `bytes`.
+#[doc(hidden)]
+pub fn crc32c_bytes(bytes: &[u8]) -> u32 {
+    crc32c::crc32c(bytes)
+}
+
+/// Compresses raw framed oplog prefix bytes into a checksummed LZ4 archive
+/// (`ORDARC\0\x01 || u64 LE raw_len || u32 LE crc32c(raw) || lz4_block`).
+#[doc(hidden)]
+pub fn encode_oplog_archive(raw_prefix: &[u8]) -> Result<Vec<u8>, KernelError> {
+    if raw_prefix.len() > MAX_OPLOG_ARCHIVE_UNCOMPRESSED {
+        return Err(KernelError::InvalidParams(
+            "oplog archive prefix exceeds maximum size",
+        ));
+    }
+    let raw_len = u64::try_from(raw_prefix.len())
+        .map_err(|_| KernelError::InvalidParams("oplog archive length overflow"))?;
+    let crc = crc32c::crc32c(raw_prefix);
+    let compressed = lz4_flex::block::compress(raw_prefix);
+    let mut out = Vec::with_capacity(
+        OPLOG_ARCHIVE_MAGIC
+            .len()
+            .saturating_add(12)
+            .saturating_add(compressed.len()),
+    );
+    out.extend_from_slice(OPLOG_ARCHIVE_MAGIC);
+    out.extend_from_slice(&raw_len.to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&compressed);
+    Ok(out)
+}
+
+/// Decompresses and CRC32C-verifies an archive created by [`encode_oplog_archive`].
+#[doc(hidden)]
+pub fn decode_oplog_archive(archive: &[u8]) -> Result<Vec<u8>, KernelError> {
+    let Some((magic, rest)) = archive.split_first_chunk::<8>() else {
+        return Err(KernelError::Corrupt { index: 0 });
+    };
+    if magic != OPLOG_ARCHIVE_MAGIC {
+        return Err(KernelError::Corrupt { index: 0 });
+    }
+    let Some((len_bytes, rest)) = rest.split_first_chunk::<8>() else {
+        return Err(KernelError::Corrupt { index: 0 });
+    };
+    let Some((crc_bytes, compressed)) = rest.split_first_chunk::<4>() else {
+        return Err(KernelError::Corrupt { index: 0 });
+    };
+    let raw_len = usize::try_from(u64::from_le_bytes(*len_bytes))
+        .map_err(|_| KernelError::Corrupt { index: 0 })?;
+    if raw_len > MAX_OPLOG_ARCHIVE_UNCOMPRESSED {
+        return Err(KernelError::Corrupt { index: 0 });
+    }
+    let expected_crc = u32::from_le_bytes(*crc_bytes);
+    let raw = lz4_flex::block::decompress(compressed, raw_len)
+        .map_err(|_| KernelError::Corrupt { index: 0 })?;
+    if raw.len() != raw_len || crc32c::crc32c(&raw) != expected_crc {
+        return Err(KernelError::Corrupt { index: 0 });
+    }
+    Ok(raw)
 }

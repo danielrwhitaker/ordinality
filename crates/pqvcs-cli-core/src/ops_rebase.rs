@@ -6,12 +6,12 @@ use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::OpLogFile;
-use pqvcs_kernel::record::LocalOperationRecord;
+use pqvcs_kernel::record::{op_type, LocalOperationRecord};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
-use crate::ops::{read_git_sync, IndexData, OpIndex, PendingOp};
+use crate::ops::{read_checkpoint, read_git_sync, IndexData, OpIndex, PendingOp};
 use crate::repo::Repo;
 
 pub(crate) fn apply_streamed_op(
@@ -28,15 +28,20 @@ pub(crate) fn apply_streamed_op(
     if op.outputs.is_empty() {
         return Err(corrupt().into());
     }
+    if op.operation_type == op_type::CHECKPOINT && position != 0 {
+        return Err(corrupt().into());
+    }
     let id = ObjectId::of_encoded(alg, payload);
-    let git_sync = read_git_sync(repo, &op).map_err(|e| match e {
+    let map_replay_err = |e: KernelError| match e {
         KernelError::Decode(_)
         | KernelError::NotFound(_)
         | KernelError::Integrity(_)
         | KernelError::InvalidParams(_) => corrupt(),
         other => other,
-    })?;
-    index.apply(id, op, git_sync);
+    };
+    let git_sync = read_git_sync(repo, &op).map_err(map_replay_err)?;
+    let checkpoint = read_checkpoint(repo, &op).map_err(map_replay_err)?;
+    index.apply(id, op, git_sync, checkpoint);
     Ok(())
 }
 
@@ -104,6 +109,7 @@ impl OpIndex {
         self.log = log;
         self.index = index;
         self.log_file_len = current_len;
+        crate::ops_cache::write_cache(repo, self.log.frames(), self.log.end_offset(), &self.index);
         Ok(true)
     }
 }

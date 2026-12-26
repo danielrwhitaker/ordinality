@@ -21,8 +21,8 @@
 //! breaks the chain. [`previous_operation_hash`] computes it.
 
 use crate::crypto::KeyId;
-use crate::encoding::{Decoder, DomainTag, Encoder};
-use crate::error::DecodeError;
+use crate::encoding::{Canonical, Decoder, DomainTag, Encoder};
+use crate::error::{DecodeError, KernelError};
 use crate::hash::{HashAlgorithm, ObjectId};
 use crate::record::action::{
     check_agent_fields, decode_key_id, decode_object_ids, encode_agent_fields,
@@ -140,6 +140,149 @@ pub mod op_type {
     pub const STASH_POP: u64 = 23;
     /// 24: `ord stash drop`.
     pub const STASH_DROP: u64 = 24;
+    /// 25: `ord gc` oplog compaction checkpoint.
+    pub const CHECKPOINT: u64 = 25;
+}
+
+/// Canonical manifest object anchored by a device-signed `op_type::CHECKPOINT`
+/// operation (`pqvcs/oplog-checkpoint/v1`).
+///
+/// Captures the exact state at the end of a compacted operation-log prefix:
+/// the active `View`, each signer's prior `Op_Log_Head_Hash`, all Git sync
+/// entries accumulated up to the checkpoint, the hash of the raw archived
+/// prefix bytes, and the cumulative number of compacted operations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpLogCheckpoint {
+    /// Active `View` Object_ID at the checkpoint boundary.
+    pub view: ObjectId,
+    /// Per-signer `Op_Log_Head_Hash` at the end of the compacted prefix,
+    /// strictly sorted by `KeyId` bytes.
+    pub signer_heads: Vec<(KeyId, Vec<u8>)>,
+    /// Accumulated `(operation_type, Git_Sync_Record Object_ID)` pairs from
+    /// the compacted prefix, in log order.
+    pub git_sync_entries: Vec<(u64, ObjectId)>,
+    /// Digest of the raw uncompressed framed oplog bytes of the compacted
+    /// prefix under the repository's hash algorithm.
+    pub archived_prefix_hash: Vec<u8>,
+    /// Cumulative number of compacted operations represented by this checkpoint.
+    pub compacted_ops: u64,
+}
+
+impl OpLogCheckpoint {
+    /// Looks up a signer's prior `Op_Log_Head_Hash` recorded in this checkpoint.
+    pub fn signer_head(&self, signer: &KeyId) -> Option<&[u8]> {
+        self.signer_heads
+            .binary_search_by(|(k, _)| k.as_bytes().cmp(signer.as_bytes()))
+            .ok()
+            .and_then(|idx| self.signer_heads.get(idx))
+            .map(|(_, h)| h.as_slice())
+    }
+
+    /// Returns the latest `Git_Sync_Record` Object_ID recorded in this checkpoint, if any.
+    pub fn latest_git_sync(&self) -> Option<&ObjectId> {
+        self.git_sync_entries.last().map(|(_, id)| id)
+    }
+}
+
+impl Canonical for OpLogCheckpoint {
+    const TAG: DomainTag = DomainTag::OPLOG_CHECKPOINT;
+
+    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+        // Validate strict sorting of signer_heads and valid git_sync_entries.
+        for pair in self.signer_heads.windows(2) {
+            let Some([(a, _), (b, _)]) = Some(pair) else {
+                continue;
+            };
+            if a.as_bytes() >= b.as_bytes() {
+                return Err(KernelError::InvalidParams(
+                    "checkpoint signer_heads must be strictly sorted by KeyId",
+                ));
+            }
+        }
+        for (_, head) in &self.signer_heads {
+            if head.is_empty() {
+                return Err(KernelError::InvalidParams(
+                    "checkpoint signer head hash must be non-empty",
+                ));
+            }
+        }
+        for &(op_t, _) in &self.git_sync_entries {
+            if !matches!(op_t, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
+                return Err(KernelError::InvalidParams(
+                    "checkpoint git_sync_entries must only contain GIT_IMPORT or GIT_EXPORT",
+                ));
+            }
+        }
+        if self.archived_prefix_hash.is_empty() {
+            return Err(KernelError::InvalidParams(
+                "checkpoint archived_prefix_hash must be non-empty",
+            ));
+        }
+        let mut e = Encoder::new(Self::TAG);
+        self.view.encode_into(&mut e);
+        e.list(&self.signer_heads, |e, (key_id, head)| {
+            e.bytes(key_id.as_bytes());
+            e.bytes(head);
+        });
+        e.list(&self.git_sync_entries, |e, (op_t, sync_id)| {
+            e.u64(*op_t);
+            sync_id.encode_into(e);
+        });
+        e.bytes(&self.archived_prefix_hash);
+        e.u64(self.compacted_ops);
+        e.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut d = Decoder::new(bytes, Self::TAG)?;
+        let view = ObjectId::decode_from(&mut d)?;
+        let head_item_min = Decoder::MIN_BYTES_LEN.saturating_mul(2);
+        let signer_heads = d.list(head_item_min, |d| {
+            let key_id = decode_key_id(d, "checkpoint signer key id")?;
+            let head = d.bytes()?.to_vec();
+            if head.is_empty() {
+                return Err(DecodeError::InvalidValue {
+                    field: "checkpoint signer head hash",
+                });
+            }
+            Ok((key_id, head))
+        })?;
+        for pair in signer_heads.windows(2) {
+            if let [(a, _), (b, _)] = pair
+                && a.as_bytes() >= b.as_bytes()
+            {
+                return Err(DecodeError::InvalidValue {
+                    field: "checkpoint signer_heads order",
+                });
+            }
+        }
+        let sync_item_min = Decoder::MIN_U64_LEN.saturating_add(ObjectId::MIN_ENCODED_LEN);
+        let git_sync_entries = d.list(sync_item_min, |d| {
+            let op_t = d.u64()?;
+            if !matches!(op_t, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
+                return Err(DecodeError::InvalidValue {
+                    field: "checkpoint git sync operation type",
+                });
+            }
+            let sync_id = ObjectId::decode_from(d)?;
+            Ok((op_t, sync_id))
+        })?;
+        let archived_prefix_hash = d.bytes()?.to_vec();
+        if archived_prefix_hash.is_empty() {
+            return Err(DecodeError::InvalidValue {
+                field: "checkpoint archived prefix hash",
+            });
+        }
+        let compacted_ops = d.u64()?;
+        d.finish()?;
+        Ok(Self {
+            view,
+            signer_heads,
+            git_sync_entries,
+            archived_prefix_hash,
+            compacted_ops,
+        })
+    }
 }
 
 /// The Op_ID of `op`: `alg` applied to its signed payload only, written as an
