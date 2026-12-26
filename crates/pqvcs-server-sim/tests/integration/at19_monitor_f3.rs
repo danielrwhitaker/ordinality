@@ -2,9 +2,6 @@
 //! SV06-SV20: exact recovery, fork-halt independence, stale-cutoff independence,
 //! durable reopen validation and deterministic refusal seams.
 
-use crate::common::monitor_f3::{
-    bootstrap, hex, key, native_digest, observation, path, paths, typed_id, F3Fixture,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::storage::{
     FenceToken, PublishMode, PublishReceipt, StorageFs, StorageObjectMetadata, StoragePath,
@@ -12,6 +9,9 @@ use pqvcs_server_foundation::storage::{
 use pqvcs_server_hosted::monitor_f3::{F3AlertStatus, IndependentMonitorF3, MonitorF3Error};
 use pqvcs_server_ops::fork_evidence::{ForkEvidence, NestedHead, NestedLookup, MAX_ORIGIN_BYTES};
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
+use pqvcs_server_sim_test_support::monitor_f3::{
+    bootstrap, hex, key, native_digest, observation, path, paths, typed_id, F3Fixture,
+};
 
 fn evidence(fill: u8) -> Vec<u8> {
     let mut out = b"exact signed monitor evidence".to_vec();
@@ -224,7 +224,7 @@ impl StorageFs for MutatingOpen<'_> {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.inner.sync_dir(path)
@@ -254,14 +254,14 @@ impl StorageFs for PositiveShortRead<'_> {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.inner.sync_dir(path)
     }
 }
 
-type SharedSimFs = crate::common::SharedStorage<SimFs>;
+type SharedSimFs = pqvcs_server_sim_test_support::SharedStorage<SimFs>;
 
 struct ObjectLimit {
     inner: SimFs,
@@ -283,7 +283,7 @@ impl StorageFs for ObjectLimit {
         self.max_object_bytes
     }
 
-    crate::common::storage::delegate_storage_fs!(read_at => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(read_at => self.inner);
 
     fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
         self.inner.stat(path)
@@ -457,7 +457,7 @@ fn sv10_reopen_requires_exact_pin_and_uncorrupted_referenced_alert_object() {
         "m4/sv10/alerts/sha384/{}.bin",
         hex(&alert_id.digest)
     ));
-    let corrupted = crate::common::stop_observation::CorruptRead {
+    let corrupted = pqvcs_server_sim_test_support::stop_observation::CorruptRead {
         inner: &mut fs,
         path: alert_path,
         offset: 40,

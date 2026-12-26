@@ -7,7 +7,7 @@ mod unix_pr_tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
-    use crate::cli_git_colocate::{git_ok, ord_command};
+    use pqvcs_cli_test_support::git::{git_ok, ord_command};
     use pqvcs_cli_test_support::git::{git_text, init_git, ok_ord_in_process};
     use pqvcs_cli_test_support::{shared_keys, stdout, OrdHarness, TestDir};
 
