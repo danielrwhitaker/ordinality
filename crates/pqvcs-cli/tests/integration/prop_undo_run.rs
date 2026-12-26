@@ -23,11 +23,11 @@ use pqvcs_kernel::history::{Change, ChangeId, Tree, View};
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::reference::undo_run_model::{
-    Conflict as ModelConflict, FileState, OpKind, ResultTree, Side, UndoRunModel,
-};
 use pqvcs_cli_test_support::fixture::{
     disk_files as read_disk_files, tree_in_view as read_tree_in_view, DiskSkip,
+};
+use pqvcs_cli_test_support::reference::undo_run_model::{
+    Conflict as ModelConflict, FileState, OpKind, ResultTree, Side, UndoRunModel,
 };
 use pqvcs_cli_test_support::{
     self as common, agent_signer_with_key, inspect_read_only, key_store, load_view, run_ok,

@@ -486,6 +486,271 @@ fn git_commit_s_and_verify_commit_succeed_for_default_and_strict_profiles() {
 }
 
 #[test]
+fn forged_third_party_revocation_fails_closed_until_authority_is_pinned() {
+    let tool = Tool::new("revocation-signer-authz");
+    let victim_key = tool.dir().join("victim.key");
+    let attacker_key = tool.dir().join("attacker.key");
+    let forged_manifest = tool.dir().join("forged-revocations.json");
+    let artifact = tool.dir().join("release.bin");
+    fs::write(&artifact, b"release payload bytes").unwrap();
+
+    let victim_keygen = tool.run([
+        "keygen",
+        "--profile",
+        "default",
+        "--out",
+        victim_key.to_str().unwrap(),
+    ]);
+    assert!(victim_keygen.status.success());
+    let victim_id = extract_key_id(&String::from_utf8_lossy(&victim_keygen.stdout));
+
+    let attacker_keygen = tool.run([
+        "keygen",
+        "--profile",
+        "default",
+        "--out",
+        attacker_key.to_str().unwrap(),
+    ]);
+    assert!(attacker_keygen.status.success());
+    let attacker_id = extract_key_id(&String::from_utf8_lossy(&attacker_keygen.stdout));
+
+    // Victim signs an artifact and a git commit payload.
+    assert!(tool
+        .run([
+            "sign",
+            "--key-file",
+            victim_key.to_str().unwrap(),
+            artifact.to_str().unwrap(),
+        ])
+        .status
+        .success());
+
+    let commit_payload =
+        b"tree 0000000000000000000000000000000000000000\nauthor Victim <v@example.com> 1750000000 +0000\n\nrelease\n";
+    let mut sign_child = tool
+        .command([
+            "git-signer",
+            "--key-file",
+            victim_key.to_str().unwrap(),
+            "--status-fd=2",
+            "-bsau",
+            "Victim <v@example.com>",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sign_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(commit_payload)
+        .unwrap();
+    let sign_out = sign_child.wait_with_output().unwrap();
+    assert!(sign_out.status.success());
+    let sig_file = tool.dir().join("commit.asc");
+    fs::write(&sig_file, &sign_out.stdout).unwrap();
+
+    // Attacker (or separate admin key) signs a revocation targeting victim_id.
+    let forge = tool.run([
+        "key",
+        "revoke",
+        "--key-file",
+        attacker_key.to_str().unwrap(),
+        "--target-key",
+        &victim_id,
+        "--replacement-key",
+        &attacker_id,
+        "--reason",
+        "forged_revocation_canary",
+        "--out",
+        forged_manifest.to_str().unwrap(),
+    ]);
+    assert!(
+        forge.status.success(),
+        "{}",
+        String::from_utf8_lossy(&forge.stderr)
+    );
+
+    // 1. `verify` without `--revocation-authority` must reject the manifest as unauthorized,
+    //    NOT report "key revoked".
+    let verify_forged = tool.run([
+        "verify",
+        "--key",
+        &victim_id,
+        "--revocation-file",
+        forged_manifest.to_str().unwrap(),
+        artifact.to_str().unwrap(),
+    ]);
+    assert_eq!(verify_forged.status.code(), Some(1));
+    let verify_err = String::from_utf8_lossy(&verify_forged.stderr);
+    assert!(
+        verify_err.contains("revocation manifest"),
+        "stderr={verify_err}"
+    );
+    assert!(
+        verify_err.contains("unauthorized revocation signer"),
+        "stderr={verify_err}"
+    );
+    assert!(!verify_err.contains("key revoked"), "stderr={verify_err}");
+
+    // JSON mode must report revocation_manifest_error, not key_revoked.
+    let verify_forged_json = tool.run([
+        "--json",
+        "verify",
+        "--key",
+        &victim_id,
+        "--revocation-file",
+        forged_manifest.to_str().unwrap(),
+        artifact.to_str().unwrap(),
+    ]);
+    assert_eq!(verify_forged_json.status.code(), Some(1));
+    let verify_json_err = String::from_utf8_lossy(&verify_forged_json.stderr);
+    assert!(
+        verify_json_err.contains("\"kind\":\"revocation_manifest_error\""),
+        "stderr={verify_json_err}"
+    );
+    assert!(
+        !verify_json_err.contains("\"kind\":\"key_revoked\""),
+        "stderr={verify_json_err}"
+    );
+
+    // 2. `verify` WITH `--revocation-authority <ADMIN_ID>` trusts the authority entry
+    //    and reports `key revoked`.
+    let verify_pinned = tool.run([
+        "verify",
+        "--key",
+        &victim_id,
+        "--revocation-file",
+        forged_manifest.to_str().unwrap(),
+        "--revocation-authority",
+        &attacker_id,
+        artifact.to_str().unwrap(),
+    ]);
+    assert_eq!(verify_pinned.status.code(), Some(1));
+    let verify_pinned_err = String::from_utf8_lossy(&verify_pinned.stderr);
+    assert!(
+        verify_pinned_err.contains("key revoked"),
+        "stderr={verify_pinned_err}"
+    );
+    assert!(
+        verify_pinned_err.contains("forged_revocation_canary"),
+        "stderr={verify_pinned_err}"
+    );
+
+    // 3. `git-signer --verify` without authority pinning must fail closed with
+    //    revocation-manifest-error, NOT report "key revoked".
+    let mut git_forged = tool
+        .command([
+            "git-signer",
+            "--pin",
+            &victim_id,
+            "--revocation-file",
+            forged_manifest.to_str().unwrap(),
+            "--status-fd=1",
+            "--verify",
+            sig_file.to_str().unwrap(),
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    git_forged
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(commit_payload)
+        .unwrap();
+    let git_forged_out = git_forged.wait_with_output().unwrap();
+    assert_eq!(git_forged_out.status.code(), Some(1));
+    let git_forged_stdout = String::from_utf8_lossy(&git_forged_out.stdout);
+    let git_forged_stderr = String::from_utf8_lossy(&git_forged_out.stderr);
+    assert!(
+        git_forged_stdout.contains("revocation-manifest-error"),
+        "stdout={git_forged_stdout}"
+    );
+    assert!(
+        git_forged_stderr.contains("unauthorized revocation signer"),
+        "stderr={git_forged_stderr}"
+    );
+    assert!(
+        !git_forged_stderr.contains("key revoked"),
+        "stderr={git_forged_stderr}"
+    );
+
+    // 4. `git-signer --verify` WITH `--revocation-authority` accepts the authority entry
+    //    and rejects the commit as `key revoked`.
+    let mut git_pinned_flag = tool
+        .command([
+            "git-signer",
+            "--pin",
+            &victim_id,
+            "--revocation-file",
+            forged_manifest.to_str().unwrap(),
+            "--revocation-authority",
+            &attacker_id,
+            "--status-fd=1",
+            "--verify",
+            sig_file.to_str().unwrap(),
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    git_pinned_flag
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(commit_payload)
+        .unwrap();
+    let git_pinned_flag_out = git_pinned_flag.wait_with_output().unwrap();
+    assert_eq!(git_pinned_flag_out.status.code(), Some(1));
+    let git_pinned_flag_stderr = String::from_utf8_lossy(&git_pinned_flag_out.stderr);
+    assert!(
+        git_pinned_flag_stderr.contains("key revoked"),
+        "stderr={git_pinned_flag_stderr}"
+    );
+
+    // 5. `git-signer --verify` WITH `PQVCS_REVOCATION_AUTHORITIES` env var also accepts it.
+    let mut git_pinned_env = tool
+        .command([
+            "git-signer",
+            "--pin",
+            &victim_id,
+            "--revocation-file",
+            forged_manifest.to_str().unwrap(),
+            "--status-fd=1",
+            "--verify",
+            sig_file.to_str().unwrap(),
+            "-",
+        ])
+        .env("PQVCS_REVOCATION_AUTHORITIES", &attacker_id)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    git_pinned_env
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(commit_payload)
+        .unwrap();
+    let git_pinned_env_out = git_pinned_env.wait_with_output().unwrap();
+    assert_eq!(git_pinned_env_out.status.code(), Some(1));
+    let git_pinned_env_stderr = String::from_utf8_lossy(&git_pinned_env_out.stderr);
+    assert!(
+        git_pinned_env_stderr.contains("key revoked"),
+        "stderr={git_pinned_env_stderr}"
+    );
+}
+
+#[test]
 fn git_signer_unpinned_verify_uses_existing_laptop_key_and_is_read_only() {
     let payload =
         b"tree 0000000000000000000000000000000000000000\nauthor Dev <dev@example.com> 1750000000 +0000\n\nhello\n";

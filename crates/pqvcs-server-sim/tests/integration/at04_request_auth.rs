@@ -1,4 +1,4 @@
-use crate::common::FoldHasher;
+use pqvcs_server_sim_test_support::FoldHasher;
 // Feature: m4-server-core, Property AT-04: signed request authentication binds canonical method, route, body, TLS session, principal and epoch before dispatch.
 // Feature: m4-server-core, Property AT-C08: volatile challenge loss at restart refuses replay without lookup while durable nonce redemption survives restart.
 
@@ -24,7 +24,7 @@ use pqvcs_server_sim::{SimEntropy, SimFs, SimStorageOperation};
 
 /// Shared ownership of one simulated filesystem lets independent issuer
 /// instances model a restart without copying private core state.
-type SharedStorage = crate::common::SharedStorage<SimFs>;
+type SharedStorage = pqvcs_server_sim_test_support::SharedStorage<SimFs>;
 
 #[derive(Debug)]
 struct SimRequestVerifier;
@@ -79,7 +79,13 @@ fn append_field(out: &mut Vec<u8>, bytes: &[u8]) {
 }
 
 fn ctx() -> Ctx {
-    crate::common::operations::http_request_ctx([1; 16], [2; 16], Some([3; 16]), [4; 16], 7)
+    pqvcs_server_sim_test_support::operations::http_request_ctx(
+        [1; 16],
+        [2; 16],
+        Some([3; 16]),
+        [4; 16],
+        7,
+    )
 }
 
 fn signer() -> SignedHeader {

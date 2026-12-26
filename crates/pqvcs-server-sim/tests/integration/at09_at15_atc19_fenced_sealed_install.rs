@@ -362,9 +362,9 @@ impl UsageCommitLane for FakeUsage {
     }
 }
 
-pub(crate) use crate::common::prepare::tuple;
+pub(crate) use pqvcs_server_sim_test_support::prepare::tuple;
 
-use crate::common::delivery::frame;
+use pqvcs_server_sim_test_support::delivery::frame;
 
 fn push_b(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -671,7 +671,7 @@ impl RuntimeKeySigner {
 }
 
 impl PresealSigner for RuntimeKeySigner {
-    crate::common::delivery::delegate_recover_preseal!(self.packages);
+    pqvcs_server_sim_test_support::delivery::delegate_recover_preseal!(self.packages);
 
     fn sign_preseal(
         &mut self,
