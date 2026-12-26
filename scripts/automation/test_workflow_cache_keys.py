@@ -433,7 +433,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"):
+        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core_build", "windows_secondary_build"):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -714,7 +714,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"}
+    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core_build", "windows_secondary_build"}
     target_cache_jobs = (
         "linux_build",
         "linux_static",
@@ -722,7 +722,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_build",
         "windows_static",
         "windows_e5",
-        "windows_pr_core",
+        "windows_pr_core_build",
         "windows_secondary_build",
         "macos",
     )

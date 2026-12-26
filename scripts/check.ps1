@@ -14,8 +14,9 @@
 #   -Worker       local static checks plus targeted nextest runs with
 #                 PROPTEST_CASES=16, not full CI (counterpart of check.sh --worker).
 #   -CiBuild      build the workspace nextest archive at -ArchiveFile for
-#                 Windows CI shards (or the FaultTests / NoDefaultTests archive
-#                 when combined with -CiLane FaultTests or NoDefaultTests).
+#                 Windows CI shards (or the PR core archive when combined with
+#                 -CiPrCore, or the FaultTests / NoDefaultTests archive when
+#                 combined with -CiLane FaultTests or NoDefaultTests).
 #   -CiStatic     run the Windows CI static checks (default workspace Clippy
 #                 and scoped secondary Clippy passes; OS-independent
 #                 formatting, cargo-deny, firewall, and Python checks are
@@ -30,7 +31,11 @@
 #   -CiPrCore     build and run core Windows runtime tests for standard pull
 #                 requests (pqvcs-kernel, pqvcs-keystore, pqvcs-sign,
 #                 pqvcs-cli-core, pqvcs-cli-wc, pqvcs-cli-git, pqvcs-cli, and
-#                 pqvcs-proof-verifier) with PROPTEST_CASES=32 by default.
+#                 pqvcs-proof-verifier) with PROPTEST_CASES=32 by default. May
+#                 be combined with -CiBuild, -ArchiveFile, and -TestListJson to
+#                 build a shared PR core archive, or with -CiShard,
+#                 -CiShardCount, -ArchiveFile, and -TestListJson to run a
+#                 weighted archive shard.
 #   -CiLane       run a single Windows CI secondary test suite (FaultTests,
 #                 NoDefaultTests, or E5). FaultTests and NoDefaultTests may also
 #                 be combined with -CiBuild and -ArchiveFile to build a shared
@@ -83,20 +88,24 @@ param(
 )
 
 $isArchiveCapableLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")
+$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore)
 $isLaneArchiveBuild = ($CiBuild -and $isArchiveCapableLane)
 $isShardedLane = (($isArchiveCapableLane -or $CiPrCore) -and $CiShard -ne 0)
 if ($CiBuild -and $CiShard -ne 0) {
     throw "-CiBuild cannot be combined with -CiShard."
 }
+if ($CiPrCore -and $CiLane -ne "") {
+    throw "-CiPrCore cannot be combined with -CiLane."
+}
 $ciModeCount = 0
 if ($CiBuild) { $ciModeCount++ }
 if ($CiStatic) { $ciModeCount++ }
 if ($CiDoctests) { $ciModeCount++ }
-if ($CiPrCore) { $ciModeCount++ }
+if ($CiPrCore -and -not $isPrCoreArchiveBuild) { $ciModeCount++ }
 if ($CiLane -ne "" -and -not $isLaneArchiveBuild) { $ciModeCount++ }
 if ($CiShard -ne 0 -and -not $isShardedLane) { $ciModeCount++ }
 if ($ciModeCount -gt 1) {
-    throw "-CiBuild, -CiStatic, -CiDoctests, -CiPrCore, -CiLane, and -CiShard cannot be combined (except -CiLane FaultTests or NoDefaultTests with -CiBuild or -CiShard)."
+    throw "-CiBuild, -CiStatic, -CiDoctests, -CiPrCore, -CiLane, and -CiShard cannot be combined (except -CiPrCore or -CiLane FaultTests or NoDefaultTests with -CiBuild or -CiShard)."
 }
 if ($CiShard -ne 0 -and $CiShard -gt $CiShardCount) {
     throw "-CiShard ($CiShard) cannot exceed -CiShardCount ($CiShardCount)."
@@ -924,7 +933,7 @@ try {
     }
 
     function Invoke-M7OfflinePreflightProbe {
-        if ($env:CI -and -not $CiBuild -and -not $CiStatic -and -not $CiDoctests -and $CiLane -eq "" -and -not $hadM7OfflineProbeReceipt) {
+        if ($env:CI -and -not $CiBuild -and -not $CiStatic -and -not $CiDoctests -and -not $CiPrCore -and $CiLane -eq "" -and -not $hadM7OfflineProbeReceipt) {
             if ($env:ORD_M6_OFFLINE_RUNNER -eq $offlineRunnerPrefix -or $env:ORD_M5_OFFLINE_RUNNER -eq $offlineRunnerPrefix) {
                 $probeReceiptBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
                 $offlineProbeReceiptPath = Join-Path $probeReceiptBase ("ord-m7-probe-receipt-{0}.json" -f [Guid]::NewGuid().ToString("N"))
@@ -1023,7 +1032,7 @@ try {
         }
     }
 
-    if (-not $isDeferred8WayArchiveShard) {
+    if (-not $isDeferred8WayArchiveShard -and -not $CiPrCore) {
         Invoke-M7OfflinePreflightProbe
     }
 
@@ -1907,7 +1916,7 @@ try {
             $firewallExeName = if ($IsLinux -or $IsMacOS) { "pqvcs-build-firewall" } else { "pqvcs-build-firewall.exe" }
             $firewallExe = Join-Path (Join-Path $localTargetDir "debug") $firewallExeName
         }
-    } elseif ($CiShard -ne 0 -and $CiLane -eq "" -and -not $isDeferred8WayArchiveShard -and -not $hasPrecomputedFirewallGraph) {
+    } elseif ($CiShard -ne 0 -and $CiLane -eq "" -and -not $CiPrCore -and -not $isDeferred8WayArchiveShard -and -not $hasPrecomputedFirewallGraph) {
         Ensure-OfflineCargoMetadata
     }
 
@@ -2268,12 +2277,40 @@ try {
     if (($CiShard -ne 0 -or $CiBuild -or $CiPrCore -or $CiLane -ne "") -and -not $hasNextest) {
         throw "cargo-nextest is required for Windows CI build, PR core, lane, and shard execution."
     }
+    $prCorePackages = @(
+        "-p", "pqvcs-kernel",
+        "-p", "pqvcs-keystore",
+        "-p", "pqvcs-sign",
+        "-p", "pqvcs-cli-core",
+        "-p", "pqvcs-cli-wc",
+        "-p", "pqvcs-cli-git",
+        "-p", "pqvcs-cli",
+        "-p", "pqvcs-proof-verifier"
+    )
+    $prCoreFilter = "not test(/prop_/)"
     if ($CiBuild) {
         $archiveParent = Split-Path -Parent $ArchiveFile
         if ($archiveParent -and -not (Test-Path -LiteralPath $archiveParent)) {
             New-Item -ItemType Directory -Force -Path $archiveParent | Out-Null
         }
-        if ($CiLane -eq "FaultTests") {
+        if ($CiPrCore) {
+            Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }
+            if ($TestListJson -ne "") {
+                $testListParent = Split-Path -Parent $TestListJson
+                if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
+                    New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
+                }
+                Step "cargo nextest list (precomputed Windows PR core shard list)" {
+                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs @prCorePackages @featureArgs -E $prCoreFilter --message-format json | Out-String)
+                    if ($LASTEXITCODE -eq 0) {
+                        [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
+                    }
+                }
+            }
+            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
+                Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
+            }
+        } elseif ($CiLane -eq "FaultTests") {
             Step "cargo nextest archive (fault injection)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs -p pqvcs-cli --features fault-injection --test fault_integration }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
                 Record-CargoJsonUnits "record active Cargo units (fault injection)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-cli --features fault-injection --test fault_integration }
@@ -2414,25 +2451,104 @@ try {
             Step "cargo test --doc" { Invoke-DocTests }
         }
     } elseif ($CiPrCore) {
-        $prCorePackages = @(
-            "-p", "pqvcs-kernel",
-            "-p", "pqvcs-keystore",
-            "-p", "pqvcs-sign",
-            "-p", "pqvcs-cli-core",
-            "-p", "pqvcs-cli-wc",
-            "-p", "pqvcs-cli-git",
-            "-p", "pqvcs-cli",
-            "-p", "pqvcs-proof-verifier"
-        )
-        $prCorePartitionArgs = @()
-        $prCoreShardSuffix = ""
+        Write-Host "==> PR core excludes pqvcs-build-firewall and pqvcs-server-sim; skipping offline cargo metadata check and M7 offline isolation preflight probe" -ForegroundColor Cyan
+        $workspaceRoot = (Get-Location).Path
+        $extractBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
         if ($CiShard -ne 0) {
-            $prCorePartitionArgs = @("--partition", "count:${CiShard}/${CiShardCount}")
             $prCoreShardSuffix = " (shard ${CiShard}/${CiShardCount})"
-        }
-        Step-TestRun "cargo nextest run (Windows PR core crates)$prCoreShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @prCorePartitionArgs @prCorePackages @featureArgs -E "not test(/prop_/)" }
-        if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-            Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
+            if ($ArchiveFile -ne "") {
+                if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) {
+                    throw "Nextest archive not found: $ArchiveFile"
+                }
+                $shardWorkDir = Join-Path $extractBase ("nextest-pr-core-extract-" + [Guid]::NewGuid().ToString("N"))
+                $extractDir = Join-Path $shardWorkDir "extracted"
+                New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+                try {
+                    $extractedTargetDir = Join-Path $extractDir "target"
+                    $extractedNextestDir = Join-Path $extractedTargetDir "nextest"
+                    $cargoMetadataPath = Join-Path $extractedNextestDir "cargo-metadata.json"
+                    $binariesMetadataPath = Join-Path $extractedNextestDir "binaries-metadata.json"
+                    $usedPrecomputedTestList = $false
+                    if ($TestListJson -ne "") {
+                        if (-not (Test-Path -LiteralPath $TestListJson -PathType Leaf)) {
+                            throw "Precomputed nextest list not found: $TestListJson"
+                        }
+                        $listJson = [IO.File]::ReadAllText($TestListJson)
+                        $usedPrecomputedTestList = $true
+                    } else {
+                        $listJson = (cargo-nextest nextest list --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --profile ci-windows-shard -E $prCoreFilter --message-format json | Out-String)
+                        if ($LASTEXITCODE -ne 0) {
+                            Write-Host "FAILED: cargo nextest list (Windows PR core archive)$prCoreShardSuffix" -ForegroundColor Red
+                            exit $LASTEXITCODE
+                        }
+                    }
+                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+                    $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
+                    $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
+                    Write-Host "==> PR core shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
+                    $shardConfigPath = Join-Path $shardWorkDir "nextest-shard.toml"
+                    New-CombinedShardNextestConfig -AssignedTests $partition.AssignedTests -workspaceRoot $workspaceRoot -outputPath $shardConfigPath
+                    if ($usedPrecomputedTestList) {
+                        Step-TestRun "cargo nextest run (Windows PR core archive)$prCoreShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
+                    } else {
+                        Step-TestRun "cargo nextest run (Windows PR core archive)$prCoreShardSuffix" { cargo-nextest nextest run --cargo-metadata $cargoMetadataPath --binaries-metadata $binariesMetadataPath --target-dir-remap $extractedTargetDir --workspace-remap $workspaceRoot --config-file $shardConfigPath --profile ci-windows-shard-combined }
+                    }
+                } finally {
+                    if ($JunitOutput -ne "") {
+                        $junitCandidates = @(
+                            (Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot "target") "nextest") "ci-windows-shard-combined") "junit.xml"),
+                            (Join-Path (Join-Path (Join-Path (Join-Path $extractDir "target") "nextest") "ci-windows-shard-combined") "junit.xml"),
+                            (Join-Path (Join-Path (Join-Path (Join-Path $workspaceRoot "target") "nextest") "ci-windows-shard") "junit.xml"),
+                            (Join-Path (Join-Path (Join-Path (Join-Path $extractDir "target") "nextest") "ci-windows-shard") "junit.xml")
+                        )
+                        foreach ($junitSrc in $junitCandidates) {
+                            if (Test-Path -LiteralPath $junitSrc -PathType Leaf) {
+                                $junitParent = Split-Path -Parent $JunitOutput
+                                if ($junitParent -and -not (Test-Path -LiteralPath $junitParent)) {
+                                    New-Item -ItemType Directory -Force -Path $junitParent | Out-Null
+                                }
+                                Copy-Item -LiteralPath $junitSrc -Destination $JunitOutput -Force
+                                break
+                            }
+                        }
+                    }
+                    Remove-Item -LiteralPath $shardWorkDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            } else {
+                $shardConfigDir = Join-Path $extractBase ("nextest-pr-core-config-" + [Guid]::NewGuid().ToString("N"))
+                New-Item -ItemType Directory -Force -Path $shardConfigDir | Out-Null
+                try {
+                    if ($TestListJson -ne "") {
+                        if (-not (Test-Path -LiteralPath $TestListJson -PathType Leaf)) {
+                            throw "Precomputed nextest list not found: $TestListJson"
+                        }
+                        $listJson = [IO.File]::ReadAllText($TestListJson)
+                    } else {
+                        $listJson = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs @prCorePackages @featureArgs -E $prCoreFilter --message-format json | Out-String)
+                        if ($LASTEXITCODE -ne 0) {
+                            Write-Host "FAILED: cargo nextest list (Windows PR core crates)$prCoreShardSuffix" -ForegroundColor Red
+                            exit $LASTEXITCODE
+                        }
+                    }
+                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+                    $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
+                    $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
+                    Write-Host "==> PR core shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
+                    $shardConfigPath = Join-Path $shardConfigDir "nextest-shard.toml"
+                    New-CombinedShardNextestConfig -AssignedTests $partition.AssignedTests -workspaceRoot $workspaceRoot -outputPath $shardConfigPath
+                    Step-TestRun "cargo nextest run (Windows PR core crates)$prCoreShardSuffix" { cargo nextest run --locked --config-file $shardConfigPath --profile ci-windows-shard-combined @cargoWrapperArgs @prCorePackages @featureArgs }
+                } finally {
+                    Remove-Item -LiteralPath $shardConfigDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
+                    Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
+                }
+            }
+        } else {
+            Step-TestRun "cargo nextest run (Windows PR core crates)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @prCorePackages @featureArgs -E $prCoreFilter }
+            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
+                Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
+            }
         }
     } elseif ($CiLane -ne "") {
         if (Test-StepEnabled "E5") {

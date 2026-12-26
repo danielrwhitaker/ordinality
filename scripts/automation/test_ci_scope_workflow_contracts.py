@@ -688,21 +688,39 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         self.assertIn("--no-default-features", macos_body)
         self.assertIn("--features fault-injection", macos_body)
 
-        pr_core_match = re.search(
-            r"^  windows_pr_core:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+        pr_core_build_match = re.search(
+            r"^  windows_pr_core_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
             workflow_text,
             flags=re.MULTILINE | re.DOTALL,
         )
-        self.assertIsNotNone(pr_core_match, "missing windows_pr_core job in check.yml")
-        assert pr_core_match is not None
-        pr_core_body = pr_core_match.group(1)
-        self.assertIn("runs-on: windows-latest", pr_core_body)
+        self.assertIsNotNone(pr_core_build_match, "missing windows_pr_core_build job in check.yml")
+        assert pr_core_build_match is not None
+        pr_core_build_body = pr_core_build_match.group(1)
+        self.assertIn("runs-on: windows-latest", pr_core_build_body)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
-            pr_core_body,
+            pr_core_build_body,
         )
-        self.assertIn("PROPTEST_CASES: 32", pr_core_body)
-        self.assertIn("./scripts/check.ps1 -CiPrCore", pr_core_body)
+        self.assertIn("PROPTEST_CASES: 32", pr_core_build_body)
+        self.assertIn("./scripts/check.ps1 -CiBuild -CiPrCore", pr_core_build_body)
+        self.assertIn("name: windows-pr-core-archive", pr_core_build_body)
+
+        pr_core_shard_match = re.search(
+            r"^  windows_pr_core_shard:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+            workflow_text,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(pr_core_shard_match, "missing windows_pr_core_shard job in check.yml")
+        assert pr_core_shard_match is not None
+        pr_core_shard_body = pr_core_shard_match.group(1)
+        self.assertIn("runs-on: windows-latest", pr_core_shard_body)
+        self.assertIn("needs: [scope, windows_pr_core_build]", pr_core_shard_body)
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
+            pr_core_shard_body,
+        )
+        self.assertIn("PROPTEST_CASES: 32", pr_core_shard_body)
+        self.assertIn("./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3", pr_core_shard_body)
 
         toolchain_action = (
             ROOT / "actions" / "setup-rust-toolchain" / "action.yml"
@@ -720,7 +738,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_pr_core",
+            "windows_pr_core_build",
             "windows_secondary_build",
             "windows_sentry_sidecar",
             "macos",

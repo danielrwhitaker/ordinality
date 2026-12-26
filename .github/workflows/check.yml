@@ -3345,16 +3345,12 @@ jobs:
           cargo clippy --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml --all-targets -- -D warnings
           cargo nextest run --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
 
-  windows_pr_core:
-    name: check (windows pr core shard ${{ matrix.shard }}/3)
+  windows_pr_core_build:
+    name: check (windows pr core build)
     needs: [scope]
     if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: windows-latest
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -3507,18 +3503,103 @@ jobs:
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: nextest@0.9.152
-      - name: Run scripts/check.ps1 (-CiPrCore shard ${{ matrix.shard }}/3)
+      - name: Build Windows PR core nextest archive
         shell: pwsh
-        run: ./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3
+        run: ./scripts/check.ps1 -CiBuild -CiPrCore -ArchiveFile "$env:RUNNER_TEMP\windows-pr-core-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\windows-pr-core-list.json"
+      - name: Upload Windows PR core nextest archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-pr-core-archive
+          path: |
+            ${{ runner.temp }}/windows-pr-core-archive.tar.zst
+            ${{ runner.temp }}/windows-pr-core-list.json
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
         shell: pwsh
         run: sccache --show-stats
 
+  windows_pr_core_shard:
+    name: check (windows pr core shard ${{ matrix.shard }}/3)
+    needs: [scope, windows_pr_core_build]
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTC_WRAPPER: ""
+      PROPTEST_CASES: 32
+    steps:
+      - name: Disable Defender real-time scanning
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
+            Write-Host "Windows Defender real-time monitoring disabled for this ephemeral runner."
+          } catch {
+            Write-Warning "Could not disable Windows Defender real-time monitoring; adding path exclusions instead. $($_.Exception.Message)"
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+            $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+            $sccacheLocal = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Mozilla\sccache" } else { $null }
+            $paths = @(
+              $env:TEMP,
+              $env:TMP,
+              $env:RUNNER_TEMP,
+              $env:GITHUB_WORKSPACE,
+              $cargoHome,
+              $rustupHome,
+              $env:SCCACHE_DIR,
+              $sccacheLocal
+            ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+            foreach ($path in $paths) {
+              try {
+                Add-MpPreference -ExclusionPath $path -ErrorAction Stop
+                Write-Host "Defender exclusion added: $path"
+              } catch {
+                Write-Warning "Could not add Windows Defender path exclusion '$path'. $($_.Exception.Message)"
+              }
+            }
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Restore cargo-nextest cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-nextest*
+          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152
+      - name: Check preinstalled cargo-nextest
+        id: preinstalled
+        shell: bash
+        run: |
+          if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
+            echo "nextest=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install cargo-nextest
+        if: steps.preinstalled.outputs.nextest != 'true'
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: nextest@0.9.152
+      - name: Download Windows PR core nextest archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-pr-core-archive
+          path: ${{ runner.temp }}
+      - name: Run scripts/check.ps1 (-CiPrCore shard ${{ matrix.shard }}/3)
+        shell: pwsh
+        run: ./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3 -ArchiveFile "$env:RUNNER_TEMP\windows-pr-core-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\windows-pr-core-list.json"
+
   windows:
     name: check (windows)
-    needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_secondary_build, windows_secondary_shard, windows_shard, windows_sentry_sidecar]
+    needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core_build, windows_pr_core_shard, windows_secondary_build, windows_secondary_shard, windows_shard, windows_sentry_sidecar]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -3543,7 +3624,8 @@ jobs:
           WINDOWS_BUILD_RESULT: ${{ needs.windows_build.result }}
           WINDOWS_STATIC_RESULT: ${{ needs.windows_static.result }}
           WINDOWS_E5_RESULT: ${{ needs.windows_e5.result }}
-          WINDOWS_PR_CORE_RESULT: ${{ needs.windows_pr_core.result }}
+          WINDOWS_PR_CORE_BUILD_RESULT: ${{ needs.windows_pr_core_build.result }}
+          WINDOWS_PR_CORE_SHARD_RESULT: ${{ needs.windows_pr_core_shard.result }}
           WINDOWS_SECONDARY_BUILD_RESULT: ${{ needs.windows_secondary_build.result }}
           WINDOWS_SECONDARY_SHARD_RESULT: ${{ needs.windows_secondary_shard.result }}
           WINDOWS_SHARD_RESULT: ${{ needs.windows_shard.result }}
@@ -3553,7 +3635,8 @@ jobs:
           echo "windows_build result: $WINDOWS_BUILD_RESULT"
           echo "windows_static result: $WINDOWS_STATIC_RESULT"
           echo "windows_e5 result: $WINDOWS_E5_RESULT"
-          echo "windows_pr_core result: $WINDOWS_PR_CORE_RESULT"
+          echo "windows_pr_core_build result: $WINDOWS_PR_CORE_BUILD_RESULT"
+          echo "windows_pr_core_shard result: $WINDOWS_PR_CORE_SHARD_RESULT"
           echo "windows_secondary_build result: $WINDOWS_SECONDARY_BUILD_RESULT"
           echo "windows_secondary_shard result: $WINDOWS_SECONDARY_SHARD_RESULT"
           echo "windows_shard result: $WINDOWS_SHARD_RESULT"
@@ -3580,7 +3663,8 @@ jobs:
             if [[ ( "$WINDOWS_BUILD_RESULT" == "skipped" || "$WINDOWS_BUILD_RESULT" == "success" ) &&
                   ( "$WINDOWS_STATIC_RESULT" == "skipped" || "$WINDOWS_STATIC_RESULT" == "success" ) &&
                   ( "$WINDOWS_E5_RESULT" == "skipped" || "$WINDOWS_E5_RESULT" == "success" ) &&
-                  ( "$WINDOWS_PR_CORE_RESULT" == "skipped" || "$WINDOWS_PR_CORE_RESULT" == "success" ) &&
+                  ( "$WINDOWS_PR_CORE_BUILD_RESULT" == "skipped" || "$WINDOWS_PR_CORE_BUILD_RESULT" == "success" ) &&
+                  ( "$WINDOWS_PR_CORE_SHARD_RESULT" == "skipped" || "$WINDOWS_PR_CORE_SHARD_RESULT" == "success" ) &&
                   ( "$WINDOWS_SECONDARY_BUILD_RESULT" == "skipped" || "$WINDOWS_SECONDARY_BUILD_RESULT" == "success" ) &&
                   ( "$WINDOWS_SECONDARY_SHARD_RESULT" == "skipped" || "$WINDOWS_SECONDARY_SHARD_RESULT" == "success" ) &&
                   ( "$WINDOWS_SHARD_RESULT" == "skipped" || "$WINDOWS_SHARD_RESULT" == "success" ) &&
@@ -3594,7 +3678,8 @@ jobs:
             if [[ ( "$WINDOWS_BUILD_RESULT" == "skipped" || "$WINDOWS_BUILD_RESULT" == "success" ) &&
                   ( "$WINDOWS_STATIC_RESULT" == "skipped" || "$WINDOWS_STATIC_RESULT" == "success" ) &&
                   ( "$WINDOWS_E5_RESULT" == "skipped" || "$WINDOWS_E5_RESULT" == "success" ) &&
-                  ( "$WINDOWS_PR_CORE_RESULT" == "skipped" || "$WINDOWS_PR_CORE_RESULT" == "success" ) &&
+                  ( "$WINDOWS_PR_CORE_BUILD_RESULT" == "skipped" || "$WINDOWS_PR_CORE_BUILD_RESULT" == "success" ) &&
+                  ( "$WINDOWS_PR_CORE_SHARD_RESULT" == "skipped" || "$WINDOWS_PR_CORE_SHARD_RESULT" == "success" ) &&
                   ( "$WINDOWS_SECONDARY_BUILD_RESULT" == "skipped" || "$WINDOWS_SECONDARY_BUILD_RESULT" == "success" ) &&
                   ( "$WINDOWS_SECONDARY_SHARD_RESULT" == "skipped" || "$WINDOWS_SECONDARY_SHARD_RESULT" == "success" ) &&
                   ( "$WINDOWS_SHARD_RESULT" == "skipped" || "$WINDOWS_SHARD_RESULT" == "success" ) &&
@@ -3605,7 +3690,7 @@ jobs:
             if [[ "$sentry_sidecar_ok" != "true" ]]; then
               echo "windows_sentry_sidecar failed, was cancelled, or did not complete (result=$WINDOWS_SENTRY_SIDECAR_RESULT, required=$need_sentry_sidecar)."
             fi
-            echo "Windows job had unexpected result when Windows Rust checks were not required (build=$WINDOWS_BUILD_RESULT, static=$WINDOWS_STATIC_RESULT, e5=$WINDOWS_E5_RESULT, pr_core=$WINDOWS_PR_CORE_RESULT, secondary_build=$WINDOWS_SECONDARY_BUILD_RESULT, secondary_shard=$WINDOWS_SECONDARY_SHARD_RESULT, shard=$WINDOWS_SHARD_RESULT, sentry_sidecar=$WINDOWS_SENTRY_SIDECAR_RESULT)."
+            echo "Windows job had unexpected result when Windows Rust checks were not required (build=$WINDOWS_BUILD_RESULT, static=$WINDOWS_STATIC_RESULT, e5=$WINDOWS_E5_RESULT, pr_core_build=$WINDOWS_PR_CORE_BUILD_RESULT, pr_core_shard=$WINDOWS_PR_CORE_SHARD_RESULT, secondary_build=$WINDOWS_SECONDARY_BUILD_RESULT, secondary_shard=$WINDOWS_SECONDARY_SHARD_RESULT, shard=$WINDOWS_SHARD_RESULT, sentry_sidecar=$WINDOWS_SENTRY_SIDECAR_RESULT)."
             exit 1
           fi
           for flag_pair in \
@@ -3674,19 +3759,31 @@ jobs:
             failed=1
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
-            if [[ "$WINDOWS_PR_CORE_RESULT" != "success" ]]; then
-              echo "windows_pr_core failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_PR_CORE_RESULT)."
-              failed=1
-            fi
+            for pair in \
+              "windows_pr_core_build:$WINDOWS_PR_CORE_BUILD_RESULT" \
+              "windows_pr_core_shard:$WINDOWS_PR_CORE_SHARD_RESULT"; do
+              job="${pair%%:*}"
+              result="${pair#*:}"
+              if [[ "$result" != "success" ]]; then
+                echo "$job failed, was cancelled, or was unexpectedly skipped (result=$result)."
+                failed=1
+              fi
+            done
             if [[ "$WINDOWS_SHARD_RESULT" != "skipped" && "$WINDOWS_SHARD_RESULT" != "success" ]]; then
               echo "windows_shard failed, was cancelled, or did not complete (result=$WINDOWS_SHARD_RESULT)."
               failed=1
             fi
           else
-            if [[ "$WINDOWS_PR_CORE_RESULT" != "skipped" && "$WINDOWS_PR_CORE_RESULT" != "success" ]]; then
-              echo "windows_pr_core failed or was cancelled (result=$WINDOWS_PR_CORE_RESULT)."
-              failed=1
-            fi
+            for pair in \
+              "windows_pr_core_build:$WINDOWS_PR_CORE_BUILD_RESULT" \
+              "windows_pr_core_shard:$WINDOWS_PR_CORE_SHARD_RESULT"; do
+              job="${pair%%:*}"
+              result="${pair#*:}"
+              if [[ "$result" != "skipped" && "$result" != "success" ]]; then
+                echo "$job failed or was cancelled (result=$result)."
+                failed=1
+              fi
+            done
             if [[ "$WINDOWS_SHARD_RESULT" != "success" ]]; then
               echo "windows_shard failed, was cancelled, or did not complete (result=$WINDOWS_SHARD_RESULT)."
               failed=1
