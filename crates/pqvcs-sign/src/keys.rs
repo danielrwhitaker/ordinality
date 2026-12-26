@@ -25,10 +25,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
-use pqvcs_kernel::crypto::{
-    KeyId, KeyPair, Profile, PublicKey, SecretKey, SigAlgorithm, Signature,
-};
-use pqvcs_kernel::{KernelError, SigError};
+use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, SecretKey, SigAlgorithm};
+use pqvcs_kernel::KernelError;
 use pqvcs_keystore::error::{DAMAGED, NO_ATOMIC_CREATE, PERMISSIONS, WRONG_OWNER};
 use pqvcs_keystore::file::read_private_key_file;
 use pqvcs_keystore::{
@@ -37,16 +35,16 @@ use pqvcs_keystore::{
 };
 use zeroize::Zeroizing;
 
-use crate::base64::{decode_standard_whitespace, encode_standard};
 use crate::display::escape;
 use crate::error::ToolError;
-use crate::https::{https_get_utf8, https_post_json_utf8};
-use crate::json::{self, Json};
-use crate::json_parse::{parse_json, JsonValue};
+use crate::json;
 use crate::oidc::{self, AttestOidcArgs};
 use crate::output::OutputMode;
 use crate::revocation::{self, KeyRevokeArgs, KeyRotateArgs};
 use crate::version::interim_key_note;
+
+mod kms;
+use kms::HttpsKmsSigner;
 
 pub use pqvcs_keystore::file::MAX_KEY_FILE_LEN;
 pub(crate) use pqvcs_keystore::file::{create_private, create_temp, sync_dir, write_key};
@@ -65,8 +63,6 @@ pub const KEY_DIR_VAR: &str = "PQVCS_SIGN_KEY_DIR";
 pub const KEY_DIR_NAME: &str = "pqvcs-sign";
 /// The Laptop_Key file's name inside the Key_Store.
 pub const KEY_FILE_NAME: &str = "signing-key";
-/// Maximum response size from an HTTPS KMS endpoint (64 KiB).
-const MAX_KMS_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// A `--signer-backend` value selecting which signing backend to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -244,123 +240,6 @@ pub(crate) struct SelectedSigner {
     pub signer: Box<dyn SignerBackend>,
     /// Where the key handle came from.
     pub source: KeySource,
-}
-
-/// HTTPS cloud KMS [`SignerBackend`] that signs payloads remotely over TLS
-/// without ever holding private key material in `pqvcs-sign` memory.
-#[derive(Debug)]
-struct HttpsKmsSigner {
-    uri: String,
-    endpoint: String,
-    provider: String,
-    key_id_path: String,
-    ca_bundle: Option<PathBuf>,
-    bearer_token: Option<Zeroizing<String>>,
-    public: PublicKey,
-}
-
-impl HttpsKmsSigner {
-    fn open(
-        endpoint: &str,
-        provider: &str,
-        key_id_path: &str,
-        uri: &str,
-        ca_bundle: Option<&Path>,
-        bearer_token: Option<Zeroizing<String>>,
-    ) -> Result<Self, ToolError> {
-        let base = endpoint.trim_end_matches('/');
-        let pk_url = format!("{base}/v1/keys/{provider}/{key_id_path}");
-        let resp = https_get_utf8(
-            &pk_url,
-            MAX_KMS_RESPONSE_BYTES,
-            ca_bundle,
-            bearer_token.as_deref().map(String::as_str),
-        )
-        .map_err(|e| ToolError::SignerBackend(format!("cloud-kms public key fetch failed: {e}")))?;
-        let root = parse_json(&resp).map_err(|e| {
-            ToolError::SignerBackend(format!("cloud-kms public key response invalid JSON: {e}"))
-        })?;
-        let obj = root.as_object().ok_or_else(|| {
-            ToolError::SignerBackend(
-                "cloud-kms public key response must be a JSON object".to_owned(),
-            )
-        })?;
-        let alg_str = obj
-            .get("algorithm")
-            .and_then(JsonValue::as_str)
-            .ok_or_else(|| {
-                ToolError::SignerBackend("cloud-kms response missing algorithm".to_owned())
-            })?;
-        let pk_hex = obj
-            .get("public_key")
-            .and_then(JsonValue::as_str)
-            .ok_or_else(|| {
-                ToolError::SignerBackend("cloud-kms response missing public_key".to_owned())
-            })?;
-        let alg = SigAlgorithm::from_id(alg_str.as_bytes()).ok_or_else(|| {
-            ToolError::SignerBackend(format!(
-                "cloud-kms returned unsupported algorithm '{alg_str}'"
-            ))
-        })?;
-        let pk_bytes = hex::decode(pk_hex).map_err(|_| {
-            ToolError::SignerBackend("cloud-kms returned invalid hex in public_key".to_owned())
-        })?;
-        let public = PublicKey::from_encoded(alg, &pk_bytes).map_err(|_| {
-            ToolError::SignerBackend("cloud-kms returned invalid encoded public_key".to_owned())
-        })?;
-        Ok(Self {
-            uri: uri.to_owned(),
-            endpoint: base.to_owned(),
-            provider: provider.to_owned(),
-            key_id_path: key_id_path.to_owned(),
-            ca_bundle: ca_bundle.map(Path::to_path_buf),
-            bearer_token,
-            public,
-        })
-    }
-}
-
-impl SignerBackend for HttpsKmsSigner {
-    fn kind(&self) -> SignerBackendKind {
-        SignerBackendKind::CloudKms
-    }
-
-    fn describe(&self) -> String {
-        format!("cloud-kms {} ({})", self.uri, self.endpoint)
-    }
-
-    fn public_key(&self) -> &PublicKey {
-        &self.public
-    }
-
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
-        let sign_url = format!(
-            "{}/v1/keys/{}/{}/sign",
-            self.endpoint, self.provider, self.key_id_path
-        );
-        let req =
-            Json::Object(vec![("message_b64", Json::text(encode_standard(message)))]).render();
-        let resp = https_post_json_utf8(
-            &sign_url,
-            &req,
-            MAX_KMS_RESPONSE_BYTES,
-            self.ca_bundle.as_deref(),
-            self.bearer_token.as_deref().map(String::as_str),
-        )
-        .map_err(|_| KernelError::from(SigError::Malformed))?;
-        let root = parse_json(&resp).map_err(|_| KernelError::from(SigError::Malformed))?;
-        let obj = root
-            .as_object()
-            .ok_or_else(|| KernelError::from(SigError::Malformed))?;
-        let sig_bytes = if let Some(b64) = obj.get("signature_b64").and_then(JsonValue::as_str) {
-            decode_standard_whitespace(b64).map_err(|_| KernelError::from(SigError::Malformed))?
-        } else if let Some(hex_str) = obj.get("signature").and_then(JsonValue::as_str) {
-            hex::decode(hex_str).map_err(|_| KernelError::from(SigError::Malformed))?
-        } else {
-            return Err(SigError::Malformed.into());
-        };
-        Ok(Signature::new(self.public.alg(), sig_bytes))
-    }
 }
 
 /// Chooses a pluggable [`SelectedSigner`] using `--signer-backend`, `--key-uri`
@@ -990,253 +869,4 @@ fn confirm_key_durability(
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::fs;
-
-    thread_local! {
-        static CONFIRM_FAULTS: RefCell<VecDeque<PathBuf>> = const { RefCell::new(VecDeque::new()) };
-    }
-
-    fn fail_next_confirm_durability(dir: impl Into<PathBuf>) {
-        CONFIRM_FAULTS.with(|faults| faults.borrow_mut().push_back(dir.into()));
-    }
-
-    pub(super) fn take_confirm_durability_fault(dir: &Path) -> bool {
-        CONFIRM_FAULTS.with(|faults| {
-            let mut faults = faults.borrow_mut();
-            let Some(index) = faults.iter().position(|target| target == dir) else {
-                return false;
-            };
-            faults.remove(index);
-            true
-        })
-    }
-
-    /// Loading an unconfirmed existing Laptop_Key for signing repeats the
-    /// durability barrier: a key left visible by an uncertain publication must
-    /// not be used as if it were already durable. Once confirmed, the
-    /// durability marker is written so subsequent loads skip repeated directory
-    /// flushes.
-    #[test]
-    fn an_existing_laptop_key_is_confirmed_before_use() {
-        let dir =
-            std::env::temp_dir().join(format!("pqvcs-sign-key-confirm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        // Remove the confirmation marker to simulate an unconfirmed key left
-        // visible by an uncertain publication.
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        fs::remove_file(&marker_path).unwrap();
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        fail_next_confirm_durability(&dir);
-
-        let err = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap_err();
-        assert!(
-            matches!(err, ToolError::PublicationUncertain { ref path, .. } if path == &store.path(KEY_FILE_NAME)),
-            "{err:?}"
-        );
-        assert!(!marker_path.exists());
-
-        let selected = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap();
-        assert_eq!(selected.pair.key_id(), created.key_id());
-        assert!(marker_path.is_file());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn an_existing_laptop_key_with_stale_marker_reconfirms_with_loaded_key_id() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "pqvcs-sign-key-confirm-stale-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        let stale = "pqvcs-keystore-durable-v1\n\
-            0000000000000000000000000000000000000000000000000000000000000000\n";
-        fs::write(&marker_path, stale).unwrap();
-        fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600)).unwrap();
-
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        let selected = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap();
-        assert_eq!(selected.pair.key_id(), created.key_id());
-        let updated = fs::read_to_string(&marker_path).unwrap();
-        assert!(
-            updated.contains(&hex::encode(created.key_id().as_bytes())),
-            "expected updated marker for loaded KeyId, got: {updated:?}"
-        );
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn key_with_mode_metadata_path_covers_laptop_key_file_env_ci_profile_and_markers() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let base =
-            std::env::temp_dir().join(format!("pqvcs-sign-key-meta-tests-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-
-        // 1. Missing laptop key with CI=1 fails with CiNeedsKey and creates nothing.
-        let missing_dir = base.join("ci-missing");
-        let ci_env = |name: &str| match name {
-            KEY_DIR_VAR => Some(missing_dir.clone().into_os_string()),
-            "CI" => Some(OsString::from("1")),
-            _ => None,
-        };
-        let err = key_with_env_and_mode(&KeyArgs::plain(None, None), ci_env, OutputMode::Quiet)
-            .unwrap_err();
-        assert!(matches!(err, ToolError::CiNeedsKey), "{err:?}");
-        assert!(!missing_dir.exists());
-
-        // 2. Missing laptop key without CI creates a new laptop key and writes durability marker.
-        let laptop_dir = base.join("laptop");
-        let laptop_env =
-            |name: &str| (name == KEY_DIR_VAR).then(|| laptop_dir.clone().into_os_string());
-        let created_meta = select_key_metadata_for_args_with_env_and_mode(
-            &KeyArgs::plain(None, Some(ProfileArg::Default)),
-            laptop_env,
-            OutputMode::Quiet,
-        )
-        .unwrap();
-        assert_eq!(created_meta.alg.profile(), Profile::Default);
-        assert!(matches!(
-            created_meta.source,
-            KeySource::LaptopKey { created: true, .. }
-        ));
-        let store = KeyStore::file(&laptop_dir);
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        assert!(marker_path.is_file());
-
-        // 3. Existing laptop key loads via metadata path with created=false.
-        let existing_meta = select_key_metadata_for_args_with_env_and_mode(
-            &KeyArgs::plain(None, None),
-            laptop_env,
-            OutputMode::Quiet,
-        )
-        .unwrap();
-        assert_eq!(existing_meta.key_id, created_meta.key_id);
-        assert_eq!(existing_meta.alg, created_meta.alg);
-        assert!(matches!(
-            existing_meta.source,
-            KeySource::LaptopKey { created: false, .. }
-        ));
-        key_with_env_and_mode(&KeyArgs::plain(None, None), laptop_env, OutputMode::Quiet).unwrap();
-
-        // 4. --profile mismatch on laptop key returns ProfileFixed.
-        let err = key_with_env_and_mode(
-            &KeyArgs::plain(None, Some(ProfileArg::Strict)),
-            laptop_env,
-            OutputMode::Quiet,
-        )
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                ToolError::ProfileFixed {
-                    key: Profile::Default,
-                    asked: Profile::Strict
-                }
-            ),
-            "{err:?}"
-        );
-
-        // 5. Missing and stale .durable markers on existing laptop key.
-        fs::remove_file(&marker_path).unwrap();
-        fail_next_confirm_durability(&laptop_dir);
-        let err = key_with_env_and_mode(&KeyArgs::plain(None, None), laptop_env, OutputMode::Quiet)
-            .unwrap_err();
-        assert!(
-            matches!(err, ToolError::PublicationUncertain { ref path, .. } if path == &store.path(KEY_FILE_NAME)),
-            "{err:?}"
-        );
-        assert!(!marker_path.exists());
-        key_with_env_and_mode(&KeyArgs::plain(None, None), laptop_env, OutputMode::Quiet).unwrap();
-        assert!(marker_path.is_file());
-
-        let stale = "pqvcs-keystore-durable-v1\n\
-            0000000000000000000000000000000000000000000000000000000000000000\n";
-        fs::write(&marker_path, stale).unwrap();
-        fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600)).unwrap();
-        key_with_env_and_mode(&KeyArgs::plain(None, None), laptop_env, OutputMode::Quiet).unwrap();
-        let updated = fs::read_to_string(&marker_path).unwrap();
-        assert!(updated.contains(&hex::encode(created_meta.key_id.as_bytes())));
-
-        // 6. --key-file metadata decoding and --profile validation.
-        let (_, strict_secret) = KeyPair::generate_exportable(Profile::Strict).unwrap();
-        let strict_text = strict_secret.to_text().unwrap();
-        let key_file_path = base.join("strict.key");
-        {
-            let mut f = create_private(&key_file_path).unwrap();
-            write_key(&mut f, &strict_text).unwrap();
-        }
-        let file_meta = select_key_metadata_for_args_with_env_and_mode(
-            &KeyArgs::plain(Some(key_file_path.clone()), Some(ProfileArg::Strict)),
-            |_| None,
-            OutputMode::Quiet,
-        )
-        .unwrap();
-        assert_eq!(file_meta.key_id, strict_secret.key_id());
-        assert_eq!(file_meta.alg, strict_secret.alg());
-        assert_eq!(file_meta.source, KeySource::KeyFile(key_file_path.clone()));
-        let err = key_with_env_and_mode(
-            &KeyArgs::plain(Some(key_file_path.clone()), Some(ProfileArg::Default)),
-            |_| None,
-            OutputMode::Quiet,
-        )
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                ToolError::ProfileFixed {
-                    key: Profile::Strict,
-                    asked: Profile::Default
-                }
-            ),
-            "{err:?}"
-        );
-
-        // 7. PQVCS_SIGNING_KEY metadata decoding and --profile validation.
-        let env_key_text = strict_text.as_str().to_owned();
-        let env_with_key =
-            |name: &str| (name == SIGNING_KEY_VAR).then(|| OsString::from(&env_key_text));
-        let env_meta = select_key_metadata_for_args_with_env_and_mode(
-            &KeyArgs::plain(None, Some(ProfileArg::Strict)),
-            env_with_key,
-            OutputMode::Quiet,
-        )
-        .unwrap();
-        assert_eq!(env_meta.key_id, strict_secret.key_id());
-        assert_eq!(env_meta.alg, strict_secret.alg());
-        assert_eq!(env_meta.source, KeySource::Environment);
-        let err = key_with_env_and_mode(
-            &KeyArgs::plain(None, Some(ProfileArg::Default)),
-            env_with_key,
-            OutputMode::Quiet,
-        )
-        .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                ToolError::ProfileFixed {
-                    key: Profile::Strict,
-                    asked: Profile::Default
-                }
-            ),
-            "{err:?}"
-        );
-
-        fs::remove_dir_all(&base).unwrap();
-    }
-}
+mod tests;
