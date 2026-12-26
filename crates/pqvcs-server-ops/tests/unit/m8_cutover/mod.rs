@@ -1,9 +1,9 @@
 use pqvcs_server_foundation::rec_codec::HashAlg;
 use pqvcs_server_foundation::wire::{ALG_COMPOSITE_RFC, ALG_STRICT};
-use pqvcs_server_ops::protected_proof::EvidenceKind;
 use pqvcs_wire::roster_transition::{RosterEpochScope, RosterPolicyPin, MAX_TRANSITIONS_PER_PATH};
 use pqvcs_wire::sha384;
 use pqvcs_wire::signer_roster::Roster;
+use pqvcs_wire::EvidenceKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pqvcs_server_foundation::config::Profile;

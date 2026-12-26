@@ -548,7 +548,7 @@ pub fn create(args: &ProofCreateArgs, ctx: &RunContext) -> Result<(), CliError> 
     )
     .map_err(|error| match error {
         proof::ProofSnapshotError::Cli(error) => error,
-        proof::ProofSnapshotError::UnchangedScan => CliError::NothingToSave,
+        proof::ProofSnapshotError::UnchangedScan => CliError::ProofNothingToCapture,
         error => CliError::Proof(error.to_string()),
     })?;
     let snapshot = &captured.snapshot;
@@ -694,7 +694,7 @@ pub fn create(args: &ProofCreateArgs, ctx: &RunContext) -> Result<(), CliError> 
     .map_err(|error| CliError::Proof(error.to_string()))?;
 
     let Some((_scan_view, scan_revision)) = captured.scan.changed.clone() else {
-        return Err(CliError::NothingToSave);
+        return Err(CliError::ProofNothingToCapture);
     };
     let resolved_output = args
         .output

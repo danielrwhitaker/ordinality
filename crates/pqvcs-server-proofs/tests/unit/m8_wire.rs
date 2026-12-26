@@ -5,10 +5,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use pqvcs_server_ops::protected_proof::{
-    WitnessEvidenceDescriptor, MAX_EVIDENCE_DESCRIPTOR_BYTES, MAX_EVIDENCE_ENTRIES,
-    MAX_EVIDENCE_OBJECT_BYTES,
-};
 use pqvcs_server_proofs::change_proof::{
     canonical_digest_preimage, canonical_envelope_prefix, decode, domain_digest, encode,
     evaluate_at_with_objects, DigestDomain, PccValue, ProofEnvelope, ProofRecord, ProofVerdict,
@@ -19,6 +15,10 @@ use pqvcs_wire::roster_transition::{
     MAX_TRANSITION_PACKAGE_BYTES, MAX_TRANSITION_TARGET_BYTES,
 };
 use pqvcs_wire::sha384;
+use pqvcs_wire_proofs::protected_proof::{
+    WitnessEvidenceDescriptor, MAX_EVIDENCE_DESCRIPTOR_BYTES, MAX_EVIDENCE_ENTRIES,
+    MAX_EVIDENCE_OBJECT_BYTES,
+};
 
 fn put_u32(out: &mut Vec<u8>, value: usize) {
     out.extend_from_slice(&u32::try_from(value).unwrap().to_be_bytes());

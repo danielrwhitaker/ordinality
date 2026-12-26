@@ -16,3 +16,6 @@ pqvcs-server-error.workspace = true
 [dev-dependencies]
 pqvcs-wire-test-support.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true
