@@ -929,7 +929,6 @@ dependencies = [
  "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
  "pqvcs-kernel",
- "rand",
  "rustix",
 ]
 
@@ -1151,7 +1150,6 @@ dependencies = [
  "lz4_flex",
  "pqvcs-path-guard",
  "proptest",
- "rand",
  "rustix",
  "syn",
  "thiserror",

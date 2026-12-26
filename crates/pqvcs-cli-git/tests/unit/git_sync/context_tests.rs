@@ -239,3 +239,110 @@ fn split_transaction_and_atomic_head_drift_fall_back_to_read_state_with_mapping(
         );
     }
 }
+
+#[test]
+fn export_with_packed_refs_and_packed_objects_probes_replacement_refs_at_most_once() {
+    let mut scratch = Scratch::new();
+    scratch.save_file(1, b"a.txt", b"v1\n");
+    scratch.export().unwrap();
+
+    // Populate packed-refs with tags and pack objects so export must lazily open CatFile.
+    for i in 0..10u32 {
+        let tag = format!("v0.{i}");
+        scratch.git(&["tag", &tag]);
+    }
+    scratch.git(&["pack-refs", "--all"]);
+    scratch.git(&["gc", "--quiet", "--prune=now"]);
+
+    let root = scratch.fixture.repo.root().to_path_buf();
+    let git = Git::find(&root).unwrap();
+    let cfg = config::read(&git, &scratch.fixture.repo).unwrap();
+    let mapping = mapping::load(&scratch.fixture.repo, &scratch.fixture.idx).unwrap();
+    let observed =
+        refs::read_state_with_mapping(git.git_dir(), &cfg, &git, Some(&mapping)).unwrap();
+    let wc_state = WcState::load(&scratch.fixture.repo).unwrap();
+    let bridge_marked = index::bridge_marked(&scratch.fixture.repo).unwrap();
+
+    let mut ctx = BridgeContext::default();
+    ctx.set_git(git);
+    ctx.set_config(cfg);
+    ctx.set_git_state(observed);
+    ctx.set_wc_state(wc_state);
+    ctx.set_bridge_marked(bridge_marked);
+
+    scratch.save_file(2, b"a.txt", b"v2\n");
+
+    index::reset_replacement_ref_probe_count();
+    export_with_context(
+        &scratch.fixture.repo,
+        &mut scratch.fixture.idx,
+        &scratch.fixture.device,
+        &mapping,
+        Some(&mut ctx),
+    )
+    .unwrap();
+
+    assert!(
+        index::replacement_ref_probe_count() <= 1,
+        "export + index reset must probe replacement refs at most once, got {}",
+        index::replacement_ref_probe_count()
+    );
+    assert_eq!(
+        String::from_utf8(scratch.git(&["show", "HEAD:a.txt"])).unwrap(),
+        "v2\n"
+    );
+}
+
+#[test]
+fn export_honors_loose_and_packed_replacement_refs() {
+    let mut scratch = Scratch::new();
+    scratch.save_file(1, b"a.txt", b"alpha\n");
+    scratch.export().unwrap();
+    let blob_a = String::from_utf8(scratch.git(&["rev-parse", "HEAD:a.txt"]))
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    scratch.save_file(2, b"b.txt", b"beta\n");
+    scratch.export().unwrap();
+    let blob_b = String::from_utf8(scratch.git(&["rev-parse", "HEAD:b.txt"]))
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    // 1. Loose refs/replace/ triggers fallback during export + index reset.
+    scratch.git(&["replace", &blob_a, &blob_b]);
+    scratch.save_file(3, b"a.txt", b"alpha\n");
+    index::reset_replacement_ref_probe_count();
+    scratch.export().unwrap();
+    assert!(
+        index::replacement_ref_probe_count() <= 1,
+        "loose replacement ref export must probe at most once, got {}",
+        index::replacement_ref_probe_count()
+    );
+    assert_eq!(
+        String::from_utf8(scratch.git(&["show", "HEAD:a.txt"])).unwrap(),
+        "beta\n"
+    );
+
+    // 2. Packed refs/replace/ (after `git pack-refs --all`) still triggers fallback.
+    scratch.git(&["pack-refs", "--all"]);
+    let packed_refs =
+        fs::read_to_string(scratch.fixture.repo.root().join(".git").join("packed-refs")).unwrap();
+    assert!(
+        packed_refs.contains(" refs/replace/"),
+        "expected packed-refs to contain refs/replace/"
+    );
+    scratch.save_file(4, b"a.txt", b"alpha\n");
+    index::reset_replacement_ref_probe_count();
+    scratch.export().unwrap();
+    assert!(
+        index::replacement_ref_probe_count() <= 1,
+        "packed replacement ref export must probe at most once, got {}",
+        index::replacement_ref_probe_count()
+    );
+    assert_eq!(
+        String::from_utf8(scratch.git(&["show", "HEAD:a.txt"])).unwrap(),
+        "beta\n"
+    );
+}

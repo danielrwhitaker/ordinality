@@ -3,6 +3,23 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from scripts.automation.workflow_cache_keys_support import (
+        EXPECTED_ACTIONS_CACHE_SHA,
+        EXPECTED_ACTIONS_CACHE_VERSION,
+        assert_macos_job_caches_cargo_nextest_dual_paths_main_only,
+        assert_mtime_restore_contract,
+        assert_secondary_jobs_restore_cargo_nextest_cache,
+    )
+except ImportError:
+    from workflow_cache_keys_support import (
+        EXPECTED_ACTIONS_CACHE_SHA,
+        EXPECTED_ACTIONS_CACHE_VERSION,
+        assert_macos_job_caches_cargo_nextest_dual_paths_main_only,
+        assert_mtime_restore_contract,
+        assert_secondary_jobs_restore_cargo_nextest_cache,
+    )
+
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = (
     ROOT / ".github" / "workflows",
@@ -20,8 +37,6 @@ CANONICAL_PACKED_REGISTRY_RESTORE_KEYS = (
 )
 CARGO_REGISTRY_CACHE_ACTION = "./actions/cargo-registry-cache"
 CARGO_REGISTRY_CACHE_ACTION_FILE = "actions/cargo-registry-cache/action.yml"
-EXPECTED_ACTIONS_CACHE_SHA = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
-EXPECTED_ACTIONS_CACHE_VERSION = "v6.1.0"
 
 SECONDARY_READONLY_RUST_CACHE_FILES = (
     ".github/workflows/bencher.yml",
@@ -531,15 +546,13 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             windows_build,
         )
         self.assertIn("${{ runner.temp }}/windows-nextest-list.json", windows_build)
-        self.assertIn("id: prune_target_cache", windows_build)
-        self.assertIn(
-            "hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')",
-            windows_build,
-        )
-        self.assertIn(
-            "steps.prune_target_cache.outputs.should_save == 'true'",
-            windows_build,
-        )
+        for guarded_job in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
+            body = job_body(guarded_job)
+            self.assertIn("id: prune_target_cache", body)
+            self.assertIn(
+                "steps.prune_target_cache.outputs.should_save == 'true'",
+                body,
+            )
 
         windows_shard = job_body("windows_shard")
         self.assertIn(
@@ -703,17 +716,72 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/benches'", text)
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
+        restore_step = re.search(
+            r"    - name: Restore pqvcs-cli build cache\n(.*?)(?=    - name:|\Z)",
+            text,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(restore_step)
+        assert restore_step is not None
+        self.assertIn("${{ runner.temp }}/ord-verify-proof-target", restore_step.group(1))
+        self.assertNotIn("ord-verify-proof-target/release-dist/ord", restore_step.group(1))
+        self.assertIn("restore-keys:", restore_step.group(1))
+        self.assertIn(
+            "ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-",
+            restore_step.group(1),
+        )
+        save_step = re.search(
+            r"    - name: Save pqvcs-cli build cache\n(.*?)(?=    - name:|\Z)",
+            text,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(save_step)
+        assert save_step is not None
+        self.assertIn("${{ runner.temp }}/ord-verify-proof-target", save_step.group(1))
+        self.assertNotIn("ord-verify-proof-target/release-dist/ord", save_step.group(1))
+        self.assertNotIn("refs/heads/main", save_step.group(1))
 
     def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
+        import tomllib
+
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
-        self.assertNotIn("find Cargo.toml crates -type f", text)
-        for token in (
-            "crates/pqvcs-sign", "crates/pqvcs-keystore", "crates/pqvcs-kernel", "crates/pqvcs-path-guard",
-            "local-bin-hit=", "steps.cache_keys.outputs.local-bin-hit != 'true'",
-            "pqvcs-sign.cache-stamp", "key: pqvcs-sign-build-", "restore-keys: |\n          pqvcs-sign-build-",
-        ):
-            self.assertIn(token, text)
+        ws_deps: dict[str, set[str]] = {}
+        for manifest in sorted((ROOT / "crates").glob("*/Cargo.toml")):
+            parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            pkg_name = parsed["package"]["name"]
+            deps: set[str] = set()
+            for section in ("dependencies", "build-dependencies"):
+                for dep_name, spec in parsed.get(section, {}).items():
+                    if isinstance(spec, dict) and ("path" in spec or spec.get("workspace")):
+                        deps.add(dep_name)
+            ws_deps[pkg_name] = deps
+        closure: set[str] = set()
+        stack = ["pqvcs-sign"]
+        while stack:
+            cur = stack.pop()
+            if cur in closure:
+                continue
+            closure.add(cur)
+            for dep in ws_deps.get(cur, ()):
+                if dep in ws_deps:
+                    stack.append(dep)
+        self.assertEqual(
+            sorted(closure),
+            ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-path-guard", "pqvcs-sign"],
+        )
+        self.assertNotIn("LC_ALL=C find Cargo.toml crates ", text)
+        for crate_name in sorted(closure):
+            self.assertIn(f"crates/{crate_name}", text)
+        self.assertIn("local-bin-hit=", text)
+        self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
+        self.assertIn("pqvcs-sign.cache-stamp", text)
+        self.assertIn("-path 'crates/*/tests'", text)
+        self.assertIn("-path 'crates/*/benches'", text)
+        self.assertIn("-path 'crates/*/examples'", text)
+        self.assertIn("-prune -o", text)
+        self.assertIn("key: pqvcs-sign-build-", text)
+        self.assertIn("restore-keys: |\n          pqvcs-sign-build-", text)
 
     def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
@@ -758,12 +826,36 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
+            self.assertIn("uses: ./actions/export-gha-cache-env", body)
+            self.assertIn("run: scripts/sccache-probe.sh", body)
+            self.assertIn("run: sccache --show-stats", body)
+            self.assertIn("scripts/aws-lc-prefix.py cache-key", body)
+            self.assertIn("scripts/aws-lc-prefix.py verify", body)
             self.assertIn('build-from-source: "true"', body)
+            self.assertNotIn("cargo run ", body)
+            self.assertNotIn("cargo build ", body)
+            self.assertNotIn("$PWD/target/debug/ord", body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
                 self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
                 self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+                self.assertLess(
+                    body.index("- name: Activate AWS-LC static prefix"),
+                    body.index("- name: Run actions/sign"),
+                )
+                self.assertLess(
+                    body.index("- name: Configure sccache"),
+                    body.index("- name: Run actions/sign"),
+                )
             else:
+                self.assertLess(
+                    body.index("- name: Activate AWS-LC static prefix"),
+                    body.index("- name: Restore target cache"),
+                )
+                self.assertLess(
+                    body.index("- name: Configure sccache"),
+                    body.index("- name: Restore target cache"),
+                )
                 self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
                 self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
                 self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
@@ -842,115 +934,6 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     self.assertIn("shell: cmd", body)
                 else:
                     self.assertNotIn("--max-age-days 1", body)
-
-
-def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
-    """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
-    check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    windows_jobs = {
-        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
-        "windows_secondary_fault_build", "windows_secondary_no_default_build",
-    }
-    target_cache_jobs = (
-        "linux_build", "linux_static", "linux_secondary",
-        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
-        "windows_secondary_fault_build", "windows_secondary_no_default_build",
-        "macos_build", "macos_clippy", "macos_secondary",
-    )
-    for job_name in target_cache_jobs:
-        with test_case.subTest(workflow="check.yml", job=job_name):
-            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", check_text, flags=re.MULTILINE | re.DOTALL)
-            test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
-            assert match is not None
-            step_match = re.search(r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)", match.group(1), flags=re.MULTILINE)
-            test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
-            assert step_match is not None
-            step_body = step_match.group(1)
-            test_case.assertIn("if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''", step_body)
-            if job_name in windows_jobs:
-                test_case.assertIn("shell: cmd", step_body)
-                test_case.assertNotIn("shell: pwsh", step_body)
-                test_case.assertIn("run: python scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
-            else:
-                test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
-
-    bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
-    bencher_step = re.search(r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)", bencher_text, flags=re.MULTILINE)
-    test_case.assertIsNotNone(bencher_step, "missing mtime restore step in bencher.yml")
-    assert bencher_step is not None
-    test_case.assertIn("if: steps.target_cache.outputs.cache-matched-key != ''", bencher_step.group(1))
-    test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", bencher_step.group(1))
-
-
-def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCase) -> None:
-    check_path = ROOT / ".github" / "workflows" / "check.yml"
-    workflow_text = check_path.read_text(encoding="utf-8")
-    expected_restore_step = (
-        "      - name: Restore cargo-nextest cache\n"
-        "        if: runner.environment == 'github-hosted'\n"
-        f"        uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
-        "        with:\n"
-        "          path: ~/.cargo/bin/cargo-nextest*\n"
-        "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
-        "      - name: Check preinstalled cargo-nextest\n"
-    )
-    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
-        with test_case.subTest(nextest_restore_job=job_name):
-            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
-            test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
-            assert match is not None
-            body = match.group(1)
-            test_case.assertIn(expected_restore_step, body)
-            test_case.assertNotIn("- name: Cache cargo-nextest", body)
-
-
-def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(test_case: unittest.TestCase) -> None:
-    check_path = ROOT / ".github" / "workflows" / "check.yml"
-    workflow_text = check_path.read_text(encoding="utf-8")
-    match = re.search(r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
-    test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
-    assert match is not None
-    body = match.group(1)
-
-    expected_block = (
-        "      - name: Restore cargo-nextest cache\n"
-        "        id: nextest_cache\n"
-        "        if: runner.environment == 'github-hosted'\n"
-        f"        uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
-        "        with:\n"
-        "          path: |\n"
-        "            ~/.cargo/bin/cargo-nextest*\n"
-        "            ~/.install-action/bin/cargo-nextest*\n"
-        "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
-        "      - name: Check preinstalled cargo-nextest\n"
-        "        id: preinstalled\n"
-        "        run: |\n"
-        '          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do\n'
-        '            if [[ -x "$candidate_dir/cargo-nextest" ]]; then\n'
-        '              export PATH="$candidate_dir:$PATH"\n'
-        '              echo "$candidate_dir" >> "$GITHUB_PATH"\n'
-        "              break\n"
-        "            fi\n"
-        "          done\n"
-        '          if [[ "$(cargo nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then\n'
-        '            echo "nextest=true" >> "$GITHUB_OUTPUT"\n'
-        "          fi\n"
-        "      - name: Install cargo-nextest\n"
-        "        if: steps.preinstalled.outputs.nextest != 'true'\n"
-        "        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2\n"
-        "        with:\n"
-        "          tool: nextest@0.9.152\n"
-        "      - name: Save cargo-nextest cache\n"
-        "        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest_cache.outputs.cache-hit != 'true'\n"
-        f"        uses: actions/cache/save@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
-        "        with:\n"
-        "          path: |\n"
-        "            ~/.cargo/bin/cargo-nextest*\n"
-        "            ~/.install-action/bin/cargo-nextest*\n"
-        "          key: ${{ steps.nextest_cache.outputs.cache-primary-key }}\n"
-    )
-    test_case.assertIn(expected_block, body)
-    test_case.assertNotIn("- name: Cache cargo-nextest", body)
 
 
 if __name__ == "__main__":
