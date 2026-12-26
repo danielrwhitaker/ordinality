@@ -3,7 +3,7 @@ use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use std::fs::{self};
 use std::io::{self};
 
-use crate::unit::test_dir::TestDir;
+use crate::test_dir::TestDir;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
 use pqvcs_kernel::object::Blob;
