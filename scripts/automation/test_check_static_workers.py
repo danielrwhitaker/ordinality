@@ -214,37 +214,27 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.tmp_root = Path(self.tmp.name)
 
-    @staticmethod
-    def _write_executable(path: Path, content: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
+    def _write_executable(self, path: Path, content: str) -> None:
         path.write_text(content, encoding="utf-8")
         path.chmod(0o755)
 
-    def _init_synthetic_repo(self, name: str = "repo", *, stub_scripts: bool = True) -> Path:
+    def _init_check_sh_repo(self, name: str, with_aux_scripts: bool = False) -> Path:
         repo = self.tmp_root / name
-        (repo / "scripts").mkdir(parents=True, exist_ok=True)
-        (repo / "docs" / "m8").mkdir(parents=True, exist_ok=True)
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "docs" / "m8").mkdir(parents=True)
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
-        if stub_scripts:
-            self._write_executable(
-                repo / "scripts" / "experiment-2" / "selftest.sh",
-                "#!/usr/bin/env bash\necho 'experiment2 ok'\n",
-            )
-            self._write_executable(
-                repo / "scripts" / "onramp-action-test.sh",
-                '#!/usr/bin/env bash\necho "onramp $1 ok"\n',
-            )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
+        if with_aux_scripts:
+            (repo / "scripts" / "experiment-2").mkdir(parents=True)
+            self._write_executable(repo / "scripts" / "experiment-2" / "selftest.sh", "#!/usr/bin/env bash\necho 'experiment2 ok'\n")
+            self._write_executable(repo / "scripts" / "onramp-action-test.sh", "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n")
             (repo / "docs" / "m8" / "test_stub.py").write_text("# stub static m8 suite\n", encoding="utf-8")
         return repo
 
     def _prepare_synthetic_repo(self) -> tuple[Path, Path, Path, Path]:
-        repo = self._init_synthetic_repo()
+        repo = self._init_check_sh_repo("repo", with_aux_scripts=True)
 
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir()
@@ -747,11 +737,12 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_check_sh_active_units_capture_for_ci_build_static_and_lanes(self) -> None:
-        root = self.tmp_root
-        repo = self._init_synthetic_repo("repo-active-units")
-        bin_dir = root / "bin-active-units"
-        target_dir = root / "target-active-units"
+        root = self.tmp_root / "active-units"
+        repo = self._init_check_sh_repo("active-units/repo", with_aux_scripts=True)
+        bin_dir = root / "bin"
+        target_dir = root / "target"
         bin_dir.mkdir(parents=True)
+        (target_dir / "debug").mkdir(parents=True)
         self._write_executable(target_dir / "debug" / "pqvcs-build-firewall", "#!/usr/bin/env bash\nexit 0\n")
 
         cargo_log = root / "cargo.jsonl"
@@ -872,12 +863,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_ci_lane_e5_with_archive_file_runs_zero_cargo_and_reuses_extracted_ord(self) -> None:
-        repo = self._init_synthetic_repo("repo-e5", stub_scripts=False)
+        repo = self._init_check_sh_repo("repo-e5")
         check_sh_copy = repo / "scripts" / "check.sh"
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 
         bin_dir = self.tmp_root / "bin-e5"
+        bin_dir.mkdir()
         adapter_log = self.tmp_root / "e5-adapter.log"
         m8_log = self.tmp_root / "m8-replay.log"
 
@@ -909,6 +901,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
                 """
             ),
         )
+
         self._write_executable(
             bin_dir / "python3",
             textwrap.dedent(
