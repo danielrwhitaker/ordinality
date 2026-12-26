@@ -676,6 +676,24 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
         self.assertIn("ord.cache-stamp", text)
 
+    def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        action_path = by_rel["actions/sign/action.yml"]
+        text = action_path.read_text(encoding="utf-8")
+        self.assertNotIn("find Cargo.toml crates -type f", text)
+        for crate_dir in (
+            "crates/pqvcs-sign",
+            "crates/pqvcs-keystore",
+            "crates/pqvcs-kernel",
+            "crates/pqvcs-path-guard",
+        ):
+            self.assertIn(crate_dir, text)
+        self.assertIn("local-bin-hit=", text)
+        self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
+        self.assertIn("pqvcs-sign.cache-stamp", text)
+        self.assertIn("key: pqvcs-sign-build-", text)
+        self.assertIn("restore-keys: |\n          pqvcs-sign-build-", text)
+
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
@@ -694,12 +712,15 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
-            self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-            self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-            self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
+                self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+            else:
+                self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
+                self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
 
         sign_action_text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         cache_block = re.search(r"  cache:\n(?:    .*\n)+", sign_action_text)

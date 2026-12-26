@@ -453,10 +453,18 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         self.assertIn("uses: ./actions/sign", sign_lines)
         self.assertIn("upload: none", sign_lines)
         self.assertIn('echo "::add-mask::$key"', sign_body)
-        self.assertIn(
-            'cargo run --locked -q -p pqvcs-sign -- keygen --profile default --out "$key_file"',
-            sign_body,
-        )
+        self.assertIn("crates/pqvcs-kernel/vectors/onramp/secret-key-rfc-composite.txt", sign_body)
+        self.assertIn('"$pqvcs_sign_bin" keygen --profile default --out "$keygen_file"', sign_body)
+        self.assertNotIn("cargo run", sign_body)
+        self.assertNotIn("rust-target-build-", sign_body)
+        self.assertNotIn("sign-action-cold-fixtures", sign_body)
+
+        cold_body = self._extract_check_workflow_job_body(workflow_text, "linux_sign_action_cold")
+        cold_lines = {line.strip() for line in cold_body.splitlines()}
+        self.assertIn("needs: [scope]", cold_lines)
+        self.assertNotIn("sign-action-cold-fixtures", cold_body)
+        self.assertIn("crates/pqvcs-kernel/vectors/onramp/secret-key-rfc-composite.txt", cold_body)
+        self.assertIn('echo "::add-mask::$key"', cold_body)
 
         linux_body = self._extract_check_workflow_job_body(workflow_text, "linux")
         needs_match = re.search(r"^    needs:\s*\[([^\]]+)\]", linux_body, flags=re.MULTILINE)
@@ -464,6 +472,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         assert needs_match is not None
         needs_jobs = [item.strip() for item in needs_match.group(1).split(",")]
         self.assertIn("linux_sign_action", needs_jobs)
+        self.assertIn("linux_sign_action_cold", needs_jobs)
         self.assertIn("linux_verify_proof_action", needs_jobs)
 
     def test_check_workflow_linux_verify_proof_action_smoke_job(self) -> None:
