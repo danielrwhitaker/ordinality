@@ -977,9 +977,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         for path in (".ignore", ".spannercgignore"):
             with self.subTest(path=path):
                 for mode in ("check", "codeql"):
-                    parsed = self.run_classify_stdin(
-                        f"{path}\n", mode=mode, include_metadata=True
-                    )
+                    parsed = self.run_classify_stdin(f"{path}\n", mode=mode, include_metadata=True)
                     self.assertEqual(parsed["rust"], "false")
                     self.assertEqual(parsed["linux_rust"], "false")
                     self.assertEqual(parsed["windows_rust"], "false")
