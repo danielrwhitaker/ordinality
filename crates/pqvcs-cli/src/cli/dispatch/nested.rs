@@ -4,10 +4,6 @@ use clap::{Args, Command as ClapCommand, FromArgMatches};
 
 use super::TopCommand;
 use crate::cli::Command;
-use crate::commands::agent::{
-    AgentArgs, AgentCloseArgs, AgentCommand, AgentDiffArgs, AgentListArgs, AgentPolicyArgs,
-    AgentShowArgs,
-};
 use crate::commands::bisect::{
     BisectCommand, BisectMarkArgs, BisectResetArgs, BisectRunArgs, BisectSkipArgs, BisectStartArgs,
     BisectStatusArgs,
@@ -56,6 +52,10 @@ use crate::commands::tag::{TagCommand, TagDeleteArgs, TagListArgs, TagSetArgs};
 use crate::commands::workspace::{
     WorkspaceAddArgs, WorkspaceCommand, WorkspaceForgetArgs, WorkspaceListArgs,
     WorkspaceUpdateStaleArgs,
+};
+use pqvcs_cli_agent::commands::agent::{
+    AgentArgs, AgentCloseArgs, AgentCommand, AgentDiffArgs, AgentListArgs, AgentPolicyArgs,
+    AgentShowArgs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
