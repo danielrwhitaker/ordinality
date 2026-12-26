@@ -1,3 +1,4 @@
+use super::dir_cache::{checkout_probe, DirCache};
 use super::*;
 use crate::wc::portable::Normalization;
 use crate::wc::test_support::{
@@ -5,8 +6,7 @@ use crate::wc::test_support::{
     snap_changed as snap, write,
 };
 use pqvcs_cli_core::ops::test_support::Fixture;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 pub(super) fn current_flat(f: &Fixture) -> BTreeMap<Vec<u8>, Entry> {
     load_flat(f.repo.store(), &current_tree(f)).unwrap().1
