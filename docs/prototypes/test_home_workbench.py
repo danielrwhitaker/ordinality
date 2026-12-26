@@ -332,6 +332,10 @@ def run_verification(screenshots_dir: Path | None) -> None:
             # 1. Verify zero horizontal overflow at 1280x800 and two-tier geometry
             assert_live_regions_mounted(page, "Home.html")
             assert_aria_state_api_mounted(page, "Home.html")
+            # Initial page load must not announce status or alert messages
+            page.wait_for_timeout(100)
+            assert (page.locator("#ord-live-status").text_content() or "") == ""
+            assert (page.locator("#ord-live-alert").text_content() or "") == ""
             output_in_live = page.evaluate(
                 """() => Boolean(document.querySelector('#command-output-pre').closest('[aria-live], [role="status"], [role="alert"]'))"""
             )
@@ -451,10 +455,11 @@ def run_verification(screenshots_dir: Path | None) -> None:
             assert page.locator("#wc-change-counter").text_content() == "2 modified"
             wait_for_live_text(page, "#ord-live-status", "Restored hunk")
 
-            # Select src/auth/session.rs and verify diff switches & Revert/Restore Hunk updates change counter
+            # Select src/auth/session.rs and verify diff switches, live announcement fires, & Revert/Restore Hunk updates change counter
             page.locator(".file-row[data-file='src/auth/session.rs']").click()
             assert page.locator("#active-file-label").text_content() == "src/auth/session.rs"
             assert "Duration::hours(12)" in (page.locator("#diff-lines").text_content() or "")
+            wait_for_live_text(page, "#ord-live-status", "Selected src/auth/session.rs (1 diff hunk).")
             page.locator("#btn-revert-hunk").click()
             assert page.locator("#hunk-status-badge").text_content() == "REVERTED"
             assert page.locator("#wc-change-counter").text_content() == "1 modified"
