@@ -80,6 +80,12 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_workflow_concurrency",
     ),
     ".github/workflows/storefront-drift.yml": ("test_storefront_audit",),
+    ".github/workflows/refresh-windows-shard-weights.yml": (
+        "test_check_action_pins",
+        "test_windows_shard_weights",
+        "test_workflow_concurrency",
+        "test_workflow_permissions",
+    ),
     ".github/workflows/repro.yml": (
         "test_aws_lc_prefix",
         "test_repro_paths",
@@ -231,6 +237,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/storefront_audit.py": ("test_storefront_audit",),
     "scripts/automation/agent_hook_hygiene_test.py": ("test_agent_navigation_hygiene",),
     "scripts/automation/check_ps1_fault_workers_test.py": ("test_check_ps1",),
+    "scripts/automation/check_ps1_partitioner_test.py": ("test_check_ps1",),
     "scripts/automation/prune_target_cache_clippy_test.py": ("test_prune_target_cache",),
     "scripts/automation/prune_target_cache_macos_test.py": ("test_prune_target_cache",),
     "scripts/automation/check_ps1_worker_mode_test.py": ("test_check_ps1",),
