@@ -2,12 +2,12 @@
 //! SV01-SV05: exact unexpected-key alert creation, validation refusal, trusted
 //! acknowledgement and exact durable semantics.
 
-use crate::common::monitor_f3::{
-    bootstrap, key, native_digest, observation, paths, F3Fixture, DOMAIN,
-};
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_hosted::monitor_f3::{F3AlertStatus, IndependentMonitorF3, MonitorF3Error};
 use pqvcs_server_sim::SimFs;
+use pqvcs_server_sim_test_support::monitor_f3::{
+    bootstrap, key, native_digest, observation, paths, F3Fixture, DOMAIN,
+};
 
 fn evidence(fill: u8) -> Vec<u8> {
     let mut out = b"exact signed witness/stop evidence".to_vec();
@@ -57,7 +57,7 @@ fn sv01_unexpected_verified_key_persists_exact_alert_across_restart() {
     assert_eq!(alert.evidence, evidence(1));
     assert_eq!(
         alert.subject,
-        crate::common::monitor_f3::typed_id(&evidence(1))
+        pqvcs_server_sim_test_support::monitor_f3::typed_id(&evidence(1))
     );
     assert_eq!(alert.domain, DOMAIN);
 }

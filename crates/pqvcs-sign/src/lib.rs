@@ -28,6 +28,7 @@ pub mod display;
 pub(crate) mod error;
 pub(crate) mod git_signer;
 pub(crate) mod https;
+pub(crate) mod https_kms;
 pub(crate) mod json;
 pub(crate) mod json_parse;
 pub mod keys;
