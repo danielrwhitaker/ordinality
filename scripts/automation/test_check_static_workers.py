@@ -42,17 +42,11 @@ def _extract_block(text: str, start_marker: str, end_marker: str) -> str:
 class CheckStaticWorkersContractTest(unittest.TestCase):
     def test_check_sh_ci_static_omits_duplicate_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")
-        ci_static_block = _extract_block(
-            text,
-            'if [[ -n "$ci_static" ]]; then',
-            'if [[ -n "$ci_lane" ]]; then',
-        )
+        ci_static_block = _extract_block(text, 'if [[ -n "$ci_static" ]]; then', 'if [[ -n "$ci_lane" ]]; then')
 
         # Duplicate automation and M8 lab unittest discovery are owned by check (linux automation).
-        self.assertNotIn("automation_tests", ci_static_block)
-        self.assertNotIn("discover -s scripts/automation", ci_static_block)
-        self.assertNotIn("m8_lab", ci_static_block)
-        self.assertNotIn("discover -s scripts/m8-lab", ci_static_block)
+        for omitted in ("automation_tests", "discover -s scripts/automation", "m8_lab", "discover -s scripts/m8-lab"):
+            self.assertNotIn(omitted, ci_static_block)
 
         # Snapshot drift check must remain in --ci-static.
         self.assertIn("$static_tmp/snapshot_drift", ci_static_block)
@@ -79,30 +73,12 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
         ):
             self.assertIn(token, ci_static_block)
 
-        launched = re.findall(
-            r'(?:run_bg_step|bg_pool_launch\s+"[^"]+")\s+"\$static_tmp/([a-z0-9_]+)"',
-            ci_static_block,
-        )
-        flushed = re.findall(
-            r'flush_bg_step\s+"[^"]+"\s+"\$static_tmp/([a-z0-9_]+)"',
-            ci_static_block,
-        )
+        launched = re.findall(r'(?:run_bg_step|bg_pool_launch\s+"[^"]+")\s+"\$static_tmp/([a-z0-9_]+)"', ci_static_block)
+        flushed = re.findall(r'flush_bg_step\s+"[^"]+"\s+"\$static_tmp/([a-z0-9_]+)"', ci_static_block)
         self.assertTrue(launched, "expected background steps in --ci-static")
-        self.assertEqual(
-            len(launched),
-            len(set(launched)),
-            f"duplicate launched step prefixes in --ci-static: {launched}",
-        )
-        self.assertEqual(
-            len(flushed),
-            len(set(flushed)),
-            f"duplicate flushed step prefixes in --ci-static: {flushed}",
-        )
-        self.assertEqual(
-            set(launched),
-            set(flushed),
-            "every launched --ci-static step must be paired with a flush_bg_step",
-        )
+        self.assertEqual(len(launched), len(set(launched)), f"duplicate launched step prefixes in --ci-static: {launched}")
+        self.assertEqual(len(flushed), len(set(flushed)), f"duplicate flushed step prefixes in --ci-static: {flushed}")
+        self.assertEqual(set(launched), set(flushed), "every launched --ci-static step must be paired with a flush_bg_step")
 
     def test_check_sh_local_path_retains_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")
