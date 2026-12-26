@@ -245,3 +245,37 @@ fn key_with_mode_metadata_path_covers_laptop_key_file_env_ci_profile_and_markers
 
     fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn metadata_selection_skips_durability_and_never_creates_laptop_key() {
+    let dir = std::env::temp_dir().join(format!(
+        "pqvcs-sign-key-meta-readonly-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
+    let err = select_existing_key_metadata_with_env_and_mode(None, None, env, OutputMode::Quiet)
+        .unwrap_err();
+    assert!(matches!(err, ToolError::KeyStore { .. }), "{err:?}");
+    assert!(!dir.exists());
+
+    let store = KeyStore::file(&dir);
+    let (created, _) = store
+        .load_or_create(KEY_FILE_NAME, Profile::Strict)
+        .unwrap();
+    let marker_path = store.durability_marker_path(KEY_FILE_NAME);
+    fs::remove_file(&marker_path).unwrap();
+    fail_next_confirm_durability(&dir);
+    let (key_id, alg) = select_existing_key_metadata_with_env_and_mode(
+        None,
+        Some(Profile::Strict),
+        env,
+        OutputMode::Quiet,
+    )
+    .unwrap();
+    assert_eq!(key_id, created.key_id());
+    assert_eq!(alg.profile(), Profile::Strict);
+    assert!(!marker_path.exists());
+    assert!(take_confirm_durability_fault(&dir));
+    fs::remove_dir_all(&dir).unwrap();
+}

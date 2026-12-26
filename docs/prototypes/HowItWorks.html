@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./walkthrough-chrome.css">
 </head>
 <body class="ord-page">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
 
   <!-- Flat Opaque Sticky Header -->
   <header class="ord-header">
@@ -86,7 +87,7 @@
     </div>
   </div>
 
-  <main class="ord-main">
+  <main id="main-content" tabindex="-1" class="ord-main">
     <!-- Hero + Interactive 3-Stage Stepper -->
     <section class="ord-hero-section">
       <div class="ord-container ord-stack-lg">
@@ -104,7 +105,7 @@
 
         <div class="ord-grid-3">
           <button type="button" data-stage="1" class="stage-card ord-stage-card is-active" aria-pressed="true">
-            <div class="ord-row-between">
+            <span class="ord-row-between">
               <span class="ord-mono ord-text-cobalt" style="font-size:11px;font-weight:600;">STAGE 01 · CAPTURE</span>
               <span class="ord-stage-header-right">
                 <span class="stage-active-badge ord-stage-active-badge">ACTIVE</span>
@@ -112,13 +113,13 @@
                   <path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8l1-5.5z"></path>
                 </svg>
               </span>
-            </div>
-            <h2 class="ord-h3">Auto-snapshot first</h2>
-            <p class="ord-body-sm">Every command saves your working copy before making changes, so nothing unsaved is ever lost.</p>
+            </span>
+            <span class="ord-h3">Auto-snapshot first</span>
+            <span class="ord-body-sm">Every command saves your working copy before making changes, so nothing unsaved is ever lost.</span>
           </button>
 
           <button type="button" data-stage="2" class="stage-card ord-stage-card" aria-pressed="false">
-            <div class="ord-row-between">
+            <span class="ord-row-between">
               <span class="ord-mono ord-text-secondary" style="font-size:11px;font-weight:600;">STAGE 02 · ISOLATE</span>
               <span class="ord-stage-header-right">
                 <span class="stage-active-badge ord-stage-active-badge hidden">ACTIVE</span>
@@ -127,13 +128,13 @@
                   <path d="M8 1.5V4M5.5 8h.01M10.5 8h.01M5.5 10.5h5"></path>
                 </svg>
               </span>
-            </div>
-            <h2 class="ord-h3">Scoped agent keys</h2>
-            <p class="ord-body-sm">AI tools run under a temporary delegation tied to you, making their edits easy to inspect or undo.</p>
+            </span>
+            <span class="ord-h3">Scoped agent keys</span>
+            <span class="ord-body-sm">AI tools run under a temporary delegation tied to you, making their edits easy to inspect or undo.</span>
           </button>
 
           <button type="button" data-stage="3" class="stage-card ord-stage-card" aria-pressed="false">
-            <div class="ord-row-between">
+            <span class="ord-row-between">
               <span class="ord-mono ord-text-secondary" style="font-size:11px;font-weight:600;">STAGE 03 · VERIFY</span>
               <span class="ord-stage-header-right">
                 <span class="stage-active-badge ord-stage-active-badge hidden">ACTIVE</span>
@@ -142,9 +143,9 @@
                   <path d="M5.7 8.1l1.6 1.6 3-3.2"></path>
                 </svg>
               </span>
-            </div>
-            <h2 class="ord-h3">Signed offline proofs</h2>
-            <p class="ord-body-sm">Every action is signed locally and can be verified offline with one command.</p>
+            </span>
+            <span class="ord-h3">Signed offline proofs</span>
+            <span class="ord-body-sm">Every action is signed locally and can be verified offline with one command.</span>
           </button>
         </div>
 
@@ -292,30 +293,11 @@
   <script src="./aria-state.js"></script>
   <script>
     var ariaState = window.OrdAriaState;
-    var menuBtn = document.getElementById('mobile-menu-btn');
-    var mobileMenu = document.getElementById('mobile-menu');
-    if (menuBtn && mobileMenu) {
-      if (ariaState) {
-        ariaState.syncDisclosure(menuBtn, mobileMenu);
-      }
-      menuBtn.addEventListener('click', function () {
-        var willExpand = mobileMenu.classList.contains('hidden');
-        if (ariaState) {
-          ariaState.syncDisclosure(menuBtn, mobileMenu, willExpand);
-        } else {
-          mobileMenu.classList.toggle('hidden', !willExpand);
-          menuBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
-        }
-      });
-      document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && !mobileMenu.classList.contains('hidden')) {
-          var focusInMenu = mobileMenu.contains(document.activeElement);
-          mobileMenu.classList.add('hidden');
-          menuBtn.setAttribute('aria-expanded', 'false');
-          if (focusInMenu) {
-            menuBtn.focus();
-          }
-        }
+    if (ariaState && typeof ariaState.bindStickyMobileMenu === 'function') {
+      ariaState.bindStickyMobileMenu({
+        trigger: document.getElementById('mobile-menu-btn'),
+        panel: document.getElementById('mobile-menu'),
+        header: document.querySelector('.ord-header')
       });
     }
     var stageCopy = {

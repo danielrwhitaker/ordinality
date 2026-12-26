@@ -37,14 +37,12 @@ use zeroize::Zeroizing;
 
 use crate::display::escape;
 use crate::error::ToolError;
+use crate::https_kms::HttpsKmsSigner;
 use crate::json;
 use crate::oidc::{self, AttestOidcArgs};
 use crate::output::OutputMode;
 use crate::revocation::{self, KeyRevokeArgs, KeyRotateArgs};
 use crate::version::interim_key_note;
-
-mod kms;
-use kms::HttpsKmsSigner;
 
 pub use pqvcs_keystore::file::MAX_KEY_FILE_LEN;
 pub(crate) use pqvcs_keystore::file::{create_private, create_temp, sync_dir, write_key};
@@ -242,18 +240,21 @@ pub(crate) struct SelectedSigner {
     pub source: KeySource,
 }
 
-/// Chooses a pluggable [`SelectedSigner`] using `--signer-backend`, `--key-uri`
-/// (or `PQVCS_SIGNING_KEY_URI`), `--key-file`, `PQVCS_SIGNING_KEY`, or the
-/// Laptop_Key.
-pub(crate) fn select_signer_with_env_and_mode(
+fn check_profile(key: Profile, profile: Option<Profile>) -> Result<(), ToolError> {
+    if let Some(asked) = profile
+        && key != asked
+    {
+        return Err(ToolError::ProfileFixed { key, asked });
+    }
+    Ok(())
+}
+
+fn resolve_effective_key_uri(
     signer_backend: Option<SignerBackendArg>,
     key_uri: Option<&str>,
     key_file: Option<&Path>,
-    ca_bundle: Option<&Path>,
-    profile: Option<Profile>,
     env: impl Fn(&str) -> Option<OsString>,
-    mode: OutputMode,
-) -> Result<SelectedSigner, ToolError> {
+) -> Result<Option<(String, KeyUri)>, ToolError> {
     let requested_kind = signer_backend.map(SignerBackendKind::from);
     let effective_uri: Option<String> = match key_uri {
         Some(u) => Some(u.to_owned()),
@@ -266,23 +267,47 @@ pub(crate) fn select_signer_with_env_and_mode(
             })
             .transpose()?,
     };
-
-    let selected = if let Some(uri_str) = effective_uri {
-        if key_file.is_some() {
-            return Err(ToolError::SignerBackend(
-                "--key-uri cannot be combined with --key-file".to_owned(),
-            ));
-        }
-        let parsed =
-            KeyUri::parse(&uri_str).map_err(|e| ToolError::SignerBackend(e.to_string()))?;
+    let Some(uri_str) = effective_uri else {
         if let Some(want) = requested_kind
-            && parsed.backend_kind() != want
+            && want != SignerBackendKind::Software
         {
             return Err(ToolError::SignerBackend(format!(
-                "--signer-backend {want} does not match key URI '{uri_str}' (implies {})",
-                parsed.backend_kind()
+                "--signer-backend {want} requires --key-uri <URI> (or {SIGNING_KEY_URI_VAR})"
             )));
         }
+        return Ok(None);
+    };
+    if key_file.is_some() {
+        return Err(ToolError::SignerBackend(
+            "--key-uri cannot be combined with --key-file".to_owned(),
+        ));
+    }
+    let parsed = KeyUri::parse(&uri_str).map_err(|e| ToolError::SignerBackend(e.to_string()))?;
+    if let Some(want) = requested_kind
+        && parsed.backend_kind() != want
+    {
+        return Err(ToolError::SignerBackend(format!(
+            "--signer-backend {want} does not match key URI '{uri_str}' (implies {})",
+            parsed.backend_kind()
+        )));
+    }
+    Ok(Some((uri_str, parsed)))
+}
+/// Chooses a pluggable [`SelectedSigner`] using `--signer-backend`, `--key-uri`
+/// (or `PQVCS_SIGNING_KEY_URI`), `--key-file`, `PQVCS_SIGNING_KEY`, or the
+/// Laptop_Key.
+pub(crate) fn select_signer_with_env_and_mode(
+    signer_backend: Option<SignerBackendArg>,
+    key_uri: Option<&str>,
+    key_file: Option<&Path>,
+    ca_bundle: Option<&Path>,
+    profile: Option<Profile>,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<SelectedSigner, ToolError> {
+    let selected = if let Some((_uri_str, parsed)) =
+        resolve_effective_key_uri(signer_backend, key_uri, key_file, &env)?
+    {
         match parsed {
             KeyUri::File(path) => {
                 let pair = load_key_file(&path, mode)?;
@@ -343,13 +368,6 @@ pub(crate) fn select_signer_with_env_and_mode(
             }
         }
     } else {
-        if let Some(want) = requested_kind
-            && want != SignerBackendKind::Software
-        {
-            return Err(ToolError::SignerBackend(format!(
-                "--signer-backend {want} requires --key-uri <URI> (or {SIGNING_KEY_URI_VAR})"
-            )));
-        }
         let sw = select_key_with_env_and_mode(key_file, profile, env, mode)?;
         let desc = sw.source.describe();
         SelectedSigner {
@@ -358,15 +376,79 @@ pub(crate) fn select_signer_with_env_and_mode(
         }
     };
 
-    if let Some(asked) = profile
-        && selected.signer.profile() != asked
-    {
-        return Err(ToolError::ProfileFixed {
-            key: selected.signer.profile(),
-            asked,
-        });
-    }
+    check_profile(selected.signer.profile(), profile)?;
     Ok(selected)
+}
+
+/// Resolves the [`KeyId`] of an existing signing key for read-only verification
+/// pin lookup. Software keys (`--key-file`, `file://` URI, `PQVCS_SIGNING_KEY`,
+/// or an existing Laptop_Key) use metadata-only loading without keypair
+/// expansion, durability barriers, or key creation; external signer backends
+/// query their public key handle.
+pub(crate) fn select_existing_signer_key_id_with_env_and_mode(
+    signer_backend: Option<SignerBackendArg>,
+    key_uri: Option<&str>,
+    key_file: Option<&Path>,
+    ca_bundle: Option<&Path>,
+    profile: Option<Profile>,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<KeyId, ToolError> {
+    if let Some((uri_str, parsed)) =
+        resolve_effective_key_uri(signer_backend, key_uri, key_file, &env)?
+    {
+        if let KeyUri::File(path) = parsed {
+            let (key_id, alg) = load_key_file_metadata(&path, mode)?;
+            check_profile(alg.profile(), profile)?;
+            return Ok(key_id);
+        }
+        let selected = select_signer_with_env_and_mode(
+            signer_backend,
+            Some(&uri_str),
+            None,
+            ca_bundle,
+            profile,
+            env,
+            mode,
+        )?;
+        return Ok(selected.signer.key_id());
+    }
+    let (key_id, _alg) =
+        select_existing_key_metadata_with_env_and_mode(key_file, profile, env, mode)?;
+    Ok(key_id)
+}
+
+/// Loads `(KeyId, SigAlgorithm)` metadata for an existing software key
+/// (`--key-file`, `PQVCS_SIGNING_KEY`, or existing Laptop_Key) without
+/// expanding the cryptographic keypair, running durability barriers, or
+/// creating a new Laptop_Key.
+pub(crate) fn select_existing_key_metadata_with_env_and_mode(
+    key_file: Option<&Path>,
+    profile: Option<Profile>,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<(KeyId, SigAlgorithm), ToolError> {
+    let (key_id, alg) = if let Some(path) = key_file {
+        load_key_file_metadata(path, mode)?
+    } else if let Some(text) = key_from_environment(&env)? {
+        SecretKey::metadata_from_text(&text).inspect_err(|_| {
+            if !mode.is_json() {
+                errln!("pqvcs-sign: the key in {SIGNING_KEY_VAR} can't be used");
+            }
+        })?
+    } else {
+        let store = locate_store(env, mode)?;
+        let path = store.path(KEY_FILE_NAME);
+        store
+            .load_metadata(KEY_FILE_NAME)
+            .map_err(|e| store_error(e, &path, mode))?
+            .ok_or(ToolError::KeyStore {
+                path,
+                reason: "no laptop key exists",
+            })?
+    };
+    check_profile(alg.profile(), profile)?;
+    Ok((key_id, alg))
 }
 
 /// Chooses the signing key (Requirements 3.1, 3.6, 3.8, 3.9, 4.6, 4.7),
@@ -416,14 +498,7 @@ pub fn select_key_with_env_and_mode(
             mode,
         )?
     };
-    if let Some(asked) = profile
-        && selected.pair.profile() != asked
-    {
-        return Err(ToolError::ProfileFixed {
-            key: selected.pair.profile(),
-            asked,
-        });
-    }
+    check_profile(selected.pair.profile(), profile)?;
     Ok(selected)
 }
 
@@ -569,15 +644,7 @@ fn select_key_metadata_with_env_and_mode(
             mode,
         )?
     };
-    let key_profile = selected.alg.profile();
-    if let Some(asked) = profile
-        && key_profile != asked
-    {
-        return Err(ToolError::ProfileFixed {
-            key: key_profile,
-            asked,
-        });
-    }
+    check_profile(selected.alg.profile(), profile)?;
     Ok(selected)
 }
 

@@ -1,4 +1,4 @@
-//! HTTPS cloud KMS [`SignerBackend`] implementation.
+//! HTTPS cloud KMS [`SignerBackend`] implementation for `pqvcs-sign`.
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ const MAX_KMS_RESPONSE_BYTES: usize = 64 * 1024;
 /// HTTPS cloud KMS [`SignerBackend`] that signs payloads remotely over TLS
 /// without ever holding private key material in `pqvcs-sign` memory.
 #[derive(Debug)]
-pub(super) struct HttpsKmsSigner {
+pub(crate) struct HttpsKmsSigner {
     uri: String,
     endpoint: String,
     provider: String,
@@ -30,7 +30,7 @@ pub(super) struct HttpsKmsSigner {
 }
 
 impl HttpsKmsSigner {
-    pub(super) fn open(
+    pub(crate) fn open(
         endpoint: &str,
         provider: &str,
         key_id_path: &str,

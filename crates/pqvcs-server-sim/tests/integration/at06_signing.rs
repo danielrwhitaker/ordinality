@@ -1,4 +1,3 @@
-use crate::common::{checkpoint, composite_key, digest, hss_key, receipt};
 use pqvcs_server_error::error::{BackendError, BackendErrorKind, RefusalReason, SignFailure};
 use pqvcs_server_foundation::id::{Digest48, SignRequestId};
 use pqvcs_server_foundation::storage::StorageFs;
@@ -12,6 +11,7 @@ use pqvcs_server_sim::{
     AdapterConfiguration, HardwareAttestation, RealAdapterBoundary, RealAdapterPolicy,
     SimLogSigner, SimRootSignerV2, SimScheduler, SimSignScript, SimStorageFs,
 };
+use pqvcs_server_sim_test_support::{checkpoint, composite_key, digest, hss_key, receipt};
 
 fn composite_signer() -> SimRootSignerV2 {
     SimRootSignerV2::new(

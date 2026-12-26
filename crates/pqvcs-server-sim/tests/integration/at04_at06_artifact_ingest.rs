@@ -14,7 +14,7 @@ use pqvcs_server_identity::lineage_stop::LineageStatus;
 
 const ALG: &[u8] = b"ML-DSA-87";
 
-use crate::common::release_closure::ReleaseKey as Key;
+use pqvcs_server_sim_test_support::release_closure::ReleaseKey as Key;
 
 struct MlDsa;
 impl ArtifactSignatureVerifier for MlDsa {
@@ -32,7 +32,7 @@ impl ArtifactSignatureVerifier for MlDsa {
     }
 }
 
-use crate::common::encoding::native_digest as native;
+use pqvcs_server_sim_test_support::encoding::native_digest as native;
 
 fn statement(key: &Key) -> Vec<u8> {
     let mut out = TAG.to_vec();
@@ -96,7 +96,7 @@ impl EnrollmentRoster for Roster {
     }
 }
 
-use crate::common::release_closure::package;
+use pqvcs_server_sim_test_support::release_closure::package;
 
 struct Fixture {
     key: Key,
