@@ -70,6 +70,9 @@ README_TABLE_ROW_RE = re.compile(
 )
 PAREN_GROUP_RE = re.compile(r"\(([^()]*)\)")
 BACKTICK_SUBCMD_RE = re.compile(r"`([a-z][a-z0-9-]*)`")
+LINE_COMMENT_OR_STRING_RE = re.compile(r'("(?:\\[\s\S]|[^"\\])*(?:"|$))|//[^\n]*')
+STRUCT_DECL_RE = re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+ENUM_DECL_RE = re.compile(r"\benum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 
 
 class CliVariant(NamedTuple):
@@ -79,8 +82,21 @@ class CliVariant(NamedTuple):
     payload_type: str | None
 
 
+class CoverageResult(NamedTuple):
+    cli_commands: list[str]
+    documented: dict[str, list[str]]
+    visible_surface: dict[str, list[str]]
+    hidden_commands: set[str]
+    errors: list[str]
+
+
 def strip_rust_comments(source: str) -> str:
     """Remove // line comments and /* ... */ block comments while preserving newlines."""
+    if "/*" not in source:
+        if "//" not in source:
+            return source
+        return LINE_COMMENT_OR_STRING_RE.sub(r"\1", source)
+
     out: list[str] = []
     i = 0
     n = len(source)
@@ -213,16 +229,10 @@ def _strip_leading_attrs(text: str) -> tuple[str, str]:
     return text[:pos], text[pos:]
 
 
-def extract_enum_variants(
-    source: str, enum_name: str, *, already_stripped: bool = False
+def _extract_enum_variants_at(
+    stripped: str, open_brace_end: int, enum_name: str
 ) -> list[CliVariant]:
-    """Extract all clap subcommand variants from `enum <enum_name>` in Rust source."""
-    stripped = source if already_stripped else strip_rust_comments(source)
-    match = re.search(rf"\benum\s+{re.escape(enum_name)}\s*\{{", stripped)
-    if not match:
-        raise ValueError(f"could not locate `enum {enum_name} {{`")
-
-    body = _extract_braced_body(stripped, match.end(), f"enum {enum_name}")
+    body = _extract_braced_body(stripped, open_brace_end, f"enum {enum_name}")
     variants: list[CliVariant] = []
 
     for entry in _split_top_level_entries(body):
@@ -260,21 +270,28 @@ def extract_enum_variants(
     return variants
 
 
+def extract_enum_variants(
+    source: str, enum_name: str, *, already_stripped: bool = False
+) -> list[CliVariant]:
+    """Extract all clap subcommand variants from `enum <enum_name>` in Rust source."""
+    stripped = source if already_stripped else strip_rust_comments(source)
+    match = re.search(rf"\benum\s+{re.escape(enum_name)}\s*\{{", stripped)
+    if not match:
+        raise ValueError(f"could not locate `enum {enum_name} {{`")
+    return _extract_enum_variants_at(stripped, match.end(), enum_name)
+
+
 def extract_cli_commands(main_rs_text: str) -> list[str]:
     """Extract all top-level clap `enum Command` subcommand names from cli.rs."""
     return [v.name for v in extract_enum_variants(main_rs_text, "Command")]
 
 
 def _extract_struct_subcommand_enum(
-    stripped_sources: list[str], struct_name: str
+    struct_index: dict[str, list[tuple[str, int]]], struct_name: str
 ) -> str | None:
     """If `struct <struct_name>` has a `#[command(subcommand)]` field, return its enum type."""
-    pattern = re.compile(rf"\bstruct\s+{re.escape(struct_name)}\s*\{{")
-    for stripped in stripped_sources:
-        match = pattern.search(stripped)
-        if not match:
-            continue
-        body = _extract_braced_body(stripped, match.end(), f"struct {struct_name}")
+    for stripped, open_brace_end in struct_index.get(struct_name, ()):
+        body = _extract_braced_body(stripped, open_brace_end, f"struct {struct_name}")
         for entry in _split_top_level_entries(body):
             text = entry.strip()
             if not text:
@@ -289,13 +306,13 @@ def _extract_struct_subcommand_enum(
 
 
 def _extract_enum_from_sources(
-    stripped_sources: list[str], enum_name: str
+    enum_index: dict[str, tuple[str, int]], enum_name: str
 ) -> list[CliVariant] | None:
-    pattern = re.compile(rf"\benum\s+{re.escape(enum_name)}\s*\{{")
-    for stripped in stripped_sources:
-        if pattern.search(stripped):
-            return extract_enum_variants(stripped, enum_name, already_stripped=True)
-    return None
+    location = enum_index.get(enum_name)
+    if location is None:
+        return None
+    stripped, open_brace_end = location
+    return _extract_enum_variants_at(stripped, open_brace_end, enum_name)
 
 
 def discover_cli_command_dirs(root: Path = ROOT) -> tuple[Path, ...]:
@@ -341,6 +358,14 @@ def extract_visible_cli_surface(
             for rs_file in sorted(source_dir.rglob("*.rs")):
                 stripped_sources.append(strip_rust_comments(rs_file.read_text(encoding="utf-8")))
 
+    struct_index: dict[str, list[tuple[str, int]]] = {}
+    enum_index: dict[str, tuple[str, int]] = {}
+    for stripped in stripped_sources:
+        for match in STRUCT_DECL_RE.finditer(stripped):
+            struct_index.setdefault(match.group(1), []).append((stripped, match.end()))
+        for match in ENUM_DECL_RE.finditer(stripped):
+            enum_index.setdefault(match.group(1), (stripped, match.end()))
+
     visible_surface: dict[str, list[str]] = {}
     hidden_commands: set[str] = set()
 
@@ -353,12 +378,12 @@ def extract_visible_cli_surface(
             sub_enum_name = variant.payload_type
         elif variant.payload_type:
             sub_enum_name = _extract_struct_subcommand_enum(
-                stripped_sources, variant.payload_type
+                struct_index, variant.payload_type
             )
 
         subcommands: list[str] = []
         if sub_enum_name is not None:
-            sub_variants = _extract_enum_from_sources(stripped_sources, sub_enum_name)
+            sub_variants = _extract_enum_from_sources(enum_index, sub_enum_name)
             if sub_variants is not None:
                 subcommands = [sv.name for sv in sub_variants if not sv.hidden]
         visible_surface[variant.name] = subcommands
@@ -438,18 +463,20 @@ def discover_action_readmes(root: Path = ROOT) -> tuple[Path, ...]:
     return tuple(sorted(actions_dir.glob("*/README.md")))
 
 
-def check_coverage(
+def check_coverage_details(
     main_rs: Path = CLI_MAIN,
     guides: tuple[Path, ...] = USER_GUIDES,
     readme: Path = README,
     root: Path = ROOT,
     commands_dir: Path | Sequence[Path] | None = None,
     action_readmes: tuple[Path, ...] | None = None,
-) -> tuple[list[str], dict[str, list[str]], list[str]]:
-    """Return (cli_commands, documented_map, errors)."""
+) -> CoverageResult:
+    """Return (cli_commands, documented_map, visible_surface, hidden_commands, errors)."""
     errors: list[str] = []
     if not main_rs.is_file():
-        return [], {}, [f"CLI source not found: {main_rs.as_posix()}"]
+        return CoverageResult(
+            [], {}, {}, set(), [f"CLI source not found: {main_rs.as_posix()}"]
+        )
 
     missing_guides = [g for g in guides if not g.is_file()]
     for guide in missing_guides:
@@ -569,27 +596,49 @@ def check_coverage(
     else:
         errors.append(f"README not found: {readme.as_posix()}")
 
-    return cli_commands, documented, errors
+    return CoverageResult(
+        cli_commands=cli_commands,
+        documented=documented,
+        visible_surface=visible_surface,
+        hidden_commands=hidden_commands,
+        errors=errors,
+    )
+
+
+def check_coverage(
+    main_rs: Path = CLI_MAIN,
+    guides: tuple[Path, ...] = USER_GUIDES,
+    readme: Path = README,
+    root: Path = ROOT,
+    commands_dir: Path | Sequence[Path] | None = None,
+    action_readmes: tuple[Path, ...] | None = None,
+) -> tuple[list[str], dict[str, list[str]], list[str]]:
+    """Return (cli_commands, documented_map, errors)."""
+    result = check_coverage_details(
+        main_rs=main_rs,
+        guides=guides,
+        readme=readme,
+        root=root,
+        commands_dir=commands_dir,
+        action_readmes=action_readmes,
+    )
+    return result.cli_commands, result.documented, result.errors
 
 
 def main() -> int:
-    cli_commands, documented, errors = check_coverage()
-    if errors:
+    result = check_coverage_details()
+    if result.errors:
         print("CLI documentation coverage check FAILED:", file=sys.stderr)
-        for err in errors:
+        for err in result.errors:
             print(f"  - {err}", file=sys.stderr)
         return 1
 
-    visible_surface, _ = extract_visible_cli_surface(
-        CLI_MAIN.read_text(encoding="utf-8"),
-        commands_dir=CLI_COMMANDS_DIR,
-    )
-    covered = sum(1 for cmd in cli_commands if cmd in documented)
+    covered = sum(1 for cmd in result.cli_commands if cmd in result.documented)
     action_count = len(discover_action_readmes())
     print(
-        f"CLI documentation coverage OK: {covered}/{len(cli_commands)} top-level `ord` commands "
+        f"CLI documentation coverage OK: {covered}/{len(result.cli_commands)} top-level `ord` commands "
         f"documented across {len(USER_GUIDES)} public user guides; "
-        f"{len(visible_surface)}/{len(visible_surface)} visible commands and subcommands "
+        f"{len(result.visible_surface)}/{len(result.visible_surface)} visible commands and subcommands "
         f"verified in README.md and {action_count} public action READMEs linked."
     )
     return 0

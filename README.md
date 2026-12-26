@@ -7,10 +7,11 @@
 
 > **Early developer preview.** Ordinality is local-first preview software under
 > active development—no server, no daemon, and no production hosted service.
-> Checksummed `v0.1.0-preview.N` prerelease binaries (Linux and Windows) and the
-> GHCR evaluation container are provided for inspecting and evaluating the
-> implementation; this is not a numbered stable release, a production-readiness
-> claim, or a compatibility promise.
+> Checksummed `v0.1.0-preview.N` prerelease binaries (Linux `x86_64`, Windows
+> `x86_64`, and ad-hoc signed Apple Silicon macOS `aarch64-apple-darwin`, not
+> Apple Developer notarized) and the GHCR evaluation container are provided for
+> inspecting and evaluating the implementation; this is not a numbered stable
+> release, a production-readiness claim, or a compatibility promise.
 
 Ordinality lets a team turn coding agents loose in parallel without giving up
 control of Git. It sits alongside an ordinary `.git` repository—without
@@ -194,11 +195,14 @@ You can also pin a specific preview tag (such as
 `ghcr.io/ordinality-labs/ordinality:v0.1.0-preview.1`) or build the container
 locally from the repository root with `docker build -t ordinality-eval .`.
 
-For native Linux (`x86_64`) and Windows (`x86_64`) evaluation without a local
-Rust toolchain, download the platform archive and `SHA256SUMS.txt` from the
-latest `v0.1.0-preview.N` GitHub Prerelease on
+For native Linux (`x86_64`), Windows (`x86_64`), and Apple Silicon macOS
+(`aarch64-apple-darwin`) evaluation without a local Rust toolchain, download
+the platform archive and `SHA256SUMS.txt` from the latest `v0.1.0-preview.N`
+GitHub Prerelease on
 [`Ordinality-Labs/ordinality/releases`](https://github.com/Ordinality-Labs/ordinality/releases)
-and verify the checksum before running `ord` or `pqvcs-sign`.
+and verify the checksum before running `ord` or `pqvcs-sign`. Apple Silicon
+macOS preview binaries are ad-hoc signed and not Apple Developer notarized;
+Intel macOS (`x86_64-apple-darwin`) is not supported natively.
 
 The container builds `pqvcs-cli` and `pqvcs-sign` with the pinned Rust 1.100.1
 toolchain and includes `ord`, `ordinality`, `pqvcs-sign`, `ord-demo`, `git`,

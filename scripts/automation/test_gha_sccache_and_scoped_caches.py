@@ -43,6 +43,15 @@ def _load_prune_gha_module():
     return mod
 
 
+def _load_ci_scope_graph_module():
+    spec = importlib.util.spec_from_file_location("ci_scope_graph_test_mod", GRAPH_HELPER)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class GhaSccacheProbeAndActionTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -271,8 +280,8 @@ cat "{caches_file.as_posix()}"
         self.assertNotIn("runner.environment != 'github-hosted' && steps.sccache.outputs.enabled", text)
         self.assertEqual(text.count("run: sccache --show-stats"), export_count)
         self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 1)
-        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 3)
-        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 3)
+        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 4)
+        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 4)
 
         self.assertGreaterEqual(
             text.count("Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue"),
@@ -289,12 +298,10 @@ cat "{caches_file.as_posix()}"
         self.assertNotIn("cargo nextest archive --archive-file \"$archive_file\" --zstd-level 1 --locked --workspace --lib --tests", check_sh)
 
     def test_lane_cache_hash_is_scoped_to_transitive_crate_closure(self) -> None:
+        graph_mod = _load_ci_scope_graph_module()
+
         def run_hash(repo_dir: Path, lane: str) -> str:
-            res = subprocess.run(
-                [sys.executable, str(GRAPH_HELPER), "--repo-root", str(repo_dir), "--lane-cache-hash", lane],
-                capture_output=True, text=True, check=True,
-            )
-            digest = res.stdout.strip()
+            digest = graph_mod.compute_lane_cache_hash(repo_dir, lane)
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
             return digest
 
@@ -331,6 +338,11 @@ cat "{caches_file.as_posix()}"
                 (crate_dir / "tests" / "it.rs").write_text("#[test] fn t() {}\n", encoding="utf-8")
 
             base_fault, base_no_default = run_hash(ws, "FaultInjection"), run_hash(ws, "NoDefaultBackend")
+            cli_res = subprocess.run(
+                [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ws), "--lane-cache-hash", "FaultInjection"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(cli_res.stdout.strip(), base_fault)
             (ws / "crates" / "pqvcs-unrelated" / "src" / "lib.rs").write_text(
                 "pub fn v() -> u32 { 2 }\n", encoding="utf-8"
             )
