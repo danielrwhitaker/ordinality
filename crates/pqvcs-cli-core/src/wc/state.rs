@@ -374,33 +374,30 @@ impl WcState {
             Err(e) => return Err(CliError::io(file, e)),
         };
         let mut state = Self::decode(&bytes).map_err(|e| {
-            CliError::io(
-                file,
-                io::Error::new(io::ErrorKind::InvalidData, format!("corrupt wc-state: {e}")),
-            )
+            CliError::corrupt_local_metadata(file, format!("corrupt wc-state: {e}"))
         })?;
         let base_len = bytes.len() as u64;
         let base_written_ms = state.written_ms;
         let base_crc32c = pqvcs_kernel::crc32c(&bytes);
 
         let jpath = journal_path_for(file);
-        let (journal_exists, journal_len, journal_frames) = match fs::read(&jpath) {
+        let (journal_exists, journal_len, journal_frames, needs_compaction) = match fs::read(&jpath)
+        {
             Ok(jbytes) => {
                 match replay_journal(&mut state, base_len, base_written_ms, base_crc32c, &jbytes) {
-                    Ok(Some((len, frames))) => (true, len, frames),
-                    Ok(None) => (false, 0, 0),
+                    Ok(Some(replay)) => {
+                        (true, replay.valid_len, replay.frames, replay.truncated_tail)
+                    }
+                    Ok(None) => (false, 0, 0, false),
                     Err(e) => {
-                        return Err(CliError::io(
-                            jpath.as_path(),
-                            io::Error::new(
-                                io::ErrorKind::InvalidData,
-                                format!("corrupt wc-state journal: {e}"),
-                            ),
+                        return Err(CliError::corrupt_local_metadata(
+                            jpath,
+                            format!("corrupt wc-state journal: {e}"),
                         ));
                     }
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (false, 0, 0),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (false, 0, 0, false),
             Err(e) => return Err(CliError::io(jpath, e)),
         };
 
@@ -411,8 +408,16 @@ impl WcState {
             journal_exists,
             journal_len,
             journal_frames,
+            needs_compaction,
         });
         Ok(Some(state))
+    }
+
+    /// Whether the active `.ord/wc-state.journal` had a truncated or damaged
+    /// tail frame that was discarded during replay and needs compaction on the
+    /// next write.
+    pub fn journal_had_truncated_tail(&self) -> bool {
+        self.journal_meta.is_some_and(|meta| meta.needs_compaction)
     }
 
     /// Writes `.ord/wc-state` atomically: a new temporary file in `.ord`,
@@ -459,6 +464,7 @@ impl WcState {
             journal_exists: false,
             journal_len: 0,
             journal_frames: 0,
+            needs_compaction: false,
         })
     }
 
@@ -846,3 +852,5 @@ pub fn load_count() -> usize {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fingerprints;

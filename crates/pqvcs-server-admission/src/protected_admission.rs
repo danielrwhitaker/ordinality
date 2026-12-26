@@ -30,7 +30,7 @@ use pqvcs_server_foundation::rec_codec::TypedId;
 #[cfg(test)]
 use pqvcs_server_foundation::time::TimeIntervalMs;
 use pqvcs_server_governance::request_index::RequestScope;
-use pqvcs_server_hosted::git_closure_privacy::{
+use pqvcs_server_hosted_types::git_closure_privacy::{
     GitClosureAdmission, GitClosurePrivacyError, GitClosurePrivacyInput,
 };
 use pqvcs_server_identity::hard_authorization::{AuthorizationError, LandAuthorizationInput};

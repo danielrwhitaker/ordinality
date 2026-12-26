@@ -342,7 +342,7 @@ enum SourceLookup<'a> {
     Slice(&'a [SourceFile]),
 }
 
-use crate::scan_targets::PRODUCTION_SCAN_TARGETS;
+use crate::scan_targets::{PRODUCTION_SCAN_TARGETS, SERVER_CORE_CRATES};
 
 type PreloadedCrateSources =
     HashMap<PathBuf, Result<Vec<(SourceFile, FileDoubleScan)>, FirewallError>>;
@@ -1376,21 +1376,7 @@ fn check_server_core(
 ) -> Vec<Violation> {
     let mut out = Vec::new();
     let empty = BTreeSet::new();
-    for crate_name in [
-        "pqvcs-path-guard",
-        "pqvcs-server-admission",
-        "pqvcs-server-concealment",
-        "pqvcs-server-error",
-        "pqvcs-server-foundation",
-        "pqvcs-server-governance",
-        "pqvcs-server-hosted",
-        "pqvcs-server-identity",
-        "pqvcs-server-ops",
-        "pqvcs-server-proofs",
-        "pqvcs-server-qualification",
-        "pqvcs-wire",
-        "pqvcs-wire-proofs",
-    ] {
+    for crate_name in SERVER_CORE_CRATES {
         let Some(core) = workspace_package(metadata, crate_name) else {
             continue;
         };

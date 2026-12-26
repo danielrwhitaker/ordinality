@@ -118,6 +118,10 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
             "nothing to save",
             "edit files in the working copy or run 'ord status' to see current changes",
         ),
+        CliError::ProofNothingToCapture => CliDiagnostic::with_hint(
+            "no uncommitted working-copy changes to include in proof",
+            "ord proof create captures uncommitted working-copy edits rather than already-saved revisions; edit a file in the working copy or run 'ord status' to check current changes",
+        ),
         CliError::AgentNoVerify => CliDiagnostic::with_hint(
             "refusing --no-verify during an agent run: repository hooks are mandatory for agents",
             "retry the command without '--no-verify'",
@@ -413,6 +417,14 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
         CliError::HostedEnrollment(msg) => CliDiagnostic::with_hint(
             format!("hosted enrollment failed: {msg}"),
             "check the enrollment configuration and retry",
+        ),
+        CliError::CorruptLocalMetadata { path, reason } => CliDiagnostic::with_hint(
+            format!(
+                "corrupt local metadata {}: {}",
+                escape_path(path),
+                escape_controls(reason)
+            ),
+            "run 'ord doctor' to inspect repository health, or 'ord verify --repair --dry-run' and 'ord verify --repair' to rebuild damaged local metadata",
         ),
         CliError::Io { path, source } => CliDiagnostic::with_hint(
             format!("{}: {}", escape_path(path), format_io_summary(source)),

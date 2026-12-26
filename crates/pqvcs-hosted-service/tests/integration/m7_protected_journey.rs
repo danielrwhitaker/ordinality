@@ -32,9 +32,6 @@ use pqvcs_server_hosted::hosted_archive::{
 use pqvcs_server_hosted::hosted_scope::{
     HostOutcome, HostedCaller, HostedRequestId, HostedScopeService,
 };
-use pqvcs_server_ops::protected_proof::{
-    EvidenceKind, WitnessEvidenceDescriptor, WitnessTrustAnchors,
-};
 use pqvcs_server_proofs::change_proof::{
     self, canonical_policy_digest, object_closure_roots, ProofTrustAnchors, RecordKind,
 };
@@ -42,6 +39,9 @@ use pqvcs_server_proofs::hosted_witness::{HostedWitnessReceipt, HostedWitnessReq
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity, HostedScope,
     RetentionTerms, TransferChoices, TransferKind,
+};
+use pqvcs_wire_proofs::protected_proof::{
+    EvidenceKind, WitnessEvidenceDescriptor, WitnessTrustAnchors,
 };
 
 use crate::support::control_plane_harness::{

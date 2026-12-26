@@ -824,6 +824,12 @@ def run_offline_check(repo_root: Path) -> list[str]:
     """Run offline context-doc drift and snapshot contract checks (no network calls)."""
     errors = check_pulumi_esc_spannercg_repo(repo_root)
     crates, doc_hashes = parse_workspace_crates(repo_root), collect_doc_hashes(repo_root)
+    status_data = {
+        "working_copy": "ord-change:0000000000000000", "working_copy_prefix": "ord-chan",
+        "parent": None, "parent_prefix": None, "changes": [], "conflicts": [],
+        "unmaterialized_paths": [], "pending_paths": [], "too_large": [],
+        "rescues": [], "portability_warnings": [], "git": None, "warnings": [],
+    }
     fixture_payload = {
         "schema": SNAPSHOT_SCHEMA, "collectedAt": "2026-12-21T00:00:00+00:00", "repo": DEFAULT_REPO_NAME,
         "git": {"branch": "main", "head": "00000000", "head_full": "0" * 40, "dirty_count": 0, "dirty_sample": [], "recent_commits": []},
@@ -831,20 +837,9 @@ def run_offline_check(repo_root: Path) -> list[str]:
         "ordCli": {
             "available": True, "binary": "ord",
             "version": {"schema": CLI_SCHEMA, "command": "version", "ok": True, "data": {"product": "Ordinality", "binary": "ord", "version": "0.1.0", "package": "pqvcs-cli"}},
-            "status": {
-                "schema": CLI_SCHEMA, "command": "status", "ok": True,
-                "data": {
-                    "working_copy": "ord-change:0000000000000000", "working_copy_prefix": "ord-chan",
-                    "parent": None, "parent_prefix": None, "changes": [], "conflicts": [],
-                    "unmaterialized_paths": [], "pending_paths": [], "too_large": [],
-                    "rescues": [], "portability_warnings": [], "git": None, "warnings": [],
-                },
-            },
+            "status": {"schema": CLI_SCHEMA, "command": "status", "ok": True, "data": status_data},
         },
-        "spannercg": {
-            "repo": CANONICAL_SPANNERCG_REPO, "project": "ordinality-spannercg", "instance": "spannercg-free",
-            "status": "ready", "files": 741, "nodes": 39700, "edges": 195000, "references_resolved_pct": 99.2,
-        },
+        "spannercg": {"repo": CANONICAL_SPANNERCG_REPO, "project": "ordinality-spannercg", "instance": "spannercg-free", "status": "ready", "files": 741, "nodes": 39700, "edges": 195000, "references_resolved_pct": 99.2},
     }
     errors.extend(validate_snapshot(fixture_payload, repo_root=repo_root, workspace_crates=crates, doc_hashes=doc_hashes))
     return errors
@@ -949,12 +944,11 @@ def main(argv: list[str] | None = None) -> int:
     args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
     if args.command == "check":
         errors = run_offline_check(args.repo_root.resolve())
-        if errors:
-            for err in errors:
-                print(f"error: {err}", file=sys.stderr)
-            return 1
-        print("OK: workspace crates, context docs, and snapshot schema checks passed.")
-        return 0
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        if not errors:
+            print("OK: workspace crates, context docs, and snapshot schema checks passed.")
+        return 1 if errors else 0
     if args.command == "workspace-map":
         return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
     if args.command == "build":
@@ -976,12 +970,11 @@ def main(argv: list[str] | None = None) -> int:
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
         errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
-        if errors:
-            for err in errors:
-                print(f"error: {err}", file=sys.stderr)
-            return 1
-        print("OK: snapshot payload is valid.")
-        return 0
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        if not errors:
+            print("OK: snapshot payload is valid.")
+        return 1 if errors else 0
     return 2
 
 

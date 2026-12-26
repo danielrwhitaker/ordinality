@@ -413,14 +413,28 @@ fn top_level_help_hides_preview_commands_while_keeping_them_invocable() {
     assert_eq!(top_help.status.code(), Some(0));
     let top_text = String::from_utf8_lossy(&top_help.stdout);
 
-    // Extract the `Commands:` block from `ord --help` and verify it lists only
-    // the 46 visible local-ready commands (plus clap's `help` subcommand),
-    // omitting `hosted` and `rehearse`.
+    // Verify all four README category headings appear in `ord --help` and list
+    // all 46 visible local-ready commands, omitting `hosted` and `rehearse`.
+    let category_headings = [
+        "Repository and everyday workflow:\n",
+        "History editing and conflict resolution:\n",
+        "Agent control, proofs, and verification:\n",
+        "Inspection and Git colocation:\n",
+    ];
+    for heading in category_headings {
+        assert!(
+            top_text.contains(heading),
+            "missing category heading {heading:?} in `ord --help`:\n{top_text}"
+        );
+    }
+
     let commands_section = top_text
-        .split("Commands:\n")
+        .split("Repository and everyday workflow:\n")
         .nth(1)
         .and_then(|rest| rest.split("\nOptions:\n").next())
-        .unwrap_or_else(|| panic!("missing Commands: section in `ord --help`:\n{top_text}"));
+        .unwrap_or_else(|| {
+            panic!("missing categorized commands block in `ord --help`:\n{top_text}")
+        });
 
     let listed_commands: Vec<&str> = commands_section
         .lines()
