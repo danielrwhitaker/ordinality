@@ -504,6 +504,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scripts/visibility-ratchet-baseline.json",
             "scripts/check-cli-docs-coverage.py",
             "scripts/test_artifact_schemas.py",
+            "scripts/test_artifact_schemas_batch.py",
             "scripts/validate_artifact_schemas.py",
             "scripts/test_doc_honesty.py",
         )
