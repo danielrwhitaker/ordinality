@@ -47,6 +47,7 @@ class PruneGhaTargetCachesTest(unittest.TestCase):
         not_found_ids: set[int] | None = None,
         fail_ids: set[int] | None = None,
         pr_states: dict[int, str] | None = None,
+        pulls_list_response: tuple[int, str, str] | None = None,
     ) -> tuple[dict[str, object], Path]:
         deleted_log = self.tmp_root / "deleted.log"
         deleted_log.write_text("", encoding="utf-8")
@@ -55,6 +56,8 @@ class PruneGhaTargetCachesTest(unittest.TestCase):
             "not_found": {str(i) for i in (not_found_ids or set())},
             "fail_ids": {str(i) for i in (fail_ids or set())},
             "pr_states": {str(k): v for k, v in (pr_states or {}).items()},
+            "pulls_list_response": pulls_list_response,
+            "calls": [],
             "deleted_log": deleted_log,
         }
         return stub_cfg, deleted_log
@@ -65,10 +68,14 @@ class PruneGhaTargetCachesTest(unittest.TestCase):
         not_found: set[str] = stub_cfg["not_found"]  # type: ignore[assignment]
         fail_ids: set[str] = stub_cfg["fail_ids"]  # type: ignore[assignment]
         pr_states: dict[str, str] = stub_cfg["pr_states"]  # type: ignore[assignment]
+        pulls_list_response: tuple[int, str, str] | None = stub_cfg.get("pulls_list_response")  # type: ignore[assignment]
+        calls: list[list[str]] = stub_cfg["calls"]  # type: ignore[assignment]
         deleted_log: Path = stub_cfg["deleted_log"]  # type: ignore[assignment]
         log_lock = threading.Lock()
 
         def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            with log_lock:
+                calls.append(list(cmd))
             gh_args = cmd[1:]
             if "--method" in gh_args and "DELETE" in gh_args:
                 endpoint = gh_args[-1]
@@ -81,6 +88,17 @@ class PruneGhaTargetCachesTest(unittest.TestCase):
                 if cache_id in fail_ids:
                     return subprocess.CompletedProcess(cmd, 1, "", "gh: Internal Server Error (HTTP 500)\n")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
+            if any("/pulls?" in a for a in gh_args):
+                if pulls_list_response is not None:
+                    rc, out, err = pulls_list_response
+                    return subprocess.CompletedProcess(cmd, rc, out, err)
+                open_nums = [
+                    pr_num
+                    for pr_num, state in sorted(pr_states.items(), key=lambda item: int(item[0]))
+                    if state == "open"
+                ]
+                out = "\n".join(open_nums) + ("\n" if open_nums else "")
+                return subprocess.CompletedProcess(cmd, 0, out, "")
             if any("/pulls/" in a for a in gh_args):
                 endpoint = next(a for a in gh_args if "/pulls/" in a)
                 pr_num = endpoint.rsplit("/", 1)[-1]
@@ -322,165 +340,32 @@ cat "{caches_file.as_posix()}"
     def test_prunes_all_three_families_and_protects_tool_caches(self) -> None:
         caches = [
             # rust-target-* (keep 1002, delete 1001)
-            {
-                "id": 1001,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-src1",
-                "created_at": "2026-12-18T01:00:00Z",
-                "last_accessed_at": "2026-12-18T01:00:00Z",
-                "size_in_bytes": 300_000_000,
-            },
-            {
-                "id": 1002,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-src2",
-                "created_at": "2026-12-19T01:00:00Z",
-                "last_accessed_at": "2026-12-19T01:00:00Z",
-                "size_in_bytes": 310_000_000,
-            },
+            self._cache_entry(1001, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-src1", "2026-12-18T01:00:00Z", "2026-12-18T01:00:00Z", 300_000_000),
+            self._cache_entry(1002, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-src2", "2026-12-19T01:00:00Z", "2026-12-19T01:00:00Z", 310_000_000),
             # v0-rust-cargo-registry-Linux-X64-* (keep 1102, delete 1101)
-            {
-                "id": 1101,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-cargo-registry-Linux-X64-tc1-lock1",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-18T01:00:00Z",
-                "size_in_bytes": 140_000_000,
-            },
-            {
-                "id": 1102,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-cargo-registry-Linux-X64-tc2-lock2",
-                "created_at": "2026-12-19T02:00:00Z",
-                "last_accessed_at": "2026-12-19T02:00:00Z",
-                "size_in_bytes": 145_000_000,
-            },
+            self._cache_entry(1101, "refs/heads/main", "v0-rust-cargo-registry-Linux-X64-tc1-lock1", "2026-12-17T01:00:00Z", "2026-12-18T01:00:00Z", 140_000_000),
+            self._cache_entry(1102, "refs/heads/main", "v0-rust-cargo-registry-Linux-X64-tc2-lock2", "2026-12-19T02:00:00Z", "2026-12-19T02:00:00Z", 145_000_000),
             # v0-rust-cargo-registry-Windows-X64-* (separate OS group; keep 1104, delete 1103)
-            {
-                "id": 1103,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-cargo-registry-Windows-X64-tc1-lock1",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-18T01:00:00Z",
-                "size_in_bytes": 135_000_000,
-            },
-            {
-                "id": 1104,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-cargo-registry-Windows-X64-tc1-lock2",
-                "created_at": "2026-12-19T02:00:00Z",
-                "last_accessed_at": "2026-12-19T02:00:00Z",
-                "size_in_bytes": 138_000_000,
-            },
+            self._cache_entry(1103, "refs/heads/main", "v0-rust-cargo-registry-Windows-X64-tc1-lock1", "2026-12-17T01:00:00Z", "2026-12-18T01:00:00Z", 135_000_000),
+            self._cache_entry(1104, "refs/heads/main", "v0-rust-cargo-registry-Windows-X64-tc1-lock2", "2026-12-19T02:00:00Z", "2026-12-19T02:00:00Z", 138_000_000),
             # v0-rust-shard-Linux-X64-* (keep 1202, delete 1201)
-            {
-                "id": 1201,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-shard-Linux-X64-lock1",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-17T01:00:00Z",
-                "size_in_bytes": 130_000_000,
-            },
-            {
-                "id": 1202,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-shard-Linux-X64-lock2",
-                "created_at": "2026-12-18T01:00:00Z",
-                "last_accessed_at": "2026-12-18T01:00:00Z",
-                "size_in_bytes": 132_000_000,
-            },
+            self._cache_entry(1201, "refs/heads/main", "v0-rust-shard-Linux-X64-lock1", "2026-12-17T01:00:00Z", "2026-12-17T01:00:00Z", 130_000_000),
+            self._cache_entry(1202, "refs/heads/main", "v0-rust-shard-Linux-X64-lock2", "2026-12-18T01:00:00Z", "2026-12-18T01:00:00Z", 132_000_000),
             # v0-rust-codeql-Linux-X64-* (keep 1302, delete 1301)
-            {
-                "id": 1301,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-codeql-Linux-X64-tc1-lock1",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-17T01:00:00Z",
-                "size_in_bytes": 160_000_000,
-            },
-            {
-                "id": 1302,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-codeql-Linux-X64-tc1-lock2",
-                "created_at": "2026-12-19T03:00:00Z",
-                "last_accessed_at": "2026-12-19T03:00:00Z",
-                "size_in_bytes": 165_000_000,
-            },
+            self._cache_entry(1301, "refs/heads/main", "v0-rust-codeql-Linux-X64-tc1-lock1", "2026-12-17T01:00:00Z", "2026-12-17T01:00:00Z", 160_000_000),
+            self._cache_entry(1302, "refs/heads/main", "v0-rust-codeql-Linux-X64-tc1-lock2", "2026-12-19T03:00:00Z", "2026-12-19T03:00:00Z", 165_000_000),
             # v0-rust-bench-Linux-* without arch token (keep 1402, delete 1401)
-            {
-                "id": 1401,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-bench-Linux-aaaaaaaa-11111111",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-17T01:00:00Z",
-                "size_in_bytes": 120_000_000,
-            },
-            {
-                "id": 1402,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-bench-Linux-bbbbbbbb-22222222",
-                "created_at": "2026-12-19T04:00:00Z",
-                "last_accessed_at": "2026-12-19T04:00:00Z",
-                "size_in_bytes": 125_000_000,
-            },
+            self._cache_entry(1401, "refs/heads/main", "v0-rust-bench-Linux-aaaaaaaa-11111111", "2026-12-17T01:00:00Z", "2026-12-17T01:00:00Z", 120_000_000),
+            self._cache_entry(1402, "refs/heads/main", "v0-rust-bench-Linux-bbbbbbbb-22222222", "2026-12-19T04:00:00Z", "2026-12-19T04:00:00Z", 125_000_000),
             # codeql-rust-target-Linux-X64-* (keep 1502, delete 1501)
-            {
-                "id": 1501,
-                "ref": "refs/heads/main",
-                "key": "codeql-rust-target-Linux-X64-tc1-lock1",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-17T01:00:00Z",
-                "size_in_bytes": 350_000_000,
-            },
-            {
-                "id": 1502,
-                "ref": "refs/heads/main",
-                "key": "codeql-rust-target-Linux-X64-tc1-lock2",
-                "created_at": "2026-12-19T05:00:00Z",
-                "last_accessed_at": "2026-12-19T05:00:00Z",
-                "size_in_bytes": 360_000_000,
-            },
+            self._cache_entry(1501, "refs/heads/main", "codeql-rust-target-Linux-X64-tc1-lock1", "2026-12-17T01:00:00Z", "2026-12-17T01:00:00Z", 350_000_000),
+            self._cache_entry(1502, "refs/heads/main", "codeql-rust-target-Linux-X64-tc1-lock2", "2026-12-19T05:00:00Z", "2026-12-19T05:00:00Z", 360_000_000),
             # Pinned tool and toolchain caches must NEVER be deleted
-            {
-                "id": 1601,
-                "ref": "refs/heads/main",
-                "key": "rust-toolchain-Linux-X64-1.100.1",
-                "created_at": "2026-12-10T00:00:00Z",
-                "last_accessed_at": "2026-12-19T00:00:00Z",
-                "size_in_bytes": 200_000_000,
-            },
-            {
-                "id": 1602,
-                "ref": "refs/heads/main",
-                "key": "mold-Linux-X64-3.0.0",
-                "created_at": "2026-12-10T00:00:00Z",
-                "last_accessed_at": "2026-12-19T00:00:00Z",
-                "size_in_bytes": 20_000_000,
-            },
-            {
-                "id": 1603,
-                "ref": "refs/heads/main",
-                "key": "cargo-deny-Linux-X64-0.22.3",
-                "created_at": "2026-12-10T00:00:00Z",
-                "last_accessed_at": "2026-12-19T00:00:00Z",
-                "size_in_bytes": 15_000_000,
-            },
-            {
-                "id": 1604,
-                "ref": "refs/heads/main",
-                "key": "gitleaks-cache-Linux-X64-8.24.3",
-                "created_at": "2026-12-10T00:00:00Z",
-                "last_accessed_at": "2026-12-19T00:00:00Z",
-                "size_in_bytes": 10_000_000,
-            },
-            {
-                "id": 1605,
-                "ref": "refs/heads/main",
-                "key": "cargo-nextest-Linux-X64-0.9.152",
-                "created_at": "2026-12-10T00:00:00Z",
-                "last_accessed_at": "2026-12-19T00:00:00Z",
-                "size_in_bytes": 25_000_000,
-            },
+            self._cache_entry(1601, "refs/heads/main", "rust-toolchain-Linux-X64-1.100.1", "2026-12-10T00:00:00Z", "2026-12-19T00:00:00Z", 200_000_000),
+            self._cache_entry(1602, "refs/heads/main", "mold-Linux-X64-3.0.0", "2026-12-10T00:00:00Z", "2026-12-19T00:00:00Z", 20_000_000),
+            self._cache_entry(1603, "refs/heads/main", "cargo-deny-Linux-X64-0.22.3", "2026-12-10T00:00:00Z", "2026-12-19T00:00:00Z", 15_000_000),
+            self._cache_entry(1604, "refs/heads/main", "gitleaks-cache-Linux-X64-8.24.3", "2026-12-10T00:00:00Z", "2026-12-19T00:00:00Z", 10_000_000),
+            self._cache_entry(1605, "refs/heads/main", "cargo-nextest-Linux-X64-0.9.152", "2026-12-10T00:00:00Z", "2026-12-19T00:00:00Z", 25_000_000),
         ]
 
         env, deleted_log = self.make_gh_stub(caches)
@@ -945,6 +830,97 @@ cat "{caches_file.as_posix()}"
         live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--now", "2026-12-23T12:00:00Z")
         self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
         self.assertEqual({line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()}, {"9001", "9011", "9021", "9031", "9041"})
+
+    def test_list_caches_sorts_by_created_at_and_deduplicates_duplicate_ids_under_keep_one(self) -> None:
+        mod = _load_prune_gha_module()
+        # Simulate pagination overlap: sole main cache 9002 appears twice (second copy has fresher
+        # last_accessed_at within 5-day TTL), superseded main cache 9001 appears twice, and closed
+        # PR cache 9003 appears twice.
+        caches = [
+            self._cache_entry(9002, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-new", "2026-12-10T01:00:00Z", "2026-12-12T01:00:00Z", 120_000_000),
+            self._cache_entry(9002, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-new", "2026-12-10T01:00:00Z", "2026-12-23T10:00:00Z", 120_000_000),
+            self._cache_entry(9001, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-old", "2026-12-09T01:00:00Z", "2026-12-09T01:00:00Z", 110_000_000),
+            self._cache_entry(9001, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-old", "2026-12-09T01:00:00Z", "2026-12-09T02:00:00Z", 110_000_000),
+            self._cache_entry(9003, "refs/pull/777/merge", "rust-target-build-Linux-X64-tc1-lock1-pr", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 90_000_000),
+            self._cache_entry(9003, "refs/pull/777/merge", "rust-target-build-Linux-X64-tc1-lock1-pr", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 90_000_000),
+        ]
+
+        # Defensive deduplication in plan_cache_pruning() keeps 9002 with its newest last_accessed_at
+        # and schedules 9001 and 9003 once each.
+        plan = mod.plan_cache_pruning(
+            caches,
+            target_ref="refs/heads/main",
+            keep=1,
+            main_max_age_days=5,
+            pr_states={777: "closed"},
+            now=mod.parse_iso_timestamp("2026-12-23T12:00:00Z"),
+        )
+        self.assertEqual([entry["id"] for entry in plan.kept], [9002])
+        self.assertEqual(plan.kept[0]["last_accessed_at"], "2026-12-23T10:00:00Z")
+        self.assertEqual([action.entry["id"] for action in plan.to_delete], [9001, 9003])
+
+        # End-to-end run verifies created_at sort query args and single deletion per duplicate ID.
+        stub_cfg, deleted_log = self.make_gh_stub(caches, pr_states={777: "closed"})
+        proc = self.run_script(stub_cfg, "--ref", "refs/heads/main", "--keep", "1", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("found 3 total caches;", proc.stdout)
+        deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(sorted(deleted_ids), ["9001", "9003"])
+        calls: list[list[str]] = stub_cfg["calls"]  # type: ignore[assignment]
+        list_calls = [cmd for cmd in calls if any("/actions/caches?" in arg for arg in cmd)]
+        self.assertEqual(len(list_calls), 1)
+        self.assertIn(
+            "repos/danielrwhitaker/ordinality/actions/caches?per_page=100&sort=created_at&direction=desc",
+            list_calls[0],
+        )
+
+    def test_fetch_pr_states_batches_open_prs_and_falls_back_on_bulk_failure(self) -> None:
+        caches = [
+            self._cache_entry(9101, "refs/pull/801/merge", "mold-Linux-X64-3.0.0", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 10_000_000),
+            self._cache_entry(9102, "refs/pull/802/merge", "mold-Linux-X64-3.0.0", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 10_000_000),
+            self._cache_entry(9103, "refs/pull/803/merge", "mold-Linux-X64-3.0.0", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 10_000_000),
+        ]
+        pr_states = {801: "open", 802: "closed", 803: "closed"}
+
+        # Normal path: single paginated pulls?state=open call, zero per-PR /pulls/<N> calls.
+        bulk_cfg, bulk_deleted = self.make_gh_stub(caches, pr_states=pr_states)
+        bulk_proc = self.run_script(bulk_cfg, "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(bulk_proc.returncode, 0, bulk_proc.stdout + bulk_proc.stderr)
+        deleted_ids = [line.strip() for line in bulk_deleted.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(set(deleted_ids), {"9102", "9103"})
+        bulk_calls: list[list[str]] = bulk_cfg["calls"]  # type: ignore[assignment]
+        list_pr_calls = [cmd for cmd in bulk_calls if any("/pulls?" in arg for arg in cmd)]
+        per_pr_calls = [cmd for cmd in bulk_calls if any("/pulls/" in arg for arg in cmd)]
+        self.assertEqual(len(list_pr_calls), 1)
+        self.assertIn("repos/danielrwhitaker/ordinality/pulls?state=open&per_page=100", list_pr_calls[0])
+        self.assertIn(".[].number", list_pr_calls[0])
+        self.assertEqual(per_pr_calls, [])
+
+        # Fallback path 1: bulk API failure falls back to per-PR lookups and preserves open PR #801.
+        fail_cfg, fail_deleted = self.make_gh_stub(
+            caches,
+            pr_states=pr_states,
+            pulls_list_response=(1, "", "gh: Internal Server Error (HTTP 500)\n"),
+        )
+        fail_proc = self.run_script(fail_cfg, "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(fail_proc.returncode, 0, fail_proc.stdout + fail_proc.stderr)
+        fail_deleted_ids = [line.strip() for line in fail_deleted.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(set(fail_deleted_ids), {"9102", "9103"})
+        fail_calls: list[list[str]] = fail_cfg["calls"]  # type: ignore[assignment]
+        self.assertEqual(len([cmd for cmd in fail_calls if any("/pulls/" in arg for arg in cmd)]), 3)
+
+        # Fallback path 2: unparseable bulk stdout falls back to per-PR lookups and preserves open PR #801.
+        bad_cfg, bad_deleted = self.make_gh_stub(
+            caches,
+            pr_states=pr_states,
+            pulls_list_response=(0, "not-a-pr-number\n", ""),
+        )
+        bad_proc = self.run_script(bad_cfg, "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(bad_proc.returncode, 0, bad_proc.stdout + bad_proc.stderr)
+        bad_deleted_ids = [line.strip() for line in bad_deleted.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(set(bad_deleted_ids), {"9102", "9103"})
+        bad_calls: list[list[str]] = bad_cfg["calls"]  # type: ignore[assignment]
+        self.assertEqual(len([cmd for cmd in bad_calls if any("/pulls/" in arg for arg in cmd)]), 3)
 
 
 if __name__ == "__main__":

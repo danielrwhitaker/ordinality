@@ -23,8 +23,8 @@ mod tests {
     use pqvcs_kernel::store::ObjectStore;
 
     use super::*;
-    use crate::git_common::{git_ignorecase, init_git};
     use pqvcs_cli_test_support::git::{colocated_repo, colocated_with_save_repo};
+    use pqvcs_cli_test_support::git::{git_ignorecase, init_git};
 
     fn tree(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
         fn visit(root: &Path, path: &Path, entries: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {

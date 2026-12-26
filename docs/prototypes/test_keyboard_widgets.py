@@ -174,6 +174,69 @@ def run_verification(screenshots_dir: Path | None) -> None:
             assert page.evaluate("document.activeElement.getAttribute('data-change-id')") == "ord-change-7c1b"
 
             # ------------------------------------------------------------------
+            # 2b. Git Bridge (#bridge-diff-tabs) roving tabindex, arrow keys,
+            #     and #bridge-diff-body tabpanel relationship
+            # ------------------------------------------------------------------
+            bridge_diff_tabs = page.locator('#bridge-diff-tabs [role="tab"]')
+            assert bridge_diff_tabs.count() == 2, (
+                f"Expected 2 Git Bridge diff file tabs, got {bridge_diff_tabs.count()}"
+            )
+
+            diff_tab_0 = page.locator("#bridge-diff-tab-0")
+            diff_tab_1 = page.locator("#bridge-diff-tab-1")
+            diff_body = page.locator("#bridge-diff-body")
+
+            assert diff_tab_0.get_attribute("tabindex") == "0"
+            assert diff_tab_0.get_attribute("aria-selected") == "true"
+            assert diff_tab_0.get_attribute("aria-controls") == "bridge-diff-body"
+            assert diff_tab_1.get_attribute("tabindex") == "-1"
+            assert diff_tab_1.get_attribute("aria-selected") == "false"
+            assert diff_tab_1.get_attribute("aria-controls") == "bridge-diff-body"
+
+            assert diff_body.get_attribute("role") == "tabpanel"
+            assert diff_body.get_attribute("tabindex") == "0"
+            assert diff_body.get_attribute("aria-labelledby") == "bridge-diff-tab-0"
+            assert diff_body.get_attribute("aria-label") is None
+
+            diff_tab_0.focus()
+            page.keyboard.press("ArrowRight")
+            assert page.evaluate("document.activeElement && document.activeElement.id") == "bridge-diff-tab-1"
+            assert page.evaluate("document.activeElement.getAttribute('data-diff-file-path')") == "Cargo.toml"
+            assert diff_tab_1.get_attribute("tabindex") == "0"
+            assert diff_tab_1.get_attribute("aria-selected") == "true"
+            assert diff_tab_0.get_attribute("tabindex") == "-1"
+            assert diff_tab_0.get_attribute("aria-selected") == "false"
+            assert diff_body.get_attribute("aria-labelledby") == "bridge-diff-tab-1"
+            assert "gix-ref" in (diff_body.text_content() or "")
+            _assert_visible_focus_ring(page, "#bridge-diff-tab-1")
+
+            if screenshots_dir is not None:
+                page.screenshot(path=str(screenshots_dir / "bridge-diff-tabs-focus.png"), full_page=False)
+
+            # Wrap-around ArrowRight -> tab 0, ArrowLeft -> tab 1
+            page.keyboard.press("ArrowRight")
+            assert page.evaluate("document.activeElement && document.activeElement.id") == "bridge-diff-tab-0"
+            assert diff_body.get_attribute("aria-labelledby") == "bridge-diff-tab-0"
+            page.keyboard.press("ArrowLeft")
+            assert page.evaluate("document.activeElement && document.activeElement.id") == "bridge-diff-tab-1"
+            assert diff_body.get_attribute("aria-labelledby") == "bridge-diff-tab-1"
+
+            # Home -> first tab, End -> last tab
+            page.keyboard.press("Home")
+            assert page.evaluate("document.activeElement && document.activeElement.id") == "bridge-diff-tab-0"
+            assert diff_body.get_attribute("aria-labelledby") == "bridge-diff-tab-0"
+            page.keyboard.press("End")
+            assert page.evaluate("document.activeElement && document.activeElement.id") == "bridge-diff-tab-1"
+            assert diff_body.get_attribute("aria-labelledby") == "bridge-diff-tab-1"
+
+            # Tab exits tablist directly into #bridge-diff-body tabpanel
+            page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement && document.activeElement.id") == "bridge-diff-body", (
+                "Expected Tab from #bridge-diff-tab-1 to move directly into #bridge-diff-body"
+            )
+            _assert_visible_focus_ring(page, "#bridge-diff-body")
+
+            # ------------------------------------------------------------------
             # 3. CLI Log Entries (#cli-log-entries) keyboard scroll region
             # ------------------------------------------------------------------
             cli_entries = page.locator("#cli-log-entries")

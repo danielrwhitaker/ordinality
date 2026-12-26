@@ -29,7 +29,9 @@ use pqvcs_server_proofs::witness_intake_reconciliation::{
     ReconciliationClockStatus,
 };
 
-use crate::common::git_closure_privacy::{input, metadata, object, prepared, prestate};
+use pqvcs_server_sim_test_support::git_closure_privacy::{
+    input, metadata, object, prepared, prestate,
+};
 
 fn fact(
     case: ProtectedAdmissionCase,
@@ -164,8 +166,10 @@ fn privacy_facts() -> (ProtectedAdmissionObservation, String) {
     );
     let admission = git_closure_privacy::admit_git_closure_privacy(&regional)
         .expect("authorized regional closure admits");
-    let foreign =
-        crate::common::git_closure_privacy::prepared_with(b"other candidate", runtime_nonce());
+    let foreign = pqvcs_server_sim_test_support::git_closure_privacy::prepared_with(
+        b"other candidate",
+        runtime_nonce(),
+    );
 
     let default_request = input(
         &prepared,
