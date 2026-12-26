@@ -70,17 +70,11 @@ REPO_PATH_ROOTS = frozenset({
     "crates", "docs", "scripts", "infra", "artifacts", "actions", "examples",
     "sidecars", "supply-chain", "src", ".github", ".githooks", ".cargo", ".config",
 })
-FORBIDDEN_SPANNERCG_KEYS = frozenset(
-    {"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"}
-)
+FORBIDDEN_SPANNERCG_KEYS = frozenset({"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"})
 UNHEALTHY_SPANNERCG_STATUSES = frozenset({"error", "failed", "missing", "unavailable"})
 READY_SPANNERCG_STATUSES = frozenset({"ready", "ok", "indexed", "healthy", "complete", "completed"})
-TOP_DOC_CANDIDATES = (
-    "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md",
-)
-REQUIRED_STATUS_DATA_KEYS = (
-    "working_copy", "changes", "conflicts", "rescues", "portability_warnings",
-)
+TOP_DOC_CANDIDATES = ("README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md")
+REQUIRED_STATUS_DATA_KEYS = ("working_copy", "changes", "conflicts", "rescues", "portability_warnings")
 
 
 def default_repo_root() -> Path:
@@ -916,21 +910,24 @@ def _parse_args_argparse(argv: list[str] | None) -> Any:
     return _import_support().parse_args_argparse(argv, default_repo_root=default_repo_root)
 
 
+def _report_errors(errors: list[str], ok_message: str) -> int:
+    if errors:
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(ok_message)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
     if args.command == "check":
-        errors = run_offline_check(args.repo_root.resolve())
-        for err in errors:
-            print(f"error: {err}", file=sys.stderr)
-        if not errors:
-            print("OK: workspace crates, context docs, and snapshot schema checks passed.")
-        return 1 if errors else 0
+        return _report_errors(run_offline_check(args.repo_root.resolve()), "OK: workspace crates, context docs, and snapshot schema checks passed.")
     if args.command == "workspace-map":
         return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
     if args.command == "build":
         import json
-
         spannercg_data = json.loads(args.spannercg_json.read_text(encoding="utf-8")) if args.spannercg_json is not None else None
         try:
             payload = build_snapshot(
@@ -945,15 +942,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "validate":
         import json
-
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
         errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
-        for err in errors:
-            print(f"error: {err}", file=sys.stderr)
-        if not errors:
-            print("OK: snapshot payload is valid.")
-        return 1 if errors else 0
+        return _report_errors(errors, "OK: snapshot payload is valid.")
     return 2
 
 

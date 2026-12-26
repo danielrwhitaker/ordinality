@@ -34,7 +34,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use pqvcs_cli_core::diag::{closest_match, format_span_diagnostic};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{Change, ChangeId, Tree, View};
 use pqvcs_kernel::store::ObjectStore;
@@ -87,6 +86,18 @@ enum ParentStep {
     Nth(usize),
 }
 
+/// Result of resolving a single-revision expression, including whether it
+/// directly targets the live working-copy tip `@` (as opposed to an ancestor
+/// such as `@~1`, a branch, a tag, or a hex/change ID).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRevision {
+    /// Resolved revision object ID.
+    pub id: ObjectId,
+    /// `true` when the expression resolves directly to the live working-copy
+    /// tip `@` (including through revset aliases) with no parent-offset walk.
+    pub targets_working_copy: bool,
+}
+
 /// The Revision `expr` names.
 pub fn resolve(repo: &Repo, idx: &OpIndex, expr: &str) -> Result<ObjectId, CliError> {
     let view = current_view_from(repo.store(), idx)?;
@@ -102,6 +113,19 @@ pub fn resolve_with(
     view: Option<&View>,
     expr: &str,
 ) -> Result<ObjectId, CliError> {
+    resolve_with_metadata(repo, store, idx, view, expr).map(|resolved| resolved.id)
+}
+
+/// Like [`resolve_with`], also returning whether `expr` directly targets the
+/// live working-copy tip `@` (including via revset aliases) rather than an
+/// immutable ancestor, branch, tag, or revision/change ID.
+pub fn resolve_with_metadata(
+    repo: &Repo,
+    store: &dyn ObjectStore,
+    idx: &OpIndex,
+    view: Option<&View>,
+    expr: &str,
+) -> Result<ResolvedRevision, CliError> {
     let remotes = current_remote_branches(repo, store, idx)?;
     let aliases = LayeredPreferences::load(Some(repo.dir()))?.revset_aliases();
     let mut seen = BTreeSet::new();
@@ -134,7 +158,7 @@ fn resolve_with_aliases_cached(
     seen: &mut BTreeSet<String>,
     depth: usize,
     cache: &mut HashMap<ObjectId, Change>,
-) -> Result<ObjectId, CliError> {
+) -> Result<ResolvedRevision, CliError> {
     let unknown = || CliError::UnknownRevision(expr.to_owned());
     if expr.is_empty() {
         return Err(unknown());
@@ -143,7 +167,12 @@ fn resolve_with_aliases_cached(
     let mut steps: Vec<ParentStep> = Vec::new();
     loop {
         if let Some(base) = resolve_exact_base(workspace_name, view, remotes, remaining) {
-            return walk_parents(store, base, &steps, expr, cache);
+            let targets_working_copy = remaining == "@" && steps.is_empty();
+            let id = walk_parents(store, base, &steps, expr, cache)?;
+            return Ok(ResolvedRevision {
+                id,
+                targets_working_copy,
+            });
         }
         if let Some(target) = aliases.get(remaining) {
             if !seen.insert(remaining.to_owned()) {
@@ -173,7 +202,11 @@ fn resolve_with_aliases_cached(
             );
             seen.remove(remaining);
             let base = base?;
-            return walk_parents(store, base, &steps, expr, cache);
+            let id = walk_parents(store, base.id, &steps, expr, cache)?;
+            return Ok(ResolvedRevision {
+                id,
+                targets_working_copy: base.targets_working_copy && steps.is_empty(),
+            });
         }
         if let Some(prefix) = remaining.strip_suffix('-') {
             if prefix.is_empty() {
@@ -208,81 +241,16 @@ fn resolve_with_aliases_cached(
             }
             Err(other) => return Err(other),
         };
-        return walk_parents(store, base, &steps, expr, cache);
+        let id = walk_parents(store, base, &steps, expr, cache)?;
+        return Ok(ResolvedRevision {
+            id,
+            targets_working_copy: false,
+        });
     }
 }
 
-/// Formats [`CliError::UnknownRevision`] with a closest-match suggestion from
-/// local branches, remote branches, tags, and revset aliases when one is within
-/// edit distance 2.
-fn unknown_revision_with_suggestion(
-    base: &str,
-    full_expr: &str,
-    view: Option<&View>,
-    remotes: &BTreeMap<Vec<u8>, ObjectId>,
-    aliases: &BTreeMap<String, String>,
-) -> CliError {
-    let Some(suggestion) = suggest_revision_symbol(base, view, remotes, aliases) else {
-        return CliError::UnknownRevision(full_expr.to_owned());
-    };
-    CliError::UnknownRevision(format!(
-        "{} (did you mean '{}'?)",
-        escape(full_expr.as_bytes()),
-        escape(suggestion.as_bytes())
-    ))
-}
-
-fn suggest_revision_symbol(
-    base: &str,
-    view: Option<&View>,
-    remotes: &BTreeMap<Vec<u8>, ObjectId>,
-    aliases: &BTreeMap<String, String>,
-) -> Option<String> {
-    if base.is_empty() || base.contains(['~', '^']) {
-        return None;
-    }
-    if let Some(tag_query) = base.strip_prefix("tag:") {
-        let view = view?;
-        let candidates: Vec<String> = view
-            .tags()
-            .iter()
-            .map(|(name, _)| utf8_or_escape(name).into_owned())
-            .collect();
-        return closest_match(tag_query, candidates.iter().map(String::as_str), 2)
-            .map(|m| format!("tag:{m}"));
-    }
-    if let Some((prefix, remote_query)) = base
-        .strip_prefix("remote:")
-        .map(|q| ("remote:", q))
-        .or_else(|| {
-            base.strip_prefix("refs/remotes/")
-                .map(|q| ("refs/remotes/", q))
-        })
-    {
-        let candidates: Vec<String> = remotes
-            .keys()
-            .map(|name| utf8_or_escape(name).into_owned())
-            .collect();
-        return closest_match(remote_query, candidates.iter().map(String::as_str), 2)
-            .map(|m| format!("{prefix}{m}"));
-    }
-    let mut candidates: Vec<String> = Vec::new();
-    if let Some(view) = view {
-        for (name, _) in view.branches() {
-            candidates.push(utf8_or_escape(name).into_owned());
-        }
-        for (name, _) in view.tags() {
-            candidates.push(utf8_or_escape(name).into_owned());
-        }
-    }
-    for name in remotes.keys() {
-        candidates.push(utf8_or_escape(name).into_owned());
-    }
-    for name in aliases.keys() {
-        candidates.push(name.clone());
-    }
-    closest_match(base, candidates.iter().map(String::as_str), 2).map(str::to_owned)
-}
+mod suggest;
+use suggest::unknown_revision_with_suggestion;
 
 /// Resolves `@`, `tag:<name>`, `remote:<name>`, `refs/remotes/<name>`, or an
 /// exact local branch, tag, or remote-tracking branch name.
@@ -539,19 +507,7 @@ fn current_remote_branches(
     store: &dyn ObjectStore,
     idx: &OpIndex,
 ) -> Result<BTreeMap<Vec<u8>, ObjectId>, CliError> {
-    let Some(latest_sync_id) = idx.git_syncs().last() else {
-        return Ok(BTreeMap::new());
-    };
-    let latest_sync =
-        GitSyncRecord::decode(&store.get(latest_sync_id)?).map_err(KernelError::from)?;
-    if !latest_sync
-        .refs()
-        .iter()
-        .any(|(name, _)| crate::git::drift::remote_branch_for_ref(name).is_some())
-    {
-        return Ok(BTreeMap::new());
-    }
-    Ok(crate::git::mapping::load(repo, idx)?.remote_branches())
+    pqvcs_cli_bridge_api::current_remote_branches(repo, store, idx)
 }
 
 /// Metadata lookup used by revset predicates such as `author(...)`, `mine()`,
@@ -1741,7 +1697,7 @@ impl<C: RevsetContext> Evaluator<'_, C> {
         match expr {
             RevsetExpr::Symbol(sym) => {
                 let mut seen = BTreeSet::new();
-                let id = resolve_with_aliases_cached(
+                let resolved = resolve_with_aliases_cached(
                     self.store,
                     self.hash,
                     self.workspace_name,
@@ -1755,7 +1711,7 @@ impl<C: RevsetContext> Evaluator<'_, C> {
                     self.changes,
                 )?;
                 let mut set = HashSet::with_capacity(1);
-                set.insert(id);
+                set.insert(resolved.id);
                 Ok(set)
             }
             RevsetExpr::All => self.all(),

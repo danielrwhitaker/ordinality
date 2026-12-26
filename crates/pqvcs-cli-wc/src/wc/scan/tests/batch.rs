@@ -339,6 +339,8 @@ fn small_file_scan_handles_growth_vanish_symlink_and_fifo_races() {
         params,
         max_new: 0,
         include: &include,
+        path_scope: Vec::new(),
+        scope_folded: Vec::new(),
         old: &old,
         old_state: &old_state,
         started: 0,

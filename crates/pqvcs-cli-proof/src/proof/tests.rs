@@ -70,6 +70,7 @@ fn changed_targets(old_paths: &[&[u8]], new_paths: &[&[u8]]) -> BTreeMap<Vec<u8>
 }
 
 fn first_publication() -> FirstPublication {
+    pqvcs_cli_git::register_bridge_provider();
     let mut env = EnvGuard::new();
     let mut f = fixture();
     let home = f.repo.dir().join("proof-git-home");
@@ -653,6 +654,7 @@ fn proof_snapshot_captures_agent_run_and_delegation_references() {
 
 #[test]
 fn proof_git_observation_captures_an_unborn_colocated_head() {
+    pqvcs_cli_git::register_bridge_provider();
     let mut env = EnvGuard::new();
     let mut f = fixture();
     let home = f.repo.dir().join("proof-git-home");
@@ -755,6 +757,7 @@ fn save_change_without_export(
     contents: &[u8],
     description: &[u8],
 ) -> (GitObservationSnapshot, ObjectId) {
+    pqvcs_cli_git::register_bridge_provider();
     fs::write(f.repo.root().join(file_name), contents).unwrap();
     let captured = capture_working_copy(&f.repo, &f.idx, &[], input(&f.device)).unwrap();
     let before = captured.snapshot.repository.git.clone();

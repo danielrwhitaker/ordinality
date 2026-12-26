@@ -946,3 +946,5 @@ fn scan_honors_ignore_case_from_git_wc_rules() {
     assert!(entries_cs.contains_key("app.LOG"));
     assert!(!entries_cs.contains_key("keep.log"));
 }
+
+mod scoped;

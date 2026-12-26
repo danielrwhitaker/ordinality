@@ -415,7 +415,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             for line in windows_gate_match.group(1).splitlines()
         )
 
-        windows_cases = WINDOWS_GATE_CASES
+        windows_cases = (*WINDOWS_GATE_CASES, *static_scripts_windows_gate_cases())
 
         self.run_gate_script_cases(
             windows_gate_script,
