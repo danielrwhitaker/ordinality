@@ -90,7 +90,7 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
                 escape(key.as_bytes()),
                 escape(value.as_bytes())
             ),
-            "inspect '.ord/config' or run 'ord config list' to fix the invalid setting",
+            "open and fix '.ord/config' or your preferences file directly (run 'ord config path' to locate the active config files)",
         ),
         CliError::ConfigUnknownKey(key) => CliDiagnostic::with_hint(
             format!("unknown config key '{}'", escape(key.as_bytes())),
@@ -431,6 +431,9 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
         ),
         CliError::RehearseExit { exit_code } => {
             CliDiagnostic::summary_only(format!("rehearsal exited with status {exit_code}"))
+        }
+        CliError::DoctorExit { exit_code } => {
+            CliDiagnostic::summary_only(format!("doctor exited with status {exit_code}"))
         }
     }
 }

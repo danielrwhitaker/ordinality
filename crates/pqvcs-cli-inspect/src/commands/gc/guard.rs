@@ -93,7 +93,7 @@ pub(super) fn format_gc_blocked(report: &OrphanReport) -> String {
             item.id,
             item.summary
         );
-        let _ = writeln!(out, "    {}", item.format_next_action());
+        let _ = writeln!(out, "    next: {}", item.recovery.next_line());
     }
     let _ = write!(
         out,
