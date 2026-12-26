@@ -31,6 +31,7 @@
 - `crates/pqvcs-server-foundation/` - sans-I/O server foundation types: identities, time, record codec, wire constants, config, seams, and storage.
 - `crates/pqvcs-server-governance/` - sans-I/O server governance workflows: reviews, carry-forward, holds, conflict resolution, detectors, and harnesses.
 - `crates/pqvcs-server-hosted/` - sans-I/O server hosted archive, exit, review, scope, backup, disposal, tombstones, and stop observation.
+- `crates/pqvcs-server-hosted-types/` - sans-I/O shared hosted core types (`stop_priority`, `prepare`, `git_closure_privacy`, `LandNextAction`) used by `pqvcs-server-hosted` and `pqvcs-server-admission`.
 - `crates/pqvcs-server-identity/` - sans-I/O server identity replay, certificates, signing, delegations, and hard authorization.
 - `crates/pqvcs-server-ops/` - sans-I/O server foundation-only operations: CAS, envelopes, merge, quota, holds, hosted incident, and operations.
 - `crates/pqvcs-server-proofs/` - sans-I/O server proof composition, change proofs, offline bundles, merkle projection, and witness quorum.

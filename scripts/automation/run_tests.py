@@ -126,6 +126,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_worker",
         "test_githooks_zero_diff",
         "test_naming_guard",
+        "test_worker_overlap",
     ),
     "scripts/ci-scope.sh": (
         *CI_SCOPE_MODULES,
@@ -149,6 +150,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_gha_sccache_and_scoped_caches",
         "test_githooks_worker",
         "test_sparse_registry_config",
+        "test_worker_overlap",
     ),
     "scripts/check.ps1": (
         "test_check_debuginfo",
@@ -237,6 +239,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_zero_diff",
         "test_docs_static_scope",
         "test_run_tests",
+        "test_worker_overlap",
     ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
@@ -251,6 +254,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_privacy_guard",
         "test_prune_gha_target_caches",
         "test_required_checks",
+        "test_worker_overlap",
         "test_workflow_concurrency",
     ),
 }

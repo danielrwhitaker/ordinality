@@ -62,7 +62,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   cache:
-    description: "true caches the compiled `ord` release binary (and, if not already installed, the pinned Rust toolchain) via SHA-pinned `actions/cache` when `build-from-source: true`."
+    description: "true caches the Cargo registry, `ord` release-dist target directory (with restore-keys fallback), and—if not already installed—the pinned Rust toolchain via SHA-pinned `actions/cache` when `build-from-source: true`."
     required: false
     default: "true"
 
@@ -211,8 +211,15 @@ runs:
       if: inputs.cache == 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true' && steps.cache_keys.outputs.local-bin-hit != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ runner.temp }}/ord-verify-proof-target
         key: ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-${{ steps.cache_keys.outputs.source-hash }}
+        restore-keys: |
+          ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-
+          ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-
 
     - name: Restore pinned Rust toolchain cache
       id: toolchain_cache
@@ -303,7 +310,11 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       continue-on-error: true
       with:
-        path: ${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          ${{ runner.temp }}/ord-verify-proof-target
         key: ${{ steps.build_cache.outputs.cache-primary-key }}
 
     - name: Verify proof bundles offline
