@@ -415,7 +415,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"):
+        for job_name in (
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        ):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -674,24 +677,12 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         action_path = by_rel["actions/verify-proof/action.yml"]
         text = action_path.read_text(encoding="utf-8")
         for crate_dir in (
-            "crates/pqvcs-cli",
-            "crates/pqvcs-cli-agent",
-            "crates/pqvcs-cli-bridge-api",
-            "crates/pqvcs-cli-core",
-            "crates/pqvcs-cli-engine",
-            "crates/pqvcs-cli-git",
-            "crates/pqvcs-cli-hosted",
-            "crates/pqvcs-cli-inspect",
-            "crates/pqvcs-cli-mutate",
-            "crates/pqvcs-cli-proof",
-            "crates/pqvcs-cli-rehearse",
-            "crates/pqvcs-cli-runtime",
-            "crates/pqvcs-cli-wc",
-            "crates/pqvcs-kernel",
-            "crates/pqvcs-keystore",
-            "crates/pqvcs-path-guard",
-            "crates/pqvcs-wire",
-            "crates/pqvcs-wire-proofs",
+            "crates/pqvcs-cli", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-bridge-api",
+            "crates/pqvcs-cli-core", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-git",
+            "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate",
+            "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-runtime",
+            "crates/pqvcs-cli-wc", "crates/pqvcs-kernel", "crates/pqvcs-keystore",
+            "crates/pqvcs-path-guard", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs",
             "crates/pqvcs-server-error",
         ):
             self.assertIn(crate_dir, text)
@@ -702,6 +693,17 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/benches'", text)
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
+
+    def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
+        self.assertNotIn("find Cargo.toml crates -type f", text)
+        for token in (
+            "crates/pqvcs-sign", "crates/pqvcs-keystore", "crates/pqvcs-kernel", "crates/pqvcs-path-guard",
+            "local-bin-hit=", "steps.cache_keys.outputs.local-bin-hit != 'true'",
+            "pqvcs-sign.cache-stamp", "key: pqvcs-sign-build-", "restore-keys: |\n          pqvcs-sign-build-",
+        ):
+            self.assertIn(token, text)
 
     def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
@@ -736,11 +738,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
         for job_name in ("linux_sign_action", "linux_verify_proof_action"):
-            match = re.search(
-                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                check_text,
-                flags=re.MULTILINE | re.DOTALL,
-            )
+            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", check_text, flags=re.MULTILINE | re.DOTALL)
             self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             body = match.group(1)
@@ -750,12 +748,15 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
-            self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-            self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-            self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
+                self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+            else:
+                self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
+                self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
 
         sign_action_text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         cache_block = re.search(r"  cache:\n(?:    .*\n)+", sign_action_text)
@@ -836,7 +837,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"}
+    windows_jobs = {
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_secondary_fault_build", "windows_secondary_no_default_build",
+    }
     target_cache_jobs = (
         "linux_build",
         "linux_static",
@@ -845,7 +849,8 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_static",
         "windows_e5",
         "windows_pr_core",
-        "windows_secondary_build",
+        "windows_secondary_fault_build",
+        "windows_secondary_no_default_build",
         "macos_build",
         "macos_clippy",
         "macos_secondary",
@@ -916,7 +921,9 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
         "      - name: Check preinstalled cargo-nextest\n"
     )
-    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_build"):
+    for job_name in (
+        "linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build",
+    ):
         with test_case.subTest(nextest_restore_job=job_name):
             match = re.search(
                 rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
