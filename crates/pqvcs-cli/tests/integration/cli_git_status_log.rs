@@ -5,8 +5,8 @@ mod tests {
     use std::process::Command;
 
     use crate::cli_git_colocate::{git_ok, ok, ord_command};
-    use crate::git_common::{git, init_git, isolate_git};
     use pqvcs_cli_test_support::git::{colocated_repo, colocated_with_save_repo};
+    use pqvcs_cli_test_support::git::{git, init_git, isolate_git};
     use pqvcs_cli_test_support::{stderr, stdout, OrdHarness};
 
     fn save(ord: &OrdHarness, path: &str, bytes: &[u8], message: &str) {

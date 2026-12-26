@@ -6,9 +6,6 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use crate::common::m6_signed_proof::{
-    forge_zeroed_expired_proof, signed_agent_proof_for_scope, SignedM6Proof, POSITIVE_PROOF,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_hosted::hosted_archive::{
     decode_export_package, preview_proof_set, ArchiveObjectInput, ArchiveObjectKind,
@@ -23,6 +20,9 @@ use pqvcs_server_proofs::change_proof::{
     decode, encode, evaluate, publication_digest, sha384, PccValue, ProofVerdict, RecordKind,
 };
 use pqvcs_server_sim::{SimArchiveOperation, SimArchiveStore};
+use pqvcs_server_sim_test_support::m6_signed_proof::{
+    forge_zeroed_expired_proof, signed_agent_proof_for_scope, SignedM6Proof, POSITIVE_PROOF,
+};
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity, HostedScope,
     RetentionTerms, TransferChoices, TransferKind,
@@ -85,7 +85,7 @@ fn alpha_scope() -> HostedScope {
 }
 
 fn beta_scope() -> HostedScope {
-    crate::common::hosted::beta_scope(POSITIVE_PROOF)
+    pqvcs_server_sim_test_support::hosted::beta_scope(POSITIVE_PROOF)
 }
 
 fn preview(scope: &HostedScope) -> EnrollmentPreview {
@@ -141,7 +141,7 @@ pub(crate) fn client_grants() -> BTreeSet<HostedGrant> {
     ])
 }
 
-use crate::common::hosted::admin_grants;
+use pqvcs_server_sim_test_support::hosted::admin_grants;
 
 pub(crate) struct Fixture {
     pub(crate) scopes: HostedScopeService,

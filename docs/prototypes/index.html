@@ -444,12 +444,13 @@
                 </div>
                 <div class="wb-2d-scroll" style="overflow-x: auto;">
                   <table class="data-table">
+                    <caption class="sr-only">Tracked Git bridge revisions</caption>
                     <thead>
                       <tr>
-                        <th>Change ID</th>
-                        <th>Git Commit SHA</th>
-                        <th>Status</th>
-                        <th class="text-right">Actions</th>
+                        <th scope="col">Change ID</th>
+                        <th scope="col">Git Commit SHA</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody id="bridge-revisions-tbody"></tbody>
@@ -472,7 +473,7 @@
                   <span class="bridge-diff-tree-label" id="bridge-diff-git-label">--- .git tree 9f2e10a4c8b1</span>
                   <span class="bridge-diff-tree-label is-focused-tree" id="bridge-diff-ord-label">+++ .ord tree 4c8b19f2e10a</span>
                 </div>
-                <div class="bridge-diff-body" id="bridge-diff-body" tabindex="0" role="region" aria-label="Unified tree diff" data-focus-side="ord"></div>
+                <div class="bridge-diff-body" id="bridge-diff-body" tabindex="0" role="tabpanel" data-focus-side="ord"></div>
               </section>
             </div>
 
@@ -489,20 +490,20 @@
                 <h3 class="section-label mb-2">.GIT VS .ORD TREE COMPARISON</h3>
                 <div class="stat-grid-2">
                   <button type="button" class="tree-card tree-card-btn" id="tree-card-git" data-tree-side="git" aria-pressed="false">
-                    <div class="tree-card-head">
+                    <span class="tree-card-head">
                       <span class="tree-card-title">.git tree</span>
                       <span class="text-muted">HEAD</span>
-                    </div>
-                    <div class="tree-hash text-muted" id="git-tree-hash">tree 9f2e10a4c8b1</div>
-                    <div class="tree-ref" id="git-tree-ref">refs/heads/main</div>
+                    </span>
+                    <span class="tree-hash text-muted" id="git-tree-hash">tree 9f2e10a4c8b1</span>
+                    <span class="tree-ref" id="git-tree-ref">refs/heads/main</span>
                   </button>
                   <button type="button" class="tree-card tree-card-btn is-active" id="tree-card-ord" data-tree-side="ord" aria-pressed="true">
-                    <div class="tree-card-head">
+                    <span class="tree-card-head">
                       <span class="tree-card-title text-accent">.ord tree</span>
                       <span class="text-muted">working</span>
-                    </div>
-                    <div class="tree-hash" id="ord-tree-hash">tree 4c8b19f2e10a</div>
-                    <div class="tree-ref" id="ord-tree-ref">refs/ord/heads/main</div>
+                    </span>
+                    <span class="tree-hash" id="ord-tree-hash">tree 4c8b19f2e10a</span>
+                    <span class="tree-ref" id="ord-tree-ref">refs/ord/heads/main</span>
                   </button>
                 </div>
               </div>
@@ -563,7 +564,7 @@
               <div class="kv-table" id="proof-detail-meta"></div>
 
               <!-- Fault & Tamper Simulator Toolbar -->
-              <div class="card-section fault-simulator-bar" id="proof-fault-simulator" aria-label="Fault and Tamper Simulator">
+              <section class="card-section fault-simulator-bar" id="proof-fault-simulator" aria-label="Fault and Tamper Simulator">
                 <div class="fault-simulator-head">
                   <h3 class="section-label">FAULT SIMULATOR</h3>
                   <button type="button" class="link-btn" id="reset-faults-btn">Reset</button>
@@ -574,17 +575,17 @@
                   <button type="button" class="fault-chip" data-fault="scope" aria-pressed="false">Out-of-scope path</button>
                   <button type="button" class="fault-chip" data-fault="parent" aria-pressed="false">Missing parent object</button>
                 </div>
-              </div>
+              </section>
 
               <!-- Live Warrant Scope Path Tester -->
-              <div class="card-section warrant-tester-bar" id="warrant-scope-tester" aria-label="Warrant Scope Path Tester">
+              <section class="card-section warrant-tester-bar" id="warrant-scope-tester" aria-label="Warrant Scope Path Tester">
                 <div class="warrant-tester-row">
                   <label class="section-label" for="scope-path-input">WARRANT SCOPE TESTER</label>
                   <input type="text" class="warrant-input" id="scope-path-input" placeholder="e.g. src/auth/token.rs" aria-label="Test file path against warrant scope">
                   <button type="button" class="btn btn-sm" id="test-path-btn">Test Path</button>
                 </div>
                 <div class="warrant-result" id="scope-test-result"></div>
-              </div>
+              </section>
 
               <!-- Verification Checklist -->
               <div class="card-section">
@@ -969,7 +970,9 @@
                 <span class="mono text-muted" id="rehearsal-matrix-dims" style="font-size: 11px;">3 × 3 active</span>
               </div>
               <div class="matrix-wrap wb-2d-scroll" tabindex="0" role="region" aria-label="Pairwise compatibility matrix grid">
-                <table class="matrix-table" id="rehearsal-matrix-table"></table>
+                <table class="matrix-table" id="rehearsal-matrix-table">
+                  <caption class="sr-only">Pairwise merge rehearsal compatibility matrix</caption>
+                </table>
               </div>
               <div class="card-footer">
                 <span id="rehearsal-matrix-summary">Read-only in-memory merge rehearsal (0 objects written)</span>
@@ -998,7 +1001,7 @@
           </div>
 
           <!-- Bottom CLI JSON Output Strip -->
-          <div class="rehearsal-cli-strip" aria-label="Rehearsal CLI JSON Output">
+          <section class="rehearsal-cli-strip" aria-label="Rehearsal CLI JSON Output">
             <div class="cli-strip-head">
               <div class="file-header-left">
                 <h2 class="section-label">CLI COMMAND OUTPUT</h2>
@@ -1006,8 +1009,8 @@
               </div>
               <span class="mono badge badge-ok">exit 0</span>
             </div>
-            <pre class="cli-strip-json" id="rehearsal-cli-json" tabindex="0" aria-label="Rehearsal JSON output"></pre>
-          </div>
+            <pre class="cli-strip-json" id="rehearsal-cli-json" tabindex="0" role="region" aria-label="Rehearsal JSON output"></pre>
+          </section>
         </div>
       </section>
 
@@ -1025,11 +1028,11 @@
               <div class="card-section">
                 <h3 class="section-label mb-2">FILTER BY STATUS</h3>
                 <div class="status-filter-row" id="agent-status-filters">
-                  <button type="button" class="status-chip-btn is-active" data-run-status="all">All</button>
-                  <button type="button" class="status-chip-btn" data-run-status="active">active</button>
-                  <button type="button" class="status-chip-btn" data-run-status="ended">ended</button>
-                  <button type="button" class="status-chip-btn" data-run-status="closed">closed</button>
-                  <button type="button" class="status-chip-btn" data-run-status="dead">dead</button>
+                  <button type="button" class="status-chip-btn is-active" data-run-status="all" aria-pressed="true">All</button>
+                  <button type="button" class="status-chip-btn" data-run-status="active" aria-pressed="false">active</button>
+                  <button type="button" class="status-chip-btn" data-run-status="ended" aria-pressed="false">ended</button>
+                  <button type="button" class="status-chip-btn" data-run-status="closed" aria-pressed="false">closed</button>
+                  <button type="button" class="status-chip-btn" data-run-status="dead" aria-pressed="false">dead</button>
                 </div>
               </div>
               <ul class="queue-list" id="agent-run-list"></ul>
@@ -1047,8 +1050,8 @@
                   <span class="badge badge-accent" id="agent-detail-status">active</span>
                 </div>
                 <div class="inline-controls">
-                  <button type="button" class="btn btn-sm btn-primary" id="agent-mode-diff-btn" data-agent-pane="diff">Unified Diff</button>
-                  <button type="button" class="btn btn-sm" id="agent-mode-stat-btn" data-agent-pane="stat">File Stat</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="agent-mode-diff-btn" data-agent-pane="diff" aria-pressed="true">Unified Diff</button>
+                  <button type="button" class="btn btn-sm" id="agent-mode-stat-btn" data-agent-pane="stat" aria-pressed="false">File Stat</button>
                 </div>
               </div>
               <div class="kv-table" id="agent-detail-meta"></div>
@@ -1196,12 +1199,13 @@
               </div>
               <div class="wb-2d-scroll" tabindex="0" role="region" aria-label="Blame line attribution table">
                 <table class="blame-table">
+                  <caption class="sr-only">Line-by-line signed blame attribution</caption>
                   <thead>
                     <tr>
-                      <th>Ln</th>
-                      <th>Rev</th>
-                      <th>Signer</th>
-                      <th>Source</th>
+                      <th scope="col">Ln</th>
+                      <th scope="col">Rev</th>
+                      <th scope="col">Signer</th>
+                      <th scope="col">Source</th>
                     </tr>
                   </thead>
                   <tbody id="blame-tbody"></tbody>
