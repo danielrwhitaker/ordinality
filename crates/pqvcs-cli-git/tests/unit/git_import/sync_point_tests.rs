@@ -5,6 +5,7 @@ use pqvcs_cli_git::git::import::{
 };
 use pqvcs_cli_git::git::GitUnavailablePolicy;
 use pqvcs_cli_git::git::{colocate, mapping, refs};
+use pqvcs_cli_git::BridgeContextGitExt;
 use pqvcs_kernel::git::{GitCommitRecord, GitId, ObjectFormat, Origin};
 use pqvcs_kernel::hash::ObjectId;
 use std::fs;

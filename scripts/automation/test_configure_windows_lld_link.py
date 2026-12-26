@@ -65,6 +65,7 @@ class ConfigureWindowsLldLinkActionTest(unittest.TestCase):
             "windows_build",
             "windows_static",
             "windows_e5",
+            "windows_pr_core_build",
             "windows_secondary_fault_build",
             "windows_secondary_no_default_build",
         ):

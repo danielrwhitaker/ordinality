@@ -10,9 +10,11 @@ import unittest
 from pathlib import Path
 
 try:
+    from scripts.automation.check_static_script_only_test import CheckShCiStaticScriptOnlyMixin
     from scripts.automation.check_static_workers_contract_test import CheckStaticWorkersContractMixin
     from scripts.automation.harness_helpers import write_stub_binary as _write_python_stub_binary
 except ModuleNotFoundError:
+    from check_static_script_only_test import CheckShCiStaticScriptOnlyMixin
     from check_static_workers_contract_test import CheckStaticWorkersContractMixin
     from harness_helpers import write_stub_binary as _write_python_stub_binary
 
@@ -93,7 +95,7 @@ class CheckStaticWorkersContractTest(CheckStaticWorkersContractMixin, unittest.T
     pass
 
 
-class CheckShCiStaticBehaviorTest(unittest.TestCase):
+class CheckShCiStaticBehaviorTest(CheckShCiStaticScriptOnlyMixin, unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -106,10 +108,12 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
     def _init_check_sh_repo(self, name: str, with_aux_scripts: bool = False) -> Path:
         repo = self.tmp_root / name
         (repo / "scripts").mkdir(parents=True)
+        (repo / ".config").mkdir(parents=True)
         (repo / "docs" / "m8").mkdir(parents=True)
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
+        shutil.copy2(ROOT / ".config" / "nextest-archive-bins.txt", repo / ".config" / "nextest-archive-bins.txt")
         (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         if with_aux_scripts:
             (repo / "scripts" / "experiment-2").mkdir(parents=True)
@@ -343,13 +347,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             env["CARGO_TARGET_DIR"] = str(target_dir)
             env["STUB_PYTHON_LOG"] = str(py_log)
             env.pop("CI", None)
-            return subprocess.run(
-                ["bash", str(repo / "scripts" / "check.sh"), "--ci-static", *extra_args],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            return subprocess.run(["bash", str(repo / "scripts" / "check.sh"), "--ci-static", *extra_args], cwd=repo, env=env, capture_output=True, text=True)
 
         cases = (
             ("omitted_runs_both", [], True, True),
@@ -797,13 +795,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertEqual(proc_empty.returncode, 0, proc_empty.stdout + proc_empty.stderr)
         self.assertEqual([c for c in calls_empty if "--message-format=json-render-diagnostics" in c], [])
 
-        # 3. --ci-static honors CARGO_ACTIVE_UNITS_FILE for firewall, 4 clippy passes (including provenance), sign, adapter crates, and firewall provenance tests.
+        # 3. --ci-static honors CARGO_ACTIVE_UNITS_FILE for firewall, 5 clippy passes (including https-transport and provenance), sign, adapter crates, and firewall provenance tests.
         units_static = root / "units-static.jsonl"
         proc_st, calls_st = run_sh(["--ci-static"], {"CARGO_ACTIVE_UNITS_FILE": str(units_static)})
         self.assertEqual(proc_st.returncode, 0, proc_st.stdout + proc_st.stderr)
         st_json = [c for c in calls_st if "--message-format=json-render-diagnostics" in c]
-        self.assertEqual(len(st_json), 8, st_json)
-        self.assertEqual(len(units_static.read_text(encoding="utf-8").splitlines()), 8)
+        self.assertEqual(len(st_json), 9, st_json)
+        self.assertEqual(len(units_static.read_text(encoding="utf-8").splitlines()), 9)
         fw_build_calls = [c for c in calls_st if c[:1] == ["build"] and "pqvcs-build-firewall" in c]
         self.assertEqual(len(fw_build_calls), 1, fw_build_calls)
         self.assertNotIn("--no-default-features", fw_build_calls[0])

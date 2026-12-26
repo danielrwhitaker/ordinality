@@ -169,6 +169,7 @@ class ReproWorkflowPathsTest(unittest.TestCase):
                 {
                     "pqvcs-cli",
                     "pqvcs-cli-agent",
+                    "pqvcs-cli-bridge-api",
                     "pqvcs-cli-core",
                     "pqvcs-cli-engine",
                     "pqvcs-cli-git",

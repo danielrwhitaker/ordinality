@@ -183,6 +183,8 @@ mod git_tests {
         let output = ObjectId::of(f.repo.config().hash, &imported_view).unwrap();
         assert_eq!(op.outputs, [output, sync]);
 
+        // Remove the derived checkpoint so cold replay exercises lazy GIT_IMPORT hydration.
+        let _ = std::fs::remove_file(f.repo.dir().join("opindex.cache"));
         let (replayed, _) = OpIndex::open_read_only(&f.repo).unwrap();
         assert_eq!(replayed.lazy_git_sync_reads(), 0);
         for idx in [&f.idx, &replayed] {
