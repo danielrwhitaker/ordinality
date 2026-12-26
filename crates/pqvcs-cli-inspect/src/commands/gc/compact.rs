@@ -20,7 +20,6 @@ use crate::error::CliError;
 use crate::keys::{device_signer, ensure_signer_file};
 use crate::ops::{IndexedOp, OpIndex};
 use crate::repo::{LockMode, Repo};
-use pqvcs_cli_core::ops_cache;
 use pqvcs_cli_core::temp_name::{
     create_prefixed_temp_file, OPLOG_ARCHIVE_TEMP_PREFIX, OPLOG_COMPACT_TEMP_PREFIX,
 };
@@ -257,7 +256,7 @@ pub(super) fn compact_oplog(
     )?;
 
     // 3. Invalidate the derived oplog index cache so the next open rebuilds from the compacted log.
-    ops_cache::invalidate_cache(repo);
+    OpIndex::invalidate_cache(repo);
 
     let bytes_after = fs::metadata(&oplog_path).map(|m| m.len()).unwrap_or(0);
     let bytes_reclaimed = bytes_before.saturating_sub(bytes_after);

@@ -1,6 +1,6 @@
 //! Integration tests for save consolidation, signed oplog checkpoints in `ord gc`,
 //! `ord verify --full`, open agent run protection, Git bridge continuity, and the
-//! derived `.ord/oplog-index.cache`.
+//! derived `.ord/opindex.cache`.
 
 use std::fs;
 use std::path::Path;
@@ -8,7 +8,6 @@ use std::path::Path;
 use pqvcs_cli::commands::gc::{archive_filename, OPLOG_ARCHIVE_DIR};
 use pqvcs_cli::ops::{record, OpIndex};
 use pqvcs_cli::repo::{LockMode, Repo};
-use pqvcs_cli_core::ops_cache;
 use pqvcs_cli_test_support::OrdHarness;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::{KeyPair, Profile, Signature};
@@ -437,27 +436,17 @@ fn oplog_index_cache_hits_streams_tail_and_recovers_from_corruption() {
         );
     }
 
-    let cache_file = ord.work().join(".ord/oplog-index.cache");
-    assert!(
-        cache_file.is_file(),
-        "save should populate oplog-index.cache"
-    );
+    let cache_file = ord.work().join(".ord/opindex.cache");
+    assert!(cache_file.is_file(), "save should populate opindex.cache");
 
-    // Repeated read-only opens (`ord status`) hit the cache and never modify it.
+    // Repeated read-only opens (`ord status`) must not rewrite opindex.cache.
     let cache_before = fs::read(&cache_file).unwrap();
-    ops_cache::reset_cache_counts();
     assert_ok(&ord.run_in_process(["status"]), "status 1");
     assert_ok(&ord.run_in_process(["status"]), "status 2");
-    assert!(
-        ops_cache::cache_hit_count() >= 2,
-        "expected >= 2 cache hits, got {}",
-        ops_cache::cache_hit_count()
-    );
-    assert_eq!(ops_cache::cache_miss_count(), 0);
     assert_eq!(
         fs::read(&cache_file).unwrap(),
         cache_before,
-        "read-only status must not rewrite oplog-index.cache"
+        "read-only status must not rewrite opindex.cache"
     );
 
     // Corrupting the cache falls back cleanly to a full streaming scan without failing.
@@ -466,28 +455,47 @@ fn oplog_index_cache_hits_streams_tail_and_recovers_from_corruption() {
         *byte ^= 0xaa;
     }
     fs::write(&cache_file, &corrupt).unwrap();
-    ops_cache::reset_cache_counts();
     assert_ok(&ord.run_in_process(["status"]), "status with corrupt cache");
-    assert_eq!(ops_cache::cache_hit_count(), 0);
-    assert!(ops_cache::cache_miss_count() >= 1);
 
-    // Next write command (`ord save`) rebuilds a valid cache that subsequent `ord status` hits.
+    // Next write command (`ord save`) rebuilds a valid cache that subsequent `ord status` uses.
     fs::write(ord.work().join("k.txt"), "v11\n").unwrap();
     assert_ok(
         &ord.run_in_process(["save", "-m", "s11"]),
         "save rebuilds cache",
     );
-    ops_cache::reset_cache_counts();
-    assert_ok(&ord.run_in_process(["status"]), "status hits rebuilt cache");
-    assert!(ops_cache::cache_hit_count() >= 1);
-    assert_eq!(ops_cache::cache_miss_count(), 0);
+    let cache_rebuilt = fs::read(&cache_file).unwrap();
+    assert_ne!(cache_rebuilt, corrupt, "save must replace corrupt cache");
+    assert_ok(&ord.run_in_process(["status"]), "status uses rebuilt cache");
 
-    // Compaction invalidates stale cache and subsequent status/save work cleanly.
+    // Compaction invalidates stale cache; subsequent save rebuilds it and preserves signer heads.
     assert_ok(&ord.run_in_process(["gc", "--keep-ops", "3"]), "gc");
     assert!(
         !cache_file.exists(),
-        "gc compaction should invalidate oplog-index.cache"
+        "gc compaction should invalidate opindex.cache"
     );
     assert_ok(&ord.run_in_process(["status"]), "status after gc");
     assert_ok(&ord.run_in_process(["verify"]), "verify after gc");
+
+    fs::write(ord.work().join("k.txt"), "v12\n").unwrap();
+    assert_ok(
+        &ord.run_in_process(["save", "-m", "s12"]),
+        "save after gc rebuilds cache",
+    );
+    assert!(
+        cache_file.is_file(),
+        "save after gc should rebuild opindex.cache"
+    );
+    fs::write(ord.work().join("k.txt"), "v13\n").unwrap();
+    assert_ok(
+        &ord.run_in_process(["save", "-m", "s13"]),
+        "second save after gc hits rebuilt cache",
+    );
+    assert_ok(
+        &ord.run_in_process(["verify"]),
+        "verify after post-gc saves",
+    );
+    assert_ok(
+        &ord.run_in_process(["verify", "--full"]),
+        "verify --full after post-gc saves",
+    );
 }

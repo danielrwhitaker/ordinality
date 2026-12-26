@@ -11,7 +11,9 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
-use crate::ops::{read_checkpoint, read_git_sync, IndexData, OpIndex, PendingOp};
+use crate::ops::{
+    read_checkpoint, validate_git_sync_shape, GitSyncApply, IndexData, OpIndex, PendingOp,
+};
 use crate::repo::Repo;
 
 pub(crate) fn apply_streamed_op(
@@ -39,9 +41,13 @@ pub(crate) fn apply_streamed_op(
         | KernelError::InvalidParams(_) => corrupt(),
         other => other,
     };
-    let git_sync = read_git_sync(repo, &op).map_err(map_replay_err)?;
+    let git_sync = validate_git_sync_shape(&op).map_err(map_replay_err)?;
     let checkpoint = read_checkpoint(repo, &op).map_err(map_replay_err)?;
-    index.apply(id, op, git_sync, checkpoint);
+    let sync_apply = match git_sync {
+        Some(sync_id) => GitSyncApply::Deferred(sync_id),
+        None => GitSyncApply::None,
+    };
+    index.apply(id, op, sync_apply, checkpoint);
     Ok(())
 }
 
@@ -92,13 +98,56 @@ impl OpIndex {
     /// Refreshes this index from `.ord/oplog` if another workspace appended
     /// operations since it was opened. Caller must hold `repo.lock_oplog(LockMode::Write)`.
     pub(crate) fn refresh_under_lock(&mut self, repo: &Repo) -> Result<bool, CliError> {
-        let path = repo.dir().join("oplog");
-        let current_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let current_len = self.log.file_len()?;
         if current_len == self.log_file_len {
             return Ok(false);
         }
-        let mut index = IndexData::default();
         let alg = repo.config().hash;
+        let expected_last = self.index.ops.last().map(|op| op.op_id.clone());
+        let mut staged: Vec<(ObjectId, LocalOperationRecord, GitSyncApply)> = Vec::new();
+        if let Some((_report, replay_err)) = self.log.refresh_tail_and_stream(
+            |payload| {
+                expected_last
+                    .as_ref()
+                    .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
+            },
+            |position, payload, op| {
+                let corrupt = || KernelError::Corrupt {
+                    index: u64::try_from(position).unwrap_or(u64::MAX),
+                };
+                if op.outputs.is_empty() || op.operation_type == op_type::CHECKPOINT {
+                    return Err(CliError::from(corrupt()));
+                }
+                let id = ObjectId::of_encoded(alg, payload);
+                let sync_apply = match validate_git_sync_shape(&op).map_err(|e| match e {
+                    KernelError::Decode(_)
+                    | KernelError::NotFound(_)
+                    | KernelError::Integrity(_)
+                    | KernelError::InvalidParams(_) => corrupt(),
+                    other => other,
+                })? {
+                    Some(sync_id) => GitSyncApply::Deferred(sync_id),
+                    None => GitSyncApply::None,
+                };
+                staged.push((id, op, sync_apply));
+                Ok(())
+            },
+        )? {
+            if let Some(err) = replay_err {
+                return Err(err);
+            }
+            for (id, op, sync_apply) in staged {
+                self.index.apply(id, op, sync_apply, None);
+            }
+            self.hydrated.take();
+            self.log_file_len = self.log.end_offset();
+            crate::ops_checkpoint::write_checkpoint(repo, &self.log, &self.index);
+            return Ok(true);
+        }
+
+        // File shrank or prefix boundary changed: fall back to full byte-0 replay.
+        let path = repo.dir().join("oplog");
+        let mut index = IndexData::default();
         let (log, _report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
                 apply_streamed_op(repo, alg, &mut index, position, payload, op)
@@ -108,8 +157,9 @@ impl OpIndex {
         }
         self.log = log;
         self.index = index;
-        self.log_file_len = current_len;
-        crate::ops_cache::write_cache(repo, self.log.frames(), self.log.end_offset(), &self.index);
+        self.hydrated.take();
+        self.log_file_len = self.log.end_offset();
+        crate::ops_checkpoint::write_checkpoint(repo, &self.log, &self.index);
         Ok(true)
     }
 }

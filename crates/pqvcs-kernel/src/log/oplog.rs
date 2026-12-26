@@ -34,7 +34,6 @@ use super::frames::{self, AppendState, Frame, OpenReport, ReadReport, TailRule, 
 use super::index_out_of_range;
 use crate::encoding::Canonical;
 use crate::error::KernelError;
-use crate::hash::HashAlgorithm;
 use crate::record::{LocalOperationRecord, Payload, SignedRecord, StoredRecord};
 use crate::regular_file;
 
@@ -178,6 +177,52 @@ fn decode_signed_operation_entry(body: &[u8]) -> Option<DecodedOpLogEntry> {
     Some(DecodedOpLogEntry { signed, payload })
 }
 
+/// Validates that `start_offset` and `prefix_frames` agree with the last frame
+/// on disk and that its canonical payload satisfies `expected_last_payload`.
+/// Returns `Ok(false)` on any boundary mismatch or frame-level discrepancy so
+/// callers can fall back transparently to a full byte-0 scan.
+fn verify_boundary_frame(
+    file: &File,
+    start_offset: u64,
+    prefix_frames: &[Frame],
+    expected_last_payload: impl FnOnce(&[u8]) -> bool,
+) -> Result<bool, KernelError> {
+    if start_offset == 0 {
+        return Ok(prefix_frames.is_empty());
+    }
+    let Some(last) = prefix_frames.last() else {
+        return Ok(false);
+    };
+    if last.offset.checked_add(frames::frame_size(last.len)) != Some(start_offset) {
+        return Ok(false);
+    }
+    let last_index = u64::try_from(prefix_frames.len().saturating_sub(1)).unwrap_or(u64::MAX);
+    let mut buf = Vec::new();
+    let body = {
+        #[cfg(unix)]
+        {
+            frames::read_frame_at_into(file, &mut buf, last.offset, last_index, last.len)
+        }
+        #[cfg(not(unix))]
+        {
+            let mut reader = file;
+            if reader.seek(SeekFrom::Start(last.offset)).is_err() {
+                return Ok(false);
+            }
+            frames::read_frame_into(&mut reader, &mut buf, last_index, last.len)
+        }
+    };
+    let Ok(body) = body else {
+        return Ok(false);
+    };
+    let Ok((payload, _)) =
+        StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+    else {
+        return Ok(false);
+    };
+    Ok(expected_last_payload(payload))
+}
+
 impl OpLogFile {
     /// Opens the Operation_Log at `path`, creating an empty one if there is
     /// none, and indexes every frame offset without retaining record payloads.
@@ -244,6 +289,72 @@ impl OpLogFile {
             opened.report,
             first_err,
         ))
+    }
+
+    /// [`open_and_stream`](Self::open_and_stream), resuming from a verified
+    /// checkpoint at `start_offset` with known `prefix_frames` and streaming
+    /// only frames at or after `start_offset`.
+    ///
+    /// Returns `Ok(None)` if the file is shorter than `start_offset`, if
+    /// `prefix_frames` does not end at `start_offset`, or if the boundary frame
+    /// immediately before `start_offset` fails CRC/decoding or
+    /// `expected_last_payload`. Callers should fall back to
+    /// [`open_and_stream`](Self::open_and_stream) on `Ok(None)`.
+    #[doc(hidden)]
+    pub fn open_from_offset_and_stream<E>(
+        path: impl AsRef<Path>,
+        start_offset: u64,
+        prefix_frames: Vec<Frame>,
+        expected_last_payload: impl FnOnce(&[u8]) -> bool,
+        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<Option<(Self, OpenReport, Option<E>)>, KernelError> {
+        let path = path.as_ref().to_path_buf();
+        let mut position: usize = prefix_frames.len();
+        let mut first_err: Option<E> = None;
+        let last_frame = prefix_frames.last().copied();
+        let prefix_len = prefix_frames.len();
+        let Some(opened) = frames::open_from(
+            &path,
+            STRICT_TAIL_RULE,
+            start_offset,
+            prefix_frames,
+            |file, _file_len| {
+                if start_offset == 0 {
+                    return Ok(prefix_len == 0);
+                }
+                let Some(last) = last_frame else {
+                    return Ok(false);
+                };
+                verify_boundary_frame(file, start_offset, &[last], expected_last_payload)
+            },
+            |body| {
+                let (payload, decoded) =
+                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+                        .ok()?;
+                if first_err.is_none()
+                    && let Err(err) = visit(position, payload, decoded.record)
+                {
+                    first_err = Some(err);
+                }
+                position = position.saturating_add(1);
+                Some(())
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            Self {
+                path,
+                file: Some(opened.file),
+                writable: true,
+                frames: opened.frames,
+                end: opened.end,
+                append_state: AppendState::default(),
+            },
+            opened.report,
+            first_err,
+        )))
     }
 
     /// [`open`](Self::open), also returning each accepted frame's decoded
@@ -318,6 +429,128 @@ impl OpLogFile {
             read.report,
             first_err,
         ))
+    }
+
+    /// [`open_read_only_and_stream`](Self::open_read_only_and_stream), resuming
+    /// from a verified checkpoint at `start_offset` with known `prefix_frames`
+    /// and streaming only frames at or after `start_offset`. Never creates,
+    /// writes, copies, or truncates the file.
+    ///
+    /// Returns `Ok(None)` if the file is shorter than `start_offset`, if
+    /// `prefix_frames` does not end at `start_offset`, or if the boundary frame
+    /// immediately before `start_offset` fails CRC/decoding or
+    /// `expected_last_payload`. Callers should fall back to
+    /// [`open_read_only_and_stream`](Self::open_read_only_and_stream) on
+    /// `Ok(None)`.
+    #[doc(hidden)]
+    pub fn open_read_only_from_offset_and_stream<E>(
+        path: impl AsRef<Path>,
+        start_offset: u64,
+        prefix_frames: Vec<Frame>,
+        expected_last_payload: impl FnOnce(&[u8]) -> bool,
+        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<Option<(Self, ReadReport, Option<E>)>, KernelError> {
+        let path = path.as_ref().to_path_buf();
+        let mut position: usize = prefix_frames.len();
+        let mut first_err: Option<E> = None;
+        let last_frame = prefix_frames.last().copied();
+        let prefix_len = prefix_frames.len();
+        let Some(read) = frames::read_from(
+            &path,
+            STRICT_TAIL_RULE,
+            start_offset,
+            prefix_frames,
+            |file, _file_len| {
+                if start_offset == 0 {
+                    return Ok(prefix_len == 0);
+                }
+                let Some(last) = last_frame else {
+                    return Ok(false);
+                };
+                verify_boundary_frame(file, start_offset, &[last], expected_last_payload)
+            },
+            |body| {
+                let (payload, decoded) =
+                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+                        .ok()?;
+                if first_err.is_none()
+                    && let Err(err) = visit(position, payload, decoded.record)
+                {
+                    first_err = Some(err);
+                }
+                position = position.saturating_add(1);
+                Some(())
+            },
+        )?
+        else {
+            return Ok(None);
+        };
+        Ok(Some((
+            Self {
+                path,
+                file: Some(read.file),
+                writable: false,
+                frames: read.frames,
+                end: read.report.unrecovered_tail_offset,
+                append_state: AppendState::default(),
+            },
+            read.report,
+            first_err,
+        )))
+    }
+
+    /// Streams newly appended frames starting from `self.end` on an already
+    /// open writable log, verifying the boundary frame first. Returns `Ok(None)`
+    /// if the file shrank or the boundary frame no longer matches (signaling
+    /// the caller to reopen from byte 0).
+    #[doc(hidden)]
+    pub fn refresh_tail_and_stream<E>(
+        &mut self,
+        expected_last_payload: impl FnOnce(&[u8]) -> bool,
+        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<Option<(OpenReport, Option<E>)>, KernelError> {
+        if !self.writable {
+            return Err(KernelError::InvalidParams(
+                "operation log is open read-only",
+            ));
+        }
+        let file = self.file.as_ref().ok_or(KernelError::InvalidParams(
+            "operation log file handle is unavailable",
+        ))?;
+        let file_len = file.metadata()?.len();
+        if file_len < self.end {
+            return Ok(None);
+        }
+        if !verify_boundary_frame(file, self.end, &self.frames, expected_last_payload)? {
+            return Ok(None);
+        }
+        let mut position: usize = self.frames.len();
+        let mut first_err: Option<E> = None;
+        let prefix_frames = self.frames.clone();
+        let (frames, end, report) = frames::refresh_from(
+            file,
+            &self.path,
+            STRICT_TAIL_RULE,
+            self.end,
+            prefix_frames,
+            |body| {
+                let (payload, decoded) =
+                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
+                        .ok()?;
+                if first_err.is_none()
+                    && let Err(err) = visit(position, payload, decoded.record)
+                {
+                    first_err = Some(err);
+                }
+                position = position.saturating_add(1);
+                Some(())
+            },
+        )?;
+        if first_err.is_none() {
+            self.frames = frames;
+            self.end = end;
+        }
+        Ok(Some((report, first_err)))
     }
 
     /// [`open_read_only`](Self::open_read_only), also returning each accepted
@@ -485,238 +718,25 @@ impl OpLogFile {
         self.frames.is_empty()
     }
 
-    /// Frame `(offset, len)` table for every acknowledged frame in log order.
-    #[doc(hidden)]
-    pub fn frames(&self) -> &[Frame] {
-        &self.frames
-    }
-
-    /// Byte offset immediately after the last acknowledged frame.
-    #[doc(hidden)]
+    /// The byte offset immediately after the last acknowledged frame in this log.
     pub fn end_offset(&self) -> u64 {
         self.end
     }
 
-    /// Validates a single frame at `frame` in `file` and checks that its signed
-    /// payload digest matches `expected_digest` under `alg`.
-    fn validate_cached_endpoint(
-        file: &File,
-        frame: Frame,
-        index: u64,
-        alg: HashAlgorithm,
-        expected_digest: &[u8],
-    ) -> bool {
-        let mut buf = Vec::new();
-        let body = {
-            #[cfg(unix)]
-            {
-                frames::read_frame_at_into(file, &mut buf, frame.offset, index, frame.len)
-            }
-            #[cfg(not(unix))]
-            {
-                let mut f = file;
-                if f.seek(SeekFrom::Start(frame.offset)).is_err() {
-                    return false;
-                }
-                frames::read_frame_into(&mut f, &mut buf, index, frame.len)
-            }
-        };
-        let Ok(body) = body else {
-            return false;
-        };
-        let Ok((payload, _)) =
-            StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
-        else {
-            return false;
-        };
-        alg.digest(payload).as_slice() == expected_digest
+    /// The current on-disk byte length of the log file, queried through the
+    /// open file handle when available.
+    pub fn file_len(&self) -> Result<u64, KernelError> {
+        if let Some(file) = self.file.as_ref() {
+            Ok(file.metadata()?.len())
+        } else {
+            Ok(std::fs::metadata(&self.path)?.len())
+        }
     }
 
-    /// Opens `.ord/oplog` for writing using pre-cached `frames` up to
-    /// `cached_end`, validating frame 0 and the last cached frame in O(1)
-    /// before streaming only tail frames appended after `cached_end`.
-    ///
-    /// Returns `Ok(None)` when the on-disk file does not match the cached
-    /// prefix (for example after compaction or truncation), signalling the
-    /// caller to fall back to [`open_and_stream`](Self::open_and_stream).
+    /// The frame offset/length table for every acknowledged frame in this log.
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    pub fn open_from_cached_and_stream<E>(
-        path: impl AsRef<Path>,
-        mut cached_frames: Vec<Frame>,
-        cached_end: u64,
-        alg: HashAlgorithm,
-        first_op_digest: &[u8],
-        last_op_digest: &[u8],
-        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
-    ) -> Result<Option<(Self, OpenReport, Option<E>)>, KernelError> {
-        if cached_frames.is_empty() || cached_end == 0 {
-            return Ok(None);
-        }
-        let path = path.as_ref().to_path_buf();
-        let file = regular_file::open(&path, true)?;
-        let file_len = file.metadata()?.len();
-        if file_len < cached_end {
-            return Ok(None);
-        }
-        let Some(&first_frame) = cached_frames.first() else {
-            return Ok(None);
-        };
-        let Some(&last_frame) = cached_frames.last() else {
-            return Ok(None);
-        };
-        let last_idx = u64::try_from(cached_frames.len().saturating_sub(1)).unwrap_or(u64::MAX);
-        if !Self::validate_cached_endpoint(&file, first_frame, 0, alg, first_op_digest) {
-            return Ok(None);
-        }
-        if cached_frames.len() > 1
-            && !Self::validate_cached_endpoint(&file, last_frame, last_idx, alg, last_op_digest)
-        {
-            return Ok(None);
-        }
-        if file_len == cached_end {
-            return Ok(Some((
-                Self {
-                    path,
-                    file: Some(file),
-                    writable: true,
-                    frames: cached_frames,
-                    end: cached_end,
-                    append_state: AppendState::default(),
-                },
-                OpenReport {
-                    discarded_tail_bytes: 0,
-                    discarded_tail_offset: cached_end,
-                    sidecar: None,
-                },
-                None,
-            )));
-        }
-        let mut position = cached_frames.len();
-        let start_index = u64::try_from(position).unwrap_or(u64::MAX);
-        let mut first_err: Option<E> = None;
-        let opened = frames::open_file_from_offset(
-            file,
-            &path,
-            STRICT_TAIL_RULE,
-            cached_end,
-            start_index,
-            |body| {
-                let (payload, decoded) =
-                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
-                        .ok()?;
-                if first_err.is_none()
-                    && let Err(err) = visit(position, payload, decoded.record)
-                {
-                    first_err = Some(err);
-                }
-                position = position.saturating_add(1);
-                Some(())
-            },
-        )?;
-        cached_frames.extend(opened.frames);
-        Ok(Some((
-            Self {
-                path,
-                file: Some(opened.file),
-                writable: true,
-                frames: cached_frames,
-                end: opened.end,
-                append_state: AppendState::default(),
-            },
-            opened.report,
-            first_err,
-        )))
-    }
-
-    /// Read-only counterpart to [`open_from_cached_and_stream`](Self::open_from_cached_and_stream).
-    /// Never creates, writes, or truncates `.ord/oplog`.
-    #[doc(hidden)]
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    pub fn open_read_only_from_cached_and_stream<E>(
-        path: impl AsRef<Path>,
-        mut cached_frames: Vec<Frame>,
-        cached_end: u64,
-        alg: HashAlgorithm,
-        first_op_digest: &[u8],
-        last_op_digest: &[u8],
-        mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
-    ) -> Result<Option<(Self, ReadReport, Option<E>)>, KernelError> {
-        if cached_frames.is_empty() || cached_end == 0 {
-            return Ok(None);
-        }
-        let path = path.as_ref().to_path_buf();
-        let file = regular_file::open(&path, false)?;
-        let file_len = file.metadata()?.len();
-        if file_len < cached_end {
-            return Ok(None);
-        }
-        let Some(&first_frame) = cached_frames.first() else {
-            return Ok(None);
-        };
-        let Some(&last_frame) = cached_frames.last() else {
-            return Ok(None);
-        };
-        let last_idx = u64::try_from(cached_frames.len().saturating_sub(1)).unwrap_or(u64::MAX);
-        if !Self::validate_cached_endpoint(&file, first_frame, 0, alg, first_op_digest) {
-            return Ok(None);
-        }
-        if cached_frames.len() > 1
-            && !Self::validate_cached_endpoint(&file, last_frame, last_idx, alg, last_op_digest)
-        {
-            return Ok(None);
-        }
-        if file_len == cached_end {
-            return Ok(Some((
-                Self {
-                    path,
-                    file: Some(file),
-                    writable: false,
-                    frames: cached_frames,
-                    end: cached_end,
-                    append_state: AppendState::default(),
-                },
-                ReadReport {
-                    unrecovered_tail_bytes: 0,
-                    unrecovered_tail_offset: cached_end,
-                },
-                None,
-            )));
-        }
-        let mut position = cached_frames.len();
-        let start_index = u64::try_from(position).unwrap_or(u64::MAX);
-        let mut first_err: Option<E> = None;
-        let read = frames::read_file_from_offset(
-            file,
-            STRICT_TAIL_RULE,
-            cached_end,
-            start_index,
-            |body| {
-                let (payload, decoded) =
-                    StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body)
-                        .ok()?;
-                if first_err.is_none()
-                    && let Err(err) = visit(position, payload, decoded.record)
-                {
-                    first_err = Some(err);
-                }
-                position = position.saturating_add(1);
-                Some(())
-            },
-        )?;
-        cached_frames.extend(read.frames);
-        Ok(Some((
-            Self {
-                path,
-                file: Some(read.file),
-                writable: false,
-                frames: cached_frames,
-                end: read.report.unrecovered_tail_offset,
-                append_state: AppendState::default(),
-            },
-            read.report,
-            first_err,
-        )))
+    pub fn frames(&self) -> &[Frame] {
+        &self.frames
     }
 
     /// Validates and encodes a single `StoredRecord` into a framed oplog byte
@@ -744,7 +764,6 @@ impl OpLogFile {
     pub fn scan_bytes_decoded(bytes: &[u8]) -> Result<Vec<DecodedOpLogEntry>, KernelError> {
         frames::scan_slice(bytes, decode_signed_operation_entry)
     }
-
     fn read_frame_body<'a>(
         &self,
         position: usize,
