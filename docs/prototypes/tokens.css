@@ -71,10 +71,13 @@
   /* Sticky Header Scroll-Padding (WCAG 2.2 SC 2.4.11 / Technique C43) */
   --sticky-header-height: 65px;
   --sticky-header-scroll-padding: 80px;
+
+  /* Minimum Interactive Target Size (WCAG 2.2 SC 2.5.8 Level AA / Technique C42) */
+  --target-size-min: 24px;
 }
 
 html.has-sticky-header {
-  scroll-padding-top: var(--sticky-header-scroll-padding);
+  scroll-padding-top: var(--sticky-header-offset, var(--sticky-header-scroll-padding));
 }
 
 @media (max-height: 400px) {

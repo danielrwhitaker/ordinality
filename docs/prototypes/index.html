@@ -490,20 +490,20 @@
                 <h3 class="section-label mb-2">.GIT VS .ORD TREE COMPARISON</h3>
                 <div class="stat-grid-2">
                   <button type="button" class="tree-card tree-card-btn" id="tree-card-git" data-tree-side="git" aria-pressed="false">
-                    <div class="tree-card-head">
+                    <span class="tree-card-head">
                       <span class="tree-card-title">.git tree</span>
                       <span class="text-muted">HEAD</span>
-                    </div>
-                    <div class="tree-hash text-muted" id="git-tree-hash">tree 9f2e10a4c8b1</div>
-                    <div class="tree-ref" id="git-tree-ref">refs/heads/main</div>
+                    </span>
+                    <span class="tree-hash text-muted" id="git-tree-hash">tree 9f2e10a4c8b1</span>
+                    <span class="tree-ref" id="git-tree-ref">refs/heads/main</span>
                   </button>
                   <button type="button" class="tree-card tree-card-btn is-active" id="tree-card-ord" data-tree-side="ord" aria-pressed="true">
-                    <div class="tree-card-head">
+                    <span class="tree-card-head">
                       <span class="tree-card-title text-accent">.ord tree</span>
                       <span class="text-muted">working</span>
-                    </div>
-                    <div class="tree-hash" id="ord-tree-hash">tree 4c8b19f2e10a</div>
-                    <div class="tree-ref" id="ord-tree-ref">refs/ord/heads/main</div>
+                    </span>
+                    <span class="tree-hash" id="ord-tree-hash">tree 4c8b19f2e10a</span>
+                    <span class="tree-ref" id="ord-tree-ref">refs/ord/heads/main</span>
                   </button>
                 </div>
               </div>
@@ -564,7 +564,7 @@
               <div class="kv-table" id="proof-detail-meta"></div>
 
               <!-- Fault & Tamper Simulator Toolbar -->
-              <div class="card-section fault-simulator-bar" id="proof-fault-simulator" aria-label="Fault and Tamper Simulator">
+              <section class="card-section fault-simulator-bar" id="proof-fault-simulator" aria-label="Fault and Tamper Simulator">
                 <div class="fault-simulator-head">
                   <h3 class="section-label">FAULT SIMULATOR</h3>
                   <button type="button" class="link-btn" id="reset-faults-btn">Reset</button>
@@ -575,17 +575,17 @@
                   <button type="button" class="fault-chip" data-fault="scope" aria-pressed="false">Out-of-scope path</button>
                   <button type="button" class="fault-chip" data-fault="parent" aria-pressed="false">Missing parent object</button>
                 </div>
-              </div>
+              </section>
 
               <!-- Live Warrant Scope Path Tester -->
-              <div class="card-section warrant-tester-bar" id="warrant-scope-tester" aria-label="Warrant Scope Path Tester">
+              <section class="card-section warrant-tester-bar" id="warrant-scope-tester" aria-label="Warrant Scope Path Tester">
                 <div class="warrant-tester-row">
                   <label class="section-label" for="scope-path-input">WARRANT SCOPE TESTER</label>
                   <input type="text" class="warrant-input" id="scope-path-input" placeholder="e.g. src/auth/token.rs" aria-label="Test file path against warrant scope">
                   <button type="button" class="btn btn-sm" id="test-path-btn">Test Path</button>
                 </div>
                 <div class="warrant-result" id="scope-test-result"></div>
-              </div>
+              </section>
 
               <!-- Verification Checklist -->
               <div class="card-section">
@@ -1001,7 +1001,7 @@
           </div>
 
           <!-- Bottom CLI JSON Output Strip -->
-          <div class="rehearsal-cli-strip" aria-label="Rehearsal CLI JSON Output">
+          <section class="rehearsal-cli-strip" aria-label="Rehearsal CLI JSON Output">
             <div class="cli-strip-head">
               <div class="file-header-left">
                 <h2 class="section-label">CLI COMMAND OUTPUT</h2>
@@ -1009,8 +1009,8 @@
               </div>
               <span class="mono badge badge-ok">exit 0</span>
             </div>
-            <pre class="cli-strip-json" id="rehearsal-cli-json" tabindex="0" aria-label="Rehearsal JSON output"></pre>
-          </div>
+            <pre class="cli-strip-json" id="rehearsal-cli-json" tabindex="0" role="region" aria-label="Rehearsal JSON output"></pre>
+          </section>
         </div>
       </section>
 

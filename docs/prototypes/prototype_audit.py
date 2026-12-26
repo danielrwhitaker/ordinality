@@ -41,7 +41,11 @@ try:
         _IconAndWordmarkA11yParser,
         audit_core_suite_structure,
         audit_html_icon_and_wordmark_a11y,
+        audit_page_structural_a11y,
         audit_prototype_html_a11y,
+        audit_target_size_rules,
+        audit_walkthrough_chrome_css,
+        audit_walkthrough_structural_a11y,
     )
     from docs.prototypes.prototype_content_audit import (
         CLI_COMMAND_DIRS,
@@ -63,7 +67,11 @@ except ModuleNotFoundError:
         _IconAndWordmarkA11yParser,
         audit_core_suite_structure,
         audit_html_icon_and_wordmark_a11y,
+        audit_page_structural_a11y,
         audit_prototype_html_a11y,
+        audit_target_size_rules,
+        audit_walkthrough_chrome_css,
+        audit_walkthrough_structural_a11y,
     )
     from prototype_content_audit import (  # type: ignore[import-not-found,no-redef]
         CLI_COMMAND_DIRS,
@@ -756,6 +764,11 @@ def audit() -> dict[str, object]:
             a11y_errors.append(f"missing accessibility/semantic token in index.html: {required_token}")
 
     a11y_errors.extend(audit_core_suite_structure(html_text, app_js_text, layout_css_text))
+    tokens_css_path = PROTOTYPE_DIR / "tokens.css"
+    tokens_css_text = tokens_css_path.read_text(encoding="utf-8") if tokens_css_path.exists() else ""
+    styles_css_path = PROTOTYPE_DIR / "styles.css"
+    styles_css_text = styles_css_path.read_text(encoding="utf-8") if styles_css_path.exists() else ""
+    a11y_errors.extend(audit_target_size_rules(tokens_css_text, styles_css_text, app_js_text))
 
     sync_feedback_match = re.search(r'<[^>]*\bid="sync-rail-feedback"[^>]*>', html_text)
     if not sync_feedback_match:
@@ -807,6 +820,7 @@ def audit() -> dict[str, object]:
             a11y_errors.append(f"{page_name} must load live-announcer.js")
 
     a11y_errors.extend(audit_prototype_html_a11y(PROTOTYPE_DIR))
+    a11y_errors.extend(audit_walkthrough_structural_a11y(PROTOTYPE_DIR, WALKTHROUGH_PAGES))
 
     home_report = audit_home_workbench(PROTOTYPE_DIR)
     contrast_report = audit_token_contrast(PROTOTYPE_DIR / "tokens.css")

@@ -87,6 +87,7 @@ classify_paths() {
     linux_rust=true
     windows_rust=true
     macos_rust=true
+    macos_specific=true
     static_scripts=true
     conformance_static=true
     docs_static=true
@@ -117,6 +118,7 @@ classify_paths() {
     linux_rust=false
     windows_rust=false
     macos_rust=false
+    macos_specific=false
     static_scripts=false
     conformance_static=false
     docs_static=false
@@ -239,6 +241,7 @@ classify_paths() {
                 scripts/check.sh|scripts/cargo-env.sh|scripts/onramp-action-test.sh)
                     linux_rust=true
                     macos_rust=true
+                    macos_specific=true
                     path_rust=true
                     ;;
                 scripts/sccache-probe.sh|.config/linux-shard-weights.json)
@@ -283,6 +286,7 @@ classify_paths() {
                 ;;
         esac
         case "$path" in
+            crates/pqvcs-cli/tests/*|crates/pqvcs-cli/benches/*|crates/pqvcs-cli/examples/*) ;;
             actions/verify-proof/*|crates/pqvcs-cli/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|actions/setup-rust-toolchain/*)
                 verify_proof_action=true
                 ;;
@@ -344,6 +348,7 @@ classify_paths() {
         linux_rust=true
         windows_rust=true
         macos_rust=true
+        macos_specific=true
         static_scripts=true
         conformance_static=true
         docs_static=true
@@ -416,6 +421,7 @@ if [[ "$classify_stdin" == true ]]; then
         linux_rust=true
         windows_rust=true
         macos_rust=true
+        macos_specific=true
         static_scripts=true
         conformance_static=true
         docs_static=true
@@ -434,8 +440,8 @@ if [[ "$classify_stdin" == true ]]; then
         tier=high-risk-core
         affected_crates=""
     fi
-    printf 'rust=%s\nlinux_rust=%s\nwindows_rust=%s\nmacos_rust=%s\nstatic_scripts=%s\nconformance_static=%s\ndocs_static=%s\nprototype_browser=%s\nbinary_replay=%s\ndeps=%s\nactions=%s\naction_pins=%s\nautomation=%s\nm8_lab=%s\ncache_pruning=%s\nsign_action=%s\nverify_proof_action=%s\nsentry_sidecar=%s\npulumi=%s\ntier=%s\naffected_crates=%s\n' \
-        "$rust" "$linux_rust" "$windows_rust" "$macos_rust" "$static_scripts" "$conformance_static" "$docs_static" "$prototype_browser" "$binary_replay" "$deps" "$actions" "$action_pins" "$automation" "$m8_lab" "$cache_pruning" "$sign_action" "$verify_proof_action" "$sentry_sidecar" "$pulumi" "$tier" "$affected_crates"
+    printf 'rust=%s\nlinux_rust=%s\nwindows_rust=%s\nmacos_rust=%s\nmacos_specific=%s\nstatic_scripts=%s\nconformance_static=%s\ndocs_static=%s\nprototype_browser=%s\nbinary_replay=%s\ndeps=%s\nactions=%s\naction_pins=%s\nautomation=%s\nm8_lab=%s\ncache_pruning=%s\nsign_action=%s\nverify_proof_action=%s\nsentry_sidecar=%s\npulumi=%s\ntier=%s\naffected_crates=%s\n' \
+        "$rust" "$linux_rust" "$windows_rust" "$macos_rust" "$macos_specific" "$static_scripts" "$conformance_static" "$docs_static" "$prototype_browser" "$binary_replay" "$deps" "$actions" "$action_pins" "$automation" "$m8_lab" "$cache_pruning" "$sign_action" "$verify_proof_action" "$sentry_sidecar" "$pulumi" "$tier" "$affected_crates"
     exit 0
 fi
 
@@ -446,11 +452,254 @@ is_valid_oid() {
     [[ ${#1} -eq 40 || ${#1} -eq 64 ]]
 }
 
+reset_forced_scope_flags() {
+    force_rust=false
+    force_linux_rust=false
+    force_windows_rust=false
+    force_macos_rust=false
+    force_static_scripts=false
+    force_conformance_static=false
+    force_docs_static=false
+    force_prototype_browser=false
+    force_actions=false
+    force_automation=false
+    force_m8_lab=false
+    force_cache_pruning=false
+    force_sign_action=false
+    force_verify_proof_action=false
+    force_sentry_sidecar=false
+    force_pulumi=false
+    force_fault=false
+    force_no_default=false
+    force_e5=false
+    force_doctest=false
+    saw_linux_leaf_failure=false
+    saw_linux_gate_failure=false
+    saw_windows_leaf_failure=false
+    saw_windows_gate_failure=false
+    saw_codeql_leaf_failure=false
+    saw_codeql_gate_failure=false
+    saw_mapped_leaf_failure=false
+}
+
+map_failed_job_to_flags() {
+    local job_name="$1"
+    if [[ "$mode" == "codeql" ]]; then
+        case "$job_name" in
+            "CodeQL (actions)"|analyze_actions)
+                force_actions=true
+                saw_codeql_leaf_failure=true
+                saw_mapped_leaf_failure=true
+                return 0
+                ;;
+            "CodeQL (rust)"|analyze_rust)
+                force_rust=true
+                force_linux_rust=true
+                force_windows_rust=true
+                force_macos_rust=true
+                saw_codeql_leaf_failure=true
+                saw_mapped_leaf_failure=true
+                return 0
+                ;;
+            "CodeQL"|codeql)
+                saw_codeql_gate_failure=true
+                return 0
+                ;;
+            "prune caches"|prune_caches)
+                force_cache_pruning=true
+                saw_mapped_leaf_failure=true
+                return 0
+                ;;
+            *)
+                return 1
+                ;;
+        esac
+    fi
+
+    case "$job_name" in
+        "check (linux automation)"|linux_automation)
+            force_automation=true
+            force_m8_lab=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux conformance static)"|linux_conformance_static)
+            force_conformance_static=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux prototype browser)"|linux_prototype_browser)
+            force_prototype_browser=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux docs static)"|linux_docs_static)
+            force_docs_static=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux pulumi)"|linux_pulumi)
+            force_pulumi=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux static)"|linux_static)
+            force_rust=true
+            force_linux_rust=true
+            force_static_scripts=true
+            force_doctest=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux FaultInjection)")
+            force_rust=true
+            force_linux_rust=true
+            force_fault=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux NoDefaultBackend)")
+            force_rust=true
+            force_linux_rust=true
+            force_no_default=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux E5)"|linux_e5)
+            force_rust=true
+            force_linux_rust=true
+            force_e5=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux build)"|linux_build|"check (linux refusals)"|linux_refusals|"check (linux shard "*|linux_shard)
+            force_rust=true
+            force_linux_rust=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux sign action)"|linux_sign_action|"check (linux sign action cold runner)"|linux_sign_action_cold)
+            force_sign_action=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux verify-proof action)"|linux_verify_proof_action|"check (linux verify-proof action cold runner)"|linux_verify_proof_action_cold)
+            force_verify_proof_action=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux sentry sidecar)"|linux_sentry_sidecar)
+            force_sentry_sidecar=true
+            saw_linux_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (linux)"|linux)
+            saw_linux_gate_failure=true
+            ;;
+        "check (windows static)"|windows_static)
+            force_rust=true
+            force_windows_rust=true
+            force_doctest=true
+            saw_windows_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (windows E5)"|windows_e5)
+            force_rust=true
+            force_windows_rust=true
+            force_e5=true
+            saw_windows_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (windows FaultTests build)"|"check (windows FaultTests shard "*)
+            force_rust=true
+            force_windows_rust=true
+            force_fault=true
+            saw_windows_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (windows NoDefaultTests build)"|"check (windows NoDefaultTests shard "*)
+            force_rust=true
+            force_windows_rust=true
+            force_no_default=true
+            saw_windows_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (windows build)"|windows_build|"check (windows shard "*|windows_shard|"check (windows pr core shard "*|windows_pr_core)
+            force_rust=true
+            force_windows_rust=true
+            saw_windows_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (windows sentry sidecar)"|windows_sentry_sidecar)
+            force_sentry_sidecar=true
+            saw_windows_leaf_failure=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "check (windows)"|windows)
+            saw_windows_gate_failure=true
+            ;;
+        "check (macos apple silicon)"|macos)
+            force_rust=true
+            force_macos_rust=true
+            saw_mapped_leaf_failure=true
+            ;;
+        "prune target caches"|prune_target_caches|"prune target caches (dry-run)"|prune_target_caches_dry_run)
+            force_cache_pruning=true
+            saw_mapped_leaf_failure=true
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+inspect_failed_run_jobs() {
+    local repo="$1"
+    local failed_run_id="$2"
+    local jobs_jq
+    jobs_jq='if ((.jobs // []) | length) == 0 or ((.jobs // []) | length) < (.total_count // 0) then "__TRUNCATED_OR_EMPTY__" else (.jobs // [])[] | select((.status // "") != "completed" or (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | .name // "" end'
+
+    local job_lines=""
+    if ! job_lines="$(gh api "repos/${repo}/actions/runs/${failed_run_id}/jobs?per_page=100" --jq "$jobs_jq" 2>/dev/null)"; then
+        return 2
+    fi
+
+    local job_name=""
+    while IFS= read -r job_name; do
+        job_name="${job_name%$'\r'}"
+        [[ -z "$job_name" ]] && continue
+        if [[ "$job_name" == "__TRUNCATED_OR_EMPTY__" ]]; then
+            return 1
+        fi
+        if ! map_failed_job_to_flags "$job_name"; then
+            return 1
+        fi
+    done <<< "$job_lines"
+
+    if [[ "$saw_linux_gate_failure" == true && "$saw_linux_leaf_failure" != true ]]; then
+        return 1
+    fi
+    if [[ "$saw_windows_gate_failure" == true && "$saw_windows_leaf_failure" != true ]]; then
+        return 1
+    fi
+    if [[ "$saw_codeql_gate_failure" == true && "$saw_codeql_leaf_failure" != true ]]; then
+        return 1
+    fi
+    if [[ "$saw_mapped_leaf_failure" != true ]]; then
+        return 1
+    fi
+    return 0
+}
+
 resolve_main_push_base() {
     local repo="$1"
     local workflow_file="${WORKFLOW_FILE:-}"
     local ref_name="${REF_NAME:-}"
     local run_id="${CURRENT_RUN_ID:-}"
+
+    resolved_base=""
+    reset_forced_scope_flags
 
     if [[ -z "$repo" || -z "$workflow_file" || -z "$ref_name" ]]; then
         return 1
@@ -463,20 +712,37 @@ resolve_main_push_base() {
     fi
 
     local jq_filter
-    jq_filter="(.workflow_runs // []) | map(select(.conclusion == \"success\" and .event != \"pull_request\" and ((.id | tostring) != \"${run_id}\") and ((.head_sha // \"\") != \"\"))) | .[0].head_sha // \"\""
+    jq_filter="((.workflow_runs // []) | map(select(.event != \"pull_request\" and ((.id | tostring) != \"${run_id}\") and ((.head_sha // \"\") != \"\")))) as \$runs | (\$runs[0] // {}) as \$latest | ((\$runs | map(select(.conclusion == \"success\")) | .[0].head_sha) // \"\") as \$green | [(\$latest.id // \"\" | tostring), (\$latest.conclusion // \"\"), (\$latest.head_sha // \"\"), \$green] | join(\"|\")"
 
-    local resolved=""
-    if ! resolved="$(gh api "repos/${repo}/actions/workflows/${workflow_file}/runs?branch=${ref_name}&status=completed&per_page=100" --jq "$jq_filter" 2>/dev/null)"; then
+    local runs_meta=""
+    if ! runs_meta="$(gh api "repos/${repo}/actions/workflows/${workflow_file}/runs?branch=${ref_name}&status=completed&per_page=100" --jq "$jq_filter" 2>/dev/null)"; then
         return 1
     fi
-    resolved="${resolved//$'\r'/}"
-    resolved="${resolved//$'\n'/}"
+    runs_meta="${runs_meta//$'\r'/}"
+    runs_meta="${runs_meta%%$'\n'*}"
 
-    if [[ -z "$resolved" ]] || is_zero_oid "$resolved" || ! is_valid_oid "$resolved"; then
+    local latest_id="" latest_conclusion="" latest_sha="" green_sha=""
+    IFS='|' read -r latest_id latest_conclusion latest_sha green_sha <<< "$runs_meta"
+
+    if [[ "$latest_conclusion" == "failure" && "$latest_id" =~ ^[0-9]+$ && -n "$latest_sha" ]] && ! is_zero_oid "$latest_sha" && is_valid_oid "$latest_sha"; then
+        local inspect_rc=0
+        inspect_failed_run_jobs "$repo" "$latest_id" || inspect_rc=$?
+        if [[ "$inspect_rc" -eq 0 ]]; then
+            resolved_base="$latest_sha"
+            return 0
+        fi
+        reset_forced_scope_flags
+        if [[ "$inspect_rc" -eq 1 ]]; then
+            return 1
+        fi
+    fi
+
+    if [[ -z "$green_sha" ]] || is_zero_oid "$green_sha" || ! is_valid_oid "$green_sha"; then
         return 1
     fi
 
-    printf '%s\n' "$resolved"
+    resolved_base="$green_sha"
+    return 0
 }
 
 build_json_array() {
@@ -513,6 +779,7 @@ rust=true
 linux_rust=true
 windows_rust=true
 macos_rust=true
+macos_specific=true
 static_scripts=true
 conformance_static=true
 docs_static=true
@@ -531,6 +798,8 @@ tier=high-risk-core
 affected_crates=""
 changed=""
 can_scope_secondary=false
+resolved_base=""
+reset_forced_scope_flags
 if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; then
     can_diff=true
     repo="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
@@ -543,7 +812,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
     fi
 
     if [[ "$can_diff" == true && "${EVENT_NAME:-}" == "push" && "${REF_NAME:-}" == "main" ]]; then
-        if resolved_base="$(resolve_main_push_base "$repo")"; then
+        if resolve_main_push_base "$repo"; then
             BASE_SHA="$resolved_base"
         else
             can_diff=false
@@ -558,6 +827,11 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
         if [[ "${EVENT_NAME:-}" == "pull_request" ]]; then
             changed="$(git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" 2>/dev/null || true)"
         else
+            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                if git remote get-url origin >/dev/null 2>&1; then
+                    git fetch --no-tags --filter=blob:none origin "$BASE_SHA" >/dev/null 2>&1 || true
+                fi
+            fi
             if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null && git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
                 if git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null; then
                     changed="$(git diff --name-only --no-renames "$BASE_SHA..$HEAD_SHA" 2>/dev/null || true)"
@@ -567,7 +841,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
             fi
         fi
 
-        # A shallow checkout normally cannot resolve the diff locally.
+        # Secondary fallback when local git history cannot resolve BASE_SHA:
         # Ask GitHub for the comparison between the event's exact base and head commits;
         # unlike the pull-request files endpoint, this cannot drift to a newer head on rerun.
         if [[ "$can_diff" == true && -z "$changed" ]]; then
@@ -594,6 +868,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
         linux_rust=true
         windows_rust=true
         macos_rust=true
+        macos_specific=true
         static_scripts=true
         conformance_static=true
         docs_static=true
@@ -612,6 +887,25 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
         affected_crates=""
     else
         classify_paths "$changed"
+        [[ "$force_rust" == true ]] && rust=true
+        [[ "$force_linux_rust" == true ]] && linux_rust=true
+        [[ "$force_windows_rust" == true ]] && windows_rust=true
+        [[ "$force_macos_rust" == true ]] && macos_rust=true
+        [[ "$force_static_scripts" == true ]] && static_scripts=true
+        [[ "$force_conformance_static" == true ]] && conformance_static=true
+        [[ "$force_docs_static" == true ]] && docs_static=true
+        [[ "$force_prototype_browser" == true ]] && prototype_browser=true
+        [[ "$force_actions" == true ]] && actions=true
+        [[ "$force_automation" == true ]] && automation=true
+        [[ "$force_m8_lab" == true ]] && m8_lab=true
+        [[ "$force_cache_pruning" == true ]] && cache_pruning=true
+        [[ "$force_sign_action" == true ]] && sign_action=true
+        [[ "$force_verify_proof_action" == true ]] && verify_proof_action=true
+        [[ "$force_sentry_sidecar" == true ]] && sentry_sidecar=true
+        [[ "$force_pulumi" == true ]] && pulumi=true
+        if [[ "$linux_rust" == true || "$windows_rust" == true || "$macos_rust" == true ]]; then
+            rust=true
+        fi
         if [[ ( "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ) && "$can_diff" == true ]]; then
             can_scope_secondary=true
         fi
@@ -681,12 +975,21 @@ if [[ "$mode" == "check" ]]; then
                 fi
             fi
         fi
+        [[ "$force_fault" == true ]] && fault=true
+        [[ "$force_no_default" == true ]] && no_default=true
+        [[ "$force_e5" == true ]] && e5=true
+        [[ "$force_doctest" == true ]] && doctest=true
     fi
 
     linux_lanes=()
     [[ "$no_default" == "true" ]] && linux_lanes+=("NoDefaultBackend")
     [[ "$fault" == "true" ]] && linux_lanes+=("FaultInjection")
     linux_secondary_lanes="$(build_json_array "${linux_lanes[@]}")"
+
+    macos_lanes=()
+    [[ "$no_default" == "true" ]] && macos_lanes+=("NoDefaultBackend")
+    [[ "$fault" == "true" ]] && macos_lanes+=("FaultInjection")
+    macos_secondary_lanes="$(build_json_array "${macos_lanes[@]}")"
 
     windows_lanes=()
     [[ "$no_default" == "true" ]] && windows_lanes+=("NoDefaultTests")
@@ -708,11 +1011,12 @@ if [[ "$mode" == "check" ]]; then
     windows_secondary_build_lanes="$(build_json_array "${windows_build_lanes[@]}")"
     windows_secondary_shards="$(build_json_raw_array "${windows_shard_entries[@]}")"
 
-    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes windows_secondary_build_lanes=$windows_secondary_build_lanes"
+    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes macos_secondary_lanes=$macos_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes windows_secondary_build_lanes=$windows_secondary_build_lanes"
     echo "rust=$gha_rust" >> "$GITHUB_OUTPUT"
     echo "linux_rust=$gha_linux_rust" >> "$GITHUB_OUTPUT"
     echo "windows_rust=$gha_windows_rust" >> "$GITHUB_OUTPUT"
     echo "macos_rust=$gha_macos_rust" >> "$GITHUB_OUTPUT"
+    echo "macos_specific=$macos_specific" >> "$GITHUB_OUTPUT"
     echo "static_scripts=$static_scripts" >> "$GITHUB_OUTPUT"
     echo "conformance_static=$conformance_static" >> "$GITHUB_OUTPUT"
     echo "docs_static=$docs_static" >> "$GITHUB_OUTPUT"
@@ -732,15 +1036,17 @@ if [[ "$mode" == "check" ]]; then
     echo "e5=$e5" >> "$GITHUB_OUTPUT"
     echo "doctest=$doctest" >> "$GITHUB_OUTPUT"
     echo "linux_secondary_lanes=$linux_secondary_lanes" >> "$GITHUB_OUTPUT"
+    echo "macos_secondary_lanes=$macos_secondary_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_lanes=$windows_secondary_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_build_lanes=$windows_secondary_build_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_shards=$windows_secondary_shards" >> "$GITHUB_OUTPUT"
 else
-    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates"
+    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates"
     echo "rust=$gha_rust" >> "$GITHUB_OUTPUT"
     echo "linux_rust=$gha_linux_rust" >> "$GITHUB_OUTPUT"
     echo "windows_rust=$gha_windows_rust" >> "$GITHUB_OUTPUT"
     echo "macos_rust=$gha_macos_rust" >> "$GITHUB_OUTPUT"
+    echo "macos_specific=$macos_specific" >> "$GITHUB_OUTPUT"
     echo "static_scripts=$static_scripts" >> "$GITHUB_OUTPUT"
     echo "conformance_static=$conformance_static" >> "$GITHUB_OUTPUT"
     echo "docs_static=$docs_static" >> "$GITHUB_OUTPUT"
