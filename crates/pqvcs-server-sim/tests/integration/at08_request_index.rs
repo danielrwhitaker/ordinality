@@ -10,7 +10,7 @@ use pqvcs_server_governance::request_index::{
 use pqvcs_server_ops::cas::CasStore;
 use pqvcs_server_sim::SimStorageFs;
 
-use crate::common::{scope, FoldHasher};
+use pqvcs_server_sim_test_support::{scope, FoldHasher};
 type LinkRaceWinner = (RequestScope, u64, Vec<u8>, Vec<u8>);
 
 /// Shared ownership of one simulated filesystem lets two independent index
@@ -43,7 +43,7 @@ impl SharedStorage {
 }
 
 impl StorageFs for SharedStorage {
-    crate::common::storage::delegate_storage_fs!(read_at => self.inner.borrow_mut());
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(read_at => self.inner.borrow_mut());
 
     fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
         self.inner.borrow_mut().stat(path)
@@ -65,7 +65,7 @@ impl StorageFs for SharedStorage {
         self.inner.borrow_mut().create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner.borrow_mut());
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner.borrow_mut());
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         if path.as_bytes() == b"request-index" && self.fail_request_index_sync_once.replace(false) {
@@ -83,7 +83,7 @@ fn index(storage: SharedStorage) -> RequestIndex<SharedStorage, FoldHasher> {
     RequestIndex::new(CasStore::new(storage, FoldHasher))
 }
 
-use crate::common::delivery::intent;
+use pqvcs_server_sim_test_support::delivery::intent;
 
 fn conflict_error() -> DomainError {
     DomainError::Conflict(ConflictKind::TokenPayloadMismatch)

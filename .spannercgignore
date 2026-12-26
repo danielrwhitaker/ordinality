@@ -23,7 +23,12 @@ docs/**/*.json
 artifacts/**/*.schema.json
 supply-chain/approved-graph.toml
 
-# SpannerCG-only non-code exclusions (evidence logs, exit codes, and static badges).
+# Static offline prototypes and auto-generated vendored agent plugins (mirrored from .ignore).
+docs/prototypes/**
+.opencode/**
+.pi/**
+
+# Non-code evidence logs, exit codes, and static badges (mirrored from .ignore).
 docs/m8/audit-wire-evidence/*.log
 docs/m8/audit-wire-evidence/*.exit
 .github/badges/**

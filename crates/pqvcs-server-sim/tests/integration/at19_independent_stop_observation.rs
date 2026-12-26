@@ -3,10 +3,6 @@
 //! across restart, empty-tree responses without tickets, and wrong-domain
 //! refusal.
 
-use crate::common::stop_observation::{
-    bootstrap, input, native_digest, path, paths, sha384, CorruptRead, MonitorFixture, TestKeys,
-    ACCOUNT, DOMAIN, LINEAGE,
-};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_foundation::storage::{BoundedStorageFs, StorageBounds};
@@ -15,6 +11,10 @@ use pqvcs_server_hosted::stop_observation::{
 };
 use pqvcs_server_proofs::intake_fence::{verify_intake_response, MonitorPins, VerifyError};
 use pqvcs_server_sim::SimFs;
+use pqvcs_server_sim_test_support::stop_observation::{
+    bootstrap, input, native_digest, path, paths, sha384, CorruptRead, MonitorFixture, TestKeys,
+    ACCOUNT, DOMAIN, LINEAGE,
+};
 
 fn cut_request(lo: u64, hi: u64, expires: u64) -> ExactCutRequest {
     let mut nonce = [0; 16];
@@ -34,7 +34,7 @@ fn cut_request(lo: u64, hi: u64, expires: u64) -> ExactCutRequest {
     }
 }
 
-use crate::common::operations::challenge;
+use pqvcs_server_sim_test_support::operations::challenge;
 
 fn pins<'a>(fixture: &'a MonitorFixture, domain: [u8; 16]) -> MonitorPins<'a> {
     MonitorPins {
