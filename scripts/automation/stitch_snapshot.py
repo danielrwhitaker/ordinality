@@ -6,13 +6,15 @@ Both `ordinality.stitch.snapshot.v1` and `ordinality.cli.v1` are draft preview
 schemas and are not frozen wire formats.
 
 Subcommands:
-    check       Run offline repository invariant, doc-drift, and schema checks
-                (safe for CI; performs no network calls).
-    build       Assemble a snapshot payload from the local checkout, `ord` CLI
-                JSON output, and a supplied SpannerCG status JSON document.
-                Fails fast if the working tree is dirty or `spannercg` data is
-                missing unless explicitly relaxed for local debugging.
-    validate    Validate an existing snapshot JSON file.
+    check          Run offline repository invariant, doc-drift, and schema checks
+                   (safe for CI; performs no network calls).
+    workspace-map  Emit workspace member names, crate paths, and local path
+                   dependencies as JSON offline without invoking cargo/rustup.
+    build          Assemble a snapshot payload from the local checkout, `ord` CLI
+                   JSON output, and a supplied SpannerCG status JSON document.
+                   Fails fast if the working tree is dirty or `spannercg` data is
+                   missing unless explicitly relaxed for local debugging.
+    validate       Validate an existing snapshot JSON file.
 
 Credentials and API tokens are never read from the repository, stored in
 snapshots, or logged by this script.
@@ -28,6 +30,8 @@ from pathlib import Path
 TYPE_CHECKING = False
 if TYPE_CHECKING:
     from typing import Any
+
+WORKSPACE_MAP_SCHEMA = "ordinality.workspace-map.v1"
 
 SNAPSHOT_SCHEMA = "ordinality.stitch.snapshot.v1"
 CLI_SCHEMA = "ordinality.cli.v1"
@@ -69,6 +73,7 @@ FORBIDDEN_SPANNERCG_KEYS = frozenset(
     {"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"}
 )
 UNHEALTHY_SPANNERCG_STATUSES = frozenset({"error", "failed", "missing", "unavailable"})
+READY_SPANNERCG_STATUSES = frozenset({"ready", "ok", "indexed", "healthy", "complete", "completed"})
 TOP_DOC_CANDIDATES = (
     "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md",
 )
@@ -358,7 +363,11 @@ def check_context_doc_drift(
     return errors
 
 
-def validate_spannercg_block(spannercg: Any) -> list[str]:
+def validate_spannercg_block(
+    spannercg: Any,
+    *,
+    expected_commit_sha: str | None = None,
+) -> list[str]:
     """Validate the `spannercg` status block in a snapshot payload."""
     if not isinstance(spannercg, dict) or not spannercg:
         return ["spannercg block is missing or empty"]
@@ -371,8 +380,18 @@ def validate_spannercg_block(spannercg: Any) -> list[str]:
     if isinstance(repo, str) and repo.strip().lower() in RETIRED_SPANNERCG_REPOS:
         errors.append(f"spannercg.repo uses retired repository slug {repo.strip()!r}; use {CANONICAL_SPANNERCG_REPO!r}")
     status = spannercg.get("status")
-    if isinstance(status, str) and status.strip().lower() in UNHEALTHY_SPANNERCG_STATUSES:
-        errors.append(f"spannercg.status reports unhealthy state: {status!r}")
+    if isinstance(status, str) and status.strip():
+        normalized_status = status.strip().lower()
+        if normalized_status in UNHEALTHY_SPANNERCG_STATUSES:
+            errors.append(f"spannercg.status reports unhealthy state: {status!r}")
+        elif normalized_status not in READY_SPANNERCG_STATUSES:
+            errors.append(f"spannercg.status reports non-ready indexing state {status!r}; expected a ready state such as 'ready'")
+    if expected_commit_sha and "commit_sha" in spannercg and spannercg["commit_sha"] is not None:
+        actual_sha = spannercg["commit_sha"]
+        if not isinstance(actual_sha, str) or not actual_sha.strip():
+            errors.append("spannercg.commit_sha must be a non-empty string when present")
+        elif actual_sha.strip().lower() != expected_commit_sha.strip().lower():
+            errors.append(f"spannercg.commit_sha mismatch (stale index): expected {expected_commit_sha.strip()!r}, got {actual_sha.strip()!r}")
     stats = spannercg.get("stats")
     sources = (spannercg, stats) if isinstance(stats, dict) else (spannercg,)
     has_metric = any(
@@ -688,7 +707,8 @@ def validate_snapshot(
             extra = sorted(set(crates) - set(resolved_crates))
             errors.append(f"snapshot.crates does not match Cargo.toml (missing={missing}, extra={extra})")
     if (require_spannercg or "spannercg" in payload) and (require_spannercg or payload.get("spannercg") is not None):
-        errors.extend(validate_spannercg_block(payload.get("spannercg")))
+        expected_sha = git.get("head_full") if isinstance(git, dict) and isinstance(git.get("head_full"), str) else None
+        errors.extend(validate_spannercg_block(payload.get("spannercg"), expected_commit_sha=expected_sha))
     ord_cli = payload.get("ordCli")
     if not isinstance(ord_cli, dict):
         errors.append("snapshot.ordCli must be an object")
@@ -830,6 +850,19 @@ def run_offline_check(repo_root: Path) -> list[str]:
     return errors
 
 
+def _import_workspace_map() -> Any:
+    try:
+        from scripts.automation import stitch_workspace_map
+    except ModuleNotFoundError:
+        import stitch_workspace_map
+    return stitch_workspace_map
+
+
+def build_workspace_map(repo_root: Path) -> dict[str, Any]:
+    """Emit workspace member names, crate paths, and local path dependencies offline."""
+    return _import_workspace_map().build_workspace_map(repo_root, parse_crates_fn=parse_workspace_crates)
+
+
 class _ParsedArgs:
     def __init__(self, **kwargs: Any) -> None:
         self.__dict__.update(kwargs)
@@ -841,6 +874,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
     cmd, rest = argv[0], argv[1:]
     specs: dict[str, tuple[dict[str, Any], dict[str, tuple[str, Any]], dict[str, str], str | None]] = {
         "check": ({"command": "check", "repo_root": default_repo_root()}, {"--repo-root": ("repo_root", Path)}, {}, None),
+        "workspace-map": ({"command": "workspace-map", "repo_root": default_repo_root(), "compact": False}, {"--repo-root": ("repo_root", Path)}, {"--compact": "compact"}, None),
         "build": (
             {"command": "build", "repo_root": default_repo_root(), "spannercg_json": None, "ord_bin": None,
              "allow_dirty": False, "allow_missing_spannercg": False, "compact": False, "recent_commits": None, "output": None},
@@ -895,12 +929,13 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
 def _parse_args_argparse(argv: list[str] | None) -> Any:
     import argparse
 
-    parser = argparse.ArgumentParser(
-        description="Build and validate Ordinality Stitch context snapshots and check doc drift."
-    )
+    parser = argparse.ArgumentParser(description="Build and validate Ordinality Stitch context snapshots and check doc drift.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     check_cmd = subparsers.add_parser("check", help="Run offline context-doc drift and snapshot contract checks.")
     check_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+    ws_map_cmd = subparsers.add_parser("workspace-map", help="Emit workspace member names, crate paths, and local path dependencies as JSON offline.")
+    ws_map_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+    ws_map_cmd.add_argument("--compact", action="store_true", help="Emit compact single-line JSON with no extra whitespace.")
     build_cmd = subparsers.add_parser("build", help="Build and validate an ordinality.stitch.snapshot.v1 JSON payload.")
     build_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
     build_cmd.add_argument("--spannercg-json", type=Path, default=None, help="Path to a JSON file containing the spannercg status block.")
@@ -932,6 +967,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("OK: workspace crates, context docs, and snapshot schema checks passed.")
         return 0
+
+    if args.command == "workspace-map":
+        return _import_workspace_map().run_workspace_map_cli(
+            args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates
+        )
 
     if args.command == "build":
         import json
