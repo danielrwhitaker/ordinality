@@ -51,6 +51,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     ".spannercgignore": ("test_agent_navigation_hygiene",),
     "infra/pulumi/esc/ordinality-dev.yaml": (
         "test_agent_navigation_hygiene",
+        "test_stitch_loop_sync",
         "test_stitch_snapshot",
     ),
     "CLAUDE.md": ("test_agent_navigation_hygiene",),
@@ -201,6 +202,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/check_ps1_fault_workers_test.py": ("test_check_ps1",),
     "scripts/automation/prune_target_cache_clippy_test.py": ("test_prune_target_cache",),
     "scripts/automation/check_ps1_worker_mode_test.py": ("test_check_ps1",),
+    "scripts/automation/check_static_workers_contract_test.py": ("test_check_static_workers",),
     "scripts/automation/ci_scope_worker_plan_test.py": ("test_ci_scope",),
     "scripts/automation/githooks_binary_replay_test.py": ("test_githooks",),
     "scripts/automation/githooks_parallel_test.py": ("test_githooks",),

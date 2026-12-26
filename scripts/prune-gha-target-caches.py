@@ -2,13 +2,15 @@
 """Prune superseded GitHub Actions cache entries on `main` and stale PR refs.
 
 Queries the GitHub Actions Caches API via `gh api`, groups managed entries on
-the target git ref (default: `refs/heads/main`) across six cache families:
+the target git ref (default: `refs/heads/main`) across seven cache families:
   - `rust-target-<lane>-<os>-<arch>-*`
   - `v0-rust-<prefix>-<os>[-<arch>]-*` (`cargo-registry`, `shard`, `codeql`, `bench`)
   - `codeql-rust-target-<os>-<arch>-*`
   - `action-build`: `ord-verify-proof-build-<os>-<arch>-*`, `pqvcs-sign-build-<os>-<arch>-*`,
     and `pqvcs-build-firewall-<os>-<arch>-*`
   - `cargo-deny-advisory-db-<os>-<arch>-*`
+  - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
+    `sentry-sidecar-cargo-registry-<os>-<arch>-*`
   - `sccache-gha`: `sccache/*` (age- and size-bounded compilation object caches)
 
 Keeps the newest `--keep` entry/entries per lane or prefix (default: 1),
@@ -55,6 +57,9 @@ ACTION_BUILD_KEY_RE = re.compile(
     r"^((?:ord-verify-proof-build|pqvcs-sign-build|pqvcs-build-firewall)-[^-]+-[^-]+)-"
 )
 ADVISORY_DB_KEY_RE = re.compile(r"^(cargo-deny-advisory-db-[^-]+-[^-]+)-")
+SENTRY_SIDECAR_KEY_RE = re.compile(
+    r"^(sentry-sidecar-(?:target|cargo-registry)-[^-]+-[^-]+)-"
+)
 SCCACHE_GHA_KEY_RE = re.compile(r"^(sccache-gha-[^-]+-[^-]+)-")
 PR_REF_RE = re.compile(r"^refs/pull/(\d+)/merge$")
 
@@ -71,6 +76,7 @@ FAMILY_ORDER = (
     "codeql-rust-target",
     "action-build",
     "cargo-deny-advisory-db",
+    "sentry-sidecar",
     "sccache-gha",
     "stale-pr",
 )
@@ -126,6 +132,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith("cargo-deny-advisory-db-"):
         match = ADVISORY_DB_KEY_RE.match(cache_key)
         return ("cargo-deny-advisory-db", match.group(1)) if match else None
+    if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
+        match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
+        return ("sentry-sidecar", match.group(1)) if match else None
     if cache_key.startswith("sccache/") and len(cache_key) > len("sccache/"):
         return ("sccache-gha", "sccache/")
     if cache_key.startswith("sccache-gha-"):
