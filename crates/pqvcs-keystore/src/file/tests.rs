@@ -509,13 +509,30 @@ fn load_metadata_confirmed_enforces_symlink_permission_and_ownership_checks() {
     let dir_file = open_private_dir(&real_dir).unwrap();
     let euid = rustix::process::geteuid().as_raw();
     let wrong_uid = euid.wrapping_add(1);
-    assert!(store.is_durability_confirmed_in_dir(&dir_file, "k", created_key.key_id(), euid));
-    assert!(!store.is_durability_confirmed_in_dir(&dir_file, "k", created_key.key_id(), wrong_uid));
+    assert!(store.is_durability_confirmed_in_dir(&dir_file, "k", created_key.key_id()));
     let dir_meta = dir_file.metadata().unwrap();
     assert!(matches!(
         check_private_unix(&real_dir, &dir_meta, wrong_uid),
         Err(KeyStoreError::WrongOwner { path }) if path == real_dir
     ));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn missing_entry_in_loose_permission_directory_returns_none() {
+    let base = std::env::temp_dir().join(format!("pqks-loose-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let dir = base.join("keys");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let store = KeyStore::file(&dir);
+    assert!(store.load("missing").unwrap().is_none());
+    assert!(store.load_metadata("missing").unwrap().is_none());
+    assert!(store.load_metadata_confirmed("missing").unwrap().is_none());
+    assert!(store.load_key_pair("missing").unwrap().is_none());
+    assert!(store.load_confirmed_key_pair("missing").unwrap().is_none());
 
     let _ = fs::remove_dir_all(&base);
 }

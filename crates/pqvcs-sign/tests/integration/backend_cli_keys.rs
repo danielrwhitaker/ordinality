@@ -93,16 +93,17 @@ fn creates_a_laptop_key_once_and_keeps_using_it() {
     assert_eq!(key_id(&second), id);
     assert!(!stderr(&second).contains("Created"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    // Only the key file and its durability confirmation marker are left in the Key_Store.
+    // Only the key file (and on Unix, its durability confirmation marker) is left in the Key_Store.
     let mut names: Vec<_> = std::fs::read_dir(default_store(&tool))
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
     names.sort();
-    let mut expected = vec![
-        std::ffi::OsString::from("signing-key"),
-        std::ffi::OsString::from(pqvcs_keystore::durability_marker_name("signing-key")),
-    ];
+    let mut expected = vec![std::ffi::OsString::from("signing-key")];
+    #[cfg(unix)]
+    expected.push(std::ffi::OsString::from(
+        pqvcs_keystore::durability_marker_name("signing-key"),
+    ));
     expected.sort();
     assert_eq!(names, expected);
 }
@@ -547,10 +548,11 @@ fn concurrent_first_runs_agree_on_one_key() {
         .map(|e| e.unwrap().file_name())
         .collect();
     names.sort();
-    let mut expected = vec![
-        std::ffi::OsString::from("signing-key"),
-        std::ffi::OsString::from(pqvcs_keystore::durability_marker_name("signing-key")),
-    ];
+    let mut expected = vec![std::ffi::OsString::from("signing-key")];
+    #[cfg(unix)]
+    expected.push(std::ffi::OsString::from(
+        pqvcs_keystore::durability_marker_name("signing-key"),
+    ));
     expected.sort();
     assert_eq!(names, expected);
 }
