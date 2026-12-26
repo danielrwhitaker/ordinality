@@ -204,7 +204,8 @@ $hadOrdFmtParityRcPath = Test-Path Env:ORD_FMT_PARITY_RC_PATH
 $originalOrdFmtParityRcPath = $env:ORD_FMT_PARITY_RC_PATH
 $offlineProbeReceiptPath = $null
 $startedSccache = $false
-$staticJobs = @()
+$workerStaticPool = $null
+$workerStaticHandles = $null
 $staticTmpDir = $null
 $localPreClippyPool = $null
 $localPreClippyHandles = $null
@@ -1743,103 +1744,147 @@ try {
             }
         }
 
+        $workerSkipNamingGuard = ($env:ORD_WORKER_SKIP_NAMING_GUARD -eq "1")
+        $hasWorkerStaticBg = $false
+        $workerStaticSteps = [System.Collections.Generic.List[hashtable]]::new()
+
         if ($workerScoped -and $workerExistingFiles.Count -eq 0) {
             Write-Host "==> static checks (skipped; no existing changed files)" -ForegroundColor Cyan
         } else {
+            $hasWorkerStaticBg = $true
             $staticTmpBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
             $staticTmpDir = Join-Path $staticTmpBase ("ord-worker-static-{0}" -f [Guid]::NewGuid().ToString("N"))
             New-Item -ItemType Directory -Force -Path $staticTmpDir | Out-Null
 
-            $workerJobBlock = {
-                param([string]$root, [string]$prefix, [string]$pyCmd, [string]$scriptPath, [string[]]$scriptArgs)
-                $ErrorActionPreference = "Continue"
-                $PSNativeCommandUseErrorActionPreference = $false
-                Set-Location -LiteralPath $root
-                if ($null -eq $scriptArgs) { $scriptArgs = @() }
-                $logPath = "$prefix.log"
-                $rcPath = "$prefix.rc"
-                $rc = 0
-                try {
-                    $global:LASTEXITCODE = 0
-                    & $pyCmd $scriptPath @scriptArgs *> $logPath
-                    if ($null -ne $LASTEXITCODE) {
-                        $rc = [int]$LASTEXITCODE
-                    }
-                } catch {
-                    $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
-                    $rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
-                }
-                [IO.File]::WriteAllText($rcPath, "$rc", [Text.UTF8Encoding]::new($false))
-            }
-
             $existingArgs = if ($workerScoped) { $workerExistingFiles.ToArray() } else { @() }
             $wildcardArgs = if ($workerScoped) { $workerWildcardFiles.ToArray() } else { @() }
-            $workerStaticSteps = [System.Collections.Generic.List[hashtable]]::new()
-            $workerStaticSteps.Add(@{ Name = "cargo fmt --check"; Prefix = (Join-Path $staticTmpDir "fmt"); Script = "scripts/check_fmt.py"; Args = $existingArgs })
-            $workerStaticSteps.Add(@{ Name = "legacy naming guard"; Prefix = (Join-Path $staticTmpDir "legacy_names"); Script = "scripts/naming-guard.py"; Args = $existingArgs })
-            $workerStaticSteps.Add(@{ Name = "no #[path] attributes"; Prefix = (Join-Path $staticTmpDir "no_path_attrs"); Script = "scripts/check-no-path-attrs.py"; Args = $existingArgs })
-            $workerStaticSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = (Join-Path $staticTmpDir "cli_mldsa_cfg"); Script = "scripts/check-cli-mldsa-cfg.py"; Args = $existingArgs })
+            $workerStaticSteps.Add(@{ Name = "cargo fmt --check"; Prefix = (Join-Path $staticTmpDir "fmt"); Script = "scripts/check_fmt.py"; Args = $existingArgs; Weight = 4; Skipped = $false })
+            if ($workerSkipNamingGuard) {
+                $workerStaticSteps.Add(@{ Name = "legacy naming guard"; Prefix = (Join-Path $staticTmpDir "legacy_names"); Script = "scripts/naming-guard.py"; Args = $existingArgs; Weight = 2; Skipped = $true })
+            } else {
+                $workerStaticSteps.Add(@{ Name = "legacy naming guard"; Prefix = (Join-Path $staticTmpDir "legacy_names"); Script = "scripts/naming-guard.py"; Args = $existingArgs; Weight = 2; Skipped = $false })
+            }
+            $workerStaticSteps.Add(@{ Name = "no #[path] attributes"; Prefix = (Join-Path $staticTmpDir "no_path_attrs"); Script = "scripts/check-no-path-attrs.py"; Args = $existingArgs; Weight = 2; Skipped = $false })
+            $workerStaticSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = (Join-Path $staticTmpDir "cli_mldsa_cfg"); Script = "scripts/check-cli-mldsa-cfg.py"; Args = $existingArgs; Weight = 2; Skipped = $false })
             $ratchetArgs = @("--check-slack") + $existingArgs
-            $workerStaticSteps.Add(@{ Name = "file-size ratchet"; Prefix = (Join-Path $staticTmpDir "file_size_ratchet"); Script = "scripts/check-file-size-ratchet.py"; Args = $ratchetArgs })
-            $workerStaticSteps.Add(@{ Name = "visibility ratchet"; Prefix = (Join-Path $staticTmpDir "visibility_ratchet"); Script = "scripts/check-visibility-ratchet.py"; Args = @() })
+            $workerStaticSteps.Add(@{ Name = "file-size ratchet"; Prefix = (Join-Path $staticTmpDir "file_size_ratchet"); Script = "scripts/check-file-size-ratchet.py"; Args = $ratchetArgs; Weight = 2; Skipped = $false })
+            $workerStaticSteps.Add(@{ Name = "visibility ratchet"; Prefix = (Join-Path $staticTmpDir "visibility_ratchet"); Script = "scripts/check-visibility-ratchet.py"; Args = @(); Weight = 8; Skipped = $false })
             if (-not $workerScoped -or $wildcardArgs.Count -gt 0) {
-                $workerStaticSteps.Add(@{ Name = "wildcard re-export check"; Prefix = (Join-Path $staticTmpDir "wildcard_reexports"); Script = "scripts/check-wildcard-reexports.py"; Args = $wildcardArgs })
+                $workerStaticSteps.Add(@{ Name = "wildcard re-export check"; Prefix = (Join-Path $staticTmpDir "wildcard_reexports"); Script = "scripts/check-wildcard-reexports.py"; Args = $wildcardArgs; Weight = 2; Skipped = $false })
             }
 
-            $staticJobs = @()
-            foreach ($st in $workerStaticSteps) {
-                $staticJobs += Start-Job -ScriptBlock $workerJobBlock -ArgumentList @($workspaceRoot, $st.Prefix, $pythonCommand, $st.Script, $st.Args)
+            $env:PYTHONDONTWRITEBYTECODE = "1"
+            $scheduledWorkerStaticSpecs = @($workerStaticSteps | Where-Object { -not $_.Skipped } | Sort-Object -Property @{ Expression = { $_.Weight }; Descending = $true })
+            $workerStaticJobs = [Math]::Max(1, [Math]::Min((Get-BoundedBgJobLimit), $scheduledWorkerStaticSpecs.Count))
+            $workerStaticPool = [runspacefactory]::CreateRunspacePool(1, $workerStaticJobs)
+            $workerStaticPool.Open()
+            $workerStaticHandles = [System.Collections.Generic.List[object]]::new()
+            foreach ($st in $scheduledWorkerStaticSpecs) {
+                $ps = [powershell]::Create()
+                $ps.RunspacePool = $workerStaticPool
+                $null = $ps.AddScript({
+                    param([string]$root, [string]$prefix, [string]$pyCmd, [string]$scriptPath, [string[]]$scriptArgs)
+                    $ErrorActionPreference = "Continue"
+                    $PSNativeCommandUseErrorActionPreference = $false
+                    Set-Location -LiteralPath $root
+                    if ($null -eq $scriptArgs) { $scriptArgs = @() }
+                    $logPath = "$prefix.log"
+                    $rcPath = "$prefix.rc"
+                    $rc = 0
+                    try {
+                        $global:LASTEXITCODE = 0
+                        & $pyCmd $scriptPath @scriptArgs *> $logPath
+                        if ($null -ne $LASTEXITCODE) {
+                            $rc = [int]$LASTEXITCODE
+                        }
+                    } catch {
+                        $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
+                        $rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
+                    }
+                    [IO.File]::WriteAllText($rcPath, "$rc", [Text.UTF8Encoding]::new($false))
+                }).AddArgument($workspaceRoot).AddArgument([string]$st.Prefix).AddArgument([string]$pythonCommand).AddArgument([string]$st.Script).AddArgument([string[]]$st.Args)
+                $workerStaticHandles.Add([pscustomobject]@{ PowerShell = $ps; Handle = $ps.BeginInvoke() })
             }
+        }
 
-            Wait-Job -Job $staticJobs | Out-Null
-            $jobFailed = $false
-            foreach ($job in $staticJobs) {
-                if ($job.State -eq "Failed") {
-                    $jobFailed = $true
-                    Receive-Job -Job $job -ErrorAction Continue | Out-Host
+        $workerFgExit = 0
+        if ($workerRunFirewall) {
+            Step "locked dependency qualification and build firewall" { cargo run @cargoWrapperArgs -q --locked -p pqvcs-build-firewall --no-default-features -- . } -NoExit
+            if ($script:lastStepExitCode -ne 0) { $workerFgExit = $script:lastStepExitCode }
+        } else {
+            Write-Host "==> locked dependency qualification and build firewall (skipped; no dependency or manifest changes)" -ForegroundColor Cyan
+        }
+
+        if ($workerFgExit -eq 0) {
+            if ($workerScoped -and $workerClippyPkgArgs.Count -gt 0) {
+                $clippyPkgArray = $workerClippyPkgArgs.ToArray()
+                Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            } else {
+                Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            }
+            if ($script:lastStepExitCode -ne 0) { $workerFgExit = $script:lastStepExitCode }
+        }
+
+        if ($workerFgExit -eq 0) {
+            if ($workerClippyFault) {
+                Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings } -NoExit
+                if ($script:lastStepExitCode -ne 0) { $workerFgExit = $script:lastStepExitCode }
+            } else {
+                Write-Host "==> cargo clippy (fault-injection) (skipped; outside fault closure)" -ForegroundColor Cyan
+            }
+        }
+
+        if ($workerFgExit -eq 0) {
+            if ($workerClippyNoDefault) {
+                Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
+                if ($script:lastStepExitCode -ne 0) { $workerFgExit = $script:lastStepExitCode }
+            } else {
+                Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
+            }
+        }
+
+        if ($hasWorkerStaticBg) {
+            $workerStaticPoolFailed = $false
+            foreach ($entry in $workerStaticHandles) {
+                try {
+                    $null = $entry.PowerShell.EndInvoke($entry.Handle)
+                    if ($entry.PowerShell.HadErrors) {
+                        $workerStaticPoolFailed = $true
+                        foreach ($err in $entry.PowerShell.Streams.Error) {
+                            Write-Host $err -ForegroundColor Red
+                        }
+                    }
+                } catch {
+                    $workerStaticPoolFailed = $true
+                    Write-Host $_ -ForegroundColor Red
                 }
-                Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
             }
-            $staticJobs = @()
+            Stop-RunspacePoolHandles $workerStaticPool $workerStaticHandles
+            $workerStaticHandles = $null
+            $workerStaticPool = $null
 
             $bgExit = 0
             foreach ($st in $workerStaticSteps) {
+                if ($st.Skipped) {
+                    Write-Host "==> $($st.Name) (skipped; already verified by pre-push)" -ForegroundColor Cyan
+                    continue
+                }
                 $stepExit = Write-BgStepResult $st.Name $st.Prefix
                 if ($stepExit -ne 0) {
                     $bgExit = $stepExit
                 }
             }
+            if ($workerFgExit -ne 0) {
+                exit $workerFgExit
+            }
             if ($bgExit -ne 0) {
                 exit $bgExit
             }
-            if ($jobFailed) {
+            if ($workerStaticPoolFailed) {
                 exit 1
             }
-        }
-
-        if ($workerRunFirewall) {
-            Step "locked dependency qualification and build firewall" { cargo run @cargoWrapperArgs -q --locked -p pqvcs-build-firewall --no-default-features -- . }
-        } else {
-            Write-Host "==> locked dependency qualification and build firewall (skipped; no dependency or manifest changes)" -ForegroundColor Cyan
-        }
-
-        if ($workerScoped -and $workerClippyPkgArgs.Count -gt 0) {
-            $clippyPkgArray = $workerClippyPkgArgs.ToArray()
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
-        } else {
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
-        }
-
-        if ($workerClippyFault) {
-            Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings }
-        } else {
-            Write-Host "==> cargo clippy (fault-injection) (skipped; outside fault closure)" -ForegroundColor Cyan
-        }
-
-        if ($workerClippyNoDefault) {
-            Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings }
-        } else {
-            Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
+        } elseif ($workerFgExit -ne 0) {
+            exit $workerFgExit
         }
 
         Step-TestRun "worker: targeted nextest" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @WorkerArgs }
@@ -2792,12 +2837,7 @@ try {
             Write-Warning "Could not stop the sccache server started by this check."
         }
     }
-    foreach ($job in $staticJobs) {
-        if ($null -ne $job) {
-            Stop-Job -Job $job -ErrorAction SilentlyContinue
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
-        }
-    }
+    Stop-RunspacePoolHandles $workerStaticPool $workerStaticHandles
     Stop-RunspacePoolHandles $localPreClippyPool $localPreClippyHandles
     if ($staticTmpDir) { Remove-Item -LiteralPath $staticTmpDir -Recurse -Force -ErrorAction SilentlyContinue }
     if ($localPreClippyTmpDir) { Remove-Item -LiteralPath $localPreClippyTmpDir -Recurse -Force -ErrorAction SilentlyContinue }

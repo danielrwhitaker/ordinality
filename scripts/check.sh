@@ -1304,71 +1304,114 @@ if (( ${#worker_tests[@]} )); then
         fi
     fi
 
+    worker_skip_naming_guard=0
+    if [[ "${ORD_WORKER_SKIP_NAMING_GUARD:-0}" == "1" ]]; then
+        worker_skip_naming_guard=1
+    fi
+
     worker_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
     worker_tmp="$(mktemp -d "${worker_tmp_base%/}/ord-worker-static-XXXXXX")"
-    worker_pids=()
+    worker_static_pid=""
+    worker_has_static_bg=0
+    worker_run_wildcard=1
     cleanup_worker_static() {
-        local pid
-        for pid in "${worker_pids[@]+"${worker_pids[@]}"}"; do
-            if [[ -n "$pid" ]]; then
-                kill "$pid" 2>/dev/null || true
-                wait "$pid" 2>/dev/null || true
-            fi
-        done
+        bg_pool_cleanup
+        if [[ -n "${worker_static_pid:-}" ]]; then
+            kill_pid_tree "$worker_static_pid"
+            worker_static_pid=""
+        fi
         if [[ -n "${worker_tmp:-}" ]]; then
             rm -rf "$worker_tmp"
+            worker_tmp=""
         fi
     }
     trap cleanup_worker_static EXIT
+    trap 'cleanup_worker_static; exit 130' INT
+    trap 'cleanup_worker_static; exit 143' TERM
 
     if [[ "$worker_scoped" -eq 1 && ${#worker_existing_files[@]} -eq 0 ]]; then
         printf '\033[36m==> static checks (skipped; no existing changed files)\033[0m\n'
     else
-        worker_run_wildcard=1
-        if [[ "$worker_scoped" -eq 1 ]]; then
-            run_bg_step "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}" &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}" &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}" &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}" &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}" &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py &
-            worker_pids+=("$!")
-            if [[ ${#worker_wildcard_files[@]} -gt 0 ]]; then
-                run_bg_step "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}" &
-                worker_pids+=("$!")
-            else
-                worker_run_wildcard=0
-            fi
-        else
-            run_bg_step "$worker_tmp/fmt" "$python" scripts/check_fmt.py &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py &
-            worker_pids+=("$!")
-            run_bg_step "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py &
-            worker_pids+=("$!")
+        worker_has_static_bg=1
+        if [[ "$worker_scoped" -eq 1 && ${#worker_wildcard_files[@]} -eq 0 ]]; then
+            worker_run_wildcard=0
         fi
+        worker_static_jobs="$(bg_job_limit)"
+        (
+            export PYTHONDONTWRITEBYTECODE=1
+            bg_pool_pids=()
+            trap bg_pool_cleanup EXIT INT TERM
+            if [[ "$worker_scoped" -eq 1 ]]; then
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}"
+                if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+                    bg_pool_launch "$worker_static_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}"
+                fi
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}"
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}"
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}"
+                if [[ "$worker_run_wildcard" -eq 1 ]]; then
+                    bg_pool_launch "$worker_static_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
+                fi
+            else
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py
+                if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+                    bg_pool_launch "$worker_static_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py
+                fi
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
+                bg_pool_launch "$worker_static_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
+            fi
+            bg_pool_wait_all
+            trap - EXIT INT TERM
+        ) &
+        worker_static_pid=$!
+    fi
 
-        for pid in "${worker_pids[@]}"; do
-            wait "$pid" || true
-        done
-        worker_pids=()
+    worker_fg_rc=0
+    if [[ "$worker_run_firewall" -eq 1 ]]; then
+        step_rc "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- . || worker_fg_rc=$?
+    else
+        printf '\033[36m==> locked dependency qualification and build firewall (skipped; no dependency or manifest changes)\033[0m\n'
+    fi
+
+    if [[ "$worker_fg_rc" -eq 0 ]]; then
+        if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
+            step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+        else
+            step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+        fi
+    fi
+
+    if [[ "$worker_fg_rc" -eq 0 ]]; then
+        if [[ "$worker_clippy_fault" -eq 1 ]]; then
+            step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || worker_fg_rc=$?
+        else
+            printf '\033[36m==> cargo clippy (fault-injection) (skipped; outside fault closure)\033[0m\n'
+        fi
+    fi
+
+    if [[ "$worker_fg_rc" -eq 0 ]]; then
+        if [[ "$worker_clippy_no_default" -eq 1 ]]; then
+            step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || worker_fg_rc=$?
+        else
+            printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
+        fi
+    fi
+
+    if [[ "$worker_has_static_bg" -eq 1 ]]; then
+        wait "$worker_static_pid" || true
+        worker_static_pid=""
 
         worker_static_rc=0
         flush_bg_step "cargo fmt --check" "$worker_tmp/fmt" || worker_static_rc=$?
-        flush_bg_step "legacy naming guard" "$worker_tmp/legacy_names" || worker_static_rc=$?
+        if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+            flush_bg_step "legacy naming guard" "$worker_tmp/legacy_names" || worker_static_rc=$?
+        else
+            printf '\033[36m==> legacy naming guard (skipped; already verified by pre-push)\033[0m\n'
+        fi
         flush_bg_step "no #[path] attributes" "$worker_tmp/no_path_attrs" || worker_static_rc=$?
         flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_static_rc=$?
         flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_static_rc=$?
@@ -1376,33 +1419,14 @@ if (( ${#worker_tests[@]} )); then
         if [[ "$worker_run_wildcard" -eq 1 ]]; then
             flush_bg_step "wildcard re-export check" "$worker_tmp/wildcard_reexports" || worker_static_rc=$?
         fi
+        if [[ "$worker_fg_rc" -ne 0 ]]; then
+            exit "$worker_fg_rc"
+        fi
         if [[ "$worker_static_rc" -ne 0 ]]; then
             exit "$worker_static_rc"
         fi
-    fi
-
-    if [[ "$worker_run_firewall" -eq 1 ]]; then
-        step "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- .
-    else
-        printf '\033[36m==> locked dependency qualification and build firewall (skipped; no dependency or manifest changes)\033[0m\n'
-    fi
-
-    if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
-        step "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings
-    else
-        step "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings
-    fi
-
-    if [[ "$worker_clippy_fault" -eq 1 ]]; then
-        step "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings
-    else
-        printf '\033[36m==> cargo clippy (fault-injection) (skipped; outside fault closure)\033[0m\n'
-    fi
-
-    if [[ "$worker_clippy_no_default" -eq 1 ]]; then
-        step "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings
-    else
-        printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
+    elif [[ "$worker_fg_rc" -ne 0 ]]; then
+        exit "$worker_fg_rc"
     fi
 
     step_tests "worker: targeted nextest" "${nextest[@]}" "${worker_tests[@]}"

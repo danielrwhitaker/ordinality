@@ -20,6 +20,7 @@ class CheckPs1WorkerModeMixin:
         text = CHECK_PS1.read_text(encoding="utf-8")
         self.assertIn("ORD_WORKER_CHANGED_FILES_FILE", text)
         self.assertIn("ORD_WORKER_NEEDS_DEPS", text)
+        self.assertIn("ORD_WORKER_SKIP_NAMING_GUARD", text)
         self.assertIn("scripts/ci-scope-graph.py --repo-root .", text)
         self.assertIn("scripts/check_fmt.py", text)
         self.assertIn("scripts/naming-guard.py", text)
@@ -30,6 +31,31 @@ class CheckPs1WorkerModeMixin:
         self.assertIn("static checks (skipped; no existing changed files)", text)
         self.assertIn("skipped; outside fault closure", text)
         self.assertIn("skipped; outside no_default closure", text)
+
+        worker_start = text.rindex("    if ($Worker) {\n")
+        worker_end = text.index('    $runFormat = Test-StepEnabled "Format"', worker_start)
+        worker_block = text[worker_start:worker_end]
+        self.assertIn("CreateRunspacePool", worker_block)
+        self.assertNotIn("Start-Job", worker_block)
+        self.assertNotIn("Wait-Job", worker_block)
+        self.assertIn("(skipped; already verified by pre-push)", worker_block)
+        self.assertLess(
+            worker_block.index("BeginInvoke()"),
+            worker_block.index('Record-CargoJsonUnits "cargo clippy"'),
+            "worker static checks must start before cargo clippy",
+        )
+        self.assertLess(
+            worker_block.index('Record-CargoJsonUnits "cargo clippy"'),
+            worker_block.index("EndInvoke("),
+            "cargo clippy must run before waiting on worker static runspace pool",
+        )
+        self.assertLess(
+            worker_block.index("EndInvoke("),
+            worker_block.index('Step-TestRun "worker: targeted nextest"'),
+            "worker static checks must finish and flush before targeted nextest",
+        )
+        finally_block = text[text.index("} finally {"):]
+        self.assertIn("Stop-RunspacePoolHandles $workerStaticPool $workerStaticHandles", finally_block)
 
     @unittest.skipUnless(
         shutil.which("pwsh"),
@@ -70,6 +96,7 @@ class CheckPs1WorkerModeMixin:
         def run_worker(
             manifest_content: str | None = None,
             needs_deps: str | None = None,
+            skip_naming_guard: str | None = None,
         ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
             if log_path.exists():
                 log_path.unlink()
@@ -80,12 +107,15 @@ class CheckPs1WorkerModeMixin:
             env.pop("CI", None)
             env.pop("ORD_WORKER_CHANGED_FILES_FILE", None)
             env.pop("ORD_WORKER_NEEDS_DEPS", None)
+            env.pop("ORD_WORKER_SKIP_NAMING_GUARD", None)
             if manifest_content is not None:
                 manifest_file = self.tmp_root / "ps1-changed-files.txt"
                 manifest_file.write_text(manifest_content, encoding="utf-8")
                 env["ORD_WORKER_CHANGED_FILES_FILE"] = str(manifest_file)
             if needs_deps is not None:
                 env["ORD_WORKER_NEEDS_DEPS"] = needs_deps
+            if skip_naming_guard is not None:
+                env["ORD_WORKER_SKIP_NAMING_GUARD"] = skip_naming_guard
             proc = subprocess.run(
                 [
                     "pwsh",
@@ -152,3 +182,8 @@ class CheckPs1WorkerModeMixin:
         self.assertTrue(any("--workspace" in c and c[0] == "clippy" for c in calls), calls)
         self.assertTrue(any("fault-injection" in c for c in calls), calls)
         self.assertTrue(any("--no-default-features" in c for c in calls), calls)
+
+        # 5. ORD_WORKER_SKIP_NAMING_GUARD=1 skips scripts/naming-guard.py while still passing.
+        proc, _ = run_worker("crates/pqvcs-server-ops/src/lib.rs\n", needs_deps="0", skip_naming_guard="1")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("legacy naming guard (skipped; already verified by pre-push)", proc.stdout)
