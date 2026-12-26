@@ -675,6 +675,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("local-bin-hit=", text)
         self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
         self.assertIn("ord.cache-stamp", text)
+        self.assertIn("-path 'crates/*/tests'", text)
+        self.assertIn("-path 'crates/*/benches'", text)
+        self.assertIn("-path 'crates/*/examples'", text)
+        self.assertIn("-prune -o", text)
 
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}

@@ -1662,33 +1662,6 @@ jobs:
           assert by_file[accepted_path]["status"] == "accepted" and by_file[accepted_path]["exit_code"] == 0
           assert by_file[refused_path]["status"] == "refused" and by_file[refused_path]["exit_code"] == 1
           PY
-      - name: Package test preview archive for cold-runner verification
-        shell: bash
-        env:
-          FIXTURE_DIR: ${{ steps.prepare.outputs.fixture-dir }}
-        run: |
-          set -euo pipefail
-          pkg="ordinality-v0.1.0-preview.0-x86_64-unknown-linux-gnu"
-          stage="$RUNNER_TEMP/$pkg"
-          out="$RUNNER_TEMP/verify-cold-fixtures"
-          rm -rf "$stage" "$out"
-          mkdir -p "$stage" "$out"
-          install -m 0755 "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" "$stage/ord"
-          tar -C "$RUNNER_TEMP" -czf "$out/${pkg}.tar.gz" "$pkg"
-          (
-            cd "$out"
-            sha256sum "${pkg}.tar.gz" > SHA256SUMS.txt
-          )
-          cp "$FIXTURE_DIR/valid.ocp" "$out/valid.ocp"
-          cp "$FIXTURE_DIR/refused.ocp" "$out/refused.ocp"
-          cp -R "$FIXTURE_DIR/signers" "$out/signers"
-      - name: Upload test preview archive for cold-runner verify-proof job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verify-proof-action-cold-fixtures
-          path: ${{ runner.temp }}/verify-cold-fixtures
-          retention-days: 1
-          if-no-files-found: error
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
@@ -1696,7 +1669,7 @@ jobs:
 
   linux_verify_proof_action_cold:
     name: check (linux verify-proof action cold runner)
-    needs: [scope, linux_verify_proof_action]
+    needs: [scope]
     if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.verify_proof_action == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1704,16 +1677,95 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - name: Download test preview archive and proof fixtures
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Prepare bootstrap placeholder for cold source-build
+        id: bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-cold-smoke.XXXXXX")"
+          printf 'bootstrap\n' > "$smoke_dir/bootstrap.ocp"
+          mkdir -p "$smoke_dir/bootstrap-signers"
+          fixture_dir="$(basename "$smoke_dir")"
+          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+      - name: Build ord via actions/verify-proof (cold runner uncached source-build)
+        id: verify_source_bootstrap
+        continue-on-error: true
+        uses: ./actions/verify-proof
         with:
-          name: verify-proof-action-cold-fixtures
-          path: ${{ runner.temp }}/cold-verify-server
-      - name: Start local preview server, test checksum mismatch fail-closed, and stage proofs
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap-signers
+          cache: "false"
+          build-from-source: "true"
+      - name: Generate proof fixtures and package local preview archive
+        shell: bash
+        env:
+          FIXTURE_DIR: ${{ steps.bootstrap.outputs.fixture-dir }}
+        run: |
+          set -euo pipefail
+          ord_bin="$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord"
+          if [[ ! -x "$ord_bin" ]]; then
+            echo "Cold source-build bootstrap did not produce $ord_bin" >&2
+            exit 1
+          fi
+          smoke_home="$RUNNER_TEMP/verify-cold-home"
+          smoke_repo="$RUNNER_TEMP/verify-cold-repo"
+          rm -rf "$smoke_home" "$smoke_repo"
+          mkdir -p "$smoke_home" "$smoke_repo"
+
+          smoke_dir="${GITHUB_WORKSPACE}/${FIXTURE_DIR}"
+          rm -rf "$smoke_dir/bootstrap.ocp" "$smoke_dir/bootstrap-signers"
+          (
+            cd "$smoke_repo"
+            HOME="$smoke_home" "$ord_bin" init --no-git >/dev/null
+            printf 'ordinality verify-proof smoke fixture\n' > hello.txt
+            HOME="$smoke_home" "$ord_bin" proof create -m "smoke test" --output "$smoke_dir/valid.ocp" --json >/dev/null
+          )
+          cp -R "$smoke_repo/.ord/signers" "$smoke_dir/signers"
+          cp "$smoke_dir/valid.ocp" "$smoke_dir/refused.ocp"
+          python3 - "$smoke_dir/refused.ocp" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          data = bytearray(path.read_bytes())
+          data[-1] ^= 0xFF
+          path.write_bytes(data)
+          PY
+
+          pkg="ordinality-v0.1.0-preview.0-x86_64-unknown-linux-gnu"
+          stage="$RUNNER_TEMP/$pkg"
+          server_dir="$RUNNER_TEMP/cold-verify-server"
+          rm -rf "$stage" "$server_dir"
+          mkdir -p "$stage" "$server_dir"
+          install -m 0755 "$ord_bin" "$stage/ord"
+          tar -C "$RUNNER_TEMP" -czf "$server_dir/${pkg}.tar.gz" "$pkg"
+          (
+            cd "$server_dir"
+            sha256sum "${pkg}.tar.gz" > SHA256SUMS.txt
+          )
+      - name: Run actions/verify-proof (cold runner source-build fallback path)
+        id: verify_source
+        uses: ./actions/verify-proof
+        with:
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/valid.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/signers
+          cache: "false"
+          build-from-source: "true"
+      - name: Verify cold-runner source-build fallback outcome
+        shell: bash
+        env:
+          SOURCE_STATUS: ${{ steps.verify_source.outputs.status }}
+          SOURCE_COUNT: ${{ steps.verify_source.outputs.verified-count }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_STATUS" == "accepted" && "$SOURCE_COUNT" == "1" ]]
+          [[ -x "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" ]]
+      - name: Clear source-built binary, start local preview server, and test checksum mismatch fail-closed
         id: prepare
         shell: bash
         run: |
           set -euo pipefail
+          rm -rf "$RUNNER_TEMP/ord-verify-proof-target"
           server_dir="$RUNNER_TEMP/cold-verify-server"
           port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
           python3 -m http.server "$port" --bind 127.0.0.1 --directory "$server_dir" >/dev/null 2>&1 &
@@ -1748,14 +1800,7 @@ jobs:
           fi
           kill "$bad_pid" 2>/dev/null || true
 
-          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-cold-smoke.XXXXXX")"
-          cp "$server_dir/valid.ocp" "$smoke_dir/valid.ocp"
-          cp "$server_dir/refused.ocp" "$smoke_dir/refused.ocp"
-          cp -R "$server_dir/signers" "$smoke_dir/signers"
-          fixture_dir="$(basename "$smoke_dir")"
-
           {
-            echo "fixture-dir=$fixture_dir"
             echo "base-url=http://127.0.0.1:${port}"
             echo "server-pid=$server_pid"
           } >> "$GITHUB_OUTPUT"
@@ -1766,8 +1811,8 @@ jobs:
           ORDINALITY_RELEASE_BASE_URL: ${{ steps.prepare.outputs.base-url }}
           ORDINALITY_RELEASE_TAG: v0.1.0-preview.0
         with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/valid.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/valid.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/signers
       - name: Run actions/verify-proof (cold runner prebuilt binary path - refused)
         id: verify_binary_refuse
         continue-on-error: true
@@ -1776,8 +1821,8 @@ jobs:
           ORDINALITY_RELEASE_BASE_URL: ${{ steps.prepare.outputs.base-url }}
           ORDINALITY_RELEASE_TAG: v0.1.0-preview.0
         with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/refused.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/refused.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/signers
       - name: Verify prebuilt binary outcomes and stop local server
         shell: bash
         env:
@@ -1796,23 +1841,6 @@ jobs:
             echo "Unexpected source build during prebuilt binary path." >&2
             exit 1
           fi
-      - name: Run actions/verify-proof (cold runner source-build fallback path)
-        id: verify_source
-        uses: ./actions/verify-proof
-        with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/valid.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
-          cache: "false"
-          build-from-source: "true"
-      - name: Verify cold-runner source-build fallback outcome
-        shell: bash
-        env:
-          SOURCE_STATUS: ${{ steps.verify_source.outputs.status }}
-          SOURCE_COUNT: ${{ steps.verify_source.outputs.verified-count }}
-        run: |
-          set -euo pipefail
-          [[ "$SOURCE_STATUS" == "accepted" && "$SOURCE_COUNT" == "1" ]]
-          [[ -x "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" ]]
 
   linux_sentry_sidecar:
     name: check (linux sentry sidecar)
