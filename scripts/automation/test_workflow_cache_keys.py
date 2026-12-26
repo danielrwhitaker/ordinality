@@ -701,7 +701,8 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-prune -o", text)
 
     def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
-        text = (ROOT / "actions" / "sign" / "action.yml").read_text(encoding="utf-8")
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         self.assertNotIn("find Cargo.toml crates -type f", text)
         for token in (
             "crates/pqvcs-sign", "crates/pqvcs-keystore", "crates/pqvcs-kernel", "crates/pqvcs-path-guard",
