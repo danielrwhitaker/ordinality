@@ -90,7 +90,7 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
                 escape(key.as_bytes()),
                 escape(value.as_bytes())
             ),
-            "inspect '.ord/config' or run 'ord config list' to fix the invalid setting",
+            "open and fix '.ord/config' or your preferences file directly (run 'ord config path' to locate the active config files)",
         ),
         CliError::ConfigUnknownKey(key) => CliDiagnostic::with_hint(
             format!("unknown config key '{}'", escape(key.as_bytes())),
@@ -100,10 +100,15 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
             format!("config key '{key}' cannot be changed after repository initialization: {reason}"),
             "create a new repository with 'ord init' if you need a different setting",
         ),
-        err @ CliError::Locked { .. } => CliDiagnostic::with_hint(
-            err.to_string(),
-            "wait for the other 'ord' command to finish and retry; if no 'ord' process is running, check for a stale '.ord/lock'",
-        ),
+        err @ CliError::Locked { holder_pid, .. } => {
+            let hint = match holder_pid {
+                Some(pid) => format!(
+                    "OS file locks release automatically when the holding process exits (do not delete '.ord/lock'); wait for pid {pid} to finish, inspect that process, or retry with '--lock-timeout'"
+                ),
+                None => "OS file locks release automatically when the holding process exits (do not delete '.ord/lock'); wait for the other 'ord' command to finish or retry with '--lock-timeout'".to_owned(),
+            };
+            CliDiagnostic::with_hint(err.to_string(), hint)
+        }
         CliError::Kernel(err) => format_kernel_diagnostic(err),
         CliError::KeyStore(err) => format_keystore_diagnostic(err),
         CliError::KeyStoreInWorkingCopy {
@@ -117,6 +122,10 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
         CliError::NothingToSave => CliDiagnostic::with_hint(
             "nothing to save",
             "edit files in the working copy or run 'ord status' to see current changes",
+        ),
+        CliError::ProofNothingToCapture => CliDiagnostic::with_hint(
+            "no uncommitted working-copy changes to include in proof",
+            "ord proof create captures uncommitted working-copy edits rather than already-saved revisions; edit a file in the working copy or run 'ord status' to check current changes",
         ),
         CliError::AgentNoVerify => CliDiagnostic::with_hint(
             "refusing --no-verify during an agent run: repository hooks are mandatory for agents",
@@ -414,6 +423,14 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
             format!("hosted enrollment failed: {msg}"),
             "check the enrollment configuration and retry",
         ),
+        CliError::CorruptLocalMetadata { path, reason } => CliDiagnostic::with_hint(
+            format!(
+                "corrupt local metadata {}: {}",
+                escape_path(path),
+                escape_controls(reason)
+            ),
+            "run 'ord doctor' to inspect repository health, or 'ord verify --repair --dry-run' and 'ord verify --repair' to rebuild damaged local metadata",
+        ),
         CliError::Io { path, source } => CliDiagnostic::with_hint(
             format!("{}: {}", escape_path(path), format_io_summary(source)),
             io_recovery_hint(source),
@@ -426,6 +443,9 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
         ),
         CliError::RehearseExit { exit_code } => {
             CliDiagnostic::summary_only(format!("rehearsal exited with status {exit_code}"))
+        }
+        CliError::DoctorExit { exit_code } => {
+            CliDiagnostic::summary_only(format!("doctor exited with status {exit_code}"))
         }
     }
 }

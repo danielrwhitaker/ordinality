@@ -230,3 +230,56 @@ fn prepare_tool_file_computes_resolved_kind_from_three_way_mode_or_unix_exec_bit
     }
     let _ = &work;
 }
+
+#[test]
+fn resolve_configured_tool_reuses_open_repo_and_preloaded_prefs_with_precedence() {
+    let (dir, mut repo) = temp_repo("tool-precedence");
+    let local_prefs_path = crate::prefs::local_preferences_path(repo.dir());
+
+    // Configure repo-local merge.tool and merge.tool_cmd.
+    fs::write(
+        &local_prefs_path,
+        "merge.tool = vimdiff\nmerge.tool_cmd = echo $MERGED\n",
+    )
+    .unwrap();
+    let prefs = LayeredPreferences::load(Some(repo.dir())).unwrap();
+
+    // 1. Explicit `--tool` takes highest precedence while still returning configured_cmd.
+    let (tool, cmd) = resolve_configured_tool(&repo, Some("meld"), Some(&prefs)).unwrap();
+    assert_eq!(tool, "meld");
+    assert_eq!(cmd.as_deref(), Some("echo $MERGED"));
+
+    // 2. Repo config `mergetool` overrides `merge.tool` and `merge.tool_cmd`.
+    let mut cfg = repo.config().clone();
+    cfg.mergetool = Some("kdiff3".to_owned());
+    repo.write_config(cfg).unwrap();
+    let (tool, cmd) = resolve_configured_tool(&repo, None, Some(&prefs)).unwrap();
+    assert_eq!(tool, "kdiff3");
+    assert_eq!(cmd.as_deref(), Some("echo $MERGED"));
+
+    // Explicit `--tool` still beats `repo.config().mergetool`.
+    let (tool, _) = resolve_configured_tool(&repo, Some("code"), None).unwrap();
+    assert_eq!(tool, "code");
+
+    // 3. Clearing `repo.config().mergetool` falls back to `merge.tool` (when $ORD_MERGETOOL unset).
+    let mut cfg = repo.config().clone();
+    cfg.mergetool = None;
+    repo.write_config(cfg).unwrap();
+    if crate::env::var(mergetool::MERGETOOL_ENV)
+        .ok()
+        .is_none_or(|v| v.trim().is_empty())
+    {
+        let (tool, cmd) = resolve_configured_tool(&repo, None, Some(&prefs)).unwrap();
+        assert_eq!(tool, "vimdiff");
+        assert_eq!(cmd.as_deref(), Some("echo $MERGED"));
+
+        // 4. With only `merge.tool_cmd`, selects `"custom"` (testing lazy load via `None`).
+        fs::write(&local_prefs_path, "merge.tool_cmd = echo $MERGED\n").unwrap();
+        let (tool, cmd) = resolve_configured_tool(&repo, None, None).unwrap();
+        assert_eq!(tool, "custom");
+        assert_eq!(cmd.as_deref(), Some("echo $MERGED"));
+    }
+
+    drop(repo);
+    let _ = fs::remove_dir_all(&dir);
+}

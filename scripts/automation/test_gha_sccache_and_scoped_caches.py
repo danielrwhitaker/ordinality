@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -113,13 +114,14 @@ esac
             '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
             extra_env={
                 "SCCACHE_GHA_ENABLED": "true",
-                "SCCACHE_GHA_CACHE_FROM": "sccache-gha-Linux-X64-tc1",
+                "SCCACHE_GHA_RW_MODE": "READ_ONLY",
             },
         )
         self.assertEqual(gh_out.get("enabled"), "false")
         self.assertEqual(gh_env.get("RUSTC_WRAPPER"), "")
         self.assertEqual(gh_env.get("CARGO_BUILD_RUSTC_WRAPPER"), "")
         self.assertEqual(gh_env.get("SCCACHE_GHA_ENABLED"), "")
+        self.assertEqual(gh_env.get("SCCACHE_GHA_RW_MODE"), "")
 
     @unittest.skipUnless(shutil.which("bash"), "requires bash")
     def test_gha_mode_enables_readonly_on_pr_and_readwrite_on_main(self) -> None:
@@ -127,8 +129,7 @@ esac
             '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
             extra_env={
                 "SCCACHE_GHA_ENABLED": "true",
-                "SCCACHE_GHA_CACHE_FROM": "sccache-gha-Linux-X64-tc1",
-                "SCCACHE_GHA_CACHE_TO": "",
+                "SCCACHE_GHA_RW_MODE": "READ_ONLY",
                 "ACTIONS_RESULTS_URL": "https://results.example.invalid/",
                 "ACTIONS_RUNTIME_TOKEN": "tok",
             },
@@ -136,7 +137,8 @@ esac
         self.assertEqual(pr_out.get("enabled"), "true")
         self.assertEqual(pr_env.get("RUSTC_WRAPPER"), "sccache")
         self.assertEqual(pr_env.get("SCCACHE_GHA_ENABLED"), "true")
-        self.assertEqual(pr_env.get("SCCACHE_GHA_CACHE_FROM"), "sccache-gha-Linux-X64-tc1")
+        self.assertEqual(pr_env.get("SCCACHE_GHA_RW_MODE"), "READ_ONLY")
+        self.assertNotIn("SCCACHE_GHA_CACHE_FROM", pr_env)
         self.assertNotIn("SCCACHE_GHA_CACHE_TO", pr_env)
         self.assertNotIn("CC", pr_env)
 
@@ -144,15 +146,39 @@ esac
             '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
             extra_env={
                 "SCCACHE_GHA_ENABLED": "true",
-                "SCCACHE_GHA_CACHE_FROM": "sccache-gha-Linux-X64-tc1",
-                "SCCACHE_GHA_CACHE_TO": "sccache-gha-Linux-X64-tc1",
+                "SCCACHE_GHA_RW_MODE": "READ_WRITE",
                 "ACTIONS_CACHE_URL": "https://cache.example.invalid/",
                 "ACTIONS_RUNTIME_TOKEN": "tok",
             },
         )
         self.assertEqual(main_out.get("enabled"), "true")
         self.assertEqual(main_env.get("RUSTC_WRAPPER"), "sccache")
-        self.assertEqual(main_env.get("SCCACHE_GHA_CACHE_TO"), "sccache-gha-Linux-X64-tc1")
+        self.assertEqual(main_env.get("SCCACHE_GHA_ENABLED"), "true")
+        self.assertEqual(main_env.get("SCCACHE_GHA_RW_MODE"), "READ_WRITE")
+
+        empty_mode_env, empty_mode_out, _ = self._run_probe(
+            '{"effective_cache_mode":"GitHub Actions","stats":{"compile_requests":0}}\n',
+            extra_env={
+                "SCCACHE_GHA_ENABLED": "true",
+                "SCCACHE_GHA_RW_MODE": "",
+                "ACTIONS_RESULTS_URL": "https://results.example.invalid/",
+                "ACTIONS_RUNTIME_TOKEN": "tok",
+            },
+        )
+        self.assertEqual(empty_mode_out.get("enabled"), "true")
+        self.assertEqual(empty_mode_env.get("SCCACHE_GHA_ENABLED"), "true")
+        self.assertNotIn("SCCACHE_GHA_RW_MODE", empty_mode_env)
+
+        self_hosted_env, self_hosted_out, _ = self._run_probe(
+            '{"effective_cache_mode":"Local","stats":{"compile_requests":0}}\n',
+            extra_env={
+                "SCCACHE_GHA_ENABLED": "",
+                "SCCACHE_GHA_RW_MODE": "",
+            },
+        )
+        self.assertEqual(self_hosted_out.get("enabled"), "true")
+        self.assertNotIn("SCCACHE_GHA_ENABLED", self_hosted_env)
+        self.assertNotIn("SCCACHE_GHA_RW_MODE", self_hosted_env)
 
     @unittest.skipUnless(shutil.which("node"), "requires node")
     def test_export_gha_cache_env_action_masks_token_and_exports_urls(self) -> None:
@@ -181,10 +207,15 @@ esac
 
     def test_windows_sccache_probe_fails_open_and_clears_wrapper(self) -> None:
         ps1_text = PROBE_PS1.read_text(encoding="utf-8")
+        sh_text = PROBE_SCRIPT.read_text(encoding="utf-8")
         self.assertIn("RUSTC_WRAPPER=", ps1_text)
         self.assertIn("CARGO_BUILD_RUSTC_WRAPPER=", ps1_text)
         self.assertIn("SCCACHE_GHA_ENABLED", ps1_text)
+        self.assertIn("SCCACHE_GHA_RW_MODE=", ps1_text)
         self.assertIn("ACTIONS_RUNTIME_TOKEN", ps1_text)
+        for obsolete in ("SCCACHE_GHA_CACHE_FROM", "SCCACHE_GHA_CACHE_TO"):
+            self.assertNotIn(obsolete, ps1_text)
+            self.assertNotIn(obsolete, sh_text)
 
 
 class SccacheGhaPruneAndWorkflowContractTest(unittest.TestCase):
@@ -198,28 +229,38 @@ class SccacheGhaPruneAndWorkflowContractTest(unittest.TestCase):
     def test_sccache_gha_uses_age_only_expiry_and_protects_sccache_tool_cache(self) -> None:
         mod = _load_prune_gha_module()
         self.assertEqual(
+            mod.classify_cache_key("sccache/0/a/b/unit1"),
+            ("sccache-gha", "sccache/"),
+        )
+        self.assertEqual(
             mod.classify_cache_key("sccache-gha-Linux-X64-tc1-obj1"),
             ("sccache-gha", "sccache-gha-Linux-X64"),
         )
         self.assertIsNone(mod.classify_cache_key("sccache-Linux-X64-0.21.0"))
         self.assertIsNone(mod.classify_cache_key("sccache-Windows-X64-0.21.0"))
+        self.assertIsNone(mod.classify_cache_key("sccache-macOS-ARM64-0.21.0"))
 
-        def entry(cid: int, key: str, ts: str, size: int) -> dict[str, object]:
+        def entry(cid: int, key: str, ts: str, size: int, *, ref: str = "refs/heads/main", accessed: str | None = None) -> dict[str, object]:
             return {
                 "id": cid,
-                "ref": "refs/heads/main",
+                "ref": ref,
                 "key": key,
                 "created_at": ts,
-                "last_accessed_at": ts,
+                "last_accessed_at": accessed or ts,
                 "size_in_bytes": size,
             }
 
+        mib = 1024 * 1024
         caches = [
-            entry(8001, "sccache-gha-Linux-X64-tc1-unitA", "2026-12-20T01:00:00Z", 5_000_000),
-            entry(8002, "sccache-gha-Linux-X64-tc1-unitB", "2026-12-20T02:00:00Z", 5_000_000),
-            entry(8003, "sccache-gha-Linux-X64-tc1-unitC", "2026-12-21T01:00:00Z", 5_000_000),
-            entry(8004, "sccache-gha-Linux-X64-oldtc-unitOld", "2026-12-10T01:00:00Z", 5_000_000),
-            entry(8005, "sccache-Linux-X64-0.21.0", "2026-11-20T00:00:00Z", 20_000_000),
+            entry(8001, "sccache/unitA", "2026-12-20T01:00:00Z", 5 * mib, accessed="2026-12-20T01:00:00Z"),
+            entry(8002, "sccache/unitB", "2026-12-20T02:00:00Z", 5 * mib, accessed="2026-12-20T02:00:00Z"),
+            entry(8003, "sccache/unitC", "2026-12-21T01:00:00Z", 5 * mib, accessed="2026-12-21T01:00:00Z"),
+            entry(8004, "sccache/unitOld", "2026-12-10T01:00:00Z", 5 * mib, accessed="2026-12-10T01:00:00Z"),
+            entry(8005, "sccache-Linux-X64-0.21.0", "2026-11-20T00:00:00Z", 20 * mib),
+            entry(8006, "sccache-Windows-X64-0.21.0", "2026-11-20T00:00:00Z", 20 * mib),
+            entry(8007, "sccache-macOS-ARM64-0.21.0", "2026-11-20T00:00:00Z", 20 * mib),
+            entry(8008, "sccache/pr-open-fresh", "2026-12-21T11:55:00Z", 5 * mib, ref="refs/pull/1887/merge"),
+            entry(8009, "sccache/pr-merged", "2026-12-21T11:00:00Z", 5 * mib, ref="refs/pull/1885/merge"),
         ]
 
         caches_file = self.tmp_root / "caches.ndjson"
@@ -240,6 +281,10 @@ if [[ "$*" == *"DELETE"* ]]; then
   done
   exit 0
 fi
+if [[ "$*" == *"/pulls/"* ]]; then
+  echo "open"
+  exit 0
+fi
 cat "{caches_file.as_posix()}"
 """,
             encoding="utf-8",
@@ -248,6 +293,8 @@ cat "{caches_file.as_posix()}"
 
         env = os.environ.copy()
         env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+        # With --sccache-max-mib 10: 8004 expires by age, 8001 is LRU-evicted to fit 10 MiB (keeping 8002, 8003),
+        # 8008 and 8009 are PR sccache/ entries deleted unconditionally, and tool caches 8005-8007 are protected.
         live = subprocess.run(
             [
                 sys.executable,
@@ -258,6 +305,8 @@ cat "{caches_file.as_posix()}"
                 "refs/heads/main",
                 "--keep",
                 "1",
+                "--sccache-max-mib",
+                "10",
                 "--now",
                 "2026-12-21T12:00:00Z",
             ],
@@ -268,20 +317,26 @@ cat "{caches_file.as_posix()}"
         )
         self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.assertEqual(deleted_ids, ["8004"])
+        self.assertEqual(set(deleted_ids), {"8001", "8004", "8008", "8009"})
 
     def test_check_workflow_enables_gha_sccache_and_single_pass_nextest_archive(self) -> None:
         text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         export_count = text.count("uses: ./actions/export-gha-cache-env")
-        self.assertGreaterEqual(export_count, 1)
+        self.assertGreaterEqual(export_count, 9)
         self.assertEqual(text.count("SCCACHE_GHA_ENABLED:"), export_count)
-        self.assertEqual(text.count("SCCACHE_GHA_CACHE_FROM:"), export_count)
-        self.assertEqual(text.count("SCCACHE_GHA_CACHE_TO:"), export_count)
+        self.assertEqual(text.count("SCCACHE_GHA_RW_MODE:"), export_count)
+        self.assertEqual(text.count("SCCACHE_GHA_CACHE_FROM:"), 0)
+        self.assertEqual(text.count("SCCACHE_GHA_CACHE_TO:"), 0)
+        expected_rw_expr = (
+            "SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && "
+            "((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}"
+        )
+        self.assertEqual(text.count(expected_rw_expr), export_count)
         self.assertNotIn("runner.environment != 'github-hosted' && steps.sccache.outputs.enabled", text)
         self.assertEqual(text.count("run: sccache --show-stats"), export_count)
         self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 1)
-        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 4)
-        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 4)
+        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 5)
+        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 5)
 
         self.assertGreaterEqual(
             text.count("Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue"),
@@ -292,10 +347,10 @@ cat "{caches_file.as_posix()}"
         check_sh = CHECK_SH.read_text(encoding="utf-8")
         self.assertNotIn("prune_nextest_archive.py", check_sh)
         self.assertIn(
-            'cargo nextest archive --archive-file "$archive_file" --zstd-level 1 --locked --workspace "${ci_archive_exclude_args[@]}" ${feature_args[@]+"${feature_args[@]}"}',
+            'cargo nextest archive --archive-file "$archive_file" --zstd-level 1 --locked --workspace "${ci_archive_exclude_args[@]}" "${ci_archive_target_args[@]}" ${feature_args[@]+"${feature_args[@]}"}',
             check_sh,
         )
-        self.assertNotIn("cargo nextest archive --archive-file \"$archive_file\" --zstd-level 1 --locked --workspace --lib --tests", check_sh)
+        self.assertIn("load_ci_archive_target_args", check_sh)
 
     def test_lane_cache_hash_is_scoped_to_transitive_crate_closure(self) -> None:
         graph_mod = _load_ci_scope_graph_module()
@@ -355,6 +410,91 @@ cat "{caches_file.as_posix()}"
                 "pub fn v() -> u32 { 3 }\n", encoding="utf-8"
             )
             self.assertNotEqual(run_hash(ws, "FaultInjection"), base_fault)
+
+    def test_check_workflow_gates_tool_npm_and_sidecar_cache_saves_to_main(self) -> None:
+        text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+        cache_sha = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+        main_guard = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+        # Verify no combined actions/cache or setup-node cache: npm remains for in-scope caches.
+        self.assertNotIn("cache: npm", text)
+        for step_match in re.finditer(
+            r"^      - name: ([^\n]+)\n((?:        [^\n]*\n)+)",
+            text,
+            flags=re.MULTILINE,
+        ):
+            step_name, step_body = step_match.group(1), step_match.group(2)
+            if f"uses: actions/cache@{cache_sha}" in step_body:
+                for forbidden_prefix in (
+                    "playwright-chromium-",
+                    "cargo-nextest-",
+                    "sccache-",
+                    "mold-",
+                    "cargo-deny-",
+                    "node-cache-",
+                    "sentry-sidecar-",
+                ):
+                    self.assertNotIn(
+                        forbidden_prefix,
+                        step_body,
+                        f"combined actions/cache step {step_name!r} must be split into restore + main-only save",
+                    )
+
+        expected_pairs = [
+            ("linux_prototype_browser", "Restore Playwright Chromium browser binaries cache", "Save Playwright Chromium browser binaries cache", "playwright_cache"),
+            ("linux_pulumi", "Restore npm cache", "Save npm cache", "npm_cache"),
+            ("linux_static", "Restore cargo-deny cache", "Save cargo-deny cache", "cargo_deny_cache"),
+            ("linux_build", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("windows_build", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("macos_build", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("linux_sentry_sidecar", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("windows_sentry_sidecar", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("linux_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
+            ("linux_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
+            ("windows_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
+            ("windows_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
+        ]
+        for job in ("linux_build", "linux_static", "linux_secondary", "linux_verify_proof_action", "windows_build", "windows_static", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_pr_core", "macos_build", "macos_clippy", "macos_secondary"):
+            expected_pairs.append((job, "Restore sccache cache", "Save sccache cache", "sccache_cache"))
+        for job in ("linux_build", "linux_static", "linux_secondary", "linux_sign_action", "linux_verify_proof_action"):
+            expected_pairs.append((job, "Restore mold cache", "Save mold cache", "mold_cache"))
+
+        for job_name, restore_name, save_name, step_id in expected_pairs:
+            with self.subTest(job=job_name, cache_step=save_name):
+                job_match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(job_match, f"missing job {job_name}")
+                assert job_match is not None
+                job_body = job_match.group(1)
+                restore_match = re.search(
+                    rf"^      - name: {re.escape(restore_name)}\n((?:        [^\n]*\n)+)",
+                    job_body,
+                    flags=re.MULTILINE,
+                )
+                save_match = re.search(
+                    rf"^      - name: {re.escape(save_name)}\n((?:        [^\n]*\n)+)",
+                    job_body,
+                    flags=re.MULTILINE,
+                )
+                self.assertIsNotNone(restore_match, f"{job_name} missing {restore_name}")
+                self.assertIsNotNone(save_match, f"{job_name} missing {save_name}")
+                assert restore_match is not None and save_match is not None
+                self.assertIn(f"id: {step_id}", restore_match.group(1))
+                self.assertIn(f"uses: actions/cache/restore@{cache_sha}", restore_match.group(1))
+                save_body = save_match.group(1)
+                self.assertIn(f"uses: actions/cache/save@{cache_sha}", save_body)
+                self.assertIn(main_guard, save_body)
+                self.assertIn(f"steps.{step_id}.outputs.cache-hit != 'true'", save_body)
+                self.assertIn("continue-on-error: true", save_body)
+                self.assertIn(f"key: ${{{{ steps.{step_id}.outputs.cache-primary-key }}}}", save_body)
+
+        mod = _load_prune_gha_module()
+        for family in ("sentry-sidecar", "cargo-registry-packed", "aws-lc-prefix"):
+            self.assertIn(family, mod.FAMILY_ORDER)
+            self.assertNotIn(family, mod.AGE_ONLY_FAMILIES)
 
 
 if __name__ == "__main__":

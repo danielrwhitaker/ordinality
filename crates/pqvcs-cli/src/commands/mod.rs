@@ -24,7 +24,7 @@ pub use pqvcs_cli_rehearse::commands::rehearse;
 pub(crate) use pqvcs_cli_runtime::OutputBuffer;
 
 use crate::error::CliError;
-use crate::keys::{SignerProvider, VerifiedKeyStore};
+use crate::keys::{KeyStoreProvider, SignerProvider};
 use crate::ops::OpIndex;
 use crate::repo::Repo;
 use crate::wc::scan::SnapshotReport;
@@ -35,7 +35,7 @@ pub fn prepare_before_snapshot(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
 ) -> Result<BridgeContext, CliError> {
     crate::ensure_dead_run_closer_registered();
     pqvcs_cli_engine::commands::prepare_before_snapshot(repo, idx, signer, key_store)
@@ -46,7 +46,7 @@ pub fn prepare(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
     include: &[Vec<u8>],
 ) -> Result<(SnapshotReport, BridgeContext), CliError> {
     crate::ensure_dead_run_closer_registered();
@@ -58,7 +58,7 @@ pub(crate) fn prepare_for_status(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
-    key_store: &VerifiedKeyStore<'_>,
+    key_store: &(impl KeyStoreProvider + ?Sized),
 ) -> Result<(SnapshotReport, BridgeContext), CliError> {
     crate::ensure_dead_run_closer_registered();
     pqvcs_cli_engine::commands::prepare_for_status(repo, idx, signer, key_store)

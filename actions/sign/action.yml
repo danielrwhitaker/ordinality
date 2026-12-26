@@ -174,26 +174,46 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        unset PQVCS_SIGNING_KEY INPUT_KEY ACTIONS_ID_TOKEN_REQUEST_TOKEN
         action_repo="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
         toolchain_hash="$(sha256sum "$action_repo/rust-toolchain.toml" | awk '{print $1}')"
         cargo_lock_hash="$(sha256sum "$action_repo/Cargo.lock" | awk '{print $1}')"
         source_hash="$(
           cd "$action_repo"
-          LC_ALL=C find Cargo.toml crates -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) \
+          LC_ALL=C find Cargo.toml \
+            crates/pqvcs-kernel \
+            crates/pqvcs-keystore \
+            crates/pqvcs-path-guard \
+            crates/pqvcs-sign \
+            \( \( -path 'crates/*/tests' -o -path 'crates/*/benches' -o -path 'crates/*/examples' \) -a ! -path 'crates/*/src/*' \) -prune -o \
+            -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) -print \
             | LC_ALL=C sort \
             | xargs sha256sum \
             | sha256sum \
             | awk '{print $1}'
         )"
+        target="$RUNNER_TEMP/pqvcs-sign-target"
+        bin="$target/release-dist/pqvcs-sign"
+        if [[ ! -x "$bin" && -x "${bin}.exe" ]]; then
+          bin="${bin}.exe"
+        fi
+        stamp_file="$target/release-dist/pqvcs-sign.cache-stamp"
+        build_stamp="${toolchain_hash}:${cargo_lock_hash}:${source_hash}"
+        local_bin_hit="false"
+        if [[ -x "$bin" && -f "$stamp_file" && "$(cat "$stamp_file")" == "$build_stamp" ]]; then
+          local_bin_hit="true"
+        fi
         {
           echo "toolchain-hash=$toolchain_hash"
           echo "cargo-lock-hash=$cargo_lock_hash"
           echo "source-hash=$source_hash"
+          echo "build-stamp=$build_stamp"
+          echo "local-bin-hit=$local_bin_hit"
         } >> "$GITHUB_OUTPUT"
 
     - name: Restore pqvcs-sign build cache (opt-in)
       id: build_cache
-      if: inputs.cache == 'true' && steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true'
+      if: inputs.cache == 'true' && steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true' && steps.cache_keys.outputs.local-bin-hit != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -210,6 +230,8 @@ runs:
       if: steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true'
       shell: bash
       env:
+        LOCAL_BIN_HIT: ${{ steps.cache_keys.outputs.local-bin-hit }}
+        BUILD_STAMP: ${{ steps.cache_keys.outputs.build-stamp }}
         BUILD_CACHE_HIT: ${{ steps.build_cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
@@ -218,7 +240,16 @@ runs:
         if [[ ! -x "$bin" && -x "${bin}.exe" ]]; then
           bin="${bin}.exe"
         fi
+        stamp_file="$target/release-dist/pqvcs-sign.cache-stamp"
+        if [[ "$LOCAL_BIN_HIT" == "true" && -x "$bin" ]]; then
+          echo "Reusing local pqvcs-sign binary from $bin"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         if [[ "$BUILD_CACHE_HIT" == "true" && -x "$bin" ]]; then
+          if [[ -n "$BUILD_STAMP" ]]; then
+            printf '%s\n' "$BUILD_STAMP" > "$stamp_file"
+          fi
           echo "Restored cached pqvcs-sign binary from $bin"
           echo "bin=$bin" >> "$GITHUB_OUTPUT"
           exit 0
@@ -226,6 +257,7 @@ runs:
         # rust-toolchain.toml in the action's checkout picks the pinned compiler.
         cd "$GITHUB_ACTION_PATH/../.."
         rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install
+        rm -f "$stamp_file"
         # No signing key or OIDC bearer token in the build's environment, even if
         # the caller put one in the job environment.
         env -u PQVCS_SIGNING_KEY -u INPUT_KEY -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
@@ -233,10 +265,13 @@ runs:
         if [[ ! -x "$bin" && -x "${bin}.exe" ]]; then
           bin="${bin}.exe"
         fi
+        if [[ -n "$BUILD_STAMP" ]]; then
+          printf '%s\n' "$BUILD_STAMP" > "$stamp_file"
+        fi
         echo "bin=$bin" >> "$GITHUB_OUTPUT"
 
     - name: Save pqvcs-sign build cache (opt-in)
-      if: inputs.cache == 'true' && steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true' && steps.build_cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true' && steps.cache_keys.outputs.local-bin-hit != 'true' && steps.build_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       continue-on-error: true
       with:

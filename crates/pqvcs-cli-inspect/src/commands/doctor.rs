@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use clap::Args;
 use pqvcs_kernel::crypto::keys::Profile;
 
-use super::orphan::{self, OrphanClass, OrphanReport};
+use super::orphan::{self, OrphanClass, OrphanReport, WorkingCopyMetadataStatus};
 use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
@@ -31,7 +31,11 @@ pub(crate) const DOCTOR_PAYLOAD_SCHEMA: &str = "ordinality.doctor.v1";
 
 /// Arguments of `ord doctor`.
 #[derive(Debug, Default, Args)]
-pub struct DoctorArgs {}
+pub struct DoctorArgs {
+    /// Exit with status 1 if any check error or orphan item is found.
+    #[arg(long)]
+    strict: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckStatus {
@@ -71,7 +75,7 @@ struct DoctorCheck {
 /// Runs `ord doctor` in strictly read-only, non-blocking mode, checking the
 /// local environment (device key store, preferences, Git) and, when inside an
 /// `.ord` repository, repository health and stranded local work.
-pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
+pub fn doctor(args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
     let presentation = ctx.presentation();
     let work_dir = ctx.repo_dir();
     presentation.verbose(&format!(
@@ -95,7 +99,7 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
                         status: CheckStatus::Error,
                         message: format!("device key store path is not a directory: {dir_display}"),
                     });
-                    return emit_report(ctx, false, &checks, None);
+                    return emit_report(ctx, false, &checks, None, args.strict);
                 }
                 Err(_) => {
                     format!("device key store path {dir_display} (will be created on first init)")
@@ -124,70 +128,92 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
     let mut opened_repo: Option<Repo> = None;
     let mut orphan_report: Option<OrphanReport> = None;
 
-    match Repo::discover_dir(work_dir) {
-        Ok(None) => {
+    match Repo::open_read_only_nonblocking(work_dir) {
+        Err(CliError::NoRepository) => {
             checks.push(DoctorCheck {
                 name: "repository",
                 status: CheckStatus::Info,
                 message: "not inside an ord repository".to_owned(),
             });
         }
-        Ok(Some(repo_dir)) => {
+        Ok((repo, lock_status)) => {
             in_repository = true;
-            discovered_repo_dir = Some(repo_dir);
-            match Repo::open_read_only_nonblocking(work_dir) {
-                Ok((repo, lock_status)) => {
-                    let root_display = escape(repo.root().as_os_str().as_encoded_bytes());
-                    let key_outside = match &key_store {
-                        Some(store) => {
-                            ensure_key_store_outside_repo(repo.root(), store).map(|_| ())
-                        }
-                        None => Ok(()),
-                    };
-                    match (key_outside, super::open_index_read_only(&repo)) {
-                        (Err(err), _) => {
-                            checks.push(DoctorCheck {
-                                name: "repository",
-                                status: CheckStatus::Error,
-                                message: format!("repository at {root_display}: {err}"),
-                            });
-                        }
-                        (Ok(()), Err(err)) => {
-                            checks.push(DoctorCheck {
-                                name: "repository",
-                                status: CheckStatus::Error,
-                                message: format!("repository at {root_display}: {err}"),
-                            });
-                        }
-                        (Ok(()), Ok(idx)) => {
-                            let profile = match repo.config().profile {
-                                Profile::Default => "default",
-                                Profile::Strict => "strict",
-                            };
-                            let hash = repo.config().hash.name();
-                            let ops = idx.ops().len();
-                            checks.push(DoctorCheck {
-                                name: "repository",
-                                status: CheckStatus::Ok,
-                                message: format!(
-                                    "healthy at {root_display} (profile={profile}, hash={hash}, ops={ops})"
-                                ),
-                            });
-                            orphan_report = Some(orphan::scan_repo(&repo, &idx, lock_status)?);
-                        }
-                    }
-                    opened_repo = Some(repo);
-                }
-                Err(err) => {
+            discovered_repo_dir = Some(repo.dir().to_path_buf());
+            let root_display = escape(repo.root().as_os_str().as_encoded_bytes());
+            let key_outside = match &key_store {
+                Some(store) => ensure_key_store_outside_repo(repo.root(), store).map(|_| ()),
+                None => Ok(()),
+            };
+            match (key_outside, super::open_index_read_only(&repo)) {
+                (Err(err), _) => {
                     checks.push(DoctorCheck {
                         name: "repository",
                         status: CheckStatus::Error,
-                        message: err.to_string(),
+                        message: format!("repository at {root_display}: {err}"),
                     });
                 }
+                (Ok(()), Err(err)) => {
+                    checks.push(DoctorCheck {
+                        name: "repository",
+                        status: CheckStatus::Error,
+                        message: format!("repository at {root_display}: {err}"),
+                    });
+                }
+                (Ok(()), Ok(idx)) => {
+                    let profile = match repo.config().profile {
+                        Profile::Default => "default",
+                        Profile::Strict => "strict",
+                    };
+                    let hash = repo.config().hash.name();
+                    let ops = idx.ops().len();
+                    checks.push(DoctorCheck {
+                        name: "repository",
+                        status: CheckStatus::Ok,
+                        message: format!(
+                            "healthy at {root_display} (profile={profile}, hash={hash}, ops={ops})"
+                        ),
+                    });
+                    match orphan::scan_repo(&repo, &idx, lock_status) {
+                        Ok(report) => {
+                            match &report.metadata_status {
+                                WorkingCopyMetadataStatus::Ok => {}
+                                WorkingCopyMetadataStatus::Warn(msg) => {
+                                    checks.push(DoctorCheck {
+                                        name: "working_copy_cache",
+                                        status: CheckStatus::Warn,
+                                        message: format!(
+                                            "{msg}; will compact automatically on next save, or run 'ord verify --repair'"
+                                        ),
+                                    });
+                                }
+                                WorkingCopyMetadataStatus::Error(msg) => {
+                                    checks.push(DoctorCheck {
+                                        name: "working_copy_cache",
+                                        status: CheckStatus::Error,
+                                        message: format!(
+                                            "{msg}; run 'ord verify --repair --dry-run' or 'ord verify --repair'"
+                                        ),
+                                    });
+                                }
+                            }
+                            orphan_report = Some(report);
+                        }
+                        Err(err) => {
+                            checks.push(DoctorCheck {
+                                name: "working_copy_cache",
+                                status: CheckStatus::Error,
+                                message: format!(
+                                    "{err}; run 'ord verify --repair --dry-run' or 'ord verify --repair'"
+                                ),
+                            });
+                        }
+                    }
+                }
             }
+            opened_repo = Some(repo);
         }
         Err(err) => {
+            in_repository = true;
             checks.push(DoctorCheck {
                 name: "repository",
                 status: CheckStatus::Error,
@@ -263,7 +289,13 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
     }
 
-    emit_report(ctx, in_repository, &checks, orphan_report.as_ref())
+    emit_report(
+        ctx,
+        in_repository,
+        &checks,
+        orphan_report.as_ref(),
+        args.strict,
+    )
 }
 
 fn emit_report(
@@ -271,9 +303,11 @@ fn emit_report(
     in_repository: bool,
     checks: &[DoctorCheck],
     orphan_report: Option<&OrphanReport>,
+    strict: bool,
 ) -> Result<(), CliError> {
     let env_healthy = !checks.iter().any(|c| c.status == CheckStatus::Error);
     let healthy = env_healthy && orphan_report.is_none_or(OrphanReport::is_clean);
+    let should_fail = !env_healthy || (strict && !healthy);
     if ctx.is_json() {
         let items: Vec<Json> = checks
             .iter()
@@ -312,14 +346,21 @@ fn emit_report(
                 ("checks", Json::Array(items)),
             ]),
         };
-        return ctx.print_stdout(&json::success("doctor", data));
+        ctx.print_stdout(&json::success("doctor", data))?;
+        return if should_fail {
+            Err(CliError::DoctorExit { exit_code: 1 })
+        } else {
+            Ok(())
+        };
     }
 
     let presentation = ctx.presentation();
     let style = presentation.style();
     let mut out = String::new();
     if let Some(report) = orphan_report {
-        out.push_str(&render(report));
+        out.push_str(&render(report, env_healthy));
+    } else if !env_healthy {
+        let _ = writeln!(out, "doctor: unhealthy (check error(s) detected)");
     }
     for check in checks {
         if presentation.is_quiet() && matches!(check.status, CheckStatus::Info | CheckStatus::Warn)
@@ -340,16 +381,28 @@ fn emit_report(
             check.message
         );
     }
-    ctx.print_human(&out)
+    ctx.print_human(&out)?;
+    if should_fail {
+        Err(CliError::DoctorExit { exit_code: 1 })
+    } else {
+        Ok(())
+    }
 }
 
 /// Renders the human-readable `ord doctor` orphan report following R11 guidance
 /// (what happened, what was kept, what to do next).
-pub(crate) fn render(report: &OrphanReport) -> String {
+pub(crate) fn render(report: &OrphanReport, env_healthy: bool) -> String {
     let mut out = String::new();
     let root_display = escape(report.root.as_os_str().as_encoded_bytes());
     if report.is_clean() {
-        let _ = writeln!(out, "doctor: healthy (0 orphan items) in {root_display}");
+        if env_healthy {
+            let _ = writeln!(out, "doctor: healthy (0 orphan items) in {root_display}");
+        } else {
+            let _ = writeln!(
+                out,
+                "doctor: unhealthy (check error(s) detected; 0 orphan items) in {root_display}"
+            );
+        }
         let _ = writeln!(
             out,
             "kept: repository inspected read-only; no files or metadata were modified"
@@ -359,10 +412,17 @@ pub(crate) fn render(report: &OrphanReport) -> String {
 
     let total = report.items.len();
     let blocking = report.blocking_items().len();
-    let _ = writeln!(
-        out,
-        "doctor: found {total} orphan item(s) ({blocking} blocking gc) in {root_display}"
-    );
+    if env_healthy {
+        let _ = writeln!(
+            out,
+            "doctor: found {total} orphan item(s) ({blocking} blocking gc) in {root_display}"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "doctor: unhealthy (check error(s) detected; found {total} orphan item(s), {blocking} blocking gc) in {root_display}"
+        );
+    }
     let _ = writeln!(
         out,
         "kept: repository inspected read-only; no files or metadata were modified"
@@ -385,7 +445,7 @@ pub(crate) fn render(report: &OrphanReport) -> String {
             item.id,
             item.summary,
         );
-        let _ = writeln!(out, "    next: run '{}'", item.recovery_command);
+        let _ = writeln!(out, "    next: {}", item.recovery.next_line());
     }
     out
 }

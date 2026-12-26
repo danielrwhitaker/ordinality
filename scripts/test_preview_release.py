@@ -281,6 +281,19 @@ class PreviewReleaseContractTests(unittest.TestCase):
         self.assertIn("needs: [resolve, build_linux, build_macos, verify_windows_repro]", text)
         self.assertIn("ad-hoc signed / unsigned", text)
         self.assertNotIn("Prebuilt macOS binaries are not published", text)
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS", text)
+        self.assertIn("-C link-arg=-Wl,-z,pack-relative-relocs", text)
+        self.assertIn("readelf -d", text)
+        self.assertIn("(RELR)", text)
+        self.assertIn("(RELRSZ)", text)
+
+        dockerfile_text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS", dockerfile_text)
+        self.assertIn("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS", dockerfile_text)
+        self.assertIn("-C link-arg=-Wl,-z,pack-relative-relocs", dockerfile_text)
+        self.assertIn("readelf -d", dockerfile_text)
+        self.assertIn("(RELR)", dockerfile_text)
+        self.assertIn("(RELRSZ)", dockerfile_text)
 
     def test_cold_runner_jobs_omit_setup_rust_toolchain(self) -> None:
         text = CHECK_WORKFLOW.read_text(encoding="utf-8")
@@ -295,11 +308,30 @@ class PreviewReleaseContractTests(unittest.TestCase):
             assert match is not None
             return match.group(1)
 
-        for job_name in ("linux_sign_action_cold", "linux_verify_proof_action_cold"):
-            body = job_body(job_name)
-            self.assertNotIn("./actions/setup-rust-toolchain", body)
-            self.assertIn('build-from-source: "true"', body)
-            self.assertIn("fetch-preview-binary.sh", body)
+        sign_cold_body = job_body("linux_sign_action_cold")
+        self.assertNotIn("./actions/setup-rust-toolchain", sign_cold_body)
+        self.assertIn('build-from-source: "true"', sign_cold_body)
+        self.assertIn("fetch-preview-binary.sh", sign_cold_body)
+
+        verify_cold_body = job_body("linux_verify_proof_action_cold")
+        self.assertIn("needs: [scope]", verify_cold_body)
+        self.assertNotIn("./actions/setup-rust-toolchain", verify_cold_body)
+        self.assertNotIn("sccache", verify_cold_body)
+        self.assertNotIn("aws-lc-prefix", verify_cold_body)
+        self.assertNotIn("./actions/cargo-registry-cache", verify_cold_body)
+        self.assertIn('cache: "false"', verify_cold_body)
+        self.assertIn('build-from-source: "true"', verify_cold_body)
+        self.assertIn("fetch-preview-binary.sh", verify_cold_body)
+
+        sign_cold_body = job_body("linux_sign_action_cold")
+        self.assertIn("needs: [scope]", sign_cold_body)
+        self.assertNotIn("sign-action-cold-fixtures", sign_cold_body)
+        self.assertIn("crates/pqvcs-kernel/vectors/onramp/secret-key-rfc-composite.txt", sign_cold_body)
+        self.assertIn('rm -rf "$stage" "$RUNNER_TEMP/pqvcs-sign-target"', sign_cold_body)
+        self.assertLess(
+            sign_cold_body.index("id: sign_source"),
+            sign_cold_body.index("id: sign_binary"),
+        )
 
         linux_body = job_body("linux")
         self.assertIn("linux_sign_action_cold", linux_body)
