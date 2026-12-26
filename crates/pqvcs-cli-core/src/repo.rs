@@ -358,6 +358,7 @@ impl Repo {
             check_file_owner(&config_path, &config_file, &config_meta, &mut check_owner)?;
 
             let lock_path = dir.join("lock");
+            // Self-heal a missing `.ord/lock` safely while preserving ownership and symlink checks.
             let lock_file =
                 lock::open_or_create_lock_file(&dir, &lock_path, lock_access, &mut check_owner)?;
 
