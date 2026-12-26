@@ -171,7 +171,7 @@ fn doctor_detects_all_seven_orphan_classes_and_never_mutates_ord() {
             id: ChangeId::random().unwrap(),
             parents: vec![view.working_copy.clone()],
             predecessors: Vec::new(),
-            tree: rescue_tree_id,
+            tree: rescue_tree_id.clone(),
             description: b"parked commit".to_vec(),
             time: now,
         };
@@ -192,7 +192,7 @@ fn doctor_detects_all_seven_orphan_classes_and_never_mutates_ord() {
         .unwrap();
 
         // Class 4: Interrupted checkout marker (`.ord/checkout-pending`).
-        fs::write(checkout::marker_path(&repo), b"pending").unwrap();
+        checkout::begin(&repo, &rescue_tree_id, &rescue_tree_id).unwrap();
 
         // Class 5: Interrupted Git export marker (`.ord/git/export-pending`).
         let git_meta = repo.dir().join("git");

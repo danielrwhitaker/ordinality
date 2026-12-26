@@ -15,3 +15,6 @@ pqvcs-server-error.workspace = true
 pqvcs-server-foundation.workspace = true
 pqvcs-server-identity.workspace = true
 pqvcs-wire.workspace = true
+
+[lints]
+workspace = true

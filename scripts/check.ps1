@@ -204,7 +204,6 @@ $hadOrdFmtParityRcPath = Test-Path Env:ORD_FMT_PARITY_RC_PATH
 $originalOrdFmtParityRcPath = $env:ORD_FMT_PARITY_RC_PATH
 $offlineProbeReceiptPath = $null
 $startedSccache = $false
-$staticJobs = @()
 $staticTmpDir = $null
 $workerPool = $null
 $workerHandles = $null
@@ -1824,6 +1823,7 @@ try {
             }
         }
 
+        $workerSkipNamingGuard = ($env:ORD_WORKER_SKIP_NAMING_GUARD -eq "1")
         $workerRunStatic = -not ($workerScoped -and $workerExistingFiles.Count -eq 0)
         if (-not $workerRunStatic) {
             Write-Host "==> static checks (skipped; no existing changed files)" -ForegroundColor Cyan
@@ -1902,38 +1902,42 @@ try {
                 $wildcardArgs = if ($workerScoped) { $workerWildcardFiles.ToArray() } else { @() }
 
                 $prefix = Join-Path $staticTmpDir "fmt"
-                $workerOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 7; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check_fmt.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "legacy_names"
-                $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix })
-                $workerExecSpecs.Add(@{ Weight = 4; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/naming-guard.py") + $existingArgs) })
+                if ($workerSkipNamingGuard) {
+                    $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix; Skipped = $true })
+                } else {
+                    $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix; Skipped = $false })
+                    $workerExecSpecs.Add(@{ Weight = 4; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/naming-guard.py") + $existingArgs) })
+                }
 
                 $prefix = Join-Path $staticTmpDir "no_path_attrs"
-                $workerOrderedSteps.Add(@{ Name = "no #[path] attributes"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "no #[path] attributes"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-no-path-attrs.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "cli_mldsa_cfg"
-                $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-cli-mldsa-cfg.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "file_size_ratchet"
-                $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 3; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-file-size-ratchet.py", "--check-slack") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "visibility_ratchet"
-                $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 9; Prefix = $prefix; Exe = $pythonCommand; Args = @("scripts/check-visibility-ratchet.py") })
 
                 if (-not $workerScoped -or $wildcardArgs.Count -gt 0) {
                     $prefix = Join-Path $staticTmpDir "wildcard_reexports"
-                    $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix })
+                    $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix; Skipped = $false })
                     $workerExecSpecs.Add(@{ Weight = 5; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-wildcard-reexports.py") + $wildcardArgs) })
                 }
             }
             if ($workerRunFirewall) {
                 $prefix = Join-Path $staticTmpDir "firewall"
-                $workerOrderedSteps.Add(@{ Name = "locked dependency qualification and build firewall"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "locked dependency qualification and build firewall"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 1; Prefix = $prefix; Exe = $workerFirewallExe; Args = @("--metadata-path", $workerMetadataPath, ".") })
             }
 
@@ -2022,6 +2026,10 @@ try {
 
             $bgExit = 0
             foreach ($st in $workerOrderedSteps) {
+                if ($st.Skipped) {
+                    Write-Host "==> $($st.Name) (skipped; already verified by pre-push)" -ForegroundColor Cyan
+                    continue
+                }
                 $stepExit = Write-BgStepResult $st.Name $st.Prefix
                 if ($stepExit -ne 0) {
                     $bgExit = $stepExit
@@ -2037,9 +2045,7 @@ try {
             if ($bgExit -ne 0) {
                 exit $bgExit
             }
-            if ($workerPoolFailed) {
-                exit 1
-            }
+            if ($workerPoolFailed) { exit 1 }
         } elseif ($workerClippyExit -ne 0) {
             exit $workerClippyExit
         }
@@ -2928,12 +2934,6 @@ try {
             }
         } catch {
             Write-Warning "Could not stop the sccache server started by this check."
-        }
-    }
-    foreach ($job in $staticJobs) {
-        if ($null -ne $job) {
-            Stop-Job -Job $job -ErrorAction SilentlyContinue
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
         }
     }
     Stop-RunspacePoolHandles $workerPool $workerHandles
