@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import os
 import subprocess
@@ -13,18 +12,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts import m8_check as m8
+
 REPO = Path(__file__).resolve().parents[2]
 CHECK_PATH = REPO / "scripts" / "m8-check.py"
 REGISTRY_PATH = REPO / "docs" / "m8" / "qualification-case-registry.json"
 SCHEMA_PATH = REPO / "docs" / "m8" / "qualification-evidence-schema.json"
 CONTRACT_PATH = REPO / "docs" / "m8" / "disposable-topology-contract.md"
 TASKS_PATH = REPO / "docs" / "m8" / "tasks.md"
-
-spec = importlib.util.spec_from_file_location("m8_check", CHECK_PATH)
-if spec is None or spec.loader is None:
-    raise RuntimeError("cannot load scripts/m8-check.py")
-m8 = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m8)
 
 
 def digest(label: str) -> str:

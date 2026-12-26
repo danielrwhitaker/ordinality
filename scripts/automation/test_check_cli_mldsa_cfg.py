@@ -1,11 +1,12 @@
 import contextlib
-import importlib.util
 import io
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from scripts import check_cli_mldsa_cfg as GUARD_MODULE
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD_SCRIPT = ROOT / "scripts" / "check-cli-mldsa-cfg.py"
@@ -24,18 +25,6 @@ CLI_CRATES = (
     "pqvcs-cli-mutate",
     "pqvcs-cli",
 )
-
-
-def _load_guard_module():
-    spec = importlib.util.spec_from_file_location("check_cli_mldsa_cfg", GUARD_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-GUARD_MODULE = _load_guard_module()
 
 
 class CheckCliMldsaCfgTest(unittest.TestCase):

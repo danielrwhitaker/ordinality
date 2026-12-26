@@ -4,7 +4,6 @@ age-bounded sccache-gha cache pruning, and single-pass nextest archiving."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -35,22 +34,16 @@ def _parse_kv(text: str) -> dict[str, str]:
     return out
 
 
+from scripts import ci_scope_graph as _ci_scope_graph
+from scripts import prune_gha_target_caches as _prune_gha_target_caches
+
+
 def _load_prune_gha_module():
-    spec = importlib.util.spec_from_file_location("prune_gha_target_caches_test_mod", PRUNE_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    return _prune_gha_target_caches
 
 
 def _load_ci_scope_graph_module():
-    spec = importlib.util.spec_from_file_location("ci_scope_graph_test_mod", GRAPH_HELPER)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    return _ci_scope_graph
 
 
 class GhaSccacheProbeAndActionTest(unittest.TestCase):

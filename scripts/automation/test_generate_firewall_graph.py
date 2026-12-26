@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -23,16 +22,12 @@ try:
 except ModuleNotFoundError:
     from harness_helpers import write_stub_binary as _write_stub_binary
 
+from scripts import generate_firewall_graph as MOD
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "generate-firewall-graph.py"
 CHECK_SH = REPO_ROOT / "scripts" / "check.sh"
 CHECK_PS1 = REPO_ROOT / "scripts" / "check.ps1"
-
-SPEC = importlib.util.spec_from_file_location("generate_firewall_graph", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-MOD = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = MOD
-SPEC.loader.exec_module(MOD)
 
 
 def _completed(

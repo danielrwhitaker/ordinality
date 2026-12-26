@@ -106,10 +106,10 @@ class PreCommitHooksTest(
 
         # Passing m8-lab edit runs m8-lab tests and skips Cargo.
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(2 + 2, 4)\n",
         )
-        git(self.repo, "add", "scripts/m8-lab/test_sample.py")
+        git(self.repo, "add", "scripts/m8_lab/test_sample.py")
         passed = self.run_hook(".githooks/pre-commit", env)
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         self.assertNotIn("automation unit tests", passed.stdout)
@@ -119,10 +119,10 @@ class PreCommitHooksTest(
 
         # Failing m8-lab test fails pre-commit and skips Cargo.
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_broken_m8_lab_case(self):\n        self.assertEqual(1, 2)\n",
         )
-        git(self.repo, "add", "scripts/m8-lab/test_sample.py")
+        git(self.repo, "add", "scripts/m8_lab/test_sample.py")
         failed = self.run_hook(".githooks/pre-commit", env)
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("FAILED [pre-commit]: M8 lab unit tests", failed.stderr)

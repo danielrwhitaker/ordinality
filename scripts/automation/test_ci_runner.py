@@ -1,5 +1,4 @@
 import datetime
-import importlib.util
 import io
 import os
 import re
@@ -653,15 +652,7 @@ exit 0
         )
 
 
-def _load_runner_staleness():
-    spec = importlib.util.spec_from_file_location("runner_staleness", RUNNER_STALENESS)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-RS = _load_runner_staleness()
+from scripts import ci_runner_staleness as RS
 
 
 def _utc(year: int, month: int, day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime.datetime:

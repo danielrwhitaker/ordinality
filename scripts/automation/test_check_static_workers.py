@@ -298,8 +298,8 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             f"unexpected scripts/automation unittest run in --ci-static: {records}",
         )
         self.assertFalse(
-            any("scripts/m8-lab" in " ".join(r["args"]) and "unittest" in r["args"] for r in records),
-            f"unexpected scripts/m8-lab unittest run in --ci-static: {records}",
+            any("scripts/m8_lab" in " ".join(r["args"]) and "unittest" in r["args"] for r in records),
+            f"unexpected scripts/m8_lab unittest run in --ci-static: {records}",
         )
         fmt_records = [r for r in records if r["args"][:1] == ["scripts/check_fmt.py"]]
         self.assertEqual(len(fmt_records), 1, fmt_records)
@@ -909,7 +909,6 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Linux CI lane E5 checks passed.", proc.stdout)
         self.assertNotIn("==> cargo test --doc", proc.stdout)
-
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
         for flag in ("--profile", "ci", "--e5-only", "--archive-file", "--extract-to"):
             self.assertIn(flag, adapter_args)

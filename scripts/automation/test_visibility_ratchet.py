@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import tempfile
@@ -10,20 +9,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from scripts import check_visibility_ratchet as MOD
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "check-visibility-ratchet.py"
 
 
 def _load_module():
-    spec = importlib.util.spec_from_file_location("check_visibility_ratchet", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-MOD = _load_module()
+    return MOD
 
 
 def _write(path: Path, content: str) -> None:

@@ -134,7 +134,7 @@ class GitHooksGuardsTest(GitHooksTestBase):
         for action_pin_path in ("actions/sign/action.yaml", "scripts/check-action-pins.py"):
             self.assertEqual(classify(f"{action_pin_path}\n")["action_pins"], "true")
         self.assertEqual(classify("scripts/automation/test_githooks.py\n"), flags("automation"))
-        for m8_lab_path in ("scripts/m8-lab/m8_lab.py", "scripts/m8-lab/test_m8_lab.py"):
+        for m8_lab_path in ("scripts/m8_lab/m8_lab.py", "scripts/m8_lab/test_m8_lab.py"):
             self.assertEqual(classify(f"{m8_lab_path}\n"), flags("m8_lab"))
         for ci_runner_path in (
             "scripts/ci-runner/Containerfile",

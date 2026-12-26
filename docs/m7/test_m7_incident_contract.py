@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import importlib.util
 import io
 import json
 import os
@@ -13,18 +12,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from scripts import m7_incident_contract as ORACLE
+from scripts import m7_qualify as M7Q
+
 REPO = Path(__file__).resolve().parents[2]
 ORACLE_PATH = REPO / "scripts" / "m7_incident_contract.py"
-RUNNER_PATH = REPO / "scripts" / "m7-qualify.py"
-SPEC = importlib.util.spec_from_file_location("m7_incident_contract", ORACLE_PATH)
-assert SPEC is not None and SPEC.loader is not None
-ORACLE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(ORACLE)
-
-RUNNER_SPEC = importlib.util.spec_from_file_location("m7_qualify_incident", RUNNER_PATH)
-assert RUNNER_SPEC is not None and RUNNER_SPEC.loader is not None
-M7Q = importlib.util.module_from_spec(RUNNER_SPEC)
-RUNNER_SPEC.loader.exec_module(M7Q)
 
 
 class IncidentContractOracleTests(unittest.TestCase):

@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 
+from scripts import diff_pe_summary as DIFF_PE
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = ROOT / "scripts" / "diff-pe-summary.py"
-
-SPEC = importlib.util.spec_from_file_location("diff_pe_summary", SCRIPT_PATH)
-assert SPEC is not None and SPEC.loader is not None
-DIFF_PE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(DIFF_PE)
 
 
 SAMPLE_PE_A = """\

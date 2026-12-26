@@ -552,14 +552,8 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         for sidecar_manifest in ("sidecars/sentry-telemetry/Cargo.toml", "sidecars/sentry-telemetry/Cargo.lock"):
             with self.subTest(sidecar_manifest=sidecar_manifest):
                 out = self.run_classify_stdin(f"{sidecar_manifest}\n", mode="check", include_metadata=True)
-                self.assertEqual(
-                    {k: out[k] for k in ("sentry_sidecar", "docs_static", "deps", "rust", "linux_rust", "windows_rust", "macos_rust", "tier")},
-                    {"sentry_sidecar": "true", "docs_static": "true", "deps": "false", "rust": "false", "linux_rust": "false", "windows_rust": "false", "macos_rust": "false", "tier": "docs"},
-                )
-                self.assertEqual(
-                    self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", sidecar_manifest]),
-                    {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
-                )
+                self.assertEqual({k: out[k] for k in ("sentry_sidecar", "docs_static", "deps", "rust", "linux_rust", "windows_rust", "macos_rust", "tier")}, {"sentry_sidecar": "true", "docs_static": "true", "deps": "false", "rust": "false", "linux_rust": "false", "windows_rust": "false", "macos_rust": "false", "tier": "docs"})
+                self.assertEqual(self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", sidecar_manifest]), {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"})
 
         # Verify GHA check mode emits static_scripts=true on static-script-only and mixed PR diffs.
         repo, base = self._workspace_template_repo, self._workspace_base_sha
@@ -569,12 +563,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
             ("sidecar_cargo", {"sentry_sidecar": "true", "docs_static": "true", "rust": "false", "linux_rust": "false", "windows_rust": "false", "macos_rust": "false", "fault": "false", "no_default": "false", "e5": "false", "doctest": "false"}),
         ):
             with self.subTest(gha_pr=pr_key):
-                gha = self.run_gha_mode(
-                    repo,
-                    {"EVENT_NAME": "pull_request", "BASE_SHA": base, "HEAD_SHA": self._workspace_pr_shas[pr_key]},
-                    mode="check",
-                    include_metadata=True,
-                )
+                gha = self.run_gha_mode(repo, {"EVENT_NAME": "pull_request", "BASE_SHA": base, "HEAD_SHA": self._workspace_pr_shas[pr_key]}, mode="check", include_metadata=True)
                 self.assertEqual({k: gha[k] for k in expected}, expected)
 
     def test_tracked_non_crate_files_allowlist_parity(self) -> None:

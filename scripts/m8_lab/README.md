@@ -1,4 +1,4 @@
-# M8 Disposable Local Lab (`scripts/m8-lab`)
+# M8 Disposable Local Lab (`scripts/m8_lab`)
 
 Self-contained, out-of-harness helper for bootstrapping a disposable local W3
 topology and generating a nonsecret `ORD_M7_TEST_PROFILE` JSON file for the
@@ -30,7 +30,7 @@ identities (`SVC-HOSTED-01`, `STORE-PG-01`, `BACKUP-CUSTODY-01`,
 `WITNESS-OP-01..04`, `TELEMETRY-01`).
 
 ```sh
-python3 scripts/m8-lab/m8_lab.py init --lab-dir "$TMPDIR/pqvcs-m8-lab"
+python3 scripts/m8_lab/m8_lab.py init --lab-dir "$TMPDIR/pqvcs-m8-lab"
 ```
 
 Optional flags:
@@ -49,7 +49,7 @@ the M7/M8 overlay rules (loopback-only IP literals, distinct ports, distinct
 4-dimension independence domains, and zero secret-shaped fields).
 
 ```sh
-python3 scripts/m8-lab/m8_lab.py validate "$TMPDIR/pqvcs-m8-lab/profile.json"
+python3 scripts/m8_lab/m8_lab.py validate "$TMPDIR/pqvcs-m8-lab/profile.json"
 ```
 
 ### `up` / `down`
@@ -59,13 +59,13 @@ Starts or stops local service daemons with PID tracking under
 binaries or Docker (when `--with-docker-pg` is passed) are missing.
 
 ```sh
-python3 scripts/m8-lab/m8_lab.py up --lab-dir "$TMPDIR/pqvcs-m8-lab" --bin-dir target/release
-python3 scripts/m8-lab/m8_lab.py up --lab-dir "$TMPDIR/pqvcs-m8-lab" --bin-dir target/release --with-docker-pg
-python3 scripts/m8-lab/m8_lab.py down --lab-dir "$TMPDIR/pqvcs-m8-lab"
+python3 scripts/m8_lab/m8_lab.py up --lab-dir "$TMPDIR/pqvcs-m8-lab" --bin-dir target/release
+python3 scripts/m8_lab/m8_lab.py up --lab-dir "$TMPDIR/pqvcs-m8-lab" --bin-dir target/release --with-docker-pg
+python3 scripts/m8_lab/m8_lab.py down --lab-dir "$TMPDIR/pqvcs-m8-lab"
 ```
 
 ## Tests
 
 ```sh
-python3 -m unittest scripts/m8-lab/test_m8_lab.py
+python3 -m unittest scripts/m8_lab/test_m8_lab.py
 ```

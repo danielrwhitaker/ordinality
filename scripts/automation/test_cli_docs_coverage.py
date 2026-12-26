@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+
+from scripts import check_cli_docs_coverage as _check_cli_docs_coverage
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = ROOT / "scripts" / "check-cli-docs-coverage.py"
 
 
 def load_module():
-    spec = importlib.util.spec_from_file_location("check_cli_docs_coverage", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return _check_cli_docs_coverage
 
 
 def make_readme(

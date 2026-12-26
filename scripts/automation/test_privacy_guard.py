@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import os
 import shutil
@@ -31,15 +30,11 @@ BAD_GMAIL_UPPER = "Person.Name@" + "GMAIL.COM"
 BAD_GMAIL_MIXED = "Person.Name@" + "GmAiL.CoM"
 
 
+from scripts import privacy_guard as PG
+
+
 def load_module():
-    spec = importlib.util.spec_from_file_location("privacy_guard", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-PG = load_module()
+    return PG
 
 
 class PrivacyGuardUnitTest(unittest.TestCase):

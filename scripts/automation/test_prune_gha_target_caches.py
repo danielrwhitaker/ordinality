@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import json
 import os
@@ -17,22 +16,14 @@ try:
 except ModuleNotFoundError:
     from harness_helpers import write_executable
 
+from scripts import prune_gha_target_caches as _prune_gha_target_caches
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "prune-gha-target-caches.py"
-_PRUNE_GHA_MODULE = None
 
 
 def _load_prune_gha_module():
-    global _PRUNE_GHA_MODULE
-    if _PRUNE_GHA_MODULE is not None:
-        return _PRUNE_GHA_MODULE
-    spec = importlib.util.spec_from_file_location("prune_gha_target_caches_mod", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    _PRUNE_GHA_MODULE = module
-    return module
+    return _prune_gha_target_caches
 
 
 class PruneGhaTargetCachesTest(unittest.TestCase):

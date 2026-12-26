@@ -118,7 +118,7 @@ class PrePushHooksTest(PrePushBinaryReplayHooksMixin, ParallelPrePushHooksMixin,
 
         # Restore automation test and verify standalone m8-lab-only push passes and fails without check.sh.
         restored_sha = commit("scripts/automation/test_sample.py", auto_ok, "restore automation test")
-        m8_lab_sha = commit("scripts/m8-lab/test_sample.py", m8_ok, "update m8-lab test")
+        m8_lab_sha = commit("scripts/m8_lab/test_sample.py", m8_ok, "update m8-lab test")
         res_m8_lab = push(m8_lab_sha, restored_sha)
         self.assertEqual(res_m8_lab.returncode, 0, res_m8_lab.stdout + res_m8_lab.stderr)
         self.assertNotIn("automation unit tests", res_m8_lab.stdout)
@@ -127,7 +127,7 @@ class PrePushHooksTest(PrePushBinaryReplayHooksMixin, ParallelPrePushHooksMixin,
         self.assertIn("skipping full check suite", res_m8_lab.stdout)
         self.assertFalse(check_log.exists())
 
-        bad_m8_lab_sha = commit("scripts/m8-lab/test_sample.py", m8_fail, "break m8-lab test")
+        bad_m8_lab_sha = commit("scripts/m8_lab/test_sample.py", m8_fail, "break m8-lab test")
         res_bad_m8_lab = push(bad_m8_lab_sha, m8_lab_sha)
         self.assertNotEqual(res_bad_m8_lab.returncode, 0)
         self.assertIn("FAILED [pre-push]: M8 lab unit tests", res_bad_m8_lab.stderr)

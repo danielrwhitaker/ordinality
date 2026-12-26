@@ -243,7 +243,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         pr_cases = (
             ("docs-only-auto", "README.md", "docs update\n", "false", "false"),
             ("auto-only", "scripts/automation/dummy.py", "# automation\n", "true", "false"),
-            ("m8-lab-only", "scripts/m8-lab/m8_lab.py", "# m8 lab\n", "false", "true"),
+            ("m8-lab-only", "scripts/m8_lab/m8_lab.py", "# m8 lab\n", "false", "true"),
         )
         last_head = base
         for branch, rel_path, content, exp_auto, exp_m8 in pr_cases:
@@ -328,7 +328,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         m8_lab_lines = auto_step_lines("Test M8 lab harness")
         self.assertIn("if: needs.scope.outputs.m8_lab == 'true'", m8_lab_lines)
         self.assertIn(
-            "run: python3 -m unittest discover -s scripts/m8-lab -p 'test_*.py'",
+            "run: python3 -m unittest discover -s scripts/m8_lab -p 'test_*.py'",
             m8_lab_lines,
         )
 

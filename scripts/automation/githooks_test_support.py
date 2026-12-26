@@ -178,6 +178,10 @@ def copy_hook_support_into(
         if use_real:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
+            impl_name = Path(relative).stem.replace("-", "_") + ".py"
+            impl_source = (ROOT / relative).with_name(impl_name)
+            if impl_source != (ROOT / relative) and impl_source.is_file():
+                shutil.copy2(impl_source, target.with_name(impl_name))
         else:
             write_text(target, "# no-op test stub\n")
 
@@ -186,10 +190,10 @@ def copy_hook_support_into(
         "import unittest\n\n\nclass StubDocHonestyTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
     )
 
-    write_text(repo / "scripts" / "m8-lab" / ".gitkeep", "")
+    write_text(repo / "scripts" / "m8_lab" / ".gitkeep", "")
     if real_m8_lab:
         write_text(
-            repo / "scripts" / "m8-lab" / "test_sample.py",
+            repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
         )
 
@@ -443,17 +447,17 @@ class GitHooksTestBase(unittest.TestCase):
         shutil.copytree(self._template_hook_repo, self.repo, dirs_exist_ok=True)
         if real_privacy_guard or real_naming_guard:
             shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
-        for relative, use_real in (
-            ("scripts/privacy-guard.py", real_privacy_guard),
-            ("scripts/naming-guard.py", real_naming_guard),
-            ("scripts/check-action-pins.py", real_action_pins),
-            ("scripts/automation/run_tests.py", real_automation_runner),
+        for rels, use_real in (
+            (("scripts/privacy-guard.py", "scripts/privacy_guard.py"), real_privacy_guard),
+            (("scripts/naming-guard.py", "scripts/naming_guard.py"), real_naming_guard),
+            (("scripts/check-action-pins.py", "scripts/check_action_pins.py"), real_action_pins),
+            (("scripts/automation/run_tests.py",), real_automation_runner),
         ):
-            if use_real:
+            for relative in rels if use_real else ():
                 shutil.copy2(ROOT / relative, self.repo / relative)
         if real_m8_lab:
             write_text(
-                self.repo / "scripts" / "m8-lab" / "test_sample.py",
+                self.repo / "scripts" / "m8_lab" / "test_sample.py",
                 "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
             )
         if cargo_env_fails:
@@ -480,3 +484,4 @@ class GitHooksTestBase(unittest.TestCase):
     def install_real_privacy_guard(self):
         shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
         shutil.copy2(ROOT / "scripts" / "privacy-guard.py", self.repo / "scripts" / "privacy-guard.py")
+        shutil.copy2(ROOT / "scripts" / "privacy_guard.py", self.repo / "scripts" / "privacy_guard.py")

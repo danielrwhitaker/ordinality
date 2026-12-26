@@ -2,24 +2,20 @@
 
 from __future__ import annotations
 
-import importlib.util
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from scripts import check_no_path_attrs as _check_no_path_attrs
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "check-no-path-attrs.py"
 
 
 def load_checker_module():
-    spec = importlib.util.spec_from_file_location("check_no_path_attrs", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _check_no_path_attrs
 
 
 class CheckNoPathAttrsTests(unittest.TestCase):

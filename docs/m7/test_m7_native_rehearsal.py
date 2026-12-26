@@ -3,22 +3,16 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import unittest
 from pathlib import Path
 
+from scripts import m7_native_rehearsal as harness
+
 REPO = Path(__file__).resolve().parents[2]
 HARNESS_PATH = REPO / "scripts" / "m7-native-rehearsal.py"
 MANIFEST_PATH = REPO / "docs" / "m7" / "qualification-case-manifest.json"
-
-spec = importlib.util.spec_from_file_location("m7_native_rehearsal", HARNESS_PATH)
-if spec is None or spec.loader is None:
-    raise RuntimeError("cannot load scripts/m7-native-rehearsal.py")
-harness = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = harness
-spec.loader.exec_module(harness)
 
 
 def manifest_native_cases() -> dict[str, dict]:
@@ -81,7 +75,7 @@ class NativeRehearsalContractTests(unittest.TestCase):
         cases = {case.case_id: case for case in harness.rehearsal_cases("windows", "runner", Path("/tmp/unused-m7-native-archive"))}
         probe_steps = [step for step in cases["M7Q-NATIVE-WINDOWS-001"].steps if step.validator == "offline-probe"]
         self.assertEqual(len(probe_steps), 1)
-        text = HARNESS_PATH.read_text(encoding="utf-8")
+        text = (REPO / "scripts" / "m7_native_rehearsal.py").read_text(encoding="utf-8")
         self.assertIn("windows-appcontainer", text)
         self.assertIn("linux-unshare-user-net", text)
         self.assertIn("cannot collect", text)

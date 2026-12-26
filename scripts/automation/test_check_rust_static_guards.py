@@ -1,24 +1,14 @@
-import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from scripts import check_no_path_attrs as NO_PATH
+from scripts import check_wildcard_reexports as WILDCARD
+
 ROOT = Path(__file__).resolve().parents[2]
 NO_PATH_SCRIPT = ROOT / "scripts" / "check-no-path-attrs.py"
 WILDCARD_SCRIPT = ROOT / "scripts" / "check-wildcard-reexports.py"
-
-
-def _load_module(name: str, script_path: Path):
-    spec = importlib.util.spec_from_file_location(name, script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-NO_PATH = _load_module("check_no_path_attrs", NO_PATH_SCRIPT)
-WILDCARD = _load_module("check_wildcard_reexports", WILDCARD_SCRIPT)
 
 
 def _write_rs(root: Path, rel: str, content: str) -> Path:

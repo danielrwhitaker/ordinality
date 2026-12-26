@@ -1202,8 +1202,8 @@
       "path": "docs/m7/test_m7_qualify.py",
       "role": "replay-oracle",
       "required": true,
-      "bytes": 52927,
-      "sha384": "sha384:728e97c629f540a58a324b478037185b896ba2f46a35b2cd58525ba4958eebf13f4a29468126f73e620020cac5781cf7",
+      "bytes": 52697,
+      "sha384": "sha384:e14eaa248cf4c4c8a044246c5b0633934e59b9ad89255047c31e2a6da7fcfd7f71081eeab84d80dcfbdb2f577768db87",
       "notes": "hash-pinned implementation or test entry point of a legacy replay oracle"
     },
     {
@@ -1211,8 +1211,8 @@
       "path": "scripts/m7-qualify.py",
       "role": "replay-oracle",
       "required": true,
-      "bytes": 157362,
-      "sha384": "sha384:501cd39935685623640fee222c307dcdf634ffdda3df60fd9fd199fe789aef6ea45e139c0c03d38f8651c27aa8d35cb7",
+      "bytes": 273,
+      "sha384": "sha384:496fe5adcb8863f773d4301ce5b89c48449b49660fc4966984e388fb683a0e28538df5def329f0cf8742283858152bbb",
       "notes": "hash-pinned implementation or test entry point of a legacy replay oracle"
     },
     {

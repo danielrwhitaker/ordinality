@@ -25,7 +25,7 @@ class CheckStaticWorkersContractMixin:
         self.assertNotIn("automation_tests", ci_static_block)
         self.assertNotIn("discover -s scripts/automation", ci_static_block)
         self.assertNotIn("m8_lab", ci_static_block)
-        self.assertNotIn("discover -s scripts/m8-lab", ci_static_block)
+        self.assertNotIn("discover -s scripts/m8_lab", ci_static_block)
 
         # Snapshot drift check must remain in --ci-static.
         self.assertIn("$static_tmp/snapshot_drift", ci_static_block)
@@ -103,7 +103,7 @@ class CheckStaticWorkersContractMixin:
             local_tail_block,
         )
         self.assertIn(
-            'bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8-lab -p \'test_*.py\'',
+            'bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8_lab -p \'test_*.py\'',
             local_tail_block,
         )
         self.assertIn(
@@ -138,7 +138,7 @@ class CheckStaticWorkersContractMixin:
             "pqvcs-build-firewall",
             "CreateRunspacePool",
             "Start-Job",
-            "scripts/m8-lab",
+            "scripts/m8_lab",
             "scripts/naming-guard.py",
             "docs/m9",
         ):

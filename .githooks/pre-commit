@@ -346,7 +346,7 @@ if [ "$action_pins" = "true" ] || [ "$automation" = "true" ] || [ "$m8_lab" = "t
             pre_commit_bg_pids="$pre_commit_bg_pids $pid_automation"
         fi
         if [ "$m8_lab" = "true" ]; then
-            run_bg_step "$pre_commit_tmp/m8_lab" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8-lab -p 'test_*.py' &
+            run_bg_step "$pre_commit_tmp/m8_lab" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8_lab -p 'test_*.py' &
             pid_m8_lab=$!
             pre_commit_bg_pids="$pre_commit_bg_pids $pid_m8_lab"
         fi
@@ -402,7 +402,7 @@ if [ "$action_pins" = "true" ] || [ "$automation" = "true" ] || [ "$m8_lab" = "t
             fi
         fi
         if [ "$m8_lab" = "true" ]; then
-            step "M8 lab unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
+            step "M8 lab unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8_lab -p 'test_*.py'
         fi
     fi
     if [ "$binary_replay" = "true" ] && has_existing_binary_replay_files; then

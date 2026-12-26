@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/m8-lab/m8_lab.py."""
+"""Unit tests for scripts/m8_lab/m8_lab.py."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlparse
 
-LAB_DIR = Path(__file__).resolve().parent
+from scripts.m8_lab import m8_lab
 
-import m8_lab
+LAB_DIR = Path(__file__).resolve().parent
 
 HOME_PATH_PATTERNS = (
     re.compile(r"/home/[A-Za-z0-9._-]+"),
