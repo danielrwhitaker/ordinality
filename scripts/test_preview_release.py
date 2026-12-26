@@ -301,23 +301,18 @@ class PreviewReleaseContractTests(unittest.TestCase):
         self.assertIn("fetch-preview-binary.sh", sign_cold_body)
 
         verify_cold_body = job_body("linux_verify_proof_action_cold")
+        self.assertIn("needs: [scope]", verify_cold_body)
         self.assertNotIn("./actions/setup-rust-toolchain", verify_cold_body)
+        self.assertNotIn("sccache", verify_cold_body)
+        self.assertNotIn("aws-lc-prefix", verify_cold_body)
+        self.assertNotIn("./actions/cargo-registry-cache", verify_cold_body)
+        self.assertIn('cache: "false"', verify_cold_body)
+        self.assertIn('build-from-source: "true"', verify_cold_body)
         self.assertIn("fetch-preview-binary.sh", verify_cold_body)
-        self.assertNotIn('build-from-source: "true"', verify_cold_body)
-
-        verify_cold_source_body = job_body("linux_verify_proof_action_cold_source")
-        self.assertIn("needs: [scope]", verify_cold_source_body)
-        self.assertNotIn("./actions/setup-rust-toolchain", verify_cold_source_body)
-        self.assertNotIn("sccache", verify_cold_source_body)
-        self.assertNotIn("aws-lc-prefix", verify_cold_source_body)
-        self.assertNotIn("./actions/cargo-registry-cache", verify_cold_source_body)
-        self.assertIn('cache: "false"', verify_cold_source_body)
-        self.assertIn('build-from-source: "true"', verify_cold_source_body)
 
         linux_body = job_body("linux")
         self.assertIn("linux_sign_action_cold", linux_body)
         self.assertIn("linux_verify_proof_action_cold", linux_body)
-        self.assertIn("linux_verify_proof_action_cold_source", linux_body)
 
     def test_starter_workflows_and_docs_have_no_placeholder_shas(self) -> None:
         targets = (

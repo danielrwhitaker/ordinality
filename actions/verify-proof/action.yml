@@ -175,7 +175,8 @@ runs:
             crates/pqvcs-wire \
             crates/pqvcs-wire-proofs \
             crates/pqvcs-server-error \
-            -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) \
+            \( \( -path 'crates/*/tests' -o -path 'crates/*/benches' -o -path 'crates/*/examples' \) -a ! -path 'crates/*/src/*' \) -prune -o \
+            -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) -print \
             | LC_ALL=C sort \
             | xargs sha256sum \
             | sha256sum \
