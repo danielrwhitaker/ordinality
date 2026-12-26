@@ -212,6 +212,8 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
     let idx = super::open_index_read_only(&repo)?;
     let warn = |r: &Repo| warn_unreadable_key(r, ctx);
     let mut listing = Listing::open_with_presentation(&repo, &idx, warn, ctx.presentation())?;
+    // Share `.ord/git/config` and (for revision listings) the read-only Git
+    // mapping across the staleness check and rendering; skip decoding for `--ops`.
     if let Ok(Some(bridge)) = colocate::read_config(&repo) {
         let mapping = (!args.ops && !idx.git_sync_entries().is_empty())
             .then(|| listing.ensure_git_mapping_with_format(Some(bridge.object_format)))
