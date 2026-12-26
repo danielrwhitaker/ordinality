@@ -7,6 +7,7 @@
 //! intent-to-add entries, or malformed data) return `None` so callers fall back
 //! to Git.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,12 +17,30 @@ use pqvcs_kernel::git::{
 };
 
 use crate::git::binary::Git;
-use crate::git::objects::{parse_tree, read_loose_stored_object, tree_body, CatFile, GitTreeEntry};
+use crate::git::objects::{parse_tree, tree_body, CatFile, GitTreeEntry};
 
 use super::{empty_tree, IndexSnapshot, ResetTarget};
 
 /// Maximum directory nesting depth handled in process before falling back to Git.
 const MAX_TREE_DEPTH: usize = 256;
+
+#[cfg(debug_assertions)]
+std::thread_local! {
+    static DIRC_OBJECT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(debug_assertions)]
+fn record_dirc_object_read() {
+    DIRC_OBJECT_READS.with(|count| count.set(count.get().saturating_add(1)));
+}
+
+/// Resets and returns the number of Git object reads performed by
+/// [`build_replacement_index`] on the current thread.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn take_dirc_object_read_count() -> usize {
+    DIRC_OBJECT_READS.with(|count| count.replace(0))
+}
 
 /// Cached filesystem stat metadata stored in a DIRC v2/v3 index entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -560,17 +579,110 @@ fn hash_tree_node(format: ObjectFormat, node: &TreeNode, depth: usize) -> Option
     Some(git_object_id(format, GitObjectType::Tree, &body))
 }
 
+fn is_clean_prior_entry(entry: &DircEntryRef<'_>) -> bool {
+    entry.stage == 0 && !entry.assume_valid && !entry.skip_worktree && !entry.intent_to_add
+}
+
+fn is_prunable_prior_entry(entry: &DircEntryRef<'_>) -> bool {
+    is_clean_prior_entry(entry)
+        && is_valid_index_leaf_mode(entry.mode)
+        && entry.path.iter().filter(|&&b| b == b'/').count() <= MAX_TREE_DEPTH
+}
+
+fn prior_entries_strictly_sorted(entries: &[DircEntryRef<'_>]) -> bool {
+    entries.windows(2).all(|pair| {
+        matches!(
+            (pair.first(), pair.get(1)),
+            (Some(left), Some(right)) if left.path < right.path
+        )
+    })
+}
+
+fn is_git_tree_strictly_sorted(entries: &[GitTreeEntry]) -> bool {
+    entries.windows(2).all(|pair| {
+        matches!(
+            (pair.first(), pair.get(1)),
+            (Some(left), Some(right)) if left.cmp_tree_order(right) == Ordering::Less
+        )
+    })
+}
+
+fn prior_dir_slice<'a>(entries: &'a [DircEntryRef<'a>], dir_path: &[u8]) -> &'a [DircEntryRef<'a>] {
+    let mut dir_prefix = Vec::with_capacity(dir_path.len().saturating_add(1));
+    dir_prefix.extend_from_slice(dir_path);
+    dir_prefix.push(b'/');
+    let start = entries.partition_point(|entry| entry.path < dir_prefix.as_slice());
+    let tail = entries.get(start..).unwrap_or(&[]);
+    let len = tail.partition_point(|entry| entry.path.starts_with(dir_prefix.as_slice()));
+    tail.get(..len).unwrap_or(&[])
+}
+
+fn try_copy_pruned_slice(
+    slice: &[DircEntryRef<'_>],
+    prior_mtime_sec: u32,
+    merged: &mut Vec<DircEntry>,
+) -> bool {
+    if !slice.iter().all(is_prunable_prior_entry) {
+        return false;
+    }
+    merged.reserve(slice.len());
+    for prev in slice {
+        let mut stat = prev.stat;
+        stat.smudge_if_racy(prior_mtime_sec);
+        merged.push(DircEntry {
+            stat,
+            mode: prev.mode,
+            oid: prev.oid.to_vec(),
+            path: prev.path.to_vec(),
+        });
+    }
+    true
+}
+
+enum PriorLookup<'a> {
+    None,
+    Sorted(&'a [DircEntryRef<'a>]),
+    Map(HashMap<&'a [u8], DircEntryRef<'a>>),
+}
+
+impl<'a> PriorLookup<'a> {
+    fn get(&self, path: &[u8]) -> Option<DircEntryRef<'a>> {
+        match self {
+            Self::None => None,
+            Self::Sorted(entries) => entries
+                .binary_search_by(|entry| entry.path.cmp(path))
+                .ok()
+                .and_then(|idx| entries.get(idx).copied()),
+            Self::Map(map) => map.get(path).copied(),
+        }
+    }
+}
+
+struct WalkFrame {
+    prefix: Vec<u8>,
+    target_tree: GitId,
+    prior_tree: Option<GitId>,
+    depth: usize,
+}
+
 /// Builds a replacement DIRC v2 index in memory by walking `target` through
 /// `cat_file` and merging with prior `expected` index entries.
+///
+/// When `prior_tree` is provided and matches the prior parsed index, unchanged
+/// subtrees are pruned by copying their sorted entry slices from `expected`
+/// with racy-git smudging applied instead of reading unchanged Git tree objects.
 ///
 /// Returns `None` if any precondition fails (invalid/unsupported prior index,
 /// missing prior mtime when prior bytes exist, missing/unexpected Git object,
 /// or excessive tree depth), signalling the caller to fall back to Git.
-pub(super) fn build_replacement_index(
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn build_replacement_index(
     git: &Git,
     format: ObjectFormat,
     target: &ResetTarget,
     expected: &IndexSnapshot,
+    prior_tree: Option<&GitId>,
     target_tree: Option<&GitId>,
     cat_file: &mut Option<CatFile>,
 ) -> Option<Vec<u8>> {
@@ -600,62 +712,144 @@ pub(super) fn build_replacement_index(
         }
     };
 
-    if root_tree == empty_tree(format) {
+    let empty_tree_id = empty_tree(format);
+    if root_tree == empty_tree_id {
         return serialize_dirc(format, &[]);
     }
 
-    let mut prior_map: HashMap<&[u8], DircEntryRef<'_>> = HashMap::new();
-    let prior_mtime_sec = if let Some((ref parsed, mtime_sec)) = prior {
-        prior_map.reserve(parsed.entries.len());
-        for entry in &parsed.entries {
-            prior_map.insert(entry.path, *entry);
+    let prior_sorted = prior
+        .as_ref()
+        .is_some_and(|(parsed, _)| prior_entries_strictly_sorted(&parsed.entries));
+    let valid_prior_tree = prior_tree.filter(|pt| prior_sorted && pt.format() == format);
+
+    if let Some((ref parsed, prior_mtime_sec)) = prior
+        && valid_prior_tree == Some(&root_tree)
+        && !parsed.entries.is_empty()
+    {
+        let mut merged = Vec::new();
+        if try_copy_pruned_slice(&parsed.entries, prior_mtime_sec, &mut merged) {
+            return serialize_dirc(format, &merged);
         }
-        Some(mtime_sec)
-    } else {
-        None
+    }
+
+    let prior_mtime_sec = prior.as_ref().map(|(_, mtime_sec)| *mtime_sec);
+    let prior_lookup = match &prior {
+        Some((parsed, _)) if prior_sorted && valid_prior_tree.is_some() => {
+            PriorLookup::Sorted(&parsed.entries)
+        }
+        Some((parsed, _)) => {
+            let mut map = HashMap::with_capacity(parsed.entries.len());
+            for entry in &parsed.entries {
+                map.insert(entry.path, *entry);
+            }
+            PriorLookup::Map(map)
+        }
+        None => PriorLookup::None,
     };
 
-    let mut merged = Vec::new();
-    let mut stack: Vec<(Vec<u8>, GitId, usize)> = vec![(Vec::new(), root_tree, 0)];
-    while let Some((prefix, tree_id, depth)) = stack.pop() {
-        if depth > MAX_TREE_DEPTH {
+    let mut merged =
+        Vec::with_capacity(prior.as_ref().map_or(0, |(parsed, _)| parsed.entries.len()));
+    let mut stack = vec![WalkFrame {
+        prefix: Vec::new(),
+        target_tree: root_tree,
+        prior_tree: valid_prior_tree.cloned(),
+        depth: 0,
+    }];
+    while let Some(frame) = stack.pop() {
+        if frame.depth > MAX_TREE_DEPTH {
             return None;
         }
-        let body = read_git_object(git, &tree_id, GitObjectType::Tree, cat_file)?;
-        let tree_entries = parse_tree(format, &body).ok()?;
-        let next_depth = depth.checked_add(1)?;
-        for entry in tree_entries {
+        let body = read_git_object(git, &frame.target_tree, GitObjectType::Tree, cat_file)?;
+        let target_entries = parse_tree(format, &body).ok()?;
+        let prior_entries = frame.prior_tree.as_ref().and_then(|prior_id| {
+            let prior_body = read_git_object(git, prior_id, GitObjectType::Tree, cat_file)?;
+            let parsed_prior = parse_tree(format, &prior_body).ok()?;
+            (is_git_tree_strictly_sorted(&target_entries)
+                && is_git_tree_strictly_sorted(&parsed_prior))
+            .then_some(parsed_prior)
+        });
+        let next_depth = frame.depth.checked_add(1)?;
+        let mut prior_idx = 0usize;
+        for entry in target_entries {
             if entry.name.is_empty() || entry.name == b"." || entry.name == b".." {
                 return None;
             }
+            if let Some(ref p_entries) = prior_entries {
+                while p_entries
+                    .get(prior_idx)
+                    .is_some_and(|p| p.cmp_tree_order(&entry) == Ordering::Less)
+                {
+                    prior_idx = prior_idx.saturating_add(1);
+                }
+            }
+            let matched_prior = prior_entries
+                .as_deref()
+                .and_then(|p_entries| p_entries.get(prior_idx))
+                .filter(|p| p.cmp_tree_order(&entry) == Ordering::Equal);
+
             let mut full_path = Vec::with_capacity(
-                prefix
+                frame
+                    .prefix
                     .len()
-                    .saturating_add(usize::from(!prefix.is_empty()))
+                    .saturating_add(usize::from(!frame.prefix.is_empty()))
                     .saturating_add(entry.name.len()),
             );
-            if !prefix.is_empty() {
-                full_path.extend_from_slice(&prefix);
+            if !frame.prefix.is_empty() {
+                full_path.extend_from_slice(&frame.prefix);
                 full_path.push(b'/');
             }
             full_path.extend_from_slice(&entry.name);
 
             if entry.mode & 0o170000 == 0o040000 {
-                stack.push((full_path, entry.id, next_depth));
+                if next_depth > MAX_TREE_DEPTH {
+                    return None;
+                }
+                if let Some(prior_dir) = matched_prior {
+                    if prior_dir.id == entry.id {
+                        if entry.id == empty_tree_id {
+                            continue;
+                        }
+                        if let Some((ref parsed, prior_sec)) = prior {
+                            let slice = prior_dir_slice(&parsed.entries, &full_path);
+                            if !slice.is_empty()
+                                && try_copy_pruned_slice(slice, prior_sec, &mut merged)
+                            {
+                                continue;
+                            }
+                        }
+                        stack.push(WalkFrame {
+                            prefix: full_path,
+                            target_tree: entry.id,
+                            prior_tree: None,
+                            depth: next_depth,
+                        });
+                    } else {
+                        stack.push(WalkFrame {
+                            prefix: full_path,
+                            target_tree: entry.id,
+                            prior_tree: Some(prior_dir.id.clone()),
+                            depth: next_depth,
+                        });
+                    }
+                } else {
+                    stack.push(WalkFrame {
+                        prefix: full_path,
+                        target_tree: entry.id,
+                        prior_tree: None,
+                        depth: next_depth,
+                    });
+                }
             } else {
                 let mode = u32::try_from(entry.mode).ok()?;
                 if !is_valid_index_leaf_mode(mode) {
                     return None;
                 }
                 let oid = entry.id.bytes().to_vec();
-                let stat = match prior_map.get(full_path.as_slice()) {
+                let stat = match prior_lookup.get(full_path.as_slice()) {
                     Some(prev)
                         if prev.mode == mode
                             && prev.oid == oid.as_slice()
-                            && prev.stage == 0
-                            && !prev.assume_valid
-                            && !prev.skip_worktree
-                            && !prev.intent_to_add =>
+                            && is_clean_prior_entry(&prev) =>
                     {
                         let mut stat = prev.stat;
                         if let Some(prior_sec) = prior_mtime_sec {
@@ -698,12 +892,11 @@ fn read_git_object(
     expected_kind: GitObjectType,
     cat_file: &mut Option<CatFile>,
 ) -> Option<Vec<u8>> {
-    if let Some((kind, body)) = read_loose_stored_object(git, id) {
-        return (kind == expected_kind).then_some(body);
-    }
+    #[cfg(debug_assertions)]
+    record_dirc_object_read();
     let reader = match cat_file {
         Some(reader) => reader,
-        slot => slot.insert(CatFile::start(git).ok()?),
+        slot => slot.insert(CatFile::start_without_replacements(git).ok()?),
     };
     let (kind, body) = reader.read(id).ok()??;
     if kind != expected_kind {

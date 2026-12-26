@@ -1055,6 +1055,7 @@ fn perform_index_update_with_barrier(
                     cfg,
                     &reset,
                     &captured.snapshot,
+                    Some(&captured.staged),
                     cache_tree.as_ref(),
                     &mut cat_file,
                 )? {
@@ -1242,6 +1243,7 @@ fn perform_index_update_with_barrier(
                         cfg,
                         pending,
                         &captured.snapshot,
+                        Some(&captured.staged),
                         cache_tree.as_ref(),
                         &mut cat_file,
                     )?,
@@ -1251,6 +1253,7 @@ fn perform_index_update_with_barrier(
                         cfg,
                         &target,
                         &captured.snapshot,
+                        Some(&captured.staged),
                         cache_tree.as_ref(),
                         defer_barrier,
                         &mut cat_file,

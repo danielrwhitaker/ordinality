@@ -353,6 +353,10 @@ impl GitTreeEntry {
         let directory = self.mode & 0o170000 == 0o040000;
         self.name.iter().copied().chain(directory.then_some(b'/'))
     }
+
+    pub(crate) fn cmp_tree_order(&self, other: &Self) -> std::cmp::Ordering {
+        self.sort_name().cmp(other.sort_name())
+    }
 }
 
 fn valid_tree_name(name: &[u8]) -> bool {

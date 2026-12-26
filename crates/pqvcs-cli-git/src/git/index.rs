@@ -322,6 +322,7 @@ pub fn reset_to_head_in_session(
         cfg,
         target,
         expected,
+        None,
         target_tree,
         false,
         cat_file,
@@ -335,6 +336,7 @@ pub(crate) fn reset_to_head_in_session_with_barrier(
     cfg: &GitConfig,
     target: &ResetTarget,
     expected: &IndexSnapshot,
+    prior_tree: Option<&GitId>,
     target_tree: Option<&GitId>,
     defer_barrier: bool,
     cat_file: &mut Option<CatFile>,
@@ -346,6 +348,7 @@ pub(crate) fn reset_to_head_in_session_with_barrier(
         target,
         expected,
         ResetPlan::Fresh,
+        prior_tree,
         target_tree,
         defer_barrier,
         cat_file,
@@ -374,12 +377,14 @@ pub fn retry_pending_reset(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn retry_pending_reset_in_session(
     session: &mut IndexSession,
     git: &Git,
     cfg: &GitConfig,
     pending: &PendingReset,
     expected: &IndexSnapshot,
+    prior_tree: Option<&GitId>,
     target_tree: Option<&GitId>,
     cat_file: &mut Option<CatFile>,
 ) -> Result<ResetOutcome, CliError> {
@@ -390,6 +395,7 @@ pub(crate) fn retry_pending_reset_in_session(
         &pending.target,
         expected,
         ResetPlan::Resume(&pending.sparse),
+        prior_tree,
         target_tree,
         false,
         cat_file,
@@ -623,6 +629,7 @@ pub fn reset_with(
         target,
         expected,
         plan,
+        None,
         target_tree,
         false,
         &mut cat_file,
@@ -637,6 +644,7 @@ fn reset_with_session(
     target: &ResetTarget,
     expected: &IndexSnapshot,
     plan: ResetPlan<'_>,
+    prior_tree: Option<&GitId>,
     target_tree: Option<&GitId>,
     defer_barrier: bool,
     cat_file: &mut Option<CatFile>,
@@ -657,6 +665,7 @@ fn reset_with_session(
             cfg.object_format,
             target,
             expected,
+            prior_tree,
             target_tree,
             cat_file,
         )
