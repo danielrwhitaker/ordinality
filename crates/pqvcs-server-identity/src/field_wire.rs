@@ -90,55 +90,8 @@ impl FromCoreWireLabel for BaseErrorLabel {
 
 #[doc(hidden)]
 #[macro_export]
-macro_rules! define_extended_error_label {
-    (
-        $(#[$enum_meta:meta])*
-        pub enum $name:ident {
-            $(
-                $(#[$variant_meta:meta])*
-                $extra:ident => $code:literal
-            ),+ $(,)?
-        }
-    ) => {
-        $(#[$enum_meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum $name {
-            /// The record tag does not match this format.
-            UnknownRecord,
-            /// The record's capability, era, carrier, purpose, transport, or profile is not enabled.
-            NotEnabled,
-            /// Input ends inside a fixed-width scalar or length prefix.
-            Truncated,
-            /// Bytes remain after the final field.
-            TrailingBytes,
-            /// A length or count exceeds the remaining input or a stated bound.
-            Malformed,
-            /// A value is outside its closed set, range or canonical form.
-            InvalidValue,
-            /// A bound context or pinned field differs from its pin.
-            ScopeMismatch,
-            $(
-                $(#[$variant_meta])*
-                $extra,
-            )+
-        }
-
-        impl $name {
-            /// Stable machine-readable refusal code.
-            pub const fn code(self) -> &'static str {
-                match self {
-                    Self::UnknownRecord => $crate::field_wire::BaseErrorLabel::UnknownRecord.code(),
-                    Self::NotEnabled => $crate::field_wire::BaseErrorLabel::NotEnabled.code(),
-                    Self::Truncated => $crate::field_wire::BaseErrorLabel::Truncated.code(),
-                    Self::TrailingBytes => $crate::field_wire::BaseErrorLabel::TrailingBytes.code(),
-                    Self::Malformed => $crate::field_wire::BaseErrorLabel::Malformed.code(),
-                    Self::InvalidValue => $crate::field_wire::BaseErrorLabel::InvalidValue.code(),
-                    Self::ScopeMismatch => $crate::field_wire::BaseErrorLabel::ScopeMismatch.code(),
-                    $(Self::$extra => $code,)+
-                }
-            }
-        }
-
+macro_rules! impl_extended_error_label {
+    ($name:ident) => {
         impl $crate::field_wire::ErrorLabelCode for $name {
             fn code(self) -> &'static str {
                 $name::code(self)
@@ -158,7 +111,7 @@ macro_rules! define_extended_error_label {
         }
     };
 }
-pub use crate::define_extended_error_label;
+pub use crate::impl_extended_error_label;
 
 /// A wire refusal with the table field name and decisive byte offset.
 #[derive(Debug, Clone, PartialEq, Eq)]

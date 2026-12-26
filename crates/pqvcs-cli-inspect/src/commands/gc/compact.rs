@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use pqvcs_kernel::crypto::KeyId;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
-use pqvcs_kernel::log::{encode_oplog_archive, OpLogFile};
+use pqvcs_kernel::log::{decode_oplog_archive, encode_oplog_archive, OpLogFile};
 use pqvcs_kernel::record::{
     op_type, LocalOperationRecord, OpLogCheckpoint, SignedRecord, StoredRecord,
 };
@@ -443,6 +443,68 @@ fn write_file_atomic_synced(
         });
     }
     Ok(())
+}
+
+/// Walks the chain of archived oplog prefixes referenced by the active
+/// `CHECKPOINT` (if any) and returns the [`OpLogCheckpoint`] object IDs
+/// referenced by nested archived checkpoints so pack consolidation retains them
+/// for `ord verify --full`.
+pub(super) fn collect_archived_checkpoint_objects(
+    repo: &Repo,
+    ops: &[LocalOperationRecord],
+) -> Vec<ObjectId> {
+    const MAX_ARCHIVE_DEPTH: usize = 1024;
+    let Some(first) = ops.first() else {
+        return Vec::new();
+    };
+    if first.operation_type != op_type::CHECKPOINT {
+        return Vec::new();
+    }
+    let Some(active_cp_id) = first.outputs.get(1) else {
+        return Vec::new();
+    };
+    let store = repo.store();
+    let Ok(bytes) = store.get(active_cp_id) else {
+        return Vec::new();
+    };
+    let Ok(mut current_cp) = OpLogCheckpoint::decode(&bytes) else {
+        return Vec::new();
+    };
+
+    let archive_dir = repo.dir().join(OPLOG_ARCHIVE_DIR);
+    let mut archived_cp_ids = Vec::new();
+
+    for _ in 0..MAX_ARCHIVE_DEPTH {
+        let archive_path = archive_dir.join(archive_filename(&current_cp.archived_prefix_hash));
+        let Ok(compressed) = fs::read(&archive_path) else {
+            break;
+        };
+        let Ok(raw_bytes) = decode_oplog_archive(&compressed) else {
+            break;
+        };
+        let Ok(entries) = OpLogFile::scan_bytes_decoded(&raw_bytes) else {
+            break;
+        };
+        let Some(first_archived) = entries.first() else {
+            break;
+        };
+        if first_archived.payload.record.operation_type != op_type::CHECKPOINT {
+            break;
+        }
+        let Some(nested_cp_id) = first_archived.payload.record.outputs.get(1) else {
+            break;
+        };
+        archived_cp_ids.push(nested_cp_id.clone());
+        let Ok(nested_bytes) = store.get(nested_cp_id) else {
+            break;
+        };
+        let Ok(nested_cp) = OpLogCheckpoint::decode(&nested_bytes) else {
+            break;
+        };
+        current_cp = nested_cp;
+    }
+
+    archived_cp_ids
 }
 
 fn sync_dir(dir: &Path) -> io::Result<()> {

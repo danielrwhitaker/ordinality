@@ -14,9 +14,9 @@ pub mod pack;
 pub mod pack_cache;
 mod pool;
 
-pub use fs::{CleanupStats, FsStore, FsStoreBatch};
+pub use fs::{CleanupStats, FsStore, FsStoreBatch, PackConsolidationSummary};
 pub use memory::MemoryStore;
-pub use pack::PackSummary;
+pub use pack::{PackFileInfo, PackSummary};
 pub use pack_cache::PackIndexSnapshot;
 #[doc(hidden)]
 pub use pool::BatchWorkerPool;

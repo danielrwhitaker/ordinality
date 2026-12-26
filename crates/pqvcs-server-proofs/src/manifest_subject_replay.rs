@@ -32,7 +32,7 @@ use std::fmt;
 use crate::issuance_seal::{self, SealCheck};
 use crate::projected_carrier::{self, CarrierKind};
 use crate::proof_preimage::{NativeHasher, PreimageError, PreimageForm, PreimageItem};
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::config::ProfileSet;
 use pqvcs_server_foundation::rec_codec::{put_b, put_n, put_u64, HashAlg, RecordError, TypedId};
 use pqvcs_server_foundation::wire::{Reader, WireError, WireErrorKind};
@@ -94,22 +94,26 @@ impl SubjectReplayErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A subject-replay refusal. Offsets are relative to the nested value being
-    /// decoded when one exists, and zero for state or cross-record bindings.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct SubjectReplayError {
-        /// Refusal label.
-        pub kind: SubjectReplayErrorKind,
-        /// Byte offset for byte-backed failures, zero for state errors.
-        pub offset: usize,
-        /// Stable field or predicate name; never proof payload bytes.
-        pub field: &'static str,
-    }
-    format: "{} in {} at byte {}",
+/// A subject-replay refusal. Offsets are relative to the nested value being
+/// decoded when one exists, and zero for state or cross-record bindings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectReplayError {
+    /// Refusal label.
+    pub kind: SubjectReplayErrorKind,
+    /// Byte offset for byte-backed failures, zero for state errors.
+    pub offset: usize,
+    /// Stable field or predicate name; never proof payload bytes.
+    pub field: &'static str,
 }
 
+impl_positioned_error!(SubjectReplayError, offset, "{} in {} at byte {}");
+
 impl SubjectReplayError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     fn new(kind: SubjectReplayErrorKind, field: &'static str) -> Self {
         Self {
             kind,
