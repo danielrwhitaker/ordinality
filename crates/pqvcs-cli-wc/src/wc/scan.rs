@@ -1,12 +1,8 @@
 //! Snapshot: reading the working copy into a Tree (Requirements 8, 10.4 to
 //! 10.6, 10.9; design.md, "CLI: snapshot").
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
-use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::chunk::ChunkerParams;
@@ -234,7 +230,10 @@ pub mod paths;
 #[doc(hidden)]
 pub mod walk;
 use batch::PendingSmallFile;
-use paths::*;
+use paths::{
+    ancestors, diff_flat_entries, folded_path_key, has_key_under, iter_under, keys_under, os_bytes,
+    resolve_include_path, shown_path,
+};
 
 /// One Snapshot's working state.
 #[doc(hidden)]

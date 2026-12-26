@@ -7,6 +7,9 @@ publish.workspace = true
 license.workspace = true
 
 [lib]
-doctest = false
 test = false
+doctest = false
 bench = false
+
+[lints]
+workspace = true

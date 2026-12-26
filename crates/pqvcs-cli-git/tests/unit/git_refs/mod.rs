@@ -341,6 +341,7 @@ fn assert_unmanaged_symbolic_head_resolution(name: &str, init_args: &[&str], sto
     assert_eq!(dangling_commit, None);
 }
 
+mod files_txn_tests;
 mod loose_tag_tests;
 mod part_1;
 mod part_2;

@@ -21,6 +21,7 @@ use crate::error::CliError;
 use crate::wc::merge::split_lines;
 use crate::wc::state::Entry;
 use crate::wc::tree::{EmptyDirs, TreeCache, TreeDiffEntry};
+use pqvcs_cli_core::tree_path;
 
 /// Maximum blob size (1 MiB) inspected for diff-content search, matching
 /// `MAX_STAT_BLOB_BYTES` in `ord log --stat`.
@@ -69,11 +70,19 @@ impl DiffFilter {
         selected: &HashSet<ObjectId>,
         changes: &mut HashMap<ObjectId, Change>,
         path_filters: &[Vec<Vec<u8>>],
+        case_insensitive: bool,
     ) -> Result<HashSet<ObjectId>, CliError> {
         let mut tree_cache = TreeCache::new(store);
         let mut kept = HashSet::with_capacity(selected.len());
         for id in selected {
-            if self.matches_revision_id(store, id, changes, &mut tree_cache, path_filters)? {
+            if self.matches_revision_id(
+                store,
+                id,
+                changes,
+                &mut tree_cache,
+                path_filters,
+                case_insensitive,
+            )? {
                 kept.insert(id.clone());
             }
         }
@@ -88,9 +97,17 @@ impl DiffFilter {
         changes: &mut HashMap<ObjectId, Change>,
         tree_cache: &mut TreeCache<'_>,
         path_filters: &[Vec<Vec<u8>>],
+        case_insensitive: bool,
     ) -> Result<bool, CliError> {
         let change = load_change_cached(store, id, changes)?;
-        self.matches_revision(store, &change, changes, tree_cache, path_filters)
+        self.matches_revision(
+            store,
+            &change,
+            changes,
+            tree_cache,
+            path_filters,
+            case_insensitive,
+        )
     }
 
     /// Returns `true` if `change` (compared against its first parent, or an
@@ -103,6 +120,7 @@ impl DiffFilter {
         changes: &mut HashMap<ObjectId, Change>,
         tree_cache: &mut TreeCache<'_>,
         path_filters: &[Vec<Vec<u8>>],
+        case_insensitive: bool,
     ) -> Result<bool, CliError> {
         let mut changed_entries: Vec<TreeDiffEntry> = Vec::new();
         if let Some(parent_id) = change.parents.first() {
@@ -111,14 +129,18 @@ impl DiffFilter {
                 return Ok(false);
             }
             tree_cache.diff_entries_into(&parent_tree, &change.tree, &mut |path, entry| {
-                if path_matches_any(&path, path_filters) && is_candidate_diff(&entry) {
+                if path_matches_any(&path, path_filters, case_insensitive)
+                    && is_candidate_diff(&entry)
+                {
                     changed_entries.push(entry);
                 }
             })?;
         } else {
             let diff = tree_cache.diff_from_empty_with(&change.tree, EmptyDirs::Omit)?;
             for (path, entry) in diff {
-                if path_matches_any(&path, path_filters) && is_candidate_diff(&entry) {
+                if path_matches_any(&path, path_filters, case_insensitive)
+                    && is_candidate_diff(&entry)
+                {
                     changed_entries.push(entry);
                 }
             }
@@ -188,34 +210,18 @@ fn is_candidate_diff(entry: &TreeDiffEntry) -> bool {
     true
 }
 
-fn path_matches_any(path: &[u8], filters: &[Vec<Vec<u8>>]) -> bool {
+fn path_matches_any(path: &[u8], filters: &[Vec<Vec<u8>>], case_insensitive: bool) -> bool {
     if filters.is_empty() {
         return true;
     }
     filters
         .iter()
-        .any(|filter| path_matches_filter(path, filter))
+        .any(|filter| path_matches_filter(path, filter, case_insensitive))
 }
 
 #[doc(hidden)]
-pub fn path_matches_filter(path: &[u8], filter: &[Vec<u8>]) -> bool {
-    if filter.is_empty() {
-        return true;
-    }
-    let mut rest = path;
-    for (idx, comp) in filter.iter().enumerate() {
-        if idx > 0 {
-            let Some(after_slash) = rest.strip_prefix(b"/") else {
-                return false;
-            };
-            rest = after_slash;
-        }
-        let Some(after_comp) = rest.strip_prefix(comp.as_slice()) else {
-            return false;
-        };
-        rest = after_comp;
-    }
-    rest.is_empty() || rest.starts_with(b"/")
+pub fn path_matches_filter(path: &[u8], filter: &[Vec<u8>], case_insensitive: bool) -> bool {
+    tree_path::path_matches_prefix_components(path, filter, case_insensitive)
 }
 
 /// Reads a text blob up to [`MAX_DIFF_SEARCH_BLOB_BYTES`] using

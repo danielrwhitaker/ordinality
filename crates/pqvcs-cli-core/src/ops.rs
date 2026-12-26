@@ -944,7 +944,7 @@ pub mod test_support {
     use pqvcs_kernel::hash::HashAlgorithm;
     use pqvcs_kernel::history::{Change, ChangeId, Tree};
 
-    use super::*;
+    use super::{op_type, record, Canonical, ObjectId, ObjectStore, OpIndex, Repo, Signer, View};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 

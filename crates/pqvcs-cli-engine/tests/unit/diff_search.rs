@@ -67,13 +67,13 @@ fn pickaxe_detects_added_deleted_and_changed_counts_but_skips_unchanged() {
     let mut tree_cache = TreeCache::new(&store);
 
     assert!(filter
-        .matches_revision(&store, &r0, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r0, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(!filter
-        .matches_revision(&store, &r1, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r1, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(filter
-        .matches_revision(&store, &r2, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r2, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
 }
 
@@ -98,13 +98,13 @@ fn regex_matches_inserted_or_deleted_lines_only() {
     let mut tree_cache = TreeCache::new(&store);
 
     assert!(filter
-        .matches_revision(&store, &r0, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r0, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(!filter
-        .matches_revision(&store, &r1, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r1, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(filter
-        .matches_revision(&store, &r2, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r2, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
 }
 
@@ -129,27 +129,58 @@ fn skips_binary_and_oversized_blobs_without_false_matches() {
     let mut tree_cache = TreeCache::new(&store);
 
     assert!(!pickaxe
-        .matches_revision(&store, &r_bin, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r_bin, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(!regex
-        .matches_revision(&store, &r_bin, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r_bin, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(!pickaxe
-        .matches_revision(&store, &r_big, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r_big, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
     assert!(!regex
-        .matches_revision(&store, &r_big, &mut changes, &mut tree_cache, &[])
+        .matches_revision(&store, &r_big, &mut changes, &mut tree_cache, &[], false)
         .unwrap());
 }
 
 #[test]
 fn path_filter_matches_exact_file_and_directory_prefix_only() {
     let filter = vec![b"src".to_vec()];
-    assert!(path_matches_filter(b"src", &filter));
-    assert!(path_matches_filter(b"src/lib.rs", &filter));
-    assert!(path_matches_filter(b"src/a/b.rs", &filter));
-    assert!(!path_matches_filter(b"src_other/lib.rs", &filter));
-    assert!(path_matches_filter(b"any/path.rs", &[]));
+    assert!(path_matches_filter(b"src", &filter, false));
+    assert!(path_matches_filter(b"src/lib.rs", &filter, false));
+    assert!(path_matches_filter(b"src/a/b.rs", &filter, false));
+    assert!(!path_matches_filter(b"src_other/lib.rs", &filter, false));
+    assert!(path_matches_filter(b"any/path.rs", &[], false));
+}
+
+#[test]
+fn path_filter_respects_case_insensitive_flag() {
+    let filter = vec![b"docs".to_vec(), b"readme.md".to_vec()];
+    assert!(!path_matches_filter(b"Docs/README.md", &filter, false));
+    assert!(path_matches_filter(b"Docs/README.md", &filter, true));
+    assert!(path_matches_filter(b"DOCS/readme.md", &filter, true));
+    assert!(!path_matches_filter(b"Docs/README.md.bak", &filter, true));
+
+    let dir_filter = vec![b"src".to_vec()];
+    assert!(!path_matches_filter(b"SRC/Lib.rs", &dir_filter, false));
+    assert!(path_matches_filter(b"SRC/Lib.rs", &dir_filter, true));
+    assert!(!path_matches_filter(b"SRC_OTHER/Lib.rs", &dir_filter, true));
+
+    // Verify DiffFilter::matches_revision honors case_insensitive on path filters.
+    let store = MemoryStore::new(HashAlgorithm::Sha384);
+    let t0 = store_tree(&store, &[(b"README.md", b"needle_token\n")]);
+    let (_, r0) = store_change(&store, vec![], t0);
+    let pickaxe = DiffFilter::compile(Some("needle_token"), None)
+        .unwrap()
+        .unwrap();
+    let mut changes = HashMap::new();
+    let mut tree_cache = TreeCache::new(&store);
+    let query = vec![vec![b"readme.md".to_vec()]];
+    assert!(!pickaxe
+        .matches_revision(&store, &r0, &mut changes, &mut tree_cache, &query, false)
+        .unwrap());
+    assert!(pickaxe
+        .matches_revision(&store, &r0, &mut changes, &mut tree_cache, &query, true)
+        .unwrap());
 }
 
 #[test]

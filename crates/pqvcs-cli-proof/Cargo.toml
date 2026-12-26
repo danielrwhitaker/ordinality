@@ -49,3 +49,6 @@ clap.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+
+[lints]
+workspace = true

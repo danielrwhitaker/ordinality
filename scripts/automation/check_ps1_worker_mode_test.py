@@ -190,7 +190,17 @@ class CheckPs1WorkerModeMixin:
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertTrue(
             any(
-                c[:8] == ["clippy", "--locked", "-p", "pqvcs-server-ops", "--lib", "--bins", "--tests", "--examples"]
+                c[:8]
+                == [
+                    "clippy",
+                    "--locked",
+                    "-p",
+                    "pqvcs-server-ops",
+                    "--lib",
+                    "--bins",
+                    "--tests",
+                    "--examples",
+                ]
                 for c in calls
             ),
             calls,

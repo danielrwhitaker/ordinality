@@ -1,4 +1,14 @@
-use super::*;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::ops::Bound;
+use std::path::Path;
+
+use super::{
+    is_hfs_repository_alias, join, list_dir, CliError, DomainTag, Encoder, Entry, NameFolding,
+    ObjectId, ObjectStore,
+};
 
 pub(super) fn diff_flat_entries(
     old: &BTreeMap<Vec<u8>, Entry>,

@@ -1,9 +1,12 @@
 use pqvcs_cli_core::error::CliError;
-use pqvcs_cli_core::tree_path::{lookup_cached, lookup_in_store, repo_names};
+use pqvcs_cli_core::tree_path::{
+    lookup_cached, lookup_in_store, path_matches_prefix, path_matches_prefix_components,
+    repo_names, resolve_path_filter,
+};
 use pqvcs_cli_core::wc::tree::TreeCache;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
-use pqvcs_kernel::history::{EntryKind, Tree};
+use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry as KernelTreeEntry};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use std::path::Path;
@@ -182,20 +185,20 @@ fn lookup_cached_reuses_trees_and_preserves_error_rules() {
     let mut cache = TreeCache::new(&store);
 
     assert_eq!(
-        lookup_cached(&mut cache, &root1_id, &names).unwrap(),
+        lookup_cached(&mut cache, &root1_id, &names, false).unwrap(),
         Some((EntryKind::File, blob.clone()))
     );
     assert_eq!(
-        lookup_cached(&mut cache, &root2_id, &names).unwrap(),
+        lookup_cached(&mut cache, &root2_id, &names, false).unwrap(),
         Some((EntryKind::File, blob.clone()))
     );
     assert_eq!(
-        lookup_cached(&mut cache, &root1_id, &names).unwrap(),
+        lookup_cached(&mut cache, &root1_id, &names, false).unwrap(),
         Some((EntryKind::File, blob.clone()))
     );
     // Empty path returns root without reading store.
     assert_eq!(
-        lookup_cached(&mut cache, &root1_id, &[]).unwrap(),
+        lookup_cached(&mut cache, &root1_id, &[], false).unwrap(),
         Some((EntryKind::Directory, root1_id.clone()))
     );
     // Shared intermediate trees and roots are each read at most once.
@@ -205,8 +208,8 @@ fn lookup_cached_reuses_trees_and_preserves_error_rules() {
     assert_eq!(store.count(&leaf_id), 1);
 
     // Non-tree root returns decode error (matching lookup_in_store).
-    assert!(lookup_in_store(&store, &blob, &names).is_err());
-    assert!(lookup_cached(&mut cache, &blob, &names).is_err());
+    assert!(lookup_in_store(&store, &blob, &names, false).is_err());
+    assert!(lookup_cached(&mut cache, &blob, &names, false).is_err());
 
     // Non-tree non-root target returns Ok(None) (matching lookup_in_store).
     let mismatch_root = Tree::new(vec![KernelTreeEntry {
@@ -217,11 +220,11 @@ fn lookup_cached_reuses_trees_and_preserves_error_rules() {
     .unwrap();
     let mismatch_root_id = store.put(&mismatch_root.encode().unwrap()).unwrap();
     assert_eq!(
-        lookup_in_store(&store, &mismatch_root_id, &names).unwrap(),
+        lookup_in_store(&store, &mismatch_root_id, &names, false).unwrap(),
         None
     );
     assert_eq!(
-        lookup_cached(&mut cache, &mismatch_root_id, &names).unwrap(),
+        lookup_cached(&mut cache, &mismatch_root_id, &names, false).unwrap(),
         None
     );
 
@@ -237,8 +240,190 @@ fn lookup_cached_reuses_trees_and_preserves_error_rules() {
     }])
     .unwrap();
     let damaged_root_id = store.put(&damaged_root.encode().unwrap()).unwrap();
-    assert!(lookup_in_store(&store, &damaged_root_id, &names).is_err());
-    assert!(lookup_cached(&mut cache, &damaged_root_id, &names).is_err());
+    assert!(lookup_in_store(&store, &damaged_root_id, &names, false).is_err());
+    assert!(lookup_cached(&mut cache, &damaged_root_id, &names, false).is_err());
+}
+
+#[test]
+fn lookup_case_aware_exact_folded_ambiguous_and_strict() {
+    use pqvcs_kernel::hash::HashAlgorithm;
+    use pqvcs_kernel::object::Blob;
+    use pqvcs_kernel::store::MemoryStore;
+
+    let store = MemoryStore::new(HashAlgorithm::Sha384);
+    let put_blob = |bytes: &[u8]| {
+        store
+            .put(
+                &Blob {
+                    content: bytes.to_vec(),
+                }
+                .encode()
+                .unwrap(),
+            )
+            .unwrap()
+    };
+    let put_tree = |entries: Vec<KernelTreeEntry>| {
+        let tree = Tree::new(entries).unwrap();
+        store.put(&tree.encode().unwrap()).unwrap()
+    };
+
+    let upper_blob = put_blob(b"UPPER");
+    let mixed_blob = put_blob(b"Mixed");
+    let nested_blob = put_blob(b"nested");
+    let unicode_blob = put_blob(b"cafe");
+
+    // Single-entry tree for unambiguous case-folded lookup (nested + Unicode).
+    let sub_id = put_tree(vec![
+        KernelTreeEntry {
+            name: b"README.md".to_vec(),
+            kind: EntryKind::File,
+            target: nested_blob.clone(),
+        },
+        KernelTreeEntry {
+            name: "Caf\u{00e9}.txt".as_bytes().to_vec(),
+            kind: EntryKind::File,
+            target: unicode_blob.clone(),
+        },
+    ]);
+    let single_root = put_tree(vec![KernelTreeEntry {
+        name: b"Docs".to_vec(),
+        kind: EntryKind::Directory,
+        target: sub_id,
+    }]);
+
+    let mut cache = TreeCache::new(&store);
+    let folded_path = vec![b"docs".to_vec(), b"readme.md".to_vec()];
+    // Strict mode misses case variants.
+    assert_eq!(
+        lookup_in_store(&store, &single_root, &folded_path, false).unwrap(),
+        None
+    );
+    assert_eq!(
+        lookup_cached(&mut cache, &single_root, &folded_path, false).unwrap(),
+        None
+    );
+    // Case-insensitive mode resolves unambiguous folded components.
+    assert_eq!(
+        lookup_in_store(&store, &single_root, &folded_path, true).unwrap(),
+        Some((EntryKind::File, nested_blob.clone()))
+    );
+    assert_eq!(
+        lookup_cached(&mut cache, &single_root, &folded_path, true).unwrap(),
+        Some((EntryKind::File, nested_blob))
+    );
+    // Unicode simple-uppercase folding via fold_key.
+    let unicode_query = vec![b"DOCS".to_vec(), "CAF\u{00c9}.TXT".as_bytes().to_vec()];
+    assert_eq!(
+        lookup_in_store(&store, &single_root, &unicode_query, true).unwrap(),
+        Some((EntryKind::File, unicode_blob.clone()))
+    );
+    assert_eq!(
+        lookup_cached(&mut cache, &single_root, &unicode_query, true).unwrap(),
+        Some((EntryKind::File, unicode_blob))
+    );
+    // Missing path still returns Ok(None).
+    assert_eq!(
+        lookup_in_store(&store, &single_root, &[b"missing.txt".to_vec()], true).unwrap(),
+        None
+    );
+
+    // Colliding siblings: README.md and Readme.md in the same directory.
+    let colliding_root = put_tree(vec![
+        KernelTreeEntry {
+            name: b"README.md".to_vec(),
+            kind: EntryKind::File,
+            target: upper_blob.clone(),
+        },
+        KernelTreeEntry {
+            name: b"Readme.md".to_vec(),
+            kind: EntryKind::File,
+            target: mixed_blob.clone(),
+        },
+    ]);
+
+    // Exact byte match is preferred even when case_insensitive is true.
+    assert_eq!(
+        lookup_in_store(&store, &colliding_root, &[b"README.md".to_vec()], true).unwrap(),
+        Some((EntryKind::File, upper_blob.clone()))
+    );
+    assert_eq!(
+        lookup_cached(&mut cache, &colliding_root, &[b"Readme.md".to_vec()], true).unwrap(),
+        Some((EntryKind::File, mixed_blob))
+    );
+
+    // Non-exact query colliding with two siblings returns InvalidParams.
+    let err = lookup_in_store(&store, &colliding_root, &[b"readme.md".to_vec()], true).unwrap_err();
+    assert!(
+        matches!(err, CliError::Kernel(KernelError::InvalidParams(_))),
+        "expected InvalidParams, got {err:?}"
+    );
+    let err =
+        lookup_cached(&mut cache, &colliding_root, &[b"readme.md".to_vec()], true).unwrap_err();
+    assert!(
+        matches!(err, CliError::Kernel(KernelError::InvalidParams(_))),
+        "expected InvalidParams, got {err:?}"
+    );
+
+    // Strict mode returns Ok(None) for non-exact query and exact match for exact spelling.
+    assert_eq!(
+        lookup_in_store(&store, &colliding_root, &[b"readme.md".to_vec()], false).unwrap(),
+        None
+    );
+    assert_eq!(
+        lookup_in_store(&store, &colliding_root, &[b"README.md".to_vec()], false).unwrap(),
+        Some((EntryKind::File, upper_blob))
+    );
+}
+
+#[test]
+fn path_prefix_and_resolve_filter_respect_case_mode_and_ambiguity() {
+    assert!(path_matches_prefix(b"Src/Lib.rs", b"src", true));
+    assert!(path_matches_prefix(b"Src/Lib.rs", b"src/lib.rs", true));
+    assert!(!path_matches_prefix(b"Src_other/Lib.rs", b"src", true));
+    assert!(!path_matches_prefix(b"Src/Lib.rs", b"src", false));
+    assert!(path_matches_prefix(b"Src/Lib.rs", b"Src", false));
+    assert!(path_matches_prefix(b"Src/Lib.rs", b"", false));
+
+    let filter = vec![b"src".to_vec(), b"lib.rs".to_vec()];
+    assert!(path_matches_prefix_components(b"Src/Lib.rs", &filter, true));
+    assert!(!path_matches_prefix_components(
+        b"Src/Lib.rs",
+        &filter,
+        false
+    ));
+    assert!(path_matches_prefix_components(
+        b"src/lib.rs",
+        &filter,
+        false
+    ));
+    assert!(!path_matches_prefix_components(
+        b"Src/Lib.rs.bak",
+        &filter,
+        true
+    ));
+
+    let paths: Vec<&[u8]> = vec![b"Docs/README.md", b"Docs/Readme.md", b"Src/Main.rs"];
+    // Exact match wins over folded sibling.
+    assert_eq!(
+        resolve_path_filter(paths.iter().copied(), b"Docs/README.md", true).unwrap(),
+        Some(b"Docs/README.md".to_vec())
+    );
+    // Unambiguous folded match resolves to canonical spelling.
+    assert_eq!(
+        resolve_path_filter(paths.iter().copied(), b"src/main.rs", true).unwrap(),
+        Some(b"Src/Main.rs".to_vec())
+    );
+    // Ambiguous folded match returns InvalidParams.
+    let err = resolve_path_filter(paths.iter().copied(), b"docs/readme.md", true).unwrap_err();
+    assert!(
+        matches!(err, CliError::Kernel(KernelError::InvalidParams(_))),
+        "expected InvalidParams, got {err:?}"
+    );
+    // Strict mode misses case variants.
+    assert_eq!(
+        resolve_path_filter(paths.iter().copied(), b"src/main.rs", false).unwrap(),
+        None
+    );
 }
 
 #[cfg(windows)]

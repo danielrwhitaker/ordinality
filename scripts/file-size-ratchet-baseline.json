@@ -11,7 +11,7 @@
     "crates/pqvcs-cli-engine/src/proof.rs": 1771,
     "crates/pqvcs-cli-engine/src/revset.rs": 2077,
     "crates/pqvcs-cli-git/src/git/export.rs": 1357,
-    "crates/pqvcs-cli-git/src/git/import.rs": 1762,
+    "crates/pqvcs-cli-git/src/git/import.rs": 1761,
     "crates/pqvcs-cli-git/src/git/refs.rs": 1459,
     "crates/pqvcs-cli-git/src/git/sync.rs": 1979,
     "crates/pqvcs-cli-hosted/src/hosted.rs": 1067,
@@ -20,7 +20,7 @@
     "crates/pqvcs-cli-inspect/src/commands/verify.rs": 1213,
     "crates/pqvcs-cli-mutate/src/commands/resolve.rs": 2241,
     "crates/pqvcs-cli-proof/src/commands/proof_create.rs": 1138,
-    "crates/pqvcs-cli-wc/src/wc/checkout.rs": 3414,
+    "crates/pqvcs-cli-wc/src/wc/checkout.rs": 3416,
     "crates/pqvcs-evidence-gate-adapter/src/portable.rs": 1753,
     "crates/pqvcs-feature-qualification-adapter/src/lib.rs": 1975,
     "crates/pqvcs-hosted-net/src/lib.rs": 2292,
@@ -122,7 +122,7 @@
     "docs/prototypes/walkthrough-chrome.css": 1158,
     "scripts/check.ps1": 2960,
     "scripts/check.sh": 1693,
-    "scripts/ci-scope.sh": 1105,
+    "scripts/ci-scope.sh": 1077,
     "scripts/experiment-2/lib.sh": 2592,
     "scripts/m7-offline.py": 2661,
     "scripts/m7-qualify.py": 2805,
@@ -174,9 +174,7 @@
     "crates/pqvcs-server-sim/tests/integration/m7_witness_rotation.rs": 1358,
     "crates/pqvcs-sign/tests/integration/backend_cli_verify.rs": 1153,
     "docs/m4/test_python_replay.py": 1125,
-    "scripts/automation/test_githooks.py": 2986,
     "scripts/automation/test_prune_target_cache.py": 1925,
-    "scripts/experiment-2/selftest.sh": 1201,
-    "scripts/test_artifact_schemas.py": 1327
+    "scripts/experiment-2/selftest.sh": 1201
   }
 }

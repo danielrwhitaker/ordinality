@@ -28,3 +28,6 @@ name = "pqvcs-bench-compare"
 path = "src/compare_main.rs"
 test = false
 bench = false
+
+[lints]
+workspace = true

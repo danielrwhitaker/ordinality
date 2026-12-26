@@ -11,3 +11,6 @@ doctest = false
 bench = false
 
 [dependencies]
+
+[lints]
+workspace = true

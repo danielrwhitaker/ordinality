@@ -1,6 +1,6 @@
 use pqvcs_cli_engine::commands::file_search::PatternMatcher;
 use pqvcs_cli_engine::wc::tree::TreeCache;
-use pqvcs_cli_inspect::commands::file::blame::blame_dag;
+use pqvcs_cli_inspect::commands::file::blame::{self, blame_dag};
 use pqvcs_cli_inspect::commands::file::blob_cache::{BlobCache, BLAME_BLOB_CACHE_BUDGET_BYTES};
 use pqvcs_cli_inspect::commands::file::{
     matches_any_filter, parse_line_range, search_file_streaming, split_lines,
@@ -297,7 +297,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             tip,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..1,
         )
         .unwrap();
@@ -356,7 +359,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             tip,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..2,
         )
         .unwrap();
@@ -422,7 +428,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             &r_merge,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..6,
         )
         .unwrap();
@@ -503,7 +512,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             &r2,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..1,
         )
         .unwrap();
