@@ -15,7 +15,7 @@ use pqvcs_server_qualification::m4_experiment2::{
 };
 
 fn sha256_hex(label: &str) -> &'static str {
-    crate::common::encoding::sha256_hex(label.as_bytes())
+    pqvcs_server_sim_test_support::encoding::sha256_hex(label.as_bytes())
 }
 
 fn object_id(label: &str) -> &'static str {

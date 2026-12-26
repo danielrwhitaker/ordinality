@@ -56,8 +56,8 @@ _CLASSIFY_WORKER_SCRIPT = (
     '  mode="$_req_mode"; _input=""; _i=0\n'
     '  while (( _i < _req_n )); do IFS= read -r _line; _line="${_line%$\'\\r\'}"; (( _i == 0 )) && _input="$_line" || _input+=$'"'"'\\n'"'"'"$_line"; _i=$(( _i + 1 )); done\n'
     '  classify_paths "$_input"\n'
-    '  printf "rust=%s\\nlinux_rust=%s\\nwindows_rust=%s\\nmacos_rust=%s\\nstatic_scripts=%s\\nconformance_static=%s\\ndocs_static=%s\\nprototype_browser=%s\\nbinary_replay=%s\\ndeps=%s\\nactions=%s\\naction_pins=%s\\nautomation=%s\\nm8_lab=%s\\ncache_pruning=%s\\nsign_action=%s\\nverify_proof_action=%s\\npulumi=%s\\ntier=%s\\naffected_crates=%s\\n__END__\\n" '
-    '"$rust" "$linux_rust" "$windows_rust" "$macos_rust" "$static_scripts" "$conformance_static" "$docs_static" "$prototype_browser" "$binary_replay" "$deps" "$actions" "$action_pins" "$automation" "$m8_lab" "$cache_pruning" "$sign_action" "$verify_proof_action" "$pulumi" "$tier" "$affected_crates"\n'
+    '  printf "rust=%s\\nlinux_rust=%s\\nwindows_rust=%s\\nmacos_rust=%s\\nmacos_specific=%s\\nstatic_scripts=%s\\nconformance_static=%s\\ndocs_static=%s\\nprototype_browser=%s\\nbinary_replay=%s\\ndeps=%s\\nactions=%s\\naction_pins=%s\\nautomation=%s\\nm8_lab=%s\\ncache_pruning=%s\\nsign_action=%s\\nverify_proof_action=%s\\npulumi=%s\\ntier=%s\\naffected_crates=%s\\n__END__\\n" '
+    '"$rust" "$linux_rust" "$windows_rust" "$macos_rust" "$macos_specific" "$static_scripts" "$conformance_static" "$docs_static" "$prototype_browser" "$binary_replay" "$deps" "$actions" "$action_pins" "$automation" "$m8_lab" "$cache_pruning" "$sign_action" "$verify_proof_action" "$pulumi" "$tier" "$affected_crates"\n'
     "done\n"
 )
 
@@ -458,17 +458,27 @@ if exit_code != 0:
 payload = entry.get("json", {})
 if "workflow_runs" in payload:
     run_id = os.environ.get("CURRENT_RUN_ID", "")
-    selected = ""
-    for run in payload.get("workflow_runs") or []:
-        if (
-            run.get("conclusion") == "success"
-            and run.get("event") != "pull_request"
-            and str(run.get("id", "")) != run_id
-            and run.get("head_sha")
-        ):
-            selected = run["head_sha"]
-            break
-    sys.stdout.write(selected + "\\n")
+    eligible = [
+        run
+        for run in (payload.get("workflow_runs") or [])
+        if run.get("event") != "pull_request"
+        and str(run.get("id", "")) != run_id
+        and run.get("head_sha")
+    ]
+    latest = eligible[0] if eligible else {}
+    green = next((r["head_sha"] for r in eligible if r.get("conclusion") == "success"), "")
+    sys.stdout.write(
+        f"{latest.get('id', '')}|{latest.get('conclusion') or ''}|{latest.get('head_sha') or ''}|{green}\\n"
+    )
+elif "jobs" in payload:
+    jobs = payload.get("jobs") or []
+    total_count = payload.get("total_count", len(jobs))
+    if not jobs or len(jobs) < total_count:
+        sys.stdout.write("__TRUNCATED_OR_EMPTY__\\n")
+    else:
+        for job in jobs:
+            if (job.get("status") or "") != "completed" or job.get("conclusion") not in ("success", "skipped", "neutral"):
+                sys.stdout.write(f"{job.get('name') or ''}\\n")
 elif "files" in payload:
     if endpoint.startswith("repos/") and "/compare/" in endpoint:
         if os.environ.get("EVENT_NAME") == "push" and payload.get("status") != "ahead":
