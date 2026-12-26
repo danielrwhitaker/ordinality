@@ -18,6 +18,8 @@ mod help;
 mod in_process;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod version_tests;
 
 pub use in_process::{run_in_process, InProcessOutput};
 
@@ -972,7 +974,7 @@ pub fn run_binary() -> ExitCode {
         Ok(ctx) => {
             let ctx = ctx.with_presentation(presentation);
             ExitCode::from(finish_exit_code(
-                run_with_sinks(&cli, Some(ctx.repo_dir()), None, presentation),
+                run_with_sinks(&cli, Some(ctx.work_dir()), None, presentation),
                 json_cmd,
                 is_proof_verify,
                 &ctx,

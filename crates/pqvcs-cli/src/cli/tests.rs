@@ -929,66 +929,71 @@ fn alias_prescanner_handles_mixed_globals_and_short_circuits() {
 }
 
 #[test]
-fn version_fast_path_outputs_banner_and_json_with_zero_exit() {
-    let cwd = std::env::temp_dir();
-    let expected_banner = format!("{}\n", crate::commands::version::VERSION_BANNER);
-    for args in [&["version"][..], &["--version"], &["-V"]] {
-        let out = super::run_in_process(&cwd, args);
-        assert_eq!(out.exit_code, 0, "args={args:?}");
-        assert_eq!(
-            String::from_utf8(out.stdout).unwrap(),
-            expected_banner,
-            "args={args:?}"
-        );
-        assert!(out.stderr.is_empty(), "args={args:?}");
-    }
-
-    for args in [&["version", "--json"][..], &["--json", "version"]] {
-        let out = super::run_in_process(&cwd, args);
-        assert_eq!(out.exit_code, 0, "args={args:?}");
-        assert!(out.stderr.is_empty(), "args={args:?}");
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        assert!(stdout.contains("\"ok\":true"), "stdout={stdout}");
-        assert!(
-            stdout.contains("\"command\":\"version\""),
-            "stdout={stdout}"
-        );
-        assert!(
-            stdout.contains("\"product\":\"Ordinality\""),
-            "stdout={stdout}"
-        );
-        assert!(stdout.contains("\"binary\":\"ord\""), "stdout={stdout}");
-        assert!(
-            stdout.contains(&format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"))),
-            "stdout={stdout}"
-        );
-    }
-}
-
-#[test]
-fn run_context_without_directory_renders_version_plain_and_json() {
-    use crate::commands::version::{self, VersionArgs, VERSION_BANNER};
-    use crate::commands::{OutputBuffer, RunContext};
-    use crate::term::Presentation;
-
-    let stdout = OutputBuffer::new();
-    let stderr = OutputBuffer::new();
-    let plain_ctx = RunContext::without_directory(Presentation::plain())
-        .with_output_buffers(stdout.clone(), stderr.clone());
-    assert!(plain_ctx.repo_dir().as_os_str().is_empty());
-    assert!(plain_ctx.external_dir().as_os_str().is_empty());
-    version::version(&VersionArgs {}, &plain_ctx).unwrap();
+fn run_with_sinks_reuses_caller_cwd_for_c_and_r_and_rejects_conflict() {
+    let dir = pqvcs_cli_test_support::TestDir::new("cli-caller-cwd");
+    let repo_dir = dir.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let init_out = crate::run_in_process(&repo_dir, ["init", "--no-git"]);
     assert_eq!(
-        String::from_utf8(stdout.take_bytes()).unwrap(),
-        format!("{VERSION_BANNER}\n")
+        init_out.exit_code,
+        0,
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
     );
-    assert!(stderr.take_bytes().is_empty());
 
-    let json_ctx = RunContext::without_directory(Presentation::json())
-        .with_output_buffers(stdout.clone(), stderr.clone());
-    version::version(&VersionArgs {}, &json_ctx).unwrap();
-    let json_out = String::from_utf8(stdout.take_bytes()).unwrap();
-    assert!(json_out.contains("\"ok\":true"));
-    assert!(json_out.contains("\"command\":\"version\""));
-    assert!(stderr.take_bytes().is_empty());
+    // -C with relative path resolved against caller_cwd
+    let cli_c = parse_cli_from(&os_args(&["ord", "-C", "repo", "log", "-n", "1", "--json"]))
+        .expect("parse -C");
+    let stdout_c = crate::commands::OutputBuffer::new();
+    let stderr_c = crate::commands::OutputBuffer::new();
+    super::run_with_sinks(
+        &cli_c,
+        Some(dir.path()),
+        Some((stdout_c.clone(), stderr_c)),
+        crate::term::Presentation::json(),
+    )
+    .expect("-C should resolve relative to caller_cwd");
+    let out_c = String::from_utf8(stdout_c.take_bytes()).unwrap();
+    assert!(out_c.contains(r#""command":"log""#), "{out_c}");
+
+    // -R with relative path resolved against caller_cwd
+    let cli_r = parse_cli_from(&os_args(&["ord", "-R", "repo", "log", "-n", "1", "--json"]))
+        .expect("parse -R");
+    let stdout_r = crate::commands::OutputBuffer::new();
+    let stderr_r = crate::commands::OutputBuffer::new();
+    super::run_with_sinks(
+        &cli_r,
+        Some(dir.path()),
+        Some((stdout_r.clone(), stderr_r)),
+        crate::term::Presentation::json(),
+    )
+    .expect("-R should resolve relative to caller_cwd");
+    let out_r = String::from_utf8(stdout_r.take_bytes()).unwrap();
+    assert!(out_r.contains(r#""command":"log""#), "{out_r}");
+
+    // -C combined with -R must still be rejected
+    let cli_both = parse_cli_from(&os_args(&[
+        "ord", "-C", "repo", "-R", "repo", "log", "-n", "1", "--json",
+    ]));
+    match cli_both {
+        Err(err) => {
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+        Ok(cli) => {
+            let err = super::run_with_sinks(
+                &cli,
+                Some(dir.path()),
+                Some((
+                    crate::commands::OutputBuffer::new(),
+                    crate::commands::OutputBuffer::new(),
+                )),
+                crate::term::Presentation::json(),
+            )
+            .expect_err("-C combined with -R must be rejected");
+            assert!(
+                err.to_string().contains("-C") && err.to_string().contains("-R"),
+                "{err}"
+            );
+        }
+    }
 }
