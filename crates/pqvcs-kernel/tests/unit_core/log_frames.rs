@@ -3,7 +3,7 @@ use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use crate::unit::test_dir::TestDir;
+use crate::test_dir::TestDir;
 use pqvcs_kernel::log::frames::{
     append, append_batch, build_prefix_crcs, combine_prefix_crc, encode_frame, hides_a_frame, open,
     read, read_frame_into, AppendIo, AppendState, Frame, TailRule,

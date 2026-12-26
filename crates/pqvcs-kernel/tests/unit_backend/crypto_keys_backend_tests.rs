@@ -9,7 +9,7 @@ use pqvcs_kernel::crypto::keys::{
 
 /// RFC 10073 Appendix E, `id-MLDSA87-ECDSA-P384-SHA512`: `pk` and `sk`.
 fn rfc_composite() -> (Vec<u8>, Vec<u8>) {
-    let text = include_str!("../../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt");
+    let text = include_str!("../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt");
     let field = |name: &str| {
         let line = text
             .lines()
