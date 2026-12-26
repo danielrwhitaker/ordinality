@@ -452,6 +452,10 @@ jobs:
             cargo build --locked -p pqvcs-cli --bin ord
           fi
           bash scripts/agent-workflows-doc-smoke.sh --ord target/debug/ord
+      - name: Build release ord and run live prototype CLI audit
+        run: |
+          cargo build --locked --release -p pqvcs-cli --bin ord
+          python3 docs/prototypes/prototype_audit.py --exec-ord-bin target/release/ord
       - name: Upload Linux nextest archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
