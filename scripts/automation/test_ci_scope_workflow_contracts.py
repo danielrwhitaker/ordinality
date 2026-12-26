@@ -663,18 +663,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
 
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         scope_body = self._extract_check_workflow_job_body(workflow_text, "scope")
-        self.assertIn(
-            "macos_rust: ${{ steps.scope.outputs.macos_rust }}",
-            scope_body,
-        )
-        self.assertIn(
-            "macos_secondary_lanes: ${{ steps.scope.outputs.macos_secondary_lanes }}",
-            scope_body,
-        )
-        self.assertIn(
-            "macos_specific: ${{ steps.scope.outputs.macos_specific }}",
-            scope_body,
-        )
+        for output_name in ("macos_rust", "macos_secondary_lanes", "macos_specific"):
+            self.assertIn(f"{output_name}: ${{{{ steps.scope.outputs.{output_name} }}}}", scope_body)
 
         for path, exp_specific in (
             ("scripts/check.sh\n", "false"),
@@ -728,15 +718,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             for crate in macos_tested_crates:
                 self.assertIn(f"-p {crate}", job_body)
         for token in (
-            "cargo nextest archive",
-            "compression-level: 0",
-            "rust-target-macosbuild-",
-            "./actions/verify-proof/run.sh",
-            "pqvcs/proof-verify-result/v1",
-            "pqvcs/proof-refusal/v1",
-            "Extract AWS-LC static prefix",
-            "Save AWS-LC static prefix cache",
-            "Save target cache",
+            "cargo nextest archive", "compression-level: 0", "rust-target-macosbuild-",
+            "./actions/verify-proof/run.sh", "pqvcs/proof-verify-result/v1", "pqvcs/proof-refusal/v1",
+            "Extract AWS-LC static prefix", "Save AWS-LC static prefix cache", "Save target cache",
         ):
             self.assertIn(token, macos_build_body)
 
