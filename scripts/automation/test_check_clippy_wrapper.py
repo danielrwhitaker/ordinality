@@ -95,7 +95,7 @@ class CheckShClippyWrapperTest(unittest.TestCase):
         ]
         clippy_entries = [e for e in entries if e["args"][:1] == ["clippy"]]
         non_clippy_compile_entries = [e for e in entries if e["args"][:1] in (["build"], ["test"])]
-        self.assertEqual(len(clippy_entries), 3, entries)
+        self.assertEqual(len(clippy_entries), 4, entries)
         self.assertTrue(non_clippy_compile_entries, entries)
         for rec in clippy_entries:
             self.assertEqual(rec["rustc_wrapper"], "", rec)
