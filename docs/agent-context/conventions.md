@@ -15,7 +15,7 @@
 
 ## Prerequisites
 
-- Pinned Rust toolchain from `rust-toolchain.toml` (`rustup toolchain install`)
+- Pinned Rust toolchain from `rust-toolchain.toml` (`rustup toolchain install`) — required for compilation, clippy, and tests. For read-only orientation or non-Rust tasks on fresh sandboxes, avoid bare `cargo` calls (which trigger a ~20 s `rustup` download): read `Cargo.toml` and `docs/agent-context/architecture.md`, run `python3 scripts/automation/stitch_snapshot.py workspace-map`, or use `RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1` if `stable` is already preinstalled.
 - Python 3 (`python3` or `python`) for validation scripts, unittest suites, and tracked Git hooks
 - `cargo-deny` (required): `cargo install --locked cargo-deny --version 0.22.3`
 - `cargo-nextest` (optional; scripts fall back to `cargo test`): `cargo install --locked cargo-nextest --version 0.9.152`
