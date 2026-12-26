@@ -804,38 +804,10 @@ cat "{caches_file.as_posix()}"
 
     def test_concurrent_api_calls_preserve_deterministic_order_404_tolerance_and_error_exit(self) -> None:
         caches = [
-            {
-                "id": 6001,
-                "ref": "refs/pull/101/merge",
-                "key": "cargo-nextest-Linux-X64-0.9.152",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 10_000_000,
-            },
-            {
-                "id": 6002,
-                "ref": "refs/pull/102/merge",
-                "key": "mold-Linux-X64-3.0.0",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 20_000_000,
-            },
-            {
-                "id": 6003,
-                "ref": "refs/pull/103/merge",
-                "key": "cargo-deny-Linux-X64-0.22.3",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 15_000_000,
-            },
-            {
-                "id": 6004,
-                "ref": "refs/pull/104/merge",
-                "key": "rust-toolchain-Linux-X64-1.100.1",
-                "created_at": "2026-12-18T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 200_000_000,
-            },
+            self._cache_entry(6001, "refs/pull/101/merge", "cargo-nextest-Linux-X64-0.9.152", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 10_000_000),
+            self._cache_entry(6002, "refs/pull/102/merge", "mold-Linux-X64-3.0.0", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 20_000_000),
+            self._cache_entry(6003, "refs/pull/103/merge", "cargo-deny-Linux-X64-0.22.3", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 15_000_000),
+            self._cache_entry(6004, "refs/pull/104/merge", "rust-toolchain-Linux-X64-1.100.1", "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z", 200_000_000),
         ]
         pr_states = {101: "closed", 102: "closed", 103: "closed", 104: "closed"}
 
@@ -975,6 +947,29 @@ cat "{caches_file.as_posix()}"
         self.assertIn("family=cargo-deny-advisory-db: keeping 2 (", live.stdout)
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
+
+    def test_sccache_classification_budget_eviction_and_pr_cleanup(self) -> None:
+        mod, mib = _load_prune_gha_module(), 1024 * 1024
+        self.assertEqual(mod.classify_cache_key("sccache/a/b/obj1"), ("sccache-gha", "sccache/"))
+        for tool in ("sccache-Linux-X64-0.21.0", "sccache-Windows-X64-0.21.0", "sccache-macOS-ARM64-0.21.0"):
+            self.assertIsNone(mod.classify_cache_key(tool), tool)
+        caches = [
+            self._cache_entry(9001, "refs/heads/main", "sccache/expired", "2026-12-10T00:00:00Z", "2026-12-10T00:00:00Z", 4 * mib),
+            self._cache_entry(9002, "refs/heads/main", "sccache/lru", "2026-12-22T00:00:00Z", "2026-12-22T01:00:00Z", 4 * mib),
+            self._cache_entry(9003, "refs/heads/main", "sccache/mru", "2026-12-21T00:00:00Z", "2026-12-23T06:00:00Z", 4 * mib),
+            self._cache_entry(9004, "refs/heads/main", "sccache-macOS-ARM64-0.21.0", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 20 * mib),
+            self._cache_entry(9005, "refs/pull/1885/merge", "sccache/pr-closed", "2026-12-23T11:00:00Z", "2026-12-23T11:00:00Z", 4 * mib),
+            self._cache_entry(9006, "refs/pull/1887/merge", "sccache/pr-open", "2026-12-23T11:55:00Z", "2026-12-23T11:55:00Z", 4 * mib),
+            self._cache_entry(9007, "refs/pull/1887/merge", "cargo-nextest-Linux-X64-0.9.152", "2026-12-23T11:55:00Z", "2026-12-23T11:55:00Z", 10 * mib),
+        ]
+        env, deleted_log = self.make_gh_stub(caches, pr_states={1885: "closed", 1887: "open"})
+        self.assertEqual(self.run_script(env, "--sccache-max-mib", "-1").returncode, 2)
+        self.assertEqual(self.run_script(env, "--sccache-max-mib", "0", "--now", "2026-12-23T12:00:00Z").returncode, 0)
+        self.assertEqual(set(deleted_log.read_text(encoding="utf-8").splitlines()), {"9001", "9005", "9006"})
+        deleted_log.write_text("", encoding="utf-8")
+        proc = self.run_script(env, "--sccache-max-mib", "5", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(set(deleted_log.read_text(encoding="utf-8").splitlines()), {"9001", "9002", "9005", "9006"})
 
 
 if __name__ == "__main__":
