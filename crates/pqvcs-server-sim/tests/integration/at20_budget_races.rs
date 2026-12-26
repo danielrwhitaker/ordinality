@@ -17,7 +17,7 @@ fn scope(account: u8, org: u8) -> QuotaScope {
         .expect("valid quota scope")
 }
 
-use crate::common::prepare::quota_limits as limits;
+use pqvcs_server_sim_test_support::prepare::quota_limits as limits;
 
 fn charge(work: u64, object_len: u64) -> GroupCharge {
     let object = TypedId::sha384_filled(2);
