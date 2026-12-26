@@ -85,7 +85,8 @@ fn config_files(root: &Path) -> Vec<(PathBuf, bool)> {
 
 /// Git's system-wide configuration file.
 #[cfg(windows)]
-pub(super) fn system_config_file() -> Option<PathBuf> {
+#[doc(hidden)]
+pub fn system_config_file() -> Option<PathBuf> {
     crate::env::var_os("PROGRAMDATA")
         .filter(|v| !v.is_empty())
         .map(|dir| PathBuf::from(dir).join("Git").join("config"))

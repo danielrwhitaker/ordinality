@@ -623,7 +623,8 @@ impl<'a> Ctx<'a> {
     /// Flushes every working-copy directory whose entries changed. Until this
     /// barrier and the WC_State write both succeed, the checkout marker stays
     /// in place and recovery remains responsible for the materialization.
-    pub(super) fn flush_dirty_dirs(&mut self) -> Result<(), CliError> {
+    #[doc(hidden)]
+    pub fn flush_dirty_dirs(&mut self) -> Result<(), CliError> {
         #[cfg(all(not(unix), not(debug_assertions)))]
         {
             Ok(())

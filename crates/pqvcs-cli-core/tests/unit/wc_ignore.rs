@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use pqvcs_cli_core::wc::ignore::git_excludes::system_config_file;
 use pqvcs_cli_core::wc::ignore::git_excludes::user_excludes_file;
 #[cfg(unix)]
 use pqvcs_cli_core::wc::ignore::git_excludes::ExcludesSetting;

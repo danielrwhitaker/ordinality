@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_wc::wc::build_tree;
@@ -10,10 +11,12 @@ use pqvcs_cli_wc::wc::checkout::sync::{PendingSync, SyncPool, SYNC_WORKERS};
 use pqvcs_cli_wc::wc::checkout::REPOSITORY_ALIAS;
 use pqvcs_cli_wc::wc::checkout::{
     abs_path, clash_losers, drop_probe, drop_records, drop_records_keeping, format_marker,
-    is_real_dir, legacy_drop, listing_has_folded_name, load_flat, os_bytes, os_name_for_unix,
-    parse_marker, put_path, reason, rescue_parent, same_entry, temp_path, Action, Ctx, Listing,
-    Marker, MarkerDirty, PreparedWrite, Staged,
+    legacy_drop, listing_has_folded_name, load_flat, os_bytes, parse_marker, put_path, reason,
+    rescue_parent, same_entry, temp_path, Action, Ctx, Listing, Marker, MarkerDirty, PreparedWrite,
+    Staged,
 };
+#[cfg(unix)]
+use pqvcs_cli_wc::wc::checkout::{is_real_dir, os_name_for_unix};
 use pqvcs_cli_wc::wc::portable::NameFolding;
 use pqvcs_cli_wc::wc::portable::Problem;
 use pqvcs_cli_wc::wc::state::{
@@ -29,6 +32,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
+#[cfg(unix)]
 use std::io;
 use std::path::Path;
 use std::rc::Rc;

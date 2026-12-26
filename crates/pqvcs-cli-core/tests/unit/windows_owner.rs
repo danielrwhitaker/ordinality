@@ -1,31 +1,15 @@
-use std::ffi::{c_void, CStr};
-use std::fs::File;
+use pqvcs_cli_core::windows_owner::{
+    builtin_administrators_sid, classify_dir_attributes, current_process_sid,
+    current_token_is_admin_member, parse_sid, validate_sid_len, DirPrecheck, Sid,
+};
 use std::io;
-use std::mem::{size_of, size_of_val, transmute};
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::AsRawHandle;
-use std::path::Path;
-use std::ptr::{self, NonNull};
-use std::sync::{Mutex, OnceLock};
-use windows_sys::core::{BOOL, PCSTR};
-use windows_sys::Win32::Foundation::{
-    CloseHandle, LocalFree, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_PATH_NOT_FOUND,
-    ERROR_SUCCESS, FARPROC, HANDLE, HLOCAL, HMODULE, WIN32_ERROR,
-};
-use windows_sys::Win32::Security::Authorization::{SE_FILE_OBJECT, SE_OBJECT_TYPE};
-use windows_sys::Win32::Security::{
-    SecurityImpersonation, TokenUser, WinBuiltinAdministratorsSid, ACL,
-    OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_IMPERSONATION_LEVEL, SECURITY_MAX_SID_SIZE, TOKEN_ACCESS_MASK, TOKEN_DUPLICATE,
-    TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, WELL_KNOWN_SID_TYPE,
-};
-use windows_sys::Win32::Storage::FileSystem::{
-    GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-    INVALID_FILE_ATTRIBUTES,
-};
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
-
 use std::mem::{align_of, size_of};
+use std::ptr;
+use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+use windows_sys::Win32::Security::SECURITY_MAX_SID_SIZE;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES,
+};
 
 #[test]
 fn classify_dir_attributes_filters_missing_non_dir_and_reparse_points() {

@@ -1,4 +1,5 @@
 use pqvcs_cli_core::error::CliError;
+#[cfg(unix)]
 use pqvcs_cli_core::ops::record;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::wc::GitWcRules;
@@ -6,17 +7,21 @@ use pqvcs_cli_wc::wc::ignore::{ExcludeSource, IgnoreRules};
 use pqvcs_cli_wc::wc::portable::NameFolding;
 use pqvcs_cli_wc::wc::scan::batch::SMALL_BATCH_MAX_FILES;
 use pqvcs_cli_wc::wc::scan::helpers::SYMLINK_METADATA_LOG;
+#[cfg(unix)]
+use pqvcs_cli_wc::wc::scan::helpers::{file_open_count, reset_file_open_count, Warning};
 use pqvcs_cli_wc::wc::scan::helpers::{
-    file_open_count, list_dir, reset_file_open_count, scan_revision_with_store,
-    scan_revision_with_store_and_rules, snapshot_with, snapshot_with_rules, ReusableBufReader,
-    SnapshotReport, Warning,
+    list_dir, scan_revision_with_store, scan_revision_with_store_and_rules, snapshot_with,
+    snapshot_with_rules, ReusableBufReader, SnapshotReport,
 };
 use pqvcs_cli_wc::wc::scan::paths::{
     ancestors, folded_path_key, has_key_under, iter_under, keys_under, resolve_include_path, under,
 };
+#[cfg(unix)]
 use pqvcs_cli_wc::wc::scan::verify::verify_wc_matches_state;
 use pqvcs_cli_wc::wc::scan::Scan;
+#[cfg(unix)]
 use pqvcs_cli_wc::wc::state::mtime_ns;
+#[cfg(unix)]
 use pqvcs_cli_wc::wc::state::reason;
 use pqvcs_cli_wc::wc::state::{Entry, PathState, WcRecord, WcState};
 use pqvcs_cli_wc::wc::tree::EmptyDirs;
@@ -27,6 +32,7 @@ use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::Tree;
 use pqvcs_kernel::history::{Change, EntryKind, View};
+#[cfg(unix)]
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;

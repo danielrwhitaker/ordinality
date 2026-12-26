@@ -1,7 +1,9 @@
 use clap::Parser;
 use pqvcs_sign::cli_dispatch::{match_fast_path, Cli};
 use pqvcs_sign::output::OutputMode;
-use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 
 fn os_args(items: &[&str]) -> Vec<OsString> {
     items.iter().map(OsString::from).collect()

@@ -217,7 +217,7 @@ fn advapi32() -> io::Result<&'static Advapi32Api> {
 /// `FILE_FLAG_OPEN_REPARSE_POINT` and re-verify `is_real_dir` and ownership
 /// on that handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DirPrecheck {
+pub enum DirPrecheck {
     /// Path is missing, not a directory, or a reparse point.
     NotRealDir,
     /// Path appears to be a non-reparse directory, or `GetFileAttributesW`
@@ -226,7 +226,7 @@ pub(crate) enum DirPrecheck {
     OpenHandle,
 }
 
-fn classify_dir_attributes(attrs: u32, last_error: Option<i32>) -> DirPrecheck {
+pub fn classify_dir_attributes(attrs: u32, last_error: Option<i32>) -> DirPrecheck {
     if attrs == INVALID_FILE_ATTRIBUTES {
         return match last_error {
             Some(code)
@@ -367,12 +367,12 @@ const _: () =
 /// Owned, 4-byte aligned inline copy of a validated Windows security
 /// identifier (SID).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Sid {
+pub struct Sid {
     words: [u32; MAX_SID_WORDS],
     len: u32,
 }
 
-fn validate_sid_len(len: u32) -> io::Result<u32> {
+pub fn validate_sid_len(len: u32) -> io::Result<u32> {
     if len == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -394,7 +394,7 @@ impl Sid {
     }
 
     #[cfg(debug_assertions)]
-    pub(crate) fn byte_len(&self) -> usize {
+    pub fn byte_len(&self) -> usize {
         self.len as usize
     }
 
@@ -493,34 +493,34 @@ static ADMIN_MEMBER_QUERY_COUNT: AtomicUsize = AtomicUsize::new(0);
 /// Returns how many times the current process token SID has been queried from
 /// Windows in this process.
 #[cfg(debug_assertions)]
-pub(crate) fn process_sid_query_count() -> usize {
+pub fn process_sid_query_count() -> usize {
     PROCESS_SID_QUERY_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times `OpenProcessToken` has been invoked in this process.
 #[cfg(debug_assertions)]
-pub(crate) fn open_process_token_count() -> usize {
+pub fn open_process_token_count() -> usize {
     OPEN_PROCESS_TOKEN_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times `GetTokenInformation` has been invoked in this
 /// process.
 #[cfg(debug_assertions)]
-pub(crate) fn get_token_information_count() -> usize {
+pub fn get_token_information_count() -> usize {
     GET_TOKEN_INFORMATION_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times `CreateWellKnownSid` for `BUILTIN\Administrators`
 /// has been invoked in this process.
 #[cfg(debug_assertions)]
-pub(crate) fn builtin_admin_sid_query_count() -> usize {
+pub fn builtin_admin_sid_query_count() -> usize {
     BUILTIN_ADMIN_SID_QUERY_COUNT.load(Ordering::Relaxed)
 }
 
 /// Returns how many times administrator token membership has been queried via
 /// `DuplicateToken` and `CheckTokenMembership` in this process.
 #[cfg(debug_assertions)]
-pub(crate) fn admin_member_query_count() -> usize {
+pub fn admin_member_query_count() -> usize {
     ADMIN_MEMBER_QUERY_COUNT.load(Ordering::Relaxed)
 }
 /// Returns the cached user SID of the current process access token.
@@ -528,7 +528,7 @@ pub(crate) fn admin_member_query_count() -> usize {
 /// `ord` is a short-lived CLI process that never impersonates another user, so
 /// caching the SID for the process lifetime avoids repeated `OpenProcessToken`
 /// and `GetTokenInformation` syscalls. Transient query errors are not cached.
-pub(crate) fn current_process_sid() -> io::Result<&'static Sid> {
+pub fn current_process_sid() -> io::Result<&'static Sid> {
     if let Some(sid) = CURRENT_PROCESS_SID.get() {
         return Ok(sid);
     }
@@ -624,7 +624,7 @@ fn query_current_process_sid() -> io::Result<Sid> {
 ///
 /// The SID is fixed for the process lifetime, so caching avoids repeated
 /// `CreateWellKnownSid` calls. Transient errors are not cached.
-pub(crate) fn builtin_administrators_sid() -> io::Result<&'static Sid> {
+pub fn builtin_administrators_sid() -> io::Result<&'static Sid> {
     if let Some(sid) = BUILTIN_ADMINISTRATORS_SID.get() {
         return Ok(sid);
     }
@@ -689,7 +689,7 @@ fn current_token_is_member_of(sid: &Sid) -> io::Result<bool> {
 /// Uses `DuplicateToken(SecurityImpersonation)` and `CheckTokenMembership` so
 /// UAC split-token administrator checks remain exact. Transient errors are not
 /// cached.
-pub(crate) fn current_token_is_admin_member() -> io::Result<bool> {
+pub fn current_token_is_admin_member() -> io::Result<bool> {
     if let Some(&is_member) = CURRENT_TOKEN_IS_ADMIN_MEMBER.get() {
         return Ok(is_member);
     }
@@ -708,7 +708,7 @@ pub(crate) fn current_token_is_admin_member() -> io::Result<bool> {
 
 /// Reads the owner SID from an open file or directory handle opened with
 /// `READ_CONTROL`.
-pub(crate) fn file_owner_sid(file: &File) -> io::Result<Option<Sid>> {
+pub fn file_owner_sid(file: &File) -> io::Result<Option<Sid>> {
     let api = advapi32()?;
     let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
 
@@ -775,7 +775,7 @@ pub(crate) fn set_file_owner_sid(file: &File, owner: &Sid) -> io::Result<()> {
 
 /// Parses an SDDL SID string (for example `"S-1-1-0"`) for Windows unit tests.
 #[cfg(debug_assertions)]
-pub(crate) fn parse_sid(text: &str) -> io::Result<Sid> {
+pub fn parse_sid(text: &str) -> io::Result<Sid> {
     let api = advapi32()?;
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let mut raw_sid: PSID = ptr::null_mut();

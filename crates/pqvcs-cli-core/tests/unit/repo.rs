@@ -1,24 +1,32 @@
 use nonblocking::LockMode;
 use pqvcs_cli_core::error::CliError;
+#[cfg(unix)]
+use pqvcs_cli_core::repo::require_owner;
+#[cfg(windows)]
+use pqvcs_cli_core::repo::{
+    builtin_administrators_sid, open_dir_handle, probe_repo_dir_with, set_owner,
+    WindowsOwnerChecker,
+};
 use pqvcs_cli_core::repo::{
     dir_flush_log, lock::lock_would_block_hook, lock::resolve_lock_wait, nonblocking,
-    normalize_cwd, owner_is_trusted, read_config, require_owner, Config, Repo,
-    DEFAULT_AUTO_PACK_LOOSE_BYTES, DEFAULT_AUTO_PACK_LOOSE_OBJECTS,
-    DEFAULT_GIT_PROVENANCE_TRAILERS, DEFAULT_HOOK_TIMEOUT_SECONDS, DEFAULT_MAX_NEW_FILE_SIZE,
-    MAX_CONFIG_LEN,
+    normalize_cwd, owner_is_trusted, read_config, Config, Repo, DEFAULT_AUTO_PACK_LOOSE_BYTES,
+    DEFAULT_AUTO_PACK_LOOSE_OBJECTS, DEFAULT_GIT_PROVENANCE_TRAILERS, DEFAULT_HOOK_TIMEOUT_SECONDS,
+    DEFAULT_MAX_NEW_FILE_SIZE, MAX_CONFIG_LEN,
 };
 use pqvcs_kernel::crypto::keys::Profile;
 use pqvcs_kernel::hash::HashAlgorithm;
 use std::borrow::Cow;
 use std::fs::{self};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 #[cfg(windows)]
-use super::owner_tests::{current_token_is_admin_member, owner_sid_is};
+use super::repo_owner::{current_token_is_admin_member, owner_sid_is};
 use pqvcs_cli_core::wc::portable::Normalization;
 use std::time::Instant;
 

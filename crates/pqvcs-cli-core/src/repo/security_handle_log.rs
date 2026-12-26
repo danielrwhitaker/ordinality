@@ -6,7 +6,7 @@ thread_local! {
     static OPENS: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(in crate::repo) fn record() {
+pub(crate) fn record() {
     OPENS.with(|count| count.set(count.get().saturating_add(1)));
 }
 

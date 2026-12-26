@@ -1,17 +1,24 @@
-use pqvcs_kernel::artifact::{read_signature_file, VerifyOptions};
-use pqvcs_kernel::artifact::{verify_artifact, ArtifactDigest, SignatureFile};
+use pqvcs_kernel::artifact::{read_signature_file, verify_artifact, VerifyOptions};
+#[cfg(unix)]
+use pqvcs_kernel::artifact::{ArtifactDigest, SignatureFile};
 use pqvcs_kernel::crypto::KeyPair;
 use pqvcs_kernel::crypto::Profile;
+#[cfg(unix)]
 use pqvcs_kernel::encoding::Canonical;
+#[cfg(unix)]
 use pqvcs_kernel::error::ArtifactError;
 use pqvcs_sign::output::BatchOut;
 use pqvcs_sign::output::OutputMode;
 use pqvcs_sign::regular_file::open_regular_file;
-use pqvcs_sign::sign::{sign_batch, sign_one, write_and_place, Plan};
+#[cfg(unix)]
+use pqvcs_sign::sign::write_and_place;
+use pqvcs_sign::sign::{sign_batch, sign_one, Plan};
 use pqvcs_sign::sign_plan::{name_bytes, plan};
 use pqvcs_sign::ToolError;
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
+#[cfg(unix)]
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 

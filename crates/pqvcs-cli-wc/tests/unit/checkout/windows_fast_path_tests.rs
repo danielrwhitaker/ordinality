@@ -328,11 +328,11 @@ fn windows_settled_prepass_and_step4_reuse_and_fallbacks() {
     assert!(!ctx.is_short_alias(b"alias_dir/PROGRA~1").unwrap());
     ctx.note_listing(b"alias_dir/PROGRA~1", false);
     checkout_probe::reset();
-    let disk = ctx.inspect(b"alias_dir/PROGRA~1", true).unwrap();
+    let is_alias = ctx.inspect_is_alias(b"alias_dir/PROGRA~1", true).unwrap();
     let c7 = checkout_probe::counts();
     assert!(
-        matches!(disk, Disk::Alias),
-        "8.3 alias must return Disk::Alias instead of hitting settled prepass: {disk:?}"
+        is_alias,
+        "8.3 alias must return Disk::Alias instead of hitting settled prepass"
     );
     assert_eq!(c7.settled_prepass_hits, 0);
 }

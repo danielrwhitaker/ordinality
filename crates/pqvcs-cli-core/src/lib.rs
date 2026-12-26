@@ -42,7 +42,8 @@ pub mod wc;
 #[cfg(windows)]
 pub mod windows_file_info;
 #[cfg(windows)]
-mod windows_owner;
+#[doc(hidden)]
+pub mod windows_owner;
 
 #[cfg(debug_assertions)]
 pub mod test_env {

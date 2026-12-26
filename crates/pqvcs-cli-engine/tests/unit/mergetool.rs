@@ -8,6 +8,7 @@ use pqvcs_cli_engine::commands::mergetool::resolve_tool_name;
 use pqvcs_cli_engine::commands::mergetool::MergePaths;
 use pqvcs_cli_engine::commands::mergetool::TempMergeDir;
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::fs;
 use std::path::PathBuf;
 

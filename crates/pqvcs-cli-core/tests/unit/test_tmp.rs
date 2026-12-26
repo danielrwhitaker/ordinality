@@ -1,8 +1,10 @@
 use pqvcs_cli_core::test_tmp::{
-    disk_tmp_disabled, disk_tmp_requested, executable_root, is_writable_dir, resolve_temp_root_in,
-    temp_root, DEV_SHM,
+    disk_tmp_disabled, executable_root, resolve_temp_root_in, temp_root,
 };
+#[cfg(target_os = "linux")]
+use pqvcs_cli_core::test_tmp::{disk_tmp_requested, is_writable_dir, DEV_SHM};
 use std::ffi::OsStr;
+#[cfg(target_os = "linux")]
 use std::path::Path;
 
 #[test]

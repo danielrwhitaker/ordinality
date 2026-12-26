@@ -1,9 +1,13 @@
+#[cfg(windows)]
+use pqvcs_cli_core::helpers::strip_windows_verbatim_prefix;
 use pqvcs_cli_core::helpers::{
     prefix_eq, read_bounded, strip_repo_prefix, strip_windows_verbatim_wide,
 };
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+#[cfg(windows)]
+use std::path::PathBuf;
 use std::path::{Path, Prefix};
 
 #[test]

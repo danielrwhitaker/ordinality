@@ -1,4 +1,5 @@
 use pqvcs_cli_core::error::CliError;
+#[cfg(unix)]
 use pqvcs_cli_engine::commands::editor::find_fallback_editor;
 use pqvcs_cli_engine::commands::editor::parse_edited_message;
 use pqvcs_cli_engine::commands::editor::remove_draft_message;

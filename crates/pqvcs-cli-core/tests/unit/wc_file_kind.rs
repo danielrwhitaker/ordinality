@@ -1,6 +1,7 @@
+#[cfg(unix)]
+use pqvcs_cli_core::wc::file_kind::{classify_regular_file, owner_exec_bit};
 use pqvcs_cli_core::wc::file_kind::{
-    classify_regular_file, classify_regular_file_for_platform, classify_resolved_file_for_platform,
-    owner_exec_bit, ConflictSideKinds,
+    classify_regular_file_for_platform, classify_resolved_file_for_platform, ConflictSideKinds,
 };
 use pqvcs_cli_core::wc::state::PathState;
 use pqvcs_kernel::history::EntryKind;

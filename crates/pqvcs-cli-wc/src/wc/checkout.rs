@@ -909,8 +909,9 @@ pub fn os_bytes(s: &OsStr) -> Option<Vec<u8>> {
     Some(s.as_bytes().to_vec())
 }
 
+/// A name as Tree bytes, or `None` where the platform's name isn't Unicode.
 #[cfg(not(unix))]
-fn os_bytes(s: &OsStr) -> Option<Vec<u8>> {
+pub fn os_bytes(s: &OsStr) -> Option<Vec<u8>> {
     s.to_str().map(|s| s.as_bytes().to_vec())
 }
 
@@ -943,10 +944,9 @@ pub fn same_entry(a: &Path, b: &Path) -> io::Result<bool> {
     Ok(a.dev() == b.dev() && a.ino() == b.ino())
 }
 
-/// Whether `a` and `b` are one directory entry reached by two spellings.
-/// std has no stable file ID on Windows, so this compares what each reports.
+/// Whether `a` and `b` are one directory entry reached by two spellings (Windows fallback).
 #[cfg(not(unix))]
-fn same_entry(a: &Path, b: &Path) -> io::Result<bool> {
+pub fn same_entry(a: &Path, b: &Path) -> io::Result<bool> {
     let (a, b) = match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(e), _) | (_, Err(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -1201,7 +1201,7 @@ pub struct Ctx<'a> {
     temp_seq: u64,
     /// Working-copy directories whose entries this checkout changed. They are
     /// flushed before WC_State and marker removal may commit the checkout.
-    dirty_dirs: BTreeSet<PathBuf>,
+    pub dirty_dirs: BTreeSet<PathBuf>,
     /// Active `.ord/checkout-pending` marker while Step 4 runs, so a directory
     /// recreated after planning persists its parent before `create_dir`.
     marker: Option<Marker>,
@@ -1216,16 +1216,16 @@ pub struct Ctx<'a> {
     pub force_link_fallback: bool,
     /// Handle to the lazily initialized process-wide bounded worker pool for
     /// fallback/non-Linux file and directory syncs.
-    sync_pool: SyncPool,
+    pub sync_pool: SyncPool,
     /// On Linux, whether `syncfs(2)` batch barriers are still enabled for this
     /// checkout. Flipped to `false` if the kernel/sandbox returns `ENOSYS` or
     /// `EPERM`.
     #[cfg(target_os = "linux")]
     syncfs_enabled: bool,
-    /// Bounded cache of verified parent directory FDs (Unix) or verified
-    /// ancestor paths (non-Unix).
+    /// Bounded cache of verified parent directory FDs (Unix).
     #[cfg(unix)]
     pub dir_cache: DirFdCache,
+    /// Bounded cache of verified ancestor paths (non-Unix).
     #[cfg(not(unix))]
     pub dir_cache: DirCache,
     /// Step 3 file fingerprints for regular files read during this checkout.

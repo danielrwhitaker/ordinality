@@ -1,5 +1,7 @@
+#[cfg(unix)]
+use pqvcs_cli_core::executable::find_on_path;
 use pqvcs_cli_core::executable::{
-    find_on_path, is_bare_program, parse_pathext, resolve_executable, windows_candidate_paths,
+    is_bare_program, parse_pathext, resolve_executable, windows_candidate_paths,
 };
 use std::ffi::OsStr;
 use std::fs;

@@ -1,6 +1,11 @@
 use nonblocking::LockMode;
 use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::repo::{is_clean_absolute_path, nonblocking, set_owner_with, Repo};
+#[cfg(windows)]
+use pqvcs_cli_core::repo::{
+    open_file_nofollow, probe_repo_dir_with_precheck, security_handle, security_handle_log,
+    set_owner, FileAccess, WindowsOwnerChecker,
+};
 use pqvcs_kernel::crypto::keys::Profile;
 use pqvcs_kernel::hash::HashAlgorithm;
 use std::fs::{self};

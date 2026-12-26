@@ -1,6 +1,6 @@
-use pqvcs_cli_core::wc::portable::{
-    exact_utf16_units, is_hfs_repository_alias, portability_warnings, Problem,
-};
+#[cfg(not(windows))]
+use pqvcs_cli_core::wc::portable::exact_utf16_units;
+use pqvcs_cli_core::wc::portable::{is_hfs_repository_alias, portability_warnings, Problem};
 use std::path::{Path, PathBuf};
 
 #[cfg(not(windows))]

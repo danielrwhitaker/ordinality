@@ -110,7 +110,8 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
 }
 
 #[cfg(not(unix))]
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
