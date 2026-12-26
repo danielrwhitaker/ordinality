@@ -28,6 +28,7 @@ pub mod head;
 pub mod helpers;
 pub mod keys;
 pub mod ops;
+mod ops_checkpoint;
 mod ops_rebase;
 pub mod prefs;
 pub mod protected_compose;
