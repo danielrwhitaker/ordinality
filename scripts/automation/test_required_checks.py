@@ -420,7 +420,13 @@ class RequiredChecksContractTest(unittest.TestCase):
                         key_value,
                         f"{CHECK_WORKFLOW.name} job {job_id!r} must hash both pruner scripts in its primary key: {key_value}",
                     )
-                    if job_id in {"linux_secondary", "windows_e5", "windows_secondary_inline", "windows_secondary_build", "macos_secondary"}:
+                    if job_id in {
+                        "linux_secondary",
+                        "windows_e5",
+                        "windows_secondary_fault_build",
+                        "windows_secondary_no_default",
+                        "macos_secondary",
+                    }:
                         self.assertIn(
                             "steps.lane_cache_key.outputs.source_hash",
                             key_value,
@@ -447,8 +453,8 @@ class RequiredChecksContractTest(unittest.TestCase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_inline",
-            "windows_secondary_build",
+            "windows_secondary_fault_build",
+            "windows_secondary_no_default",
             "macos_build",
             "macos_clippy",
             "macos_secondary",

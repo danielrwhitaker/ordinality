@@ -68,8 +68,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_inline",
-            "windows_secondary_build",
+            "windows_secondary_fault_build",
+            "windows_secondary_no_default",
             "macos_build",
             "macos_clippy",
             "macos_secondary",
@@ -191,6 +191,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             ("kernel_fault_and_no_default_decoupled_from_e5", ["crates/pqvcs-kernel/src/lib.rs"], True, True, False, False),
             ("wire_all_closures", ["crates/pqvcs-wire/src/lib.rs"], True, True, True, True),
             ("sim_tests_plus_readme", ["crates/pqvcs-server-sim/tests/pr545.rs", "README.md"], False, False, False, False),
+            ("bench_plus_sidecar_manifest", ["crates/pqvcs-bench/src/lib.rs", "sidecars/sentry-telemetry/Cargo.toml"], False, False, False, False),
+            ("bench_plus_sidecar_lock", ["crates/pqvcs-bench/src/lib.rs", "sidecars/sentry-telemetry/Cargo.lock"], False, False, False, False),
+            ("bench_plus_sidecar_src", ["crates/pqvcs-bench/src/lib.rs", "sidecars/sentry-telemetry/src/main.rs"], False, False, False, False),
             ("sim_tests_plus_ci_scope_fails_closed", ["crates/pqvcs-server-sim/tests/pr545.rs", "scripts/ci-scope.sh"], True, True, True, True),
         )
         for label, rel_paths, exp_fault, exp_no_default, exp_e5, exp_doctest in cases:
@@ -281,6 +284,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             ("check_ps1", "scripts/check.ps1", False, False, True, True),
             ("check_workflow", ".github/workflows/check.yml", True, True, True, True),
             ("sidecar_other", "sidecars/other/src/main.rs", False, True, True, False),
+            ("sidecar_other_manifest", "sidecars/other/Cargo.toml", False, True, True, False),
             ("unknown_crate_dir", "crates/pqvcs-unknown/src/lib.rs", False, True, True, False),
             ("unknown_top_level", "new-top-level/file.txt", False, True, True, False),
         )
@@ -534,21 +538,28 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             with self.subTest(graph_allowlist_path=path):
                 self.assertEqual(self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]), {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"})
 
-        # Preserve existing Rust and dependency coverage for artifacts/* and sidecars/sentry-telemetry/Cargo.{toml,lock}.
+        # Preserve existing Rust coverage for artifacts/* and scope standalone sidecars/sentry-telemetry/Cargo.{toml,lock}.
         artifact_out = self.run_classify_stdin("artifacts/m5-handoff/m5-handoff-packet.schema.json\n", mode="check", include_metadata=True)
         self.assertEqual({k: artifact_out[k] for k in ("rust", "linux_rust", "windows_rust", "static_scripts")}, {"rust": "true", "linux_rust": "true", "windows_rust": "true", "static_scripts": "false"})
 
         for sidecar_manifest in ("sidecars/sentry-telemetry/Cargo.toml", "sidecars/sentry-telemetry/Cargo.lock"):
             with self.subTest(sidecar_manifest=sidecar_manifest):
                 out = self.run_classify_stdin(f"{sidecar_manifest}\n", mode="check", include_metadata=True)
-                self.assertEqual((out["deps"], out["tier"]), ("true", "high-risk-core"))
+                self.assertEqual(
+                    {k: out[k] for k in ("sentry_sidecar", "docs_static", "deps", "rust", "linux_rust", "windows_rust", "macos_rust", "tier")},
+                    {"sentry_sidecar": "true", "docs_static": "true", "deps": "false", "rust": "false", "linux_rust": "false", "windows_rust": "false", "macos_rust": "false", "tier": "docs"},
+                )
+                self.assertEqual(
+                    self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", sidecar_manifest]),
+                    {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
+                )
 
         # Verify GHA check mode emits static_scripts=true on static-script-only and mixed PR diffs.
         repo, base = self._workspace_template_repo, self._workspace_base_sha
         for pr_key, expected in (
             ("static_only", {"static_scripts": "true", "rust": "false", "linux_rust": "false", "windows_rust": "false", "tier": "automation", "fault": "false", "no_default": "false", "e5": "false"}),
             ("static_plus_crate", {"static_scripts": "true", "rust": "true", "linux_rust": "true", "windows_rust": "true", "tier": "crate-local", "fault": "false", "no_default": "false", "e5": "false"}),
-            ("sidecar_cargo", {"rust": "true", "linux_rust": "true", "windows_rust": "true", "fault": "true", "no_default": "true", "e5": "true"}),
+            ("sidecar_cargo", {"sentry_sidecar": "true", "docs_static": "true", "rust": "false", "linux_rust": "false", "windows_rust": "false", "macos_rust": "false", "fault": "false", "no_default": "false", "e5": "false", "doctest": "false"}),
         ):
             with self.subTest(gha_pr=pr_key):
                 gha = self.run_gha_mode(
@@ -610,8 +621,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             ("crates/pqvcs-cli/src/main.rs\n", "true"),
             ("Cargo.toml\n", "true"),
             ("Cargo.lock\n", "true"),
-            ("scripts/check.sh\n", "true"),
-            ("scripts/cargo-env.sh\n", "true"),
+            ("scripts/check.sh\n", "false"),
+            ("scripts/cargo-env.sh\n", "false"),
+            ("scripts/onramp-action-test.sh\n", "true"),
             (".github/workflows/check.yml\n", "true"),
             ("actions/setup-rust-toolchain/action.yml\n", "true"),
             ("actions/cargo-registry-cache/action.yml\n", "true"),
@@ -664,8 +676,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         )
 
         for path, exp_specific in (
-            ("scripts/check.sh\n", "true"),
-            ("scripts/cargo-env.sh\n", "true"),
+            ("scripts/check.sh\n", "false"),
+            ("scripts/cargo-env.sh\n", "false"),
             ("scripts/onramp-action-test.sh\n", "true"),
             ("crates/pqvcs-cli/src/main.rs\n", "false"),
             ("README.md\n", "false"),
@@ -853,8 +865,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_static",
             "windows_e5",
             "windows_pr_core",
-            "windows_secondary_inline",
-            "windows_secondary_build",
+            "windows_secondary_fault_build",
+            "windows_secondary_no_default",
             "windows_sentry_sidecar",
             "macos_build",
             "macos_clippy",
