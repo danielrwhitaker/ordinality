@@ -50,6 +50,15 @@ fn agent_list_classifies_active_ended_closed_and_dead_runs_read_only() {
     let ord = OrdHarness::shared("agent-list-statuses");
     init_repo(&ord);
 
+    // Empty repository emits no header row in plain-text mode.
+    let empty_list = ord.run_in_process(["agent", "list"]);
+    assert_eq!(empty_list.status.code(), Some(0));
+    assert!(
+        empty_list.stdout.is_empty(),
+        "expected empty stdout when no runs exist, got: {}",
+        String::from_utf8_lossy(&empty_list.stdout)
+    );
+
     let ended_run = [0x11; 16];
     let closed_run = [0x22; 16];
     let dead_run = [0x33; 16];
@@ -97,7 +106,7 @@ fn agent_list_classifies_active_ended_closed_and_dead_runs_read_only() {
     let oplog_path = ord.work().join(".ord/oplog");
     let oplog_before = fs::read(&oplog_path).unwrap();
 
-    // Unfiltered list: newest first, all four statuses present.
+    // Unfiltered list: header row followed by newest-first run rows.
     let list = ord.run_in_process(["agent", "list"]);
     assert_eq!(
         list.status.code(),
@@ -107,36 +116,43 @@ fn agent_list_classifies_active_ended_closed_and_dead_runs_read_only() {
     );
     let stdout = String::from_utf8(list.stdout).unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines.len(), 4, "{stdout}");
-    assert!(
-        lines[0].starts_with("44444444")
-            && lines[0].contains("active")
-            && lines[0].contains("local:active-bot"),
-        "{}",
+    assert_eq!(lines.len(), 5, "{stdout}");
+    let header_cols: Vec<&str> = lines[0].split_whitespace().collect();
+    assert_eq!(
+        header_cols,
+        vec!["RUN", "STATUS", "STARTED", "ENDED", "DURATION", "OPS", "WORKLOAD", "SUMMARY"],
+        "unexpected header row: {}",
         lines[0]
     );
     assert!(
-        lines[1].starts_with("33333333")
-            && lines[1].contains("dead")
-            && lines[1].contains("local:dead-bot"),
+        lines[1].starts_with("44444444")
+            && lines[1].contains("active")
+            && lines[1].contains("local:active-bot"),
         "{}",
         lines[1]
     );
     assert!(
-        lines[2].starts_with("22222222")
-            && lines[2].contains("closed")
-            && lines[2].contains("local:closed-bot")
-            && lines[2].contains("2 ops"),
+        lines[2].starts_with("33333333")
+            && lines[2].contains("dead")
+            && lines[2].contains("local:dead-bot"),
         "{}",
         lines[2]
     );
     assert!(
-        lines[3].starts_with("11111111")
-            && lines[3].contains("ended")
-            && lines[3].contains("local:ended-bot")
-            && lines[3].contains("3 ops"),
+        lines[3].starts_with("22222222")
+            && lines[3].contains("closed")
+            && lines[3].contains("local:closed-bot")
+            && lines[3].contains("2 ops"),
         "{}",
         lines[3]
+    );
+    assert!(
+        lines[4].starts_with("11111111")
+            && lines[4].contains("ended")
+            && lines[4].contains("local:ended-bot")
+            && lines[4].contains("3 ops"),
+        "{}",
+        lines[4]
     );
 
     // Status filter + -n limit.
@@ -150,9 +166,13 @@ fn agent_list_classifies_active_ended_closed_and_dead_runs_read_only() {
         assert_eq!(filtered.status.code(), Some(0));
         let text = String::from_utf8(filtered.stdout).unwrap();
         let filtered_lines: Vec<&str> = text.lines().collect();
-        assert_eq!(filtered_lines.len(), 1, "status={status}: {text}");
+        assert_eq!(filtered_lines.len(), 2, "status={status}: {text}");
         assert!(
-            filtered_lines[0].starts_with(prefix),
+            filtered_lines[0].starts_with("RUN"),
+            "status={status}: {text}"
+        );
+        assert!(
+            filtered_lines[1].starts_with(prefix),
             "status={status}: {text}"
         );
     }
@@ -161,7 +181,7 @@ fn agent_list_classifies_active_ended_closed_and_dead_runs_read_only() {
     assert_eq!(limited.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(limited.stdout).unwrap().lines().count(),
-        2
+        3
     );
 
     // JSON output.
@@ -1369,53 +1389,63 @@ fn agent_metadata_records_label_command_exit_status_and_failed_filter() {
     }
     assert_eq!(meta_count, 3);
 
-    // Human `agent list`: newest first, failed(7) badge, label, and fallback command.
+    // Human `agent list`: header row + newest first, failed(7) badge, label, and fallback command.
     let list = ord.run_in_process(["agent", "list"]);
     assert_eq!(list.status.code(), Some(0));
     let list_text = String::from_utf8(list.stdout).unwrap();
     let lines: Vec<&str> = list_text.lines().collect();
-    assert_eq!(lines.len(), 3, "{list_text}");
+    assert_eq!(lines.len(), 4, "{list_text}");
     assert!(
-        lines[0].contains("ended")
-            && lines[0].contains("local:plain-bot")
-            && lines[0].contains("sh -c 'exit 0'"),
+        lines[0].starts_with("RUN") && lines[0].contains("SUMMARY"),
         "{}",
         lines[0]
     );
     assert!(
-        lines[1].contains("failed(7)")
-            && lines[1].contains("local:fail-bot")
-            && lines[1].contains("Broken build"),
+        lines[1].contains("ended")
+            && lines[1].contains("local:plain-bot")
+            && lines[1].contains("sh -c 'exit 0'"),
         "{}",
         lines[1]
     );
     assert!(
-        lines[2].contains("ended")
-            && lines[2].contains("local:ok-bot")
-            && lines[2].contains("Fix tests"),
+        lines[2].contains("failed(7)")
+            && lines[2].contains("local:fail-bot")
+            && lines[2].contains("Broken build"),
         "{}",
         lines[2]
     );
+    assert!(
+        lines[3].contains("ended")
+            && lines[3].contains("local:ok-bot")
+            && lines[3].contains("Fix tests"),
+        "{}",
+        lines[3]
+    );
 
-    // Colored `agent list`: failed(7) must be bold red (\x1b[1;31m), NOT bold green (\x1b[1;32m).
+    // Colored `agent list`: bold header row, and failed(7) must be bold red (\x1b[1;31m), NOT bold green (\x1b[1;32m).
     let colored = ord.run_in_process(["--color", "always", "agent", "list"]);
     assert_eq!(colored.status.code(), Some(0));
     let colored_text = String::from_utf8(colored.stdout).unwrap();
     let colored_lines: Vec<&str> = colored_text.lines().collect();
     assert!(
-        colored_lines[1].contains("\x1b[1;31mfailed(7)"),
+        colored_lines[0].starts_with("\x1b[1mRUN") && colored_lines[0].contains("SUMMARY"),
+        "expected bold header row: {:?}",
+        colored_lines[0]
+    );
+    assert!(
+        colored_lines[2].contains("\x1b[1;31mfailed(7)"),
         "expected red badge for failed run: {:?}",
-        colored_lines[1]
-    );
-    assert!(
-        !colored_lines[1].contains("\x1b[1;32mfailed(7)"),
-        "failed run must not be green: {:?}",
-        colored_lines[1]
-    );
-    assert!(
-        colored_lines[2].contains("\x1b[1;32mended"),
-        "expected green badge for zero-exit run: {:?}",
         colored_lines[2]
+    );
+    assert!(
+        !colored_lines[2].contains("\x1b[1;32mfailed(7)"),
+        "failed run must not be green: {:?}",
+        colored_lines[2]
+    );
+    assert!(
+        colored_lines[3].contains("\x1b[1;32mended"),
+        "expected green badge for zero-exit run: {:?}",
+        colored_lines[3]
     );
 
     // `--failed` filter isolates only the non-zero exit run.
@@ -1423,17 +1453,18 @@ fn agent_metadata_records_label_command_exit_status_and_failed_filter() {
     assert_eq!(failed_only.status.code(), Some(0));
     let failed_text = String::from_utf8(failed_only.stdout).unwrap();
     let failed_lines: Vec<&str> = failed_text.lines().collect();
-    assert_eq!(failed_lines.len(), 1, "{failed_text}");
+    assert_eq!(failed_lines.len(), 2, "{failed_text}");
+    assert!(failed_lines[0].starts_with("RUN"), "{}", failed_lines[0]);
     assert!(
-        failed_lines[0].contains("failed(7)") && failed_lines[0].contains("Broken build"),
+        failed_lines[1].contains("failed(7)") && failed_lines[1].contains("Broken build"),
         "{}",
-        failed_lines[0]
+        failed_lines[1]
     );
 
     // Extract run prefixes for `agent show`.
-    let fail_prefix = failed_lines[0].split_whitespace().next().unwrap();
-    let ok_prefix = lines[2].split_whitespace().next().unwrap();
-    let plain_prefix = lines[0].split_whitespace().next().unwrap();
+    let fail_prefix = failed_lines[1].split_whitespace().next().unwrap();
+    let ok_prefix = lines[3].split_whitespace().next().unwrap();
+    let plain_prefix = lines[1].split_whitespace().next().unwrap();
 
     // `agent show` on failed run (human + JSON).
     let show_fail = ord.run_in_process(["agent", "show", fail_prefix]);
@@ -1558,7 +1589,11 @@ fn agent_metadata_records_signal_termination_and_escapes_control_chars() {
     assert!(list_text.contains("failed(137)"), "{list_text}");
     assert!(list_text.contains(r"Bad\x1b[31m\x0alabel"), "{list_text}");
 
-    let prefix = list_text.split_whitespace().next().unwrap();
+    let prefix = list_text
+        .lines()
+        .nth(1)
+        .and_then(|line| line.split_whitespace().next())
+        .unwrap();
     let show = ord.run_in_process(["agent", "show", prefix]);
     assert_eq!(show.status.code(), Some(0));
     let show_text = String::from_utf8(show.stdout).unwrap();
@@ -1635,7 +1670,7 @@ fn agent_metadata_handles_historical_missing_and_malformed_files() {
     assert_eq!(list.status.code(), Some(0));
     assert!(list.stderr.is_empty());
     let list_text = String::from_utf8(list.stdout).unwrap();
-    assert_eq!(list_text.lines().count(), 3, "{list_text}");
+    assert_eq!(list_text.lines().count(), 4, "{list_text}");
 
     let list_json = ord.run_in_process(["agent", "list", "--json"]);
     assert_eq!(list_json.status.code(), Some(0));

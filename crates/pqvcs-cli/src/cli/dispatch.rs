@@ -9,7 +9,7 @@
 
 use std::ffi::{OsStr, OsString};
 
-use clap::{Args, Command as ClapCommand, CommandFactory, FromArgMatches, Subcommand};
+use clap::{Args, Command as ClapCommand, FromArgMatches, Subcommand};
 
 mod nested;
 
@@ -686,6 +686,7 @@ pub(super) fn parse_cli_from(args: &[OsString]) -> Result<Cli, clap::Error> {
             return Ok(Cli { global, command });
         }
     }
-    let matches = apply_clap_color(Cli::command(), clap_color).try_get_matches_from(args)?;
+    let matches =
+        apply_clap_color(super::build_cli_command(), clap_color).try_get_matches_from(args)?;
     Cli::from_arg_matches(&matches)
 }

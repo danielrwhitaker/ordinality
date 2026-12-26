@@ -329,7 +329,7 @@ enum Command {
 
 /// Builds the full top-level `clap::Command` definition for `ord`.
 pub(crate) fn build_cli_command() -> ClapCommand {
-    Cli::command()
+    help::with_categorized_help(Cli::command())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

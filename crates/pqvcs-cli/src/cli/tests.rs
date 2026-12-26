@@ -6,8 +6,8 @@ use super::dispatch::{
     build_scoped_command, parse_cli_from, scan_stage_one, NestedChild, TopCommand,
 };
 use super::{
-    expand_cli_aliases_from, help_topic_text, match_fast_path, parse_lock_timeout,
-    scan_leading_for_alias, Cli, FastPath,
+    build_cli_command, expand_cli_aliases_from, help, help_topic_text, match_fast_path,
+    parse_lock_timeout, scan_leading_for_alias, Cli, FastPath,
 };
 
 fn os_args(items: &[&str]) -> Vec<OsString> {
@@ -212,8 +212,75 @@ fn assert_parse_matches_full_cli(cmd: &mut ClapCommand, args: &[&str]) {
 }
 
 #[test]
+fn every_visible_top_level_command_appears_in_exactly_one_help_category() {
+    use std::collections::BTreeMap;
+
+    let mut cmd = build_cli_command();
+    let visible: Vec<&str> = cmd
+        .get_subcommands()
+        .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
+        .map(ClapCommand::get_name)
+        .collect();
+    let hidden: Vec<&str> = cmd
+        .get_subcommands()
+        .filter(|sub| sub.is_hide_set())
+        .map(ClapCommand::get_name)
+        .collect();
+
+    assert!(
+        hidden.contains(&"hosted") && hidden.contains(&"rehearse"),
+        "expected hosted and rehearse to remain hidden, got {hidden:?}"
+    );
+
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for category in help::COMMAND_CATEGORIES {
+        for &name in category.commands {
+            assert!(
+                !hidden.contains(&name),
+                "hidden command `{name}` must not appear in help category {:?}",
+                category.heading
+            );
+            *counts.entry(name).or_insert(0) += 1;
+        }
+    }
+
+    for &name in &visible {
+        assert_eq!(
+            counts.get(name).copied().unwrap_or(0),
+            1,
+            "visible command `{name}` must appear in exactly one help category"
+        );
+    }
+    for (&name, &count) in &counts {
+        assert_eq!(
+            count, 1,
+            "command `{name}` appeared {count} times across help categories"
+        );
+        assert!(
+            visible.contains(&name),
+            "categorized command `{name}` is not a visible top-level subcommand"
+        );
+    }
+
+    let rendered = cmd.render_long_help().to_string();
+    for heading in [
+        "Repository and everyday workflow:",
+        "History editing and conflict resolution:",
+        "Agent control, proofs, and verification:",
+        "Inspection and Git colocation:",
+    ] {
+        assert!(
+            rendered.contains(heading),
+            "expected category heading {heading:?} in rendered top-level help:\n{rendered}"
+        );
+    }
+    assert!(rendered.contains("ord help revsets"), "{rendered}");
+    assert!(rendered.contains("ord help templates"), "{rendered}");
+}
+
+#[test]
 fn two_stage_registry_covers_every_top_and_nested_subcommand() {
-    let full = Cli::command();
+    let full = build_cli_command();
     let total = count_subcommands(&full);
     assert!(
         total >= 70,
@@ -246,7 +313,7 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
 
 #[test]
 fn differential_all_top_and_nested_help_and_errors() {
-    let mut full = Cli::command();
+    let mut full = build_cli_command();
     full.build();
 
     let subcommands: Vec<(String, bool, Vec<String>)> = full
@@ -289,7 +356,7 @@ fn differential_all_top_and_nested_help_and_errors() {
 
 #[test]
 fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
-    let mut full = Cli::command();
+    let mut full = build_cli_command();
     full.build();
 
     for args in [
