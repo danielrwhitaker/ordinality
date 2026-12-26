@@ -61,6 +61,7 @@ fn base_query<'a>(limit: usize) -> RevisionQuery<'a> {
         stat: false,
         name_status: false,
         patch: false,
+        patch_mode: super::super::diff::PatchRenderMode::Raw,
         reverse: false,
         json: false,
         paths: &[],
@@ -825,5 +826,123 @@ fn warm_cache_bounded_log_skips_historical_git_records() {
         assert_eq!(counted.count(last_import_commit_id), 1);
     }
 
+    assert_eq!(std::fs::read(&cache_path).unwrap(), cache_before);
+}
+
+#[test]
+fn colocated_log_json_shares_mapping_cache_and_ops_json_skips_full_load() {
+    let mut f = fixture();
+    let _wc = init(&mut f);
+    let rev = revision(&f.repo, ChangeId([11; 16]), None, b"remote tracked");
+    let (git, commit_id) = store_commit(
+        &f,
+        &rev,
+        plain_commit_body("remote tracked"),
+        Origin::Observed,
+    );
+    let sync = GitSyncRecord::new(
+        FORMAT,
+        HeadState::Attached(b"refs/heads/main".to_vec()),
+        vec![
+            (b"refs/heads/main".to_vec(), git.clone()),
+            (b"refs/remotes/origin/main".to_vec(), git),
+        ],
+        vec![commit_id],
+        vec![rev.clone()],
+    )
+    .unwrap();
+    let imported_view = view(&rev, Some(&rev));
+    record_sync(&mut f, op_type::GIT_IMPORT, &imported_view, &sync);
+
+    // Make the fixture look colocated with a real `.git` directory and `.ord/git/config`.
+    let bridge_dir = f.repo.dir().join("git");
+    std::fs::create_dir_all(&bridge_dir).unwrap();
+    std::fs::create_dir_all(f.repo.root().join(".git")).unwrap();
+    colocate::write_config(
+        &bridge_dir,
+        &colocate::BridgeConfig {
+            object_format: FORMAT,
+        },
+    )
+    .unwrap();
+    let _ = mapping::load(&f.repo, &f.idx).unwrap();
+    let cache_path = bridge_dir.join("mapping-cache");
+    let cache_before = std::fs::read(&cache_path).expect("mapping-cache should exist");
+    let repo_root = f.repo.root().to_path_buf();
+    let _keep_dir = f._dir;
+    drop(f.repo);
+
+    // 1. `ord log --json` loads `.ord/git/mapping-cache` once and shares it between
+    //    staleness check and JSON remote-branch rendering.
+    let stdout = pqvcs_cli_runtime::run_context::OutputBuffer::new();
+    let stderr = pqvcs_cli_runtime::run_context::OutputBuffer::new();
+    let ctx = RunContext::resolve_from(&repo_root, &[], None)
+        .unwrap()
+        .with_output_buffers(stdout.clone(), stderr.clone())
+        .with_json(true);
+    let rev_args = LogArgs {
+        count: Some(2),
+        ops: false,
+        revision: None,
+        all: false,
+        no_graph: false,
+        graph_style: GraphStyleArg::Auto,
+        format: LogFormat::Text,
+        grep: None,
+        pickaxe: None,
+        diff_regex: None,
+        author: None,
+        template: None,
+        op_type: None,
+        since: None,
+        until: None,
+        stat: false,
+        name_status: false,
+        patch: false,
+        reverse: false,
+        paths: vec![],
+    };
+    mapping::reset_cache_read_counts();
+    log(&rev_args, &ctx).unwrap();
+    assert_eq!(
+        mapping::full_cache_read_count(),
+        1,
+        "colocated `ord log --json` must read full mapping-cache at most once"
+    );
+    assert_eq!(
+        mapping::header_cache_read_count(),
+        0,
+        "colocated `ord log --json` must not also perform a separate header cache read"
+    );
+    let rev_json = String::from_utf8(stdout.take_bytes()).unwrap();
+    assert!(
+        rev_json.contains(r#""remotes":["origin/main"]"#),
+        "expected remote branch metadata in JSON output: {rev_json}"
+    );
+
+    // 2. `ord log --ops --json` skips full Mapping decoding and only reads the header prefix.
+    let ops_args = LogArgs {
+        ops: true,
+        ..rev_args
+    };
+    mapping::reset_cache_read_counts();
+    log(&ops_args, &ctx).unwrap();
+    assert_eq!(
+        mapping::full_cache_read_count(),
+        0,
+        "colocated `ord log --ops --json` must not decode full mapping-cache"
+    );
+    assert_eq!(
+        mapping::header_cache_read_count(),
+        1,
+        "colocated `ord log --ops --json` should use header-only staleness check"
+    );
+    let ops_json = String::from_utf8(stdout.take_bytes()).unwrap();
+    assert!(
+        ops_json.contains(r#""mode":"operations""#),
+        "expected operations mode in JSON output: {ops_json}"
+    );
+
+    // Strictly read-only: mapping-cache bytes are untouched.
     assert_eq!(std::fs::read(&cache_path).unwrap(), cache_before);
 }

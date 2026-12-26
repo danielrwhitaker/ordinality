@@ -1044,7 +1044,7 @@ fn agent_show(args: &AgentShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         && !diffs.is_empty()
     {
         out.push('\n');
-        render_patches_styled(&mut out, diffs, style);
+        render_patches_styled(&mut out, diffs, style, PatchRenderMode::from_context(ctx));
     }
     let _ = writeln!(
         out,
@@ -1093,7 +1093,7 @@ mod diff;
 pub(crate) use diff::filter_changed_paths;
 use diff::{
     agent_diff, compute_run_diffs, render_patches_styled, render_stat_entries_styled,
-    render_stat_summary_styled, write_diff_files, write_diff_summary,
+    render_stat_summary_styled, write_diff_files, write_diff_summary, PatchRenderMode,
 };
 
 fn style_file_action(action: FileAction, style: crate::term::Style) -> String {

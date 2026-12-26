@@ -246,3 +246,6 @@ pub(super) fn help_topic_text(args: &[OsString]) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

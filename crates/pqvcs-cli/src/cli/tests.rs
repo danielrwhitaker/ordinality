@@ -6,7 +6,7 @@ use super::dispatch::{
     build_scoped_command, parse_cli_from, scan_stage_one, NestedChild, TopCommand,
 };
 use super::{
-    build_cli_command, expand_cli_aliases_from, help, help_topic_text, match_fast_path,
+    build_cli_command, expand_cli_aliases_from, help_topic_text, match_fast_path,
     parse_lock_timeout, scan_leading_for_alias, Cli, FastPath,
 };
 
@@ -209,73 +209,6 @@ fn assert_parse_matches_full_cli(cmd: &mut ClapCommand, args: &[&str]) {
             );
         }
     }
-}
-
-#[test]
-fn every_visible_top_level_command_appears_in_exactly_one_help_category() {
-    use std::collections::BTreeMap;
-
-    let mut cmd = build_cli_command();
-    let visible: Vec<&str> = cmd
-        .get_subcommands()
-        .filter(|sub| !sub.is_hide_set() && sub.get_name() != "help")
-        .map(ClapCommand::get_name)
-        .collect();
-    let hidden: Vec<&str> = cmd
-        .get_subcommands()
-        .filter(|sub| sub.is_hide_set())
-        .map(ClapCommand::get_name)
-        .collect();
-
-    assert!(
-        hidden.contains(&"hosted") && hidden.contains(&"rehearse"),
-        "expected hosted and rehearse to remain hidden, got {hidden:?}"
-    );
-
-    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for category in help::COMMAND_CATEGORIES {
-        for &name in category.commands {
-            assert!(
-                !hidden.contains(&name),
-                "hidden command `{name}` must not appear in help category {:?}",
-                category.heading
-            );
-            *counts.entry(name).or_insert(0) += 1;
-        }
-    }
-
-    for &name in &visible {
-        assert_eq!(
-            counts.get(name).copied().unwrap_or(0),
-            1,
-            "visible command `{name}` must appear in exactly one help category"
-        );
-    }
-    for (&name, &count) in &counts {
-        assert_eq!(
-            count, 1,
-            "command `{name}` appeared {count} times across help categories"
-        );
-        assert!(
-            visible.contains(&name),
-            "categorized command `{name}` is not a visible top-level subcommand"
-        );
-    }
-
-    let rendered = cmd.render_long_help().to_string();
-    for heading in [
-        "Repository and everyday workflow:",
-        "History editing and conflict resolution:",
-        "Agent control, proofs, and verification:",
-        "Inspection and Git colocation:",
-    ] {
-        assert!(
-            rendered.contains(heading),
-            "expected category heading {heading:?} in rendered top-level help:\n{rendered}"
-        );
-    }
-    assert!(rendered.contains("ord help revsets"), "{rendered}");
-    assert!(rendered.contains("ord help templates"), "{rendered}");
 }
 
 #[test]
@@ -992,5 +925,75 @@ fn alias_prescanner_handles_mixed_globals_and_short_circuits() {
             None,
             "expected short-circuit for {short_circuit:?}"
         );
+    }
+}
+
+#[test]
+fn run_with_sinks_reuses_caller_cwd_for_c_and_r_and_rejects_conflict() {
+    let dir = pqvcs_cli_test_support::TestDir::new("cli-caller-cwd");
+    let repo_dir = dir.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let init_out = crate::run_in_process(&repo_dir, ["init", "--no-git"]);
+    assert_eq!(
+        init_out.exit_code,
+        0,
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    // -C with relative path resolved against caller_cwd
+    let cli_c = parse_cli_from(&os_args(&["ord", "-C", "repo", "log", "-n", "1", "--json"]))
+        .expect("parse -C");
+    let stdout_c = crate::commands::OutputBuffer::new();
+    let stderr_c = crate::commands::OutputBuffer::new();
+    super::run_with_sinks(
+        &cli_c,
+        Some(dir.path()),
+        Some((stdout_c.clone(), stderr_c)),
+        crate::term::Presentation::json(),
+    )
+    .expect("-C should resolve relative to caller_cwd");
+    let out_c = String::from_utf8(stdout_c.take_bytes()).unwrap();
+    assert!(out_c.contains(r#""command":"log""#), "{out_c}");
+
+    // -R with relative path resolved against caller_cwd
+    let cli_r = parse_cli_from(&os_args(&["ord", "-R", "repo", "log", "-n", "1", "--json"]))
+        .expect("parse -R");
+    let stdout_r = crate::commands::OutputBuffer::new();
+    let stderr_r = crate::commands::OutputBuffer::new();
+    super::run_with_sinks(
+        &cli_r,
+        Some(dir.path()),
+        Some((stdout_r.clone(), stderr_r)),
+        crate::term::Presentation::json(),
+    )
+    .expect("-R should resolve relative to caller_cwd");
+    let out_r = String::from_utf8(stdout_r.take_bytes()).unwrap();
+    assert!(out_r.contains(r#""command":"log""#), "{out_r}");
+
+    // -C combined with -R must still be rejected
+    let cli_both = parse_cli_from(&os_args(&[
+        "ord", "-C", "repo", "-R", "repo", "log", "-n", "1", "--json",
+    ]));
+    match cli_both {
+        Err(err) => {
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+        Ok(cli) => {
+            let err = super::run_with_sinks(
+                &cli,
+                Some(dir.path()),
+                Some((
+                    crate::commands::OutputBuffer::new(),
+                    crate::commands::OutputBuffer::new(),
+                )),
+                crate::term::Presentation::json(),
+            )
+            .expect_err("-C combined with -R must be rejected");
+            assert!(
+                err.to_string().contains("-C") && err.to_string().contains("-R"),
+                "{err}"
+            );
+        }
     }
 }
