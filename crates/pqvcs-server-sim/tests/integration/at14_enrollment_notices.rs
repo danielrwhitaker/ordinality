@@ -26,8 +26,8 @@ const LINEAGE: [u8; 16] = [0x05; 16];
 const PARENT: [u8; 48] = [0x06; 48];
 const PRIOR_POLICY: [u8; 48] = [0x07; 48];
 
-use crate::common::encoding::typed_keypair as typed;
-use crate::common::test_keys::{
+use pqvcs_server_sim_test_support::encoding::typed_keypair as typed;
+use pqvcs_server_sim_test_support::test_keys::{
     load_key_pair, TEST_ONLY_STRICT_RECOVERY_NOTICE_KEY, TEST_ONLY_STRICT_RECOVERY_OLD_KEY,
     TEST_ONLY_STRICT_RECOVERY_REPLACEMENT_DEVICE_KEY,
 };
