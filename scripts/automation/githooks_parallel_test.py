@@ -1,9 +1,9 @@
 import shutil
 
 try:
-    from scripts.automation.githooks_test_support import git, shell_path, write_text
+    from scripts.automation.githooks_test_support import git, shell_path, write_executable, write_text
 except ModuleNotFoundError:
-    from githooks_test_support import git, shell_path, write_text
+    from githooks_test_support import git, shell_path, write_executable, write_text
 
 PINNED_SHA = "a" * 40
 
@@ -366,3 +366,107 @@ class ParallelPreCommitHooksMixin:
         self.assertIn("FAILED [pre-push]: CLI user-guide documentation coverage", failed.stderr)
         self.assertEqual(list(custom_tmp.glob("ord-pre-push-*")), [])
         self.assertFalse(cargo_log.exists())
+
+    def test_pre_commit_overlaps_deps_checks_with_clippy_and_propagates_all_failures(self):
+        self.init_hook_repo()
+        bin_dir = self.make_cargo_stubs()
+        cargo_log = self.tmp_root / "deps_rust_cargo.log"
+        custom_tmp = self.tmp_root / "deps_rust_tmp"
+        custom_tmp.mkdir()
+        target_dir = self.tmp_root / "deps_rust_target"
+
+        # Replace cargo stub so we can inject failures in build/firewall/deny/clippy
+        # and verify overlap markers.
+        write_executable(
+            bin_dir / "cargo",
+            "#!/bin/sh\n"
+            "printf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\n"
+            "if [ \"${1:-}\" = \"build\" ]; then\n"
+            "  case \" $* \" in\n"
+            "    *' pqvcs-build-firewall '*)\n"
+            "      _tdir=\"${CARGO_TARGET_DIR:-target}/debug\"\n"
+            "      mkdir -p \"$_tdir\"\n"
+            "      cat > \"$_tdir/pqvcs-build-firewall\" <<'FWEOF'\n"
+            "#!/bin/sh\n"
+            "printf 'firewall %s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\n"
+            "if [ \"${HOOK_TEST_FAIL_STEP:-}\" = \"firewall\" ]; then\n"
+            "  printf 'simulated firewall violation\\n' >&2\n"
+            "  exit 23\n"
+            "fi\n"
+            "exit 0\n"
+            "FWEOF\n"
+            "      chmod 755 \"$_tdir/pqvcs-build-firewall\"\n"
+            "      cp \"$_tdir/pqvcs-build-firewall\" \"$_tdir/pqvcs-build-firewall.exe\" 2>/dev/null || true\n"
+            "      ;;\n"
+            "  esac\n"
+            "fi\n"
+            "if [ \"${1:-}\" = \"deny\" ] && [ \"${HOOK_TEST_FAIL_STEP:-}\" = \"deny\" ]; then\n"
+            "  printf 'simulated cargo deny violation\\n' >&2\n"
+            "  exit 29\n"
+            "fi\n"
+            "if [ \"${1:-}\" = \"clippy\" ] && [ \"${HOOK_TEST_FAIL_STEP:-}\" = \"clippy\" ]; then\n"
+            "  printf 'simulated clippy violation\\n' >&2\n"
+            "  exit 31\n"
+            "fi\n"
+            "exit 0\n",
+        )
+
+        # Stage both a Rust source file and Cargo.toml so both rust=true and deps=true.
+        write_text(self.repo / "Cargo.toml", '[workspace]\nmembers = ["crates/demo"]\n')
+        write_text(
+            self.repo / "crates" / "demo" / "Cargo.toml",
+            '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n',
+        )
+        write_text(self.repo / "crates" / "demo" / "src" / "lib.rs", "pub fn demo() -> u32 { 1 }\n")
+        git(self.repo, "add", "Cargo.toml", "crates/demo/Cargo.toml", "crates/demo/src/lib.rs")
+
+        def run_case(fail_step=""):
+            if cargo_log.exists():
+                cargo_log.unlink()
+            env = self.hook_env(
+                bin_dir,
+                HOOK_TEST_CARGO_LOG=cargo_log,
+                CARGO_TARGET_DIR=target_dir,
+                TMPDIR=custom_tmp,
+                RUNNER_TEMP=custom_tmp,
+            )
+            env["HOOK_TEST_FAIL_STEP"] = fail_step
+            return self.run_hook(".githooks/pre-commit", env)
+
+        # 1. Passing run: deterministic flush order, shared metadata, temp cleaned up.
+        ok = run_case()
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        idx_build = ok.stdout.index("==> [pre-commit] cargo build (pqvcs-build-firewall)")
+        idx_meta = ok.stdout.index("==> [pre-commit] cargo metadata (shared dependency graph)")
+        idx_clippy = ok.stdout.index("==> [pre-commit] cargo clippy")
+        idx_fw = ok.stdout.index("==> [pre-commit] locked dependency qualification and build firewall")
+        idx_deny = ok.stdout.index("==> [pre-commit] cargo deny check")
+        self.assertLess(idx_build, idx_meta)
+        self.assertLess(idx_meta, idx_clippy)
+        self.assertLess(idx_clippy, idx_fw)
+        self.assertLess(idx_fw, idx_deny)
+        self.assertEqual(list(custom_tmp.glob("ord-pre-commit-*")), [])
+
+        # 2. Firewall violation fails with exact exit code and deterministic flush.
+        fw_fail = run_case("firewall")
+        self.assertEqual(fw_fail.returncode, 23, fw_fail.stdout + fw_fail.stderr)
+        self.assertIn("simulated firewall violation", fw_fail.stderr)
+        self.assertIn("FAILED [pre-commit]: locked dependency qualification and build firewall", fw_fail.stderr)
+        self.assertIn("==> [pre-commit] cargo deny check", fw_fail.stdout)
+        self.assertEqual(list(custom_tmp.glob("ord-pre-commit-*")), [])
+
+        # 3. cargo deny violation fails with exact exit code and deterministic flush.
+        deny_fail = run_case("deny")
+        self.assertEqual(deny_fail.returncode, 29, deny_fail.stdout + deny_fail.stderr)
+        self.assertIn("simulated cargo deny violation", deny_fail.stderr)
+        self.assertIn("FAILED [pre-commit]: cargo deny check", deny_fail.stderr)
+        self.assertEqual(list(custom_tmp.glob("ord-pre-commit-*")), [])
+
+        # 4. Clippy violation fails with exact exit code and still flushes background deps checks.
+        clippy_fail = run_case("clippy")
+        self.assertEqual(clippy_fail.returncode, 31, clippy_fail.stdout + clippy_fail.stderr)
+        self.assertIn("simulated clippy violation", clippy_fail.stderr)
+        self.assertIn("FAILED [pre-commit]: cargo clippy", clippy_fail.stderr)
+        self.assertIn("==> [pre-commit] locked dependency qualification and build firewall", clippy_fail.stdout)
+        self.assertIn("==> [pre-commit] cargo deny check", clippy_fail.stdout)
+        self.assertEqual(list(custom_tmp.glob("ord-pre-commit-*")), [])
