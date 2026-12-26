@@ -185,81 +185,18 @@ cat "{caches_file.as_posix()}"
     def test_prunes_older_entries_per_lane_and_preserves_other_caches(self) -> None:
         caches = [
             # Linux build: 3 entries on main (keep newest id=103, delete 101 and 102)
-            {
-                "id": 101,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-oldsrc1",
-                "created_at": "2026-12-16T10:00:00Z",
-                "last_accessed_at": "2026-12-16T10:00:00Z",
-                "size_in_bytes": 100_000_000,
-            },
-            {
-                "id": 102,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-2026-12-17",
-                "created_at": "2026-12-17T08:00:00Z",
-                "last_accessed_at": "2026-12-17T09:00:00Z",
-                "size_in_bytes": 120_000_000,
-            },
-            {
-                "id": 103,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock2-2026-12-18",
-                "created_at": "2026-12-18T01:00:00Z",
-                "last_accessed_at": "2026-12-18T01:00:00Z",
-                "size_in_bytes": 110_000_000,
-            },
+            self._cache_entry(101, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-oldsrc1", "2026-12-16T10:00:00Z", "2026-12-16T10:00:00Z", 100_000_000),
+            self._cache_entry(102, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-2026-12-17", "2026-12-17T08:00:00Z", "2026-12-17T09:00:00Z", 120_000_000),
+            self._cache_entry(103, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock2-2026-12-18", "2026-12-18T01:00:00Z", "2026-12-18T01:00:00Z", 110_000_000),
             # Windows FaultTests: 2 entries on main (keep 202, delete 201)
-            {
-                "id": 201,
-                "ref": "refs/heads/main",
-                "key": "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-17",
-                "created_at": "2026-12-17T08:00:00Z",
-                "last_accessed_at": "2026-12-17T08:00:00Z",
-                "size_in_bytes": 150_000_000,
-            },
-            {
-                "id": 202,
-                "ref": "refs/heads/main",
-                "key": "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-18",
-                "created_at": "2026-12-18T00:05:00Z",
-                "last_accessed_at": "2026-12-18T00:05:00Z",
-                "size_in_bytes": 140_000_000,
-            },
+            self._cache_entry(201, "refs/heads/main", "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-17", "2026-12-17T08:00:00Z", "2026-12-17T08:00:00Z", 150_000_000),
+            self._cache_entry(202, "refs/heads/main", "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-18", "2026-12-18T00:05:00Z", "2026-12-18T00:05:00Z", 140_000_000),
             # PR ref rust-target-* must NOT be deleted when pruning refs/heads/main
-            {
-                "id": 301,
-                "ref": "refs/pull/42/merge",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-2026-12-17",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-17T01:00:00Z",
-                "size_in_bytes": 90_000_000,
-            },
+            self._cache_entry(301, "refs/pull/42/merge", "rust-target-build-Linux-X64-tc1-lock1-2026-12-17", "2026-12-17T01:00:00Z", "2026-12-17T01:00:00Z", 90_000_000),
             # Shared non-rust-target caches must NEVER be deleted
-            {
-                "id": 401,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-cargo-registry-Linux-X64-tc1-abc",
-                "created_at": "2026-12-15T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 500_000_000,
-            },
-            {
-                "id": 402,
-                "ref": "refs/heads/main",
-                "key": "mold-Linux-X64-3.0.0",
-                "created_at": "2026-12-15T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 20_000_000,
-            },
-            {
-                "id": 403,
-                "ref": "refs/heads/main",
-                "key": "codeql-rust-target-Linux-X64-tc1",
-                "created_at": "2026-12-15T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 300_000_000,
-            },
+            self._cache_entry(401, "refs/heads/main", "v0-rust-cargo-registry-Linux-X64-tc1-abc", "2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z", 500_000_000),
+            self._cache_entry(402, "refs/heads/main", "mold-Linux-X64-3.0.0", "2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z", 20_000_000),
+            self._cache_entry(403, "refs/heads/main", "codeql-rust-target-Linux-X64-tc1", "2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z", 300_000_000),
         ]
 
         env, deleted_log = self.make_gh_stub(caches, pr_states={42: "open"})
@@ -975,6 +912,56 @@ cat "{caches_file.as_posix()}"
         self.assertIn("family=cargo-deny-advisory-db: keeping 2 (", live.stdout)
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
+
+    def test_classify_and_prune_sentry_sidecar_caches(self) -> None:
+        mod = _load_prune_gha_module()
+        for key, expected_group in (
+            ("sentry-sidecar-target-Linux-X64-tc1-lock1-prune1-mf1-2026-12-26", "sentry-sidecar-target-Linux-X64"),
+            ("sentry-sidecar-target-Windows-X64-tc1-lock1-src1", "sentry-sidecar-target-Windows-X64"),
+            ("sentry-sidecar-cargo-registry-Linux-X64-tc1-lock1", "sentry-sidecar-cargo-registry-Linux-X64"),
+            ("sentry-sidecar-cargo-registry-Linux-X64-src-tc1-lock1", "sentry-sidecar-cargo-registry-Linux-X64"),
+            ("sentry-sidecar-cargo-registry-Windows-X64-src-tc1-lock1", "sentry-sidecar-cargo-registry-Windows-X64"),
+        ):
+            self.assertEqual(mod.classify_cache_key(key), ("sentry-sidecar", expected_group))
+        for unmanaged in (
+            "sentry-sidecar-target-Linux-X64",
+            "sentry-sidecar-cargo-registry-Linux-X64",
+            "sentry-sidecar-other-Linux-X64-abc",
+        ):
+            self.assertIsNone(mod.classify_cache_key(unmanaged), unmanaged)
+        self.assertIn("sentry-sidecar", mod.FAMILY_ORDER)
+
+        caches = [
+            # Linux sidecar target on main -> keep newest (9002), delete superseded (9001)
+            self._cache_entry(9001, "refs/heads/main", "sentry-sidecar-target-Linux-X64-tc1-lock1-oldsrc", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 120_000_000),
+            self._cache_entry(9002, "refs/heads/main", "sentry-sidecar-target-Linux-X64-tc1-lock1-prune1-mf1-2026-12-26", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 115_000_000),
+            # Windows sidecar target on main -> keep newest (9012), delete superseded (9011)
+            self._cache_entry(9011, "refs/heads/main", "sentry-sidecar-target-Windows-X64-tc1-lock1-oldsrc", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 130_000_000),
+            self._cache_entry(9012, "refs/heads/main", "sentry-sidecar-target-Windows-X64-tc1-lock1-prune1-mf1-2026-12-26", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 125_000_000),
+            # Linux sidecar registry: legacy key + new -src- key group together -> keep newest (9022), delete legacy (9021)
+            self._cache_entry(9021, "refs/heads/main", "sentry-sidecar-cargo-registry-Linux-X64-tc1-lock1", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 26_000_000),
+            self._cache_entry(9022, "refs/heads/main", "sentry-sidecar-cargo-registry-Linux-X64-src-tc1-lock1", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 35_000_000),
+            # Windows sidecar registry on main -> keep single newest (9031)
+            self._cache_entry(9031, "refs/heads/main", "sentry-sidecar-cargo-registry-Windows-X64-src-tc1-lock1", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 36_000_000),
+            # Stale PR sidecar target caches: closed PR (9101) and inactive open PR > 3d (9102) -> deleted; active open PR (9103) -> kept
+            self._cache_entry(9101, "refs/pull/888/merge", "sentry-sidecar-target-Linux-X64-tc1-lock1-pr1", "2026-12-26T00:00:00Z", "2026-12-26T00:00:00Z", 120_000_000),
+            self._cache_entry(9102, "refs/pull/889/merge", "sentry-sidecar-target-Windows-X64-tc1-lock1-pr2", "2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z", 120_000_000),
+            self._cache_entry(9103, "refs/pull/890/merge", "sentry-sidecar-target-Linux-X64-tc1-lock1-pr3", "2026-12-25T18:00:00Z", "2026-12-25T18:00:00Z", 120_000_000),
+        ]
+        now_iso = "2026-12-26T12:00:00Z"
+        pr_states = {888: "closed", 889: "open", 890: "open"}
+        plan = mod.plan_cache_pruning(caches, target_ref="refs/heads/main", keep=1, pr_states=pr_states, now=mod.parse_iso_timestamp(now_iso))
+        self.assertEqual({entry["id"] for entry in plan.kept}, {9002, 9012, 9022, 9031, 9103})
+        self.assertEqual({action.entry["id"] for action in plan.to_delete}, {9001, 9011, 9021, 9101, 9102})
+        self.assertEqual({action.entry["id"] for action in plan.to_delete if action.family == "sentry-sidecar"}, {9001, 9011, 9021})
+        self.assertEqual({action.entry["id"] for action in plan.to_delete if action.family == "stale-pr"}, {9101, 9102})
+
+        env, deleted_log = self.make_gh_stub(caches, pr_states=pr_states)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--now", now_iso)
+        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        self.assertIn("family=sentry-sidecar: keeping 4 (", live.stdout)
+        deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(set(deleted_ids), {"9001", "9011", "9021", "9101", "9102"})
 
 
 if __name__ == "__main__":

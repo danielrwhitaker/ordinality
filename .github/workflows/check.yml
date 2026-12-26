@@ -1829,24 +1829,36 @@ jobs:
           fetch-depth: 1
       - name: Setup pinned Rust toolchain
         uses: ./actions/setup-rust-toolchain
-      - name: Cache sidecar Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore sidecar Cargo registry cache
+        id: sidecar_registry_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+            ~/.cargo/registry/src
             ~/.cargo/git/db
-          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
+          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
           restore-keys: |
-            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Cache sidecar target directory
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore sidecar target cache
+        id: sidecar_target_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: sidecars/sentry-telemetry/target
-          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml', 'sidecars/sentry-telemetry/src/**/*.rs', 'sidecars/sentry-telemetry/tests/**/*.rs') }}
+          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
           restore-keys: |
+            sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore source mtimes from sidecar target cache
+        if: steps.sidecar_target_cache.outputs.cache-matched-key != ''
+        shell: bash
+        run: python3 scripts/prune-target-cache.py --restore-mtimes --target sidecars/sentry-telemetry/target --repo .
+      - name: Prepare sidecar target cache pruning
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 scripts/prune-target-cache.py --prepare --target sidecars/sentry-telemetry/target --marker "${RUNNER_TEMP}/sidecar-target-cache-marker.json"
       - name: Cache cargo-nextest
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1872,6 +1884,26 @@ jobs:
           cargo check --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
           cargo clippy --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml --all-targets -- -D warnings
           cargo nextest run --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
+      - name: Save sidecar Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+          key: ${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}
+      - name: Prune stale sidecar target artifacts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 scripts/prune-target-cache.py --target sidecars/sentry-telemetry/target --repo . --marker "${RUNNER_TEMP}/sidecar-target-cache-marker.json"
+      - name: Save sidecar target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sidecars/sentry-telemetry/target
+          key: ${{ steps.sidecar_target_cache.outputs.cache-primary-key }}
 
   linux:
     name: check (linux)
@@ -3301,24 +3333,36 @@ jobs:
           fetch-depth: 1
       - name: Setup pinned Rust toolchain
         uses: ./actions/setup-rust-toolchain
-      - name: Cache sidecar Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore sidecar Cargo registry cache
+        id: sidecar_registry_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+            ~/.cargo/registry/src
             ~/.cargo/git/db
-          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
+          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
           restore-keys: |
-            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Cache sidecar target directory
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore sidecar target cache
+        id: sidecar_target_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: sidecars/sentry-telemetry/target
-          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml', 'sidecars/sentry-telemetry/src/**/*.rs', 'sidecars/sentry-telemetry/tests/**/*.rs') }}
+          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
           restore-keys: |
+            sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore source mtimes from sidecar target cache
+        if: steps.sidecar_target_cache.outputs.cache-matched-key != ''
+        shell: cmd
+        run: python scripts/prune-target-cache.py --restore-mtimes --target sidecars/sentry-telemetry/target --repo .
+      - name: Prepare sidecar target cache pruning
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python scripts/prune-target-cache.py --prepare --target sidecars/sentry-telemetry/target --marker "$env:RUNNER_TEMP\sidecar-target-cache-marker.json"
       - name: Cache cargo-nextest
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -3344,6 +3388,26 @@ jobs:
           cargo check --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
           cargo clippy --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml --all-targets -- -D warnings
           cargo nextest run --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
+      - name: Save sidecar Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+          key: ${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}
+      - name: Prune stale sidecar target artifacts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python scripts/prune-target-cache.py --target sidecars/sentry-telemetry/target --repo . --marker "$env:RUNNER_TEMP\sidecar-target-cache-marker.json" --max-age-days 1
+      - name: Save sidecar target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sidecars/sentry-telemetry/target
+          key: ${{ steps.sidecar_target_cache.outputs.cache-primary-key }}
 
   windows_pr_core:
     name: check (windows pr core shard ${{ matrix.shard }}/3)
