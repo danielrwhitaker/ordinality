@@ -71,6 +71,7 @@ mod change_proof_verified;
 mod local_agent_environment;
 mod m4_wire_spec_conformance;
 mod m6_archive;
+mod m6_archive_precheck;
 mod m6_cache;
 mod m6_export;
 mod m6_journey;
@@ -78,6 +79,7 @@ mod m6_pilot;
 mod m6_policy;
 mod m6_review;
 pub mod m6_signed_proof;
+mod m6_signed_proof_cache;
 mod m6_witness;
 mod m7_foreign_archive_scope;
 mod regional_status_proof;
@@ -117,9 +119,10 @@ mod common {
     pub use super::common_base::{
         acl, b, charge, checkpoint, client_freshness, closure_backup, composite_key, config,
         delivery, digest, domain, genesis_pin, git_closure_privacy, helpers, hss_key, list, log_id,
-        monitor_f3, operations, prepare, publication, receipt, release_closure, repo_log_id,
-        root_of, scope, stop_observation, storage, tombstones, unpublished_work, validated_config,
-        workers, AcceptMarkers, FoldHasher, RingNativeHasher, SharedStorage,
+        monitor_f3, operations, prepare, publication, real_os_temp, receipt, release_closure,
+        repo_log_id, root_of, scope, stop_observation, storage, tombstones, unpublished_work,
+        validated_config, workers, AcceptMarkers, FoldHasher, RealOsTestDir, RingNativeHasher,
+        SharedStorage,
     };
     pub use super::m6_signed_proof;
     pub use super::test_keys;
@@ -129,7 +132,7 @@ mod common {
 
         pub use super::super::common_base::encoding::{
             base64_encode, deterministic_native_digest, hash64, hex, native_digest, sha256_hex,
-            sha384_array,
+            sha384_array, AwsLcNativeDigest,
         };
 
         pub fn typed_keypair(key: &KeyPair) -> Vec<u8> {

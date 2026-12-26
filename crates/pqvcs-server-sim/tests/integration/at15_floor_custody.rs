@@ -146,7 +146,7 @@ impl FloorStorageFs for FailOneSync {
     }
 }
 
-use crate::common::encoding::native_digest;
+use crate::common::encoding::{native_digest, AwsLcNativeDigest};
 use crate::common::operations::floor_operator as operator;
 
 fn signature(payload: &[u8]) -> Vec<u8> {
@@ -226,13 +226,13 @@ fn base_entry(fence: u64, prev_hash: Vec<u8>, marker: u8) -> DenyEntry {
 
 fn chain(len: usize) -> Vec<DenyEntry> {
     let mut entries = Vec::with_capacity(len);
-    let mut encode_buf = Vec::new();
+    let mut encode_buf = Vec::with_capacity(256);
     for index in 0..len {
         let fence = index as u64;
         let prev_hash = entries
             .last()
             .map(|entry| {
-                deny_entry_digest_into(&native_digest, HashAlg::Sha384, entry, &mut encode_buf)
+                deny_entry_digest_into(&AwsLcNativeDigest, HashAlg::Sha384, entry, &mut encode_buf)
                     .expect("digest")
             })
             .unwrap_or_default();
@@ -1492,7 +1492,7 @@ fn at15_positive_floor_chain_can_advance_beyond_wire_list_limit() {
         entries.last().expect("long chain").fence,
         MAX_FLOOR_CHAIN_ENTRIES as u64
     );
-    validate_exact_prefix(&entries, &q, &native_digest).expect("long-lived chain remains valid");
+    validate_exact_prefix(&entries, &q, &AwsLcNativeDigest).expect("long-lived chain stays valid");
 }
 
 #[test]

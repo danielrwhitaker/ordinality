@@ -23,7 +23,10 @@ builds so teams can tighten them in later passes.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import multiprocessing
+import os
 import re
 import sys
 import tomllib
@@ -332,6 +335,43 @@ def _tokenize_rust_fallback(source: str) -> list[tuple[str, str, int]]:
     return tokens
 
 
+_STRUCTURAL_TOKEN_RE = re.compile(
+    r"//[^\n]*"
+    r"|(?P<bcomment>/\*[\s\S]*?\*/)"
+    r'|[bc]?r(#*)"[\s\S]*?"\1'
+    r'|[bc]?"(?:\\[\s\S]|[^"\\])*"'
+    r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^\\\n'])'"
+    r"|#!\[[^\[\]]*\]"
+    r"|(?P<attr>#\[[^\[\]]*\])"
+    r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
+    r"|(?P<punct>[{}()\[\];,])"
+    r"|(?P<fallback>#!?\[)"
+)
+
+
+def _tokenize_rust_structural(source: str) -> list[tuple[str, str, int]]:
+    """Tokenize only structural tokens needed for `pub`-item collection with lazy `pub` line numbers."""
+    tokens: list[tuple[str, str, int]] = []
+    append = tokens.append
+    for match in _STRUCTURAL_TOKEN_RE.finditer(source):
+        kind = match.lastgroup
+        if kind is None:
+            continue
+        if kind == "ident":
+            text = match.group(0)
+            append(("IDENT", text, source.count("\n", 0, match.start()) + 1 if text == "pub" else 0))
+        elif kind == "punct":
+            append(("PUNCT", match.group(0), 0))
+        elif kind == "attr":
+            append(("ATTR", match.group(0)[2:-1].strip(), 0))
+        elif kind == "bcomment":
+            if "/*" in match.group(0)[2:]:
+                return _tokenize_rust_fallback(source)
+        elif kind == "fallback":
+            return _tokenize_rust_fallback(source)
+    return tokens
+
+
 def tokenize_rust(source: str) -> list[tuple[str, str, int]]:
     """Tokenize Rust source while skipping comments and string/char literals."""
     tokens: list[tuple[str, str, int]] = []
@@ -540,46 +580,27 @@ def _collect_pub_items_from_tokens(
                             child = _resolve_child_mod(current_file, item_name, is_root_mod)
                             if child is not None and child not in visited_files and not _is_test_filename(child):
                                 visited_files.add(child)
-                                child_text = (
-                                    file_texts.get(child)
-                                    if file_texts is not None
-                                    else None
-                                )
+                                child_text = file_texts.get(child) if file_texts is not None else None
                                 if child_text is None:
                                     child_text = child.read_text(encoding="utf-8")
                                 if "pub" not in child_text:
                                     continue
-                                child_tokens = tokenize_rust(child_text)
+                                child_tokens = _tokenize_rust_structural(child_text)
                                 try:
                                     child_rel = child.relative_to(root).as_posix()
                                 except ValueError:
                                     child_rel = child.as_posix()
                                 _collect_pub_items_from_tokens(
-                                    child_tokens,
-                                    0,
-                                    len(child_tokens),
-                                    child,
-                                    child_rel,
-                                    False,
-                                    items,
-                                    visited_files,
-                                    root,
-                                    file_texts,
+                                    child_tokens, 0, len(child_tokens), child, child_rel,
+                                    False, items, visited_files, root, file_texts,
                                 )
                             i = after + 1
                             continue
                         if after < end and tokens[after][0] == "PUNCT" and tokens[after][1] == "{":
                             close_idx = _skip_balanced(tokens, after, "{", "}")
                             _collect_pub_items_from_tokens(
-                                tokens,
-                                after + 1,
-                                close_idx - 1,
-                                current_file,
-                                rel_path,
-                                False,
-                                items,
-                                visited_files,
-                                root,
+                                tokens, after + 1, close_idx - 1, current_file, rel_path,
+                                False, items, visited_files, root,
                             )
                             i = close_idx
                             continue
@@ -605,22 +626,13 @@ def collect_crate_pub_items(
         lib_text = crate.lib_rs.read_text(encoding="utf-8")
     if "pub" not in lib_text:
         return []
-    tokens = tokenize_rust(lib_text)
+    tokens = _tokenize_rust_structural(lib_text)
     try:
         rel = crate.lib_rs.relative_to(root).as_posix()
     except ValueError:
         rel = crate.lib_rs.as_posix()
     _collect_pub_items_from_tokens(
-        tokens,
-        0,
-        len(tokens),
-        crate.lib_rs,
-        rel,
-        True,
-        items,
-        visited,
-        root,
-        file_texts,
+        tokens, 0, len(tokens), crate.lib_rs, rel, True, items, visited, root, file_texts,
     )
     return items
 
@@ -636,45 +648,75 @@ def _collect_rs_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.rglob("*.rs") if p.is_file())
 
 
-def audit_workspace(root: Path) -> dict[str, CrateAudit]:
+def _default_jobs() -> int:
+    return min(os.cpu_count() or 1, 8)
+
+
+def _get_mp_context() -> multiprocessing.context.BaseContext | None:
+    methods = multiprocessing.get_all_start_methods()
+    if "fork" in methods:
+        return multiprocessing.get_context("fork")
+    if "spawn" in methods and __name__ == "__main__":
+        return multiprocessing.get_context("spawn")
+    return None
+
+
+def _scan_crate(
+    args: tuple[Path, CrateInfo],
+) -> tuple[str, list[set[str]], list[set[str]], list[set[str]], list[PubItem]]:
+    """Scan one crate's Rust files and collect its `pub` items in a worker process."""
+    resolved_root, crate = args
+    bin_set = crate.bin_paths
+    lib_list: list[set[str]] = []
+    test_list: list[set[str]] = []
+    bin_list: list[set[str]] = []
+    cache_src = crate.unpublished and crate.lib_rs is not None
+    file_texts: dict[Path, str] = {}
+
+    for rs_file in _collect_rs_files(crate.root_dir / "src"):
+        text = rs_file.read_text(encoding="utf-8", errors="ignore")
+        if cache_src:
+            file_texts[rs_file] = text
+        idents = extract_identifiers(text)
+        (bin_list if rs_file in bin_set else lib_list).append(idents)
+
+    for subdir in ("tests", "benches", "examples"):
+        for rs_file in _collect_rs_files(crate.root_dir / subdir):
+            idents = extract_identifiers(rs_file.read_text(encoding="utf-8", errors="ignore"))
+            (bin_list if rs_file in bin_set else test_list).append(idents)
+
+    pub_items = collect_crate_pub_items(resolved_root, crate, file_texts) if cache_src else []
+    return crate.name, lib_list, test_list, bin_list, pub_items
+
+
+def audit_workspace(root: Path, jobs: int | None = None) -> dict[str, CrateAudit]:
     """Audit all unpublished workspace library crates for unreferenced `pub` items."""
     resolved_root = root.resolve()
     crates = discover_workspace_crates(resolved_root)
+    workers = _default_jobs() if jobs is None else max(1, jobs)
 
-    # Index identifier sets for every Rust file across the workspace once.
+    scan_results: list[tuple[str, list[set[str]], list[set[str]], list[set[str]], list[PubItem]]] | None = None
+    mp_ctx = _get_mp_context() if (workers > 1 and len(crates) >= 4) else None
+    if mp_ctx is not None:
+        try:
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=min(workers, len(crates)), mp_context=mp_ctx
+            ) as executor:
+                scan_results = list(executor.map(_scan_crate, [(resolved_root, c) for c in crates]))
+        except (OSError, PermissionError):
+            scan_results = None
+    if scan_results is None:
+        scan_results = [_scan_crate((resolved_root, c)) for c in crates]
+
     crate_lib_idents: dict[str, list[set[str]]] = {}
     crate_own_test_idents: dict[str, list[set[str]]] = {}
     crate_own_bin_idents: dict[str, list[set[str]]] = {}
-    file_texts: dict[Path, str] = {}
-
-    for crate in crates:
-        bin_set = crate.bin_paths
-        lib_list: list[set[str]] = []
-        test_list: list[set[str]] = []
-        bin_list: list[set[str]] = []
-        cache_src = crate.unpublished and crate.lib_rs is not None
-
-        for rs_file in _collect_rs_files(crate.root_dir / "src"):
-            text = rs_file.read_text(encoding="utf-8", errors="ignore")
-            if cache_src:
-                file_texts[rs_file] = text
-            idents = extract_identifiers(text)
-            if rs_file in bin_set:
-                bin_list.append(idents)
-            else:
-                lib_list.append(idents)
-
-        for subdir in ("tests", "benches", "examples"):
-            for rs_file in _collect_rs_files(crate.root_dir / subdir):
-                idents = extract_identifiers(rs_file.read_text(encoding="utf-8", errors="ignore"))
-                if rs_file in bin_set:
-                    bin_list.append(idents)
-                else:
-                    test_list.append(idents)
-
-        crate_lib_idents[crate.name] = lib_list
-        crate_own_test_idents[crate.name] = test_list
-        crate_own_bin_idents[crate.name] = bin_list
+    crate_pub_items: dict[str, list[PubItem]] = {}
+    for crate_name, lib_list, test_list, bin_list, pub_items in scan_results:
+        crate_lib_idents[crate_name] = lib_list
+        crate_own_test_idents[crate_name] = test_list
+        crate_own_bin_idents[crate_name] = bin_list
+        crate_pub_items[crate_name] = pub_items
 
     root_example_idents = [
         extract_identifiers(p.read_text(encoding="utf-8", errors="ignore"))
@@ -685,17 +727,14 @@ def audit_workspace(root: Path) -> dict[str, CrateAudit]:
     for crate in crates:
         if not crate.unpublished or crate.lib_rs is None:
             continue
-
-        pub_items = collect_crate_pub_items(resolved_root, crate, file_texts)
+        pub_items = crate_pub_items[crate.name]
 
         ext_idents: set[str] = set()
         for other in crates:
             if other.name == crate.name:
                 continue
             for file_idents in (
-                crate_lib_idents[other.name]
-                + crate_own_test_idents[other.name]
-                + crate_own_bin_idents[other.name]
+                crate_lib_idents[other.name] + crate_own_test_idents[other.name] + crate_own_bin_idents[other.name]
             ):
                 if crate.ident in file_idents:
                     ext_idents.update(file_idents)
@@ -740,34 +779,21 @@ def load_baseline(path: Path) -> dict[str, dict[str, int]]:
             raise ValueError(f"Invalid unreferenced_pub for {crate_name} in {path}: {unref!r}")
         if not isinstance(own_test, int) or isinstance(own_test, bool) or own_test < 0:
             raise ValueError(f"Invalid own_test_only_pub for {crate_name} in {path}: {own_test!r}")
-        parsed[crate_name] = {
-            "unreferenced_pub": unref,
-            "own_test_only_pub": own_test,
-        }
+        parsed[crate_name] = {"unreferenced_pub": unref, "own_test_only_pub": own_test}
     return parsed
 
 
 def _save_baseline(baseline_path: Path, crates: dict[str, dict[str, int]]) -> None:
-    payload = {
-        "schema_version": 1,
-        "crates": dict(sorted(crates.items())),
-    }
+    payload = {"schema_version": 1, "crates": dict(sorted(crates.items()))}
     baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    baseline_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    baseline_path.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8", newline="\n")
 
 
-def write_baseline(root: Path, baseline_path: Path) -> int:
-    audits = audit_workspace(root)
+def write_baseline(root: Path, baseline_path: Path, jobs: int | None = None) -> int:
+    audits = audit_workspace(root, jobs=jobs)
     entries = {
-        name: {
-            "unreferenced_pub": audit.unreferenced_pub,
-            "own_test_only_pub": audit.own_test_only_pub,
-        }
-        for name, audit in sorted(audits.items())
+        name: {"unreferenced_pub": a.unreferenced_pub, "own_test_only_pub": a.own_test_only_pub}
+        for name, a in sorted(audits.items())
     }
     _save_baseline(baseline_path, entries)
     total_unref = sum(a.unreferenced_pub for a in audits.values())
@@ -780,10 +806,10 @@ def write_baseline(root: Path, baseline_path: Path) -> int:
     return 0
 
 
-def tighten_baseline(root: Path, baseline_path: Path) -> int:
+def tighten_baseline(root: Path, baseline_path: Path, jobs: int | None = None) -> int:
     """Lower existing per-crate unreferenced_pub caps and prune stale crates without ever raising caps."""
     existing = load_baseline(baseline_path)
-    audits = audit_workspace(root)
+    audits = audit_workspace(root, jobs=jobs)
     updated: dict[str, dict[str, int]] = {}
     removed = 0
     lowered = 0
@@ -799,10 +825,7 @@ def tighten_baseline(root: Path, baseline_path: Path) -> int:
         if new_cap < old_cap:
             lowered += 1
             slack_removed += old_cap - new_cap
-        updated[name] = {
-            "unreferenced_pub": new_cap,
-            "own_test_only_pub": cur.own_test_only_pub,
-        }
+        updated[name] = {"unreferenced_pub": new_cap, "own_test_only_pub": cur.own_test_only_pub}
 
     _save_baseline(baseline_path, updated)
     print(
@@ -814,14 +837,12 @@ def tighten_baseline(root: Path, baseline_path: Path) -> int:
 
 
 def check_ratchet(
-    root: Path,
-    baseline_path: Path,
-    check_slack: bool = False,
-    slack_tolerance: int = 0,
+    root: Path, baseline_path: Path, check_slack: bool = False,
+    slack_tolerance: int = 0, jobs: int | None = None,
 ) -> RatchetResult:
     """Check all unpublished workspace library crates against the visibility ratchet baseline."""
     baseline = load_baseline(baseline_path)
-    audits = audit_workspace(root)
+    audits = audit_workspace(root, jobs=jobs)
     result = RatchetResult(audits=audits)
 
     for name, audit in sorted(audits.items()):
@@ -870,36 +891,29 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Repository root to scan.")
     parser.add_argument(
-        "--baseline",
-        type=Path,
-        default=None,
+        "--baseline", type=Path, default=None,
         help="Path to baseline JSON (defaults to <root>/scripts/visibility-ratchet-baseline.json).",
     )
     parser.add_argument(
-        "--check-slack",
-        action="store_true",
+        "--check-slack", action="store_true",
         help="Fail if any baseline entry is stale or has unused slack above --slack-tolerance.",
     )
     parser.add_argument(
-        "--slack-tolerance",
-        type=int,
-        default=0,
+        "--slack-tolerance", type=int, default=0,
         help="Maximum allowed slack per crate when --check-slack is enabled (default: 0).",
     )
     parser.add_argument(
-        "--tighten-baseline",
-        action="store_true",
+        "--tighten-baseline", action="store_true",
         help="Lower existing per-crate caps and remove stale entries without ever raising caps.",
     )
     parser.add_argument(
-        "--write-baseline",
-        action="store_true",
+        "--write-baseline", action="store_true",
         help="Regenerate the baseline JSON from current workspace counts.",
     )
+    parser.add_argument("--report", action="store_true", help="Print per-crate visibility breakdown.")
     parser.add_argument(
-        "--report",
-        action="store_true",
-        help="Print per-crate visibility breakdown.",
+        "--jobs", type=int, default=_default_jobs(),
+        help="Number of worker processes for per-crate scanning (default: min(cpu_count, 8); 1 for serial).",
     )
     return parser.parse_args(argv)
 
@@ -908,28 +922,28 @@ def main(argv: list[str]) -> int:
     args = parse_args(argv)
     root = args.root.resolve()
     baseline_path = (
-        args.baseline.resolve()
-        if args.baseline is not None
-        else (root / "scripts" / "visibility-ratchet-baseline.json")
+        args.baseline.resolve() if args.baseline is not None else (root / "scripts" / "visibility-ratchet-baseline.json")
     )
 
     if args.slack_tolerance < 0:
         print("ERROR: --slack-tolerance must be >= 0.", file=sys.stderr)
         return 2
-
+    if args.jobs < 1:
+        print("ERROR: --jobs must be >= 1.", file=sys.stderr)
+        return 2
     if args.write_baseline and args.tighten_baseline:
         print("ERROR: --write-baseline and --tighten-baseline cannot be combined.", file=sys.stderr)
         return 2
 
     if args.write_baseline:
-        return write_baseline(root, baseline_path)
+        return write_baseline(root, baseline_path, jobs=args.jobs)
 
     if args.tighten_baseline:
         if not baseline_path.is_file():
             print(f"ERROR: visibility ratchet baseline not found: {baseline_path}", file=sys.stderr)
             return 1
         try:
-            return tighten_baseline(root, baseline_path)
+            return tighten_baseline(root, baseline_path, jobs=args.jobs)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             print(f"ERROR: failed to tighten visibility ratchet baseline: {exc}", file=sys.stderr)
             return 1
@@ -940,10 +954,8 @@ def main(argv: list[str]) -> int:
 
     try:
         result = check_ratchet(
-            root,
-            baseline_path,
-            check_slack=args.check_slack,
-            slack_tolerance=args.slack_tolerance,
+            root, baseline_path, check_slack=args.check_slack,
+            slack_tolerance=args.slack_tolerance, jobs=args.jobs,
         )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"ERROR: failed to run visibility ratchet: {exc}", file=sys.stderr)

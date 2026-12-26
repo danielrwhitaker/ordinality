@@ -121,6 +121,7 @@ pub mod monitor_f3;
 pub mod operations;
 pub mod prepare;
 pub mod publication;
+pub mod real_os_temp;
 pub mod release_closure;
 pub mod stop_observation;
 pub mod storage;
@@ -131,6 +132,7 @@ pub use closure_backup::{b, list};
 pub use helpers::{
     charge, root_of, scope, AcceptMarkers, FoldHasher, RingNativeHasher, SharedStorage,
 };
+pub use real_os_temp::RealOsTestDir;
 
 /// Threads bounded parallel integration test pools use:
 /// `ORD_TEST_WORKERS` when set, else at most 2 under `cargo-nextest` (matching

@@ -14,11 +14,15 @@ Defaults to scanning `crates/` relative to the Ordinality repository root.
 
 from __future__ import annotations
 
+import argparse
+import json
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+RECEIPT_SCHEMA_VERSION = 1
 TEST_CFG_RE = re.compile(r"^cfg\s*\(\s*(?:test|all\s*\(\s*test\b)")
 TEST_ALLOWED_WILDCARDS = frozenset({"super::*", "proptest::prelude::*"})
 _LINE_WS = r"\s*(?:(?://[^\n]*)\s*)*"
@@ -33,7 +37,23 @@ PUB_USE_CANDIDATE_RE = re.compile(
     rf"|\([^)]*(?:/\*|//)"
     rf")"
 )
-USE_CANDIDATE_RE = re.compile(r"\buse\b")
+# Conservative glob pre-filter: matches `::` followed by optional whitespace /
+# line comments and either `*` or `/*` (delegating block comments to
+# tokenize_rust). Starts with literal `::` for fast prefix scanning.
+GLOB_CANDIDATE_RE = re.compile(rf"::{_LINE_WS}(?:\*|/\*)")
+STANDALONE_ALLOWLISTED_USE_RE = re.compile(
+    r"^use[ \t]+(?:super|proptest::prelude)::\*;$"
+)
+
+
+def _write_receipt(receipt_path: Path, payload: dict[str, object]) -> None:
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = receipt_path.with_name(f".{receipt_path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp_path, receipt_path)
 
 
 def has_wildcard_reexport_candidate(source: str) -> bool:
@@ -58,21 +78,21 @@ def has_wildcard_reexport_candidate(source: str) -> bool:
 
 def has_wildcard_candidate(source: str, *, in_test: bool) -> bool:
     """Return True if raw Rust source could contain a disallowed wildcard import."""
-    if "*" not in source or "use" not in source:
+    if "*" not in source or "use" not in source or "::" not in source:
         return False
     if has_wildcard_reexport_candidate(source):
         return True
     if not in_test and "test" not in source:
         return False
-    for match in USE_CANDIDATE_RE.finditer(source):
-        semi = source.find(";", match.end())
-        stmt = source[match.end() :] if semi == -1 else source[match.end() : semi]
-        if "/*" in stmt or "//" in stmt or '"' in stmt or "'" in stmt:
+    for match in GLOB_CANDIDATE_RE.finditer(source):
+        matched = match.group(0)
+        if matched.endswith("/*") or "\n" in matched:
             return True
-        if "*" in stmt:
-            compact = re.sub(r"\s+", "", stmt)
-            if compact not in TEST_ALLOWED_WILDCARDS:
-                return True
+        line_start = source.rfind("\n", 0, match.start()) + 1
+        line_end = source.find("\n", match.end())
+        line = source[line_start : len(source) if line_end == -1 else line_end].strip()
+        if not STANDALONE_ALLOWLISTED_USE_RE.match(line):
+            return True
     return False
 
 
@@ -438,8 +458,38 @@ def check_file(path: Path) -> list[str]:
     return _scan_tokens(tokens, rel, in_test=in_test)
 
 
-def main(argv: list[str]) -> int:
-    targets = [Path(arg) for arg in argv]
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Verify Rust wildcard import hygiene across production and test targets."
+    )
+    parser.add_argument(
+        "--receipt-path",
+        type=Path,
+        default=None,
+        help="Write a JSON pass receipt after a clean full-repo scan.",
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        help="Optional files or directories to scan (defaults to crates/).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parsed = _parse_args(argv)
+    receipt_path: Path | None = parsed.receipt_path
+    if receipt_path is not None:
+        if parsed.paths:
+            print(
+                "ERROR: --receipt-path cannot be combined with explicit path arguments.",
+                file=sys.stderr,
+            )
+            return 2
+        if receipt_path.exists():
+            receipt_path.unlink()
+
+    targets = [Path(arg) for arg in parsed.paths]
     files = iter_rust_files(targets)
 
     all_errors: list[str] = []
@@ -450,6 +500,17 @@ def main(argv: list[str]) -> int:
         for err in all_errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
+
+    if receipt_path is not None:
+        _write_receipt(
+            receipt_path,
+            {
+                "schema_version": RECEIPT_SCHEMA_VERSION,
+                "status": "ok",
+                "workspace_root": str(ROOT),
+                "scanned_file_count": len(files),
+            },
+        )
 
     print(
         f"Wildcard import check passed (0 disallowed wildcard imports "

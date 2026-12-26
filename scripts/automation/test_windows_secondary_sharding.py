@@ -351,6 +351,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
         self.assertNotIn("./actions/setup-rust-toolchain", shard_body)
 
         prune_body = _job_body(workflow_text, "prune_target_caches")
+        self.assertIn("windows_e5", prune_body)
         self.assertIn("windows_secondary_build", prune_body)
 
         gate_body = _job_body(workflow_text, "windows")
@@ -378,6 +379,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             "WINDOWS_SECONDARY_LANES": "[]",
             "WINDOWS_BUILD_RESULT": "success",
             "WINDOWS_STATIC_RESULT": "success",
+            "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_RESULT": "skipped",
             "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
             "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
@@ -408,6 +410,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                 {
                     "SCOPE_FAULT": "true",
                     "SCOPE_E5": "true",
+                    "WINDOWS_E5_RESULT": "success",
                     "WINDOWS_SECONDARY_BUILD_RESULT": "success",
                     "WINDOWS_SECONDARY_SHARD_RESULT": "success",
                 },

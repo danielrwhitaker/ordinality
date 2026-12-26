@@ -13,13 +13,43 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import ast
+import json
+import os
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCAN_ROOTS = (ROOT / "scripts", ROOT / "docs")
 DISALLOWED_METHODS = frozenset({"insert", "append"})
+RECEIPT_SCHEMA_VERSION = 1
+
+_PY_GAP = r"(?:\s|#[^\n]*|\\\r?\n)*"
+SYS_PATH_CANDIDATE_RE = re.compile(
+    rf"\bpath\b(?:{_PY_GAP}\))*{_PY_GAP}\.{_PY_GAP}(?:insert|append)\b"
+    rf"|\bfrom\b{_PY_GAP}\bsys\b{_PY_GAP}\bimport\b"
+)
+
+
+def has_sys_path_mutation_candidate(source: str) -> bool:
+    """Conservative prefilter: return True if source could mutate ``sys.path``."""
+    if "sys" not in source or "path" not in source:
+        return False
+    if "insert" not in source and "append" not in source:
+        return False
+    return SYS_PATH_CANDIDATE_RE.search(source) is not None
+
+
+def _write_receipt(receipt_path: Path, payload: dict[str, object]) -> None:
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = receipt_path.with_name(f".{receipt_path.name}.tmp.{os.getpid()}")
+    tmp_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp_path, receipt_path)
 
 
 def iter_python_files(paths: list[str]) -> list[Path]:
@@ -62,6 +92,8 @@ def _collect_sys_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
 
 def find_violations_in_source(source: str, display_path: str) -> list[tuple[int, str]]:
     """Return ``(line_no, message)`` violations for ``sys.path.insert`` / ``append``."""
+    if not has_sys_path_mutation_candidate(source):
+        return []
     try:
         tree = ast.parse(source, filename=display_path)
     except SyntaxError as exc:
@@ -110,9 +142,38 @@ def check_file(path: Path) -> list[tuple[int, str]]:
     return find_violations_in_source(source, display_path)
 
 
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Forbid runtime sys.path.insert / sys.path.append mutations in scripts/ and docs/."
+    )
+    parser.add_argument(
+        "--receipt-path",
+        type=Path,
+        default=None,
+        help="Write a JSON pass receipt after a clean full-repo scan.",
+    )
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        help="Optional files or directories to scan (defaults to scripts/ and docs/).",
+    )
+    return parser.parse_args(argv)
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    files = iter_python_files(args)
+    parsed = _parse_args(argv)
+    receipt_path: Path | None = parsed.receipt_path
+    if receipt_path is not None:
+        if parsed.paths:
+            print(
+                "ERROR: --receipt-path cannot be combined with explicit path arguments.",
+                file=sys.stderr,
+            )
+            return 2
+        if receipt_path.exists():
+            receipt_path.unlink()
+
+    files = iter_python_files(parsed.paths)
     all_violations: list[tuple[str, int, str]] = []
 
     for path in files:
@@ -136,6 +197,17 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if receipt_path is not None:
+        _write_receipt(
+            receipt_path,
+            {
+                "schema_version": RECEIPT_SCHEMA_VERSION,
+                "status": "ok",
+                "workspace_root": str(ROOT),
+                "scanned_file_count": len(files),
+            },
+        )
 
     print(f"OK: 0 runtime sys.path mutations across {len(files)} Python file(s).")
     return 0

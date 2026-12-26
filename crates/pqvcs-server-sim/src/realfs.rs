@@ -538,31 +538,15 @@ mod tests {
     use super::*;
 
     struct TempRoot {
+        _dir: pqvcs_server_sim_test_support::RealOsTestDir,
         path: PathBuf,
     }
 
     impl TempRoot {
         fn new(label: &str) -> Self {
-            let base = std::env::temp_dir();
-            for _ in 0..100 {
-                let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-                let path = base.join(format!(
-                    "pqvcs-realfs-unit-{label}-{}-{count}",
-                    std::process::id()
-                ));
-                match fs::create_dir(&path) {
-                    Ok(()) => return Self { path },
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(error) => panic!("create temp root: {error}"),
-                }
-            }
-            panic!("unable to allocate temp root")
-        }
-    }
-
-    impl Drop for TempRoot {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+            let dir = pqvcs_server_sim_test_support::RealOsTestDir::new("pqvcs-realfs-unit", label);
+            let path = dir.path().to_path_buf();
+            Self { _dir: dir, path }
         }
     }
 

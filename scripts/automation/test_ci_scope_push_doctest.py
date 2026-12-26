@@ -460,6 +460,7 @@ class CiScopePushAndDoctestTest(unittest.TestCase):
                     "WINDOWS_SECONDARY_LANES": "[]",
                     "WINDOWS_BUILD_RESULT": "success",
                     "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_E5_RESULT": "skipped",
                     "WINDOWS_PR_CORE_RESULT": "skipped",
                     "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
                     "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",

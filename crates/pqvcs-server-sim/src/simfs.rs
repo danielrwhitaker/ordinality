@@ -84,6 +84,7 @@ struct CrashEnumerationCapture {
 pub struct SimFs {
     volatile: BTreeMap<StoragePath, SimFsFileEntry>,
     durable: BTreeMap<StoragePath, SimFsFileEntry>,
+    dirty_by_dir: BTreeMap<StoragePath, BTreeSet<StoragePath>>,
     synced_dirs: BTreeSet<StoragePath>,
     faults: BTreeMap<SimStorageOperation, StorageFailure>,
     faults_after: BTreeMap<SimStorageOperation, (u64, StorageFailure)>,
@@ -200,6 +201,7 @@ impl SimFs {
     pub fn override_data_durable(&mut self, path: &StoragePath, data_durable: bool) -> bool {
         if let Some(file) = self.volatile.get_mut(path) {
             file.data_durable = data_durable;
+            self.mark_dirty(path);
             true
         } else {
             false
@@ -298,6 +300,7 @@ impl SimFs {
             self.bump_post_crash_state_epoch();
         }
         self.volatile = self.durable.clone();
+        self.dirty_by_dir.clear();
     }
 
     /// Runs `operations` against a clone of `seed` and returns the independent
@@ -419,6 +422,13 @@ impl SimFs {
         self.post_crash_state_epoch = self.post_crash_state_epoch.saturating_add(1);
     }
 
+    fn mark_dirty(&mut self, path: &StoragePath) {
+        self.dirty_by_dir
+            .entry(path.parent())
+            .or_default()
+            .insert(path.clone());
+    }
+
     fn project_durable_file(&self, file: &SimFsFileEntry) -> SimFsFileState {
         let bytes = if file.data_durable {
             file.bytes.to_vec()
@@ -443,6 +453,7 @@ impl SimFs {
         Self {
             volatile: self.volatile.clone(),
             durable: self.durable.clone(),
+            dirty_by_dir: self.dirty_by_dir.clone(),
             synced_dirs: self.synced_dirs.clone(),
             faults: self.faults.clone(),
             faults_after: self.faults_after.clone(),
@@ -613,6 +624,7 @@ impl SimFs {
         let fence = self.fresh_create_fence(path)?;
         self.volatile
             .insert(path.clone(), SimFsFileEntry::new(bytes, 0, fence, true));
+        self.mark_dirty(path);
         self.bytes_written = self
             .bytes_written
             .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -641,6 +653,7 @@ impl SimFs {
                     path.clone(),
                     SimFsFileEntry::new(bytes, receipt.generation, receipt.fence, true),
                 );
+                self.mark_dirty(path);
                 self.bytes_written = self
                     .bytes_written
                     .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -677,6 +690,7 @@ impl SimFs {
                     path.clone(),
                     SimFsFileEntry::new(bytes, receipt.generation, receipt.fence, true),
                 );
+                self.mark_dirty(path);
                 self.bytes_written = self
                     .bytes_written
                     .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -689,35 +703,31 @@ impl SimFs {
         self.fault(SimStorageOperation::SyncDir)?;
         Self::increment(&mut self.counts.sync_dir);
         let mut changed = false;
-        for (file_path, file) in &self.volatile {
-            if file_path.parent() != *path {
-                continue;
-            }
-            if let Some(existing) = self.durable.get_mut(file_path) {
-                let same_version = existing.generation == file.generation
-                    && existing.fence == file.fence
-                    && (Arc::ptr_eq(&existing.bytes, &file.bytes)
-                        || existing.bytes.as_ref() == file.bytes.as_ref());
-                if same_version {
-                    if !existing.data_durable && file.data_durable {
-                        existing.data_durable = true;
+        if let Some(dirty_paths) = self.dirty_by_dir.remove(path) {
+            for file_path in dirty_paths {
+                if let Some(file) = self.volatile.get(&file_path) {
+                    if let Some(existing) = self.durable.get_mut(&file_path) {
+                        let same_version = existing.generation == file.generation
+                            && existing.fence == file.fence
+                            && (Arc::ptr_eq(&existing.bytes, &file.bytes)
+                                || existing.bytes.as_ref() == file.bytes.as_ref());
+                        if same_version {
+                            if !existing.data_durable && file.data_durable {
+                                existing.data_durable = true;
+                                changed = true;
+                            }
+                            continue;
+                        }
+                        *existing = file.clone();
+                        changed = true;
+                    } else {
+                        self.durable.insert(file_path, file.clone());
                         changed = true;
                     }
-                    continue;
+                } else if self.durable.remove(&file_path).is_some() {
+                    changed = true;
                 }
-                *existing = file.clone();
-                changed = true;
-            } else {
-                self.durable.insert(file_path.clone(), file.clone());
-                changed = true;
             }
-        }
-        let durable_len_before = self.durable.len();
-        self.durable.retain(|file_path, _| {
-            file_path.parent() != *path || self.volatile.contains_key(file_path)
-        });
-        if self.durable.len() != durable_len_before {
-            changed = true;
         }
         if self.synced_dirs.insert(path.clone()) {
             changed = true;
@@ -783,6 +793,7 @@ impl SimFs {
             });
         }
         self.volatile.remove(path);
+        self.mark_dirty(path);
         Ok(())
     }
 }
@@ -907,5 +918,73 @@ mod tests {
             assert_eq!(Arc::as_ptr(&run_durable.bytes), seed_ptr);
             assert!(Arc::ptr_eq(&run_durable.bytes, &run_volatile.bytes));
         }
+    }
+
+    fn is_dirty(fs: &SimFs, dir: &StoragePath, file: &StoragePath) -> bool {
+        fs.dirty_by_dir.get(dir).is_some_and(|s| s.contains(file))
+    }
+
+    #[test]
+    fn dirty_tracking_covers_create_publish_replace_unlink_and_override() {
+        let dir = test_path("objects");
+        let a = test_path("objects/a");
+        let b = test_path("objects/b");
+        let mut fs = SimFs::new();
+        fs.create_exclusive(&a, b"v0").expect("create a");
+        assert!(is_dirty(&fs, &dir, &a));
+        fs.sync_dir(&dir).expect("sync create");
+        assert!(!fs.dirty_by_dir.contains_key(&dir));
+        let epoch_after_sync = fs.post_crash_state_epoch;
+        fs.sync_dir(&dir).expect("redundant sync");
+        assert_eq!(fs.post_crash_state_epoch, epoch_after_sync);
+        let r0 = fs.publish(&b, b"b0", PublishMode::NoReplace).expect("pub");
+        let r1 = fs
+            .publish(
+                &b,
+                b"b1",
+                PublishMode::ReplaceExpected {
+                    generation: r0.generation,
+                    fence: r0.fence,
+                },
+            )
+            .expect("replace b");
+        assert!(is_dirty(&fs, &dir, &b));
+        assert!(fs.override_data_durable(&b, false));
+        fs.sync_dir(&dir).expect("sync b unsynced");
+        assert_eq!(fs.durable_file(&b).map(|f| f.data_durable), Some(false));
+        assert!(fs.override_data_durable(&b, true));
+        assert!(is_dirty(&fs, &dir, &b));
+        fs.sync_dir(&dir).expect("promote b data_durable");
+        assert_eq!(fs.durable_file(&b).map(|f| f.data_durable), Some(true));
+        let epoch_before_noop = fs.post_crash_state_epoch;
+        assert!(fs.override_data_durable(&b, false));
+        fs.sync_dir(&dir).expect("resync after false override");
+        assert_eq!(fs.post_crash_state_epoch, epoch_before_noop);
+        fs.unlink_expected(&b, r1.generation, r1.fence)
+            .expect("unlink b");
+        assert!(is_dirty(&fs, &dir, &b));
+        fs.sync_dir(&dir).expect("sync unlink");
+        assert!(fs.durable_file(&b).is_none());
+        assert!(!fs.dirty_by_dir.contains_key(&dir));
+    }
+
+    #[test]
+    fn dirty_tracking_crash_clears_and_clone_isolates() {
+        let dir = test_path("objects");
+        let a = test_path("objects/a");
+        let b = test_path("objects/b");
+        let mut fs = SimFs::new();
+        fs.create_exclusive(&a, b"alpha").expect("create a");
+        let mut cloned = fs.clone_without_crash_recording();
+        assert!(is_dirty(&cloned, &dir, &a));
+        cloned.create_exclusive(&b, b"beta").expect("create b");
+        assert!(!is_dirty(&fs, &dir, &b));
+        cloned.sync_dir(&dir).expect("sync clone");
+        assert_eq!(cloned.durable_bytes(&a), Some(b"alpha".to_vec()));
+        assert_eq!(cloned.durable_bytes(&b), Some(b"beta".to_vec()));
+        assert!(fs.durable_file(&a).is_none());
+        fs.crash();
+        assert!(fs.dirty_by_dir.is_empty());
+        assert!(fs.volatile_file(&a).is_none());
     }
 }

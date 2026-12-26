@@ -35,13 +35,13 @@ const CLIENT_B1: [u8; 16] = [21; 16];
 
 // Fixture-only service-clock values. They are synthetic logical milliseconds,
 // never wall-clock waits and never proof evidence inputs.
-const FIXTURE_RETENTION_MS: u64 = 1_209_600_000; // fourteen days in the fixture contract
-const FIXTURE_CANCELLATION_EXPORT_MS: u64 = 300_000;
-const SVC_T6_ARCHIVE_INTAKE_MS: u64 = 10_000;
+pub(crate) const FIXTURE_RETENTION_MS: u64 = 1_209_600_000; // fourteen days in the fixture contract
+pub(crate) const FIXTURE_CANCELLATION_EXPORT_MS: u64 = 300_000;
+pub(crate) const SVC_T6_ARCHIVE_INTAKE_MS: u64 = 10_000;
 const SVC_T7_CANCEL_MS: u64 = 20_000;
 const SVC_DELETE_AFTER_EXPIRY_MS: u64 = 60_000;
 
-fn digest(fill: u8) -> [u8; 48] {
+pub(crate) fn digest(fill: u8) -> [u8; 48] {
     [fill; 48]
 }
 
@@ -128,11 +128,11 @@ fn preview(scope: &HostedScope) -> EnrollmentPreview {
     .unwrap()
 }
 
-fn request(text: &str) -> HostedRequestId {
+pub(crate) fn request(text: &str) -> HostedRequestId {
     HostedRequestId::new(text.as_bytes().to_vec()).unwrap()
 }
 
-fn client_grants() -> BTreeSet<HostedGrant> {
+pub(crate) fn client_grants() -> BTreeSet<HostedGrant> {
     BTreeSet::from([
         HostedGrant::EnrolledReader,
         HostedGrant::EvidenceWriter,
@@ -143,22 +143,22 @@ fn client_grants() -> BTreeSet<HostedGrant> {
 
 use crate::common::hosted::admin_grants;
 
-struct Fixture {
-    scopes: HostedScopeService,
-    alpha: HostedScope,
+pub(crate) struct Fixture {
+    pub(crate) scopes: HostedScopeService,
+    pub(crate) alpha: HostedScope,
     beta: HostedScope,
     admin_a: HostedCaller,
-    a1: HostedCaller,
+    pub(crate) a1: HostedCaller,
     b1: HostedCaller,
-    signed: &'static SignedM6Proof,
+    pub(crate) signed: &'static SignedM6Proof,
 }
 
 impl Fixture {
-    fn proof_id(&self) -> [u8; 48] {
+    pub(crate) fn proof_id(&self) -> [u8; 48] {
         sha384(&self.signed.proof_bytes)
     }
 
-    fn proof_input(&self, extra_objects: Vec<ArchiveObjectInput>) -> ProofSetInput {
+    pub(crate) fn proof_input(&self, extra_objects: Vec<ArchiveObjectInput>) -> ProofSetInput {
         let mut objects = self.signed.closure_objects.clone();
         objects.extend(extra_objects);
         objects.sort_by(|a, b| a.name.cmp(&b.name));
@@ -194,7 +194,7 @@ fn cached_signed_proof() -> &'static SignedM6Proof {
     &SIGNED
 }
 
-fn m6_fixture() -> Fixture {
+pub(crate) fn m6_fixture() -> Fixture {
     let alpha = alpha_scope();
     let beta = beta_scope();
     let signed = cached_signed_proof();
@@ -240,7 +240,7 @@ fn dependency(name: &str, bytes: Vec<u8>) -> ArchiveObjectInput {
     }
 }
 
-fn archive_receipt(
+pub(crate) fn archive_receipt(
     archive: &mut HostedArchiveService,
     fixture: &Fixture,
     store: &mut SimArchiveStore,

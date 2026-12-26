@@ -13,6 +13,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+try:
+    from scripts.automation.prune_target_cache_clippy_test import PruneTargetCacheClippyMixin
+except ModuleNotFoundError:
+    from prune_target_cache_clippy_test import PruneTargetCacheClippyMixin
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "prune-target-cache.py"
 _PRUNE_MODULE = None
@@ -42,18 +47,13 @@ def _git_commit_all(repo: Path, message: str) -> None:
     subprocess.run(["git", "commit", "-q", "-m", message], cwd=repo, check=True)
 
 
-class PruneTargetCacheTest(unittest.TestCase):
+class PruneTargetCacheTest(PruneTargetCacheClippyMixin, unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.tmp_root = Path(self.tmp.name)
 
-    def run_script(
-        self,
-        *args: str,
-        cwd: Path | None = None,
-        env: dict[str, str] | None = None,
-    ) -> subprocess.CompletedProcess[str]:
+    def run_script(self, *args: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         mod = _load_prune_module()
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -84,9 +84,7 @@ class PruneTargetCacheTest(unittest.TestCase):
     def test_cli_subprocess_smoke(self) -> None:
         missing = self.tmp_root / "missing-cli-target"
         ok = subprocess.run(
-            [sys.executable, str(SCRIPT), "--target", str(missing)],
-            capture_output=True,
-            text=True,
+            [sys.executable, str(SCRIPT), "--target", str(missing)], capture_output=True, text=True
         )
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
         self.assertIn("does not exist", ok.stdout)
@@ -1298,6 +1296,8 @@ class PruneTargetCacheTest(unittest.TestCase):
             "Cargo.toml": '[workspace]\nmembers = ["crates/demo"]\n',
             "Cargo.lock": "# lockfile\n",
             "rust-toolchain.toml": '[toolchain]\nchannel = "1.100.1"\n',
+            "clippy.toml": 'disallowed-methods = []\n',
+            ".clippy.toml": 'disallowed-methods = []\n',
             ".cargo/config.toml": "[build]\n",
             "crates/demo/src/lib.rs": "pub fn f() -> u32 { 1 }\n",
             "artifacts/public-release-gate/public-release-packet.schema.json": "{}\n",
