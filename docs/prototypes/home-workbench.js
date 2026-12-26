@@ -630,37 +630,76 @@
         })
       );
 
-      let dotFill = '#FFFFFF';
-      let dotStroke = '#64748B';
+      let dotFill = 'var(--panel, #FFFFFF)';
+      let dotStroke = 'var(--graph-edge, #64748B)';
       if (isSelected) {
-        dotFill = '#2151DA';
-        dotStroke = '#FFFFFF';
+        dotFill = 'var(--cobalt, #2151DA)';
+        dotStroke = 'var(--panel, #FFFFFF)';
       } else if (nodeRev.reverted) {
-        dotFill = '#FEF2F2';
-        dotStroke = '#DC2626';
+        dotFill = 'var(--reverted-dot-bg, #FEF2F2)';
+        dotStroke = 'var(--reverted-dot-stroke, #DC2626)';
       }
 
-      g.appendChild(
-        createSvgElement('circle', {
-          class: 'dag-dot',
-          cx: nodeX,
-          cy: 45,
-          r: 10,
-          fill: dotFill,
-          stroke: dotStroke,
-          'stroke-width': 2,
-        })
-      );
+      const dotAttrs = {
+        class: 'dag-dot',
+        cx: nodeX,
+        cy: 45,
+        r: 10,
+        fill: dotFill,
+        stroke: dotStroke,
+        'stroke-width': 2,
+      };
+      if (nodeRev.reverted) {
+        dotAttrs['stroke-dasharray'] = '3 2';
+      }
+      g.appendChild(createSvgElement('circle', dotAttrs));
+
+      if (nodeRev.reverted) {
+        const markStroke = isSelected
+          ? 'var(--panel, #FFFFFF)'
+          : 'var(--reverted-dot-mark, #991B1B)';
+        g.appendChild(
+          createSvgElement('line', {
+            class: 'dag-reverted-mark',
+            x1: nodeX - 4,
+            y1: 41,
+            x2: nodeX + 4,
+            y2: 49,
+            stroke: markStroke,
+            'stroke-width': 2,
+            'pointer-events': 'none',
+            'aria-hidden': 'true',
+          })
+        );
+        g.appendChild(
+          createSvgElement('line', {
+            class: 'dag-reverted-mark',
+            x1: nodeX + 4,
+            y1: 41,
+            x2: nodeX - 4,
+            y2: 49,
+            stroke: markStroke,
+            'stroke-width': 2,
+            'pointer-events': 'none',
+            'aria-hidden': 'true',
+          })
+        );
+      }
 
       const labelEl = createSvgElement('text', {
         class: 'dag-label',
         x: nodeX,
         y: 75,
         'text-anchor': 'middle',
-        fill: isSelected ? '#2151DA' : nodeRev.reverted ? '#B91C1C' : '#0F172A',
+        fill: isSelected
+          ? 'var(--cobalt, #2151DA)'
+          : nodeRev.reverted
+            ? 'var(--reverted-label, #B91C1C)'
+            : 'var(--ink, #0F172A)',
         'font-weight': isSelected ? '600' : '400',
+        'aria-hidden': 'true',
       });
-      labelEl.textContent = nodeRev.id + ' ' + nodeRev.label;
+      labelEl.textContent = nodeRev.id + ' ' + nodeRev.label + (nodeRev.reverted ? ' (reverted)' : '');
       g.appendChild(labelEl);
 
       g.addEventListener('click', function () {

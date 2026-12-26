@@ -163,6 +163,16 @@ CONTRAST_TOKEN_PAIRS: tuple[tuple[str, str, float], ...] = (
     ("--accent-border", "--accent-tint", WCAG_NON_TEXT_MIN_CONTRAST),
     ("--accent-border", "--accent-fixed", WCAG_NON_TEXT_MIN_CONTRAST),
     ("--accent-border", "--canvas", WCAG_NON_TEXT_MIN_CONTRAST),
+    ("--reverted-fg", "--reverted-bg", WCAG_AA_MIN_CONTRAST),
+    ("--reverted-num", "--reverted-bg", WCAG_AA_MIN_CONTRAST),
+    ("--reverted-label", "--canvas", WCAG_AA_MIN_CONTRAST),
+    ("--reverted-label", "--panel", WCAG_AA_MIN_CONTRAST),
+    ("--reverted-dot-stroke", "--reverted-dot-bg", WCAG_NON_TEXT_MIN_CONTRAST),
+    ("--reverted-dot-stroke", "--canvas", WCAG_NON_TEXT_MIN_CONTRAST),
+    ("--reverted-dot-stroke", "--panel", WCAG_NON_TEXT_MIN_CONTRAST),
+    ("--reverted-dot-mark", "--reverted-dot-bg", WCAG_NON_TEXT_MIN_CONTRAST),
+    ("--reverted-dot-mark", "--canvas", WCAG_NON_TEXT_MIN_CONTRAST),
+    ("--panel", "--cobalt", WCAG_NON_TEXT_MIN_CONTRAST),
 )
 
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)

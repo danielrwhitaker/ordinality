@@ -637,6 +637,7 @@ def run_verification(screenshots_dir: Path | None) -> None:
             assert not overflow_after, "Home.html has horizontal overflow after live announcements"
 
             verify_dag_zoom_resize_and_keyboard_scroll(browser, port, screenshots_dir)
+            verify_reverted_contrast_and_dag_markers(browser, port, screenshots_dir)
             verify_other_prototypes_live_regions(browser, port)
 
             browser.close()
@@ -647,6 +648,122 @@ def run_verification(screenshots_dir: Path | None) -> None:
     assert not console_errors, f"Console errors encountered: {console_errors}"
     assert not page_errors, f"Page errors encountered: {page_errors}"
     print("PASS: all Playwright 1280x800 Home workbench assertions succeeded.")
+
+
+def verify_reverted_contrast_and_dag_markers(
+    browser, port: int, screenshots_dir: Path | None
+) -> None:
+    """Verify WCAG 2.2 contrast on reverted diff lines and non-color cues on reverted DAG nodes."""
+    contrast_js = """(selector) => {
+        function parseRgb(str) {
+            const m = /rgba?\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i.exec(str || '');
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+        }
+        function luminance(rgb) {
+            const lin = rgb.map((v) => {
+                const c = v / 255;
+                return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+            });
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        }
+        function ratio(fg, bg) {
+            const l1 = luminance(fg);
+            const l2 = luminance(bg);
+            const lighter = Math.max(l1, l2);
+            const darker = Math.min(l1, l2);
+            return (lighter + 0.05) / (darker + 0.05);
+        }
+        const wrap = document.querySelector(selector);
+        if (!wrap) return { found: false };
+        const wrapOpacity = parseFloat(getComputedStyle(wrap).opacity);
+        const rows = Array.from(wrap.querySelectorAll('.diff-line')).map((row) => {
+            const rowStyle = getComputedStyle(row);
+            const bg = parseRgb(rowStyle.backgroundColor);
+            const codeEl = row.querySelector('.line-code');
+            const codeStyle = getComputedStyle(codeEl);
+            const codeFg = parseRgb(codeStyle.color);
+            const nums = Array.from(row.querySelectorAll('.line-num')).map((num) => {
+                const ns = getComputedStyle(num);
+                const nfg = parseRgb(ns.color);
+                return {
+                    text: num.textContent,
+                    decoration: ns.textDecorationLine,
+                    contrast: nfg && bg ? Number(ratio(nfg, bg).toFixed(2)) : 0,
+                };
+            });
+            return {
+                classes: row.className,
+                codeDecoration: codeStyle.textDecorationLine,
+                codeContrast: codeFg && bg ? Number(ratio(codeFg, bg).toFixed(2)) : 0,
+                nums,
+            };
+        });
+        return { found: true, wrapOpacity, rows };
+    }"""
+
+    dag_node_js = """(nodeId) => {
+        const g = document.querySelector(`.dag-node[data-id="${nodeId}"]`);
+        if (!g) return { found: false };
+        const dot = g.querySelector('.dag-dot');
+        const marks = g.querySelectorAll('line.dag-reverted-mark');
+        const label = g.querySelector('.dag-label');
+        return {
+            found: true,
+            classes: g.getAttribute('class') || '',
+            ariaLabel: g.getAttribute('aria-label') || '',
+            dotDasharray: dot ? dot.getAttribute('stroke-dasharray') : null,
+            markCount: marks.length,
+            labelText: label ? label.textContent : '',
+            labelAriaHidden: label ? label.getAttribute('aria-hidden') : null,
+        };
+    }"""
+
+    for route, diff_selector, undo_selector, shot_prefix in (
+        ("Home.html", "#diff-lines.is-reverted", ".ord-verb-btn[data-ord-cmd='ord undo --run 8f2a']", "home"),
+        ("index.html#working-copy", "#view-working-copy .diff-lines.is-reverted", "#view-working-copy .ord-verb-btn[data-ord-cmd='ord undo --run 8f2a']", "working-copy"),
+    ):
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = ctx.new_page()
+        page.goto(f"http://127.0.0.1:{port}/{route}", wait_until="load")
+
+        revert_btn = page.locator("[data-hunk-action='revert']").first
+        revert_btn.click()
+        diff_report = page.evaluate(contrast_js, diff_selector)
+        assert diff_report["found"], f"{route}: missing reverted diff block ({diff_selector})"
+        assert diff_report["wrapOpacity"] == 1.0, f"{route}: expected opacity 1.0, got {diff_report}"
+        assert len(diff_report["rows"]) > 0
+        for row in diff_report["rows"]:
+            assert row["codeContrast"] >= 4.5, f"{route}: reverted code contrast < 4.5: {row}"
+            assert "line-through" in row["codeDecoration"], f"{route}: missing line-through on .line-code: {row}"
+            for num in row["nums"]:
+                assert num["contrast"] >= 4.5, f"{route}: reverted line-num contrast < 4.5: {num}"
+                assert num["decoration"] == "none", f"{route}: line-num should not have strikethrough: {num}"
+
+        page.locator(undo_selector).click()
+        unselected = page.evaluate(dag_node_js, "#4091")
+        assert unselected["found"] and "is-reverted" in unselected["classes"], f"{route}: {unselected}"
+        assert "is-selected" not in unselected["classes"], f"{route}: expected #4091 unselected: {unselected}"
+        assert unselected["dotDasharray"] == "3 2", f"{route}: expected dashed stroke on #4091: {unselected}"
+        assert unselected["markCount"] == 2, f"{route}: expected 2 cross lines on #4091: {unselected}"
+        assert "(reverted)" in unselected["labelText"], f"{route}: expected visible (reverted) label: {unselected}"
+        assert unselected["labelAriaHidden"] == "true", f"{route}: expected aria-hidden on SVG label: {unselected}"
+        assert unselected["ariaLabel"].count("(reverted)") == 1, f"{route}: duplicate (reverted) in aria-label: {unselected}"
+
+        if screenshots_dir is not None:
+            page.screenshot(path=str(screenshots_dir / f"{shot_prefix}-reverted-unselected.png"), full_page=False)
+
+        page.locator(".dag-node[data-id='#4091']").click()
+        selected = page.evaluate(dag_node_js, "#4091")
+        assert "is-selected" in selected["classes"] and "is-reverted" in selected["classes"], f"{route}: {selected}"
+        assert selected["dotDasharray"] == "3 2", f"{route}: expected dashed stroke on selected #4091: {selected}"
+        assert selected["markCount"] == 2, f"{route}: expected 2 cross lines on selected #4091: {selected}"
+        assert "(reverted)" in selected["labelText"], f"{route}: expected visible (reverted) on selected #4091: {selected}"
+        assert selected["ariaLabel"].count("(reverted)") == 1, f"{route}: duplicate (reverted) in selected aria-label: {selected}"
+
+        if screenshots_dir is not None and shot_prefix == "home":
+            page.screenshot(path=str(screenshots_dir / f"{shot_prefix}-reverted-selected.png"), full_page=False)
+
+        ctx.close()
 
 
 def main() -> int:
