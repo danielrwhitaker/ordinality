@@ -1,12 +1,16 @@
 import hashlib
 import importlib.util
+import io
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "aws-lc-prefix.py"
@@ -100,7 +104,7 @@ class AwsLcPrefixTest(unittest.TestCase):
             compiler_version="cc (Ubuntu 13.3.0) 13.3.0",
         )
         self.assertEqual(base["version"], "0.47.0")
-        self.assertTrue(base["key"].startswith("aws-lc-prefix-v1-Linux-X64-0.47.0-"))
+        self.assertTrue(base["key"].startswith("aws-lc-prefix-v2-Linux-X64-0.47.0-"))
 
         diff_cc = self.mod.compute_cache_key(
             cargo_lock=self.cargo_lock,
@@ -339,7 +343,223 @@ class AwsLcPrefixTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("version=0.47.0\n", proc.stdout)
-        self.assertIn("key=aws-lc-prefix-v1-Linux-X64-0.47.0-", proc.stdout)
+        self.assertIn("key=aws-lc-prefix-v2-Linux-X64-0.47.0-", proc.stdout)
+
+    def test_extract_records_and_verify_enforces_profile_opt_level_and_no_jitter(self) -> None:
+        cargo_config = self.root / ".cargo" / "config.toml"
+        cargo_config.parent.mkdir(parents=True, exist_ok=True)
+        cargo_config.write_text('[env]\nAWS_LC_SYS_NO_JITTER_ENTROPY = "1"\n', encoding="utf-8")
+
+        target_dir, cargo_home = self._create_fake_build(layout="nested", target_os="linux")
+        prefix = self.root / "prefix_meta"
+        clean_env = {k: v for k, v in os.environ.items() if k != "AWS_LC_SYS_NO_JITTER_ENTROPY"}
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            self.mod.extract_prefix(
+                prefix=prefix,
+                target_dir=target_dir,
+                profile="debug",
+                cargo_lock=self.cargo_lock,
+                cargo_home=cargo_home,
+                repo_root=self.root,
+                target_os="linux",
+                target_arch="x64",
+                build_if_missing=False,
+            )
+            manifest = json.loads((prefix / "aws-lc-prefix.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["schema"], "v2")
+            self.assertEqual(manifest["profile"], "debug")
+            self.assertEqual(manifest["opt_level"], "1")
+            self.assertEqual(manifest["no_jitter_entropy"], "1")
+
+            ok, _ = self.mod.verify_prefix(
+                prefix=prefix,
+                cargo_lock=self.cargo_lock,
+                target_os="linux",
+                target_arch="x64",
+                profile="debug",
+            )
+            self.assertTrue(ok)
+
+            # Profile mismatch fails closed.
+            ok_prof, msg_prof = self.mod.verify_prefix(
+                prefix=prefix,
+                cargo_lock=self.cargo_lock,
+                target_os="linux",
+                target_arch="x64",
+                profile="release",
+            )
+            self.assertFalse(ok_prof)
+            self.assertIn("profile mismatch", msg_prof)
+
+            # opt_level mismatch in Cargo.toml fails closed.
+            alt_cargo_toml = self.root / "Cargo.opt3.toml"
+            alt_cargo_toml.write_text(
+                "[profile.dev.package.aws-lc-sys]\nopt-level = 3\n",
+                encoding="utf-8",
+            )
+            ok_opt, msg_opt = self.mod.verify_prefix(
+                prefix=prefix,
+                cargo_lock=self.cargo_lock,
+                target_os="linux",
+                target_arch="x64",
+                profile="debug",
+                cargo_toml=alt_cargo_toml,
+                cargo_config=cargo_config,
+            )
+            self.assertFalse(ok_opt)
+            self.assertIn("opt_level mismatch", msg_opt)
+
+        # AWS_LC_SYS_NO_JITTER_ENTROPY=0 override rejects prefix built with 1.
+        with mock.patch.dict(os.environ, {"AWS_LC_SYS_NO_JITTER_ENTROPY": "0"}):
+            ok_jitter, msg_jitter = self.mod.verify_prefix(
+                prefix=prefix,
+                cargo_lock=self.cargo_lock,
+                target_os="linux",
+                target_arch="x64",
+                profile="debug",
+            )
+            self.assertFalse(ok_jitter)
+            self.assertIn("no_jitter_entropy mismatch", msg_jitter)
+
+        # Older v1 manifest schema is cleanly rejected.
+        manifest["schema"] = "v1"
+        (prefix / "aws-lc-prefix.json").write_text(json.dumps(manifest), encoding="utf-8")
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            ok_v1, msg_v1 = self.mod.verify_prefix(
+                prefix=prefix,
+                cargo_lock=self.cargo_lock,
+                target_os="linux",
+                target_arch="x64",
+                profile="debug",
+            )
+            self.assertFalse(ok_v1)
+            self.assertIn("schema mismatch", msg_v1)
+
+    def test_verify_shell_env_sh_and_pwsh_outputs_and_missing_fallback(self) -> None:
+        target_dir, cargo_home = self._create_fake_build(layout="nested", target_os="linux")
+        prefix = self.root / "prefix with 'space'"
+        clean_env = {k: v for k, v in os.environ.items() if k != "AWS_LC_SYS_NO_JITTER_ENTROPY"}
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            self.mod.extract_prefix(
+                prefix=prefix,
+                target_dir=target_dir,
+                profile="debug",
+                cargo_lock=self.cargo_lock,
+                cargo_home=cargo_home,
+                repo_root=self.root,
+                target_os="linux",
+                target_arch="x64",
+                build_if_missing=False,
+            )
+
+            out_sh = io.StringIO()
+            with redirect_stdout(out_sh):
+                rc_sh = self.mod.main(
+                    [
+                        "verify",
+                        "--prefix",
+                        str(prefix),
+                        "--cargo-lock",
+                        str(self.cargo_lock),
+                        "--os",
+                        "Linux",
+                        "--arch",
+                        "X64",
+                        "--shell-env",
+                        "sh",
+                    ]
+                )
+            self.assertEqual(rc_sh, 0)
+            sh_lines = out_sh.getvalue().splitlines()
+            self.assertEqual(len(sh_lines), 2)
+            self.assertTrue(sh_lines[0].startswith("export AWS_LC_SYS_SYSTEM_DIR="))
+            self.assertEqual(sh_lines[1], "export AWS_LC_SYS_STATIC=1")
+            # Confirm POSIX sh safely evaluates the quoted path.
+            sh_eval = subprocess.run(
+                [
+                    "sh",
+                    "-c",
+                    f'{out_sh.getvalue()}\nprintf "%s|%s" "$AWS_LC_SYS_SYSTEM_DIR" "$AWS_LC_SYS_STATIC"',
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(sh_eval.returncode, 0, sh_eval.stderr)
+            self.assertEqual(sh_eval.stdout, f"{prefix.resolve()}|1")
+
+            out_pwsh = io.StringIO()
+            with redirect_stdout(out_pwsh):
+                rc_pwsh = self.mod.main(
+                    [
+                        "verify",
+                        "--prefix",
+                        str(prefix),
+                        "--cargo-lock",
+                        str(self.cargo_lock),
+                        "--os",
+                        "Linux",
+                        "--arch",
+                        "X64",
+                        "--shell-env",
+                        "pwsh",
+                    ]
+                )
+            self.assertEqual(rc_pwsh, 0)
+            expected_escaped = str(prefix.resolve()).replace("'", "''")
+            self.assertEqual(
+                out_pwsh.getvalue(),
+                f"$env:AWS_LC_SYS_SYSTEM_DIR = '{expected_escaped}'\n$env:AWS_LC_SYS_STATIC = '1'\n",
+            )
+
+            # Missing prefix with --allow-missing emits nothing and exits 0.
+            missing = self.root / "does_not_exist"
+            for shell in ("sh", "pwsh"):
+                out_missing = io.StringIO()
+                err_missing = io.StringIO()
+                with redirect_stdout(out_missing), redirect_stderr(err_missing):
+                    rc_missing = self.mod.main(
+                        [
+                            "verify",
+                            "--prefix",
+                            str(missing),
+                            "--cargo-lock",
+                            str(self.cargo_lock),
+                            "--os",
+                            "Linux",
+                            "--arch",
+                            "X64",
+                            "--allow-missing",
+                            "--shell-env",
+                            shell,
+                        ]
+                    )
+                self.assertEqual(rc_missing, 0)
+                self.assertEqual(out_missing.getvalue(), "")
+                self.assertEqual(err_missing.getvalue(), "")
+
+            # Missing prefix without --allow-missing emits nothing to stdout, error to stderr, exit 1.
+            out_strict = io.StringIO()
+            err_strict = io.StringIO()
+            with redirect_stdout(out_strict), redirect_stderr(err_strict):
+                rc_strict = self.mod.main(
+                    [
+                        "verify",
+                        "--prefix",
+                        str(missing),
+                        "--cargo-lock",
+                        str(self.cargo_lock),
+                        "--os",
+                        "Linux",
+                        "--arch",
+                        "X64",
+                        "--shell-env",
+                        "sh",
+                    ]
+                )
+            self.assertEqual(rc_strict, 1)
+            self.assertEqual(out_strict.getvalue(), "")
+            self.assertIn("does not exist", err_strict.getvalue())
 
     def test_check_yml_wires_aws_lc_prefix_cache_across_linux_and_windows_jobs(self) -> None:
         text = CHECK_YML.read_text(encoding="utf-8")

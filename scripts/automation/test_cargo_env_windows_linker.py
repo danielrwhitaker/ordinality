@@ -1,11 +1,23 @@
+import importlib.util
 import os
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_aws_lc_prefix_module():
+    script = ROOT / "scripts" / "aws-lc-prefix.py"
+    spec = importlib.util.spec_from_file_location("aws_lc_prefix_for_cargo_env", script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def write_executable(path, content):
@@ -241,3 +253,157 @@ class CargoEnvWindowsLinkerTest(unittest.TestCase):
             '#!/bin/sh\nprintf \'{"effective_cache_mode":null}\\n\'\n',
         )
         self.assertEqual(self._source_aws_lc_cc(bin_dir), "<unset>")
+
+    def _create_fake_repo_for_prefix(self) -> Path:
+        repo = self.tmp_root / "fake_repo"
+        if (repo / "Cargo.lock").is_file():
+            return repo
+        (repo / "scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts" / "aws-lc-prefix.py", repo / "scripts" / "aws-lc-prefix.py")
+        write_text(
+            repo / "Cargo.lock",
+            'version = 4\n\n[[package]]\nname = "aws-lc-sys"\nversion = "0.47.0"\n',
+        )
+        write_text(
+            repo / "Cargo.toml",
+            "[profile.dev.package.aws-lc-sys]\nopt-level = 1\n",
+        )
+        write_text(
+            repo / ".cargo" / "config.toml",
+            '[env]\nAWS_LC_SYS_NO_JITTER_ENTROPY = "1"\n',
+        )
+        return repo
+
+    def _create_valid_prefix_for_repo(self, prefix_dir: Path) -> Path:
+        repo = self._create_fake_repo_for_prefix()
+        mod = _load_aws_lc_prefix_module()
+        version = "0.47.0"
+        target_os = mod.normalize_os(platform.system())
+        target_arch = mod.normalize_arch(platform.machine())
+        symbol_prefix = mod.symbol_prefix_for_version(version)
+        src_archive, _ = mod._archive_filenames(version, target_os)
+
+        target_dir = self.tmp_root / f"prefix_target_{prefix_dir.name}"
+        out_dir = target_dir / "debug" / "build" / "aws-lc-sys" / "0123456789abcdef" / "out"
+        (out_dir / "include" / "openssl").mkdir(parents=True, exist_ok=True)
+        (out_dir / "include" / "openssl" / "base.h").write_text(
+            '#define OPENSSL_IS_AWSLC\n#define AWSLC_VERSION_NUMBER_STRING "5.12.0"\n',
+            encoding="utf-8",
+        )
+        (out_dir / src_archive).write_bytes(b"!<arch>\nfake-aws-lc-archive\n")
+
+        cargo_home = self.tmp_root / f"prefix_cargo_home_{prefix_dir.name}"
+        bindings_dir = (
+            cargo_home / "registry" / "src" / "index.crates.io-test" / f"aws-lc-sys-{version}" / "src"
+        )
+        bindings_dir.mkdir(parents=True, exist_ok=True)
+        (bindings_dir / "universal_crypto.rs").write_text(
+            f'extern "C" {{\n    #[link_name = "{symbol_prefix}_CRYPTO_library_init"]\n    pub fn CRYPTO_library_init();\n}}\n',
+            encoding="utf-8",
+        )
+        mod.extract_prefix(
+            prefix=prefix_dir,
+            target_dir=target_dir,
+            profile="debug",
+            cargo_lock=repo / "Cargo.lock",
+            cargo_home=cargo_home,
+            repo_root=repo,
+            target_os=target_os,
+            target_arch=target_arch,
+            build_if_missing=False,
+        )
+        return prefix_dir.resolve()
+
+    def _source_aws_lc_prefix(self, *, extra_env=None, include_python=True):
+        repo = self._create_fake_repo_for_prefix()
+        bin_dir = self.tmp_root / f"bin_prefix_{len(list(self.tmp_root.iterdir()))}"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        if include_python:
+            write_executable(
+                bin_dir / "python3",
+                f'#!/bin/sh\nexec "{shell_path(sys.executable)}" "$@"\n',
+            )
+        env = {"PATH": str(bin_dir)}
+        if extra_env:
+            env.update(extra_env)
+        script = (
+            "set -eu\n"
+            f'. "{shell_path(ROOT / "scripts" / "cargo-env.sh")}"\n'
+            'printf \'SYSTEM_DIR=%s\\n\' "${AWS_LC_SYS_SYSTEM_DIR-<unset>}"\n'
+            'printf \'STATIC=%s\\n\' "${AWS_LC_SYS_STATIC-<unset>}"\n'
+            "printf '===VARS===\\n'\n"
+            "set\n"
+        )
+        result = subprocess.run(
+            [self.sh, "-c", script],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        header, _, vars_dump = result.stdout.partition("===VARS===\n")
+        values = {}
+        for line in header.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                values[k] = v
+        leaked_vars = [
+            line.split("=", 1)[0]
+            for line in vars_dump.splitlines()
+            if line.startswith("_cargo_env_")
+        ]
+        self.assertEqual(leaked_vars, [], f"leaked temporary variables: {leaked_vars}")
+        return values.get("SYSTEM_DIR"), values.get("STATIC")
+
+    def test_activates_verified_aws_lc_prefix_and_respects_opt_outs(self):
+        fake_home = self.tmp_root / "fake_home"
+        default_prefix = self._create_valid_prefix_for_repo(fake_home / ".cache" / "aws-lc-prefix")
+
+        # Activates default ~/.cache/aws-lc-prefix automatically.
+        sys_dir, static_val = self._source_aws_lc_prefix(extra_env={"HOME": str(fake_home)})
+        self.assertEqual(sys_dir, str(default_prefix))
+        self.assertEqual(static_val, "1")
+
+        # Activates custom ORD_AWS_LC_PREFIX_DIR.
+        custom_prefix = self._create_valid_prefix_for_repo(self.tmp_root / "custom_prefix")
+        sys_dir, static_val = self._source_aws_lc_prefix(
+            extra_env={"ORD_AWS_LC_PREFIX_DIR": str(custom_prefix)}
+        )
+        self.assertEqual(sys_dir, str(custom_prefix))
+        self.assertEqual(static_val, "1")
+
+        # ORD_DISABLE_AWS_LC_PREFIX=1 opts out cleanly.
+        sys_dir, static_val = self._source_aws_lc_prefix(
+            extra_env={"HOME": str(fake_home), "ORD_DISABLE_AWS_LC_PREFIX": "1"}
+        )
+        self.assertEqual(sys_dir, "<unset>")
+        self.assertEqual(static_val, "<unset>")
+
+        # Explicit empty AWS_LC_SYS_SYSTEM_DIR="" opts out cleanly.
+        sys_dir, static_val = self._source_aws_lc_prefix(
+            extra_env={"HOME": str(fake_home), "AWS_LC_SYS_SYSTEM_DIR": ""}
+        )
+        self.assertEqual(sys_dir, "")
+        self.assertEqual(static_val, "<unset>")
+
+        # AWS_LC_SYS_NO_JITTER_ENTROPY=0 rejects prefix built with 1.
+        sys_dir, static_val = self._source_aws_lc_prefix(
+            extra_env={"HOME": str(fake_home), "AWS_LC_SYS_NO_JITTER_ENTROPY": "0"}
+        )
+        self.assertEqual(sys_dir, "<unset>")
+        self.assertEqual(static_val, "<unset>")
+
+        # Missing prefix falls back silently.
+        sys_dir, static_val = self._source_aws_lc_prefix(
+            extra_env={"ORD_AWS_LC_PREFIX_DIR": str(self.tmp_root / "missing_prefix")}
+        )
+        self.assertEqual(sys_dir, "<unset>")
+        self.assertEqual(static_val, "<unset>")
+
+        # Missing Python degrades gracefully.
+        sys_dir, static_val = self._source_aws_lc_prefix(
+            extra_env={"HOME": str(fake_home)}, include_python=False
+        )
+        self.assertEqual(sys_dir, "<unset>")
+        self.assertEqual(static_val, "<unset>")
