@@ -68,6 +68,7 @@ FORBIDDEN_SPANNERCG_KEYS = frozenset(
     {"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"}
 )
 UNHEALTHY_SPANNERCG_STATUSES = frozenset({"error", "failed", "missing", "unavailable"})
+READY_SPANNERCG_STATUSES = frozenset({"ready", "ok", "indexed", "healthy", "complete", "completed"})
 TOP_DOC_CANDIDATES = (
     "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md",
 )
@@ -364,7 +365,11 @@ def check_context_doc_drift(
     return errors
 
 
-def validate_spannercg_block(spannercg: Any) -> list[str]:
+def validate_spannercg_block(
+    spannercg: Any,
+    *,
+    expected_commit_sha: str | None = None,
+) -> list[str]:
     """Validate the `spannercg` status block in a snapshot payload."""
     errors: list[str] = []
     if not isinstance(spannercg, dict) or not spannercg:
@@ -387,8 +392,25 @@ def validate_spannercg_block(spannercg: Any) -> list[str]:
         )
 
     status = spannercg.get("status")
-    if isinstance(status, str) and status.strip().lower() in UNHEALTHY_SPANNERCG_STATUSES:
-        errors.append(f"spannercg.status reports unhealthy state: {status!r}")
+    if isinstance(status, str) and status.strip():
+        normalized_status = status.strip().lower()
+        if normalized_status in UNHEALTHY_SPANNERCG_STATUSES:
+            errors.append(f"spannercg.status reports unhealthy state: {status!r}")
+        elif normalized_status not in READY_SPANNERCG_STATUSES:
+            errors.append(
+                f"spannercg.status reports non-ready indexing state {status!r}; "
+                "expected a ready state such as 'ready'"
+            )
+
+    if expected_commit_sha and "commit_sha" in spannercg and spannercg["commit_sha"] is not None:
+        actual_sha = spannercg["commit_sha"]
+        if not isinstance(actual_sha, str) or not actual_sha.strip():
+            errors.append("spannercg.commit_sha must be a non-empty string when present")
+        elif actual_sha.strip().lower() != expected_commit_sha.strip().lower():
+            errors.append(
+                f"spannercg.commit_sha mismatch (stale index): "
+                f"expected {expected_commit_sha.strip()!r}, got {actual_sha.strip()!r}"
+            )
 
     stats = spannercg.get("stats")
     has_metric = False
@@ -714,7 +736,8 @@ def validate_snapshot(
 
     if require_spannercg or "spannercg" in payload:
         if require_spannercg or payload.get("spannercg") is not None:
-            errors.extend(validate_spannercg_block(payload.get("spannercg")))
+            expected_sha = git.get("head_full") if isinstance(git, dict) and isinstance(git.get("head_full"), str) else None
+            errors.extend(validate_spannercg_block(payload.get("spannercg"), expected_commit_sha=expected_sha))
 
     ord_cli = payload.get("ordCli")
     if not isinstance(ord_cli, dict):

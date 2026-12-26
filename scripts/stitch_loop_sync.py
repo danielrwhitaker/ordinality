@@ -13,16 +13,20 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
+import math
 import os
+import random
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUTOMATION_DIR = REPO_ROOT / "scripts" / "automation"
@@ -38,6 +42,10 @@ except ModuleNotFoundError:
 TELEMETRY_SCHEMA = "ordinality.stitch.sync.telemetry.v1"
 DEFAULT_STITCH_API_URL = "https://stitch.googleapis.com/v1/snapshots"
 DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_RETRY_BASE_DELAY_S = 0.5
+DEFAULT_RETRY_MAX_DELAY_S = 15.0
+RETRYABLE_HTTP_STATUSES = frozenset({429})
 PLACEHOLDER_API_KEYS = frozenset({"PASTE_STITCH_API_KEY_HERE", "YOUR_STITCH_API_KEY"})
 REQUIRED_SPANNERCG_ENV = (
     "SPANNERCG_PROJECT",
@@ -82,13 +90,41 @@ def collect_secret_values(
     return sorted(set(secrets), key=len, reverse=True)
 
 
-def redact_secrets(text: str, secrets: list[str]) -> str:
+def redact_secrets(text: str, secrets: Sequence[str]) -> str:
     """Replace any secret literal in `text` with `[REDACTED]`."""
     redacted = text
     for secret in secrets:
         if secret:
             redacted = redacted.replace(secret, "[REDACTED]")
     return redacted
+
+
+def _snapshot_secrets(
+    secrets: Sequence[str] | None,
+    secrets_lock: threading.Lock | None = None,
+) -> tuple[str, ...]:
+    if not secrets:
+        return ()
+    if secrets_lock is not None:
+        with secrets_lock:
+            return tuple(sorted({s for s in secrets if s}, key=len, reverse=True))
+    return tuple(sorted({s for s in secrets if s}, key=len, reverse=True))
+
+
+def _add_secret(
+    secrets: list[str],
+    value: str,
+    secrets_lock: threading.Lock | None = None,
+) -> None:
+    cleaned = value.strip()
+    if not cleaned:
+        return
+    if secrets_lock is not None:
+        with secrets_lock:
+            if cleaned not in secrets:
+                secrets.append(cleaned)
+    elif cleaned not in secrets:
+        secrets.append(cleaned)
 
 
 def sanitize_subprocess_env(env: Mapping[str, str]) -> dict[str, str]:
@@ -168,6 +204,39 @@ def validate_required_env(
     return config
 
 
+def _is_retryable_http_status(code: int) -> bool:
+    return code in RETRYABLE_HTTP_STATUSES or 500 <= code < 600
+
+
+def _parse_retry_after(headers: Any, max_delay: float) -> float | None:
+    if headers is None:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        parsed = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed < 0:
+        return None
+    return min(parsed, max_delay)
+
+
+def _compute_retry_delay(
+    attempt: int,
+    *,
+    base_delay: float,
+    max_delay: float,
+    headers: Any = None,
+) -> float:
+    retry_after = _parse_retry_after(headers, max_delay)
+    if retry_after is not None:
+        return retry_after
+    capped = min(base_delay * (2**attempt), max_delay)
+    return min(max_delay, capped * (0.5 + 0.5 * random.random()))
+
+
 def _http_json_request(
     url: str,
     *,
@@ -175,43 +244,90 @@ def _http_json_request(
     headers: Mapping[str, str] | None = None,
     method: str = "POST",
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
-    secrets: list[str] | None = None,
+    secrets: Sequence[str] | None = None,
+    secrets_lock: threading.Lock | None = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    retry_base_delay: float = DEFAULT_RETRY_BASE_DELAY_S,
+    retry_max_delay: float = DEFAULT_RETRY_MAX_DELAY_S,
+    on_retry: Callable[[], None] | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     req_headers = {"Accept": "application/json", "User-Agent": "ordinality-stitch-loop-sync/1"}
     if payload is not None:
         req_headers["Content-Type"] = "application/json"
     if headers:
         req_headers.update(headers)
-    req = urllib.request.Request(url, data=payload, headers=req_headers, method=method)
-    secret_list = secrets or []
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        body = ""
+    retries = max(0, max_retries)
+    sleeper = sleep_fn if sleep_fn is not None else time.sleep
+    raw = ""
+
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=payload, headers=req_headers, method=method)
         try:
-            body = exc.read().decode("utf-8", errors="replace").strip()
-        except Exception:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as exc:
             body = ""
-        detail = f" ({body[:240]})" if body else ""
-        raise SyncError(
-            redact_secrets(f"HTTP {exc.code} from {url}{detail}", secret_list)
-        ) from None
-    except urllib.error.URLError as exc:
-        raise SyncError(
-            redact_secrets(f"network error contacting {url}: {exc.reason}", secret_list)
-        ) from None
+            try:
+                body = exc.read().decode("utf-8", errors="replace").strip()
+            except Exception:
+                body = ""
+            detail = f" ({body[:240]})" if body else ""
+            secret_snapshot = _snapshot_secrets(secrets, secrets_lock)
+            err_msg = redact_secrets(f"HTTP {exc.code} from {url}{detail}", secret_snapshot)
+            if attempt < retries and _is_retryable_http_status(exc.code):
+                delay = _compute_retry_delay(
+                    attempt,
+                    base_delay=retry_base_delay,
+                    max_delay=retry_max_delay,
+                    headers=getattr(exc, "headers", None),
+                )
+                if on_retry is not None:
+                    on_retry()
+                sys.stderr.write(
+                    redact_secrets(
+                        f"warning: transient {err_msg}; retrying ({attempt + 1}/{retries}) in {delay:.2f}s\n",
+                        secret_snapshot,
+                    )
+                )
+                sleeper(delay)
+                continue
+            raise SyncError(err_msg) from None
+        except urllib.error.URLError as exc:
+            secret_snapshot = _snapshot_secrets(secrets, secrets_lock)
+            err_msg = redact_secrets(
+                f"network error contacting {url}: {exc.reason}", secret_snapshot
+            )
+            if attempt < retries:
+                delay = _compute_retry_delay(
+                    attempt,
+                    base_delay=retry_base_delay,
+                    max_delay=retry_max_delay,
+                )
+                if on_retry is not None:
+                    on_retry()
+                sys.stderr.write(
+                    redact_secrets(
+                        f"warning: transient {err_msg}; retrying ({attempt + 1}/{retries}) in {delay:.2f}s\n",
+                        secret_snapshot,
+                    )
+                )
+                sleeper(delay)
+                continue
+            raise SyncError(err_msg) from None
 
     if not raw.strip():
         return {}
+    secret_snapshot = _snapshot_secrets(secrets, secrets_lock)
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise SyncError(
-            redact_secrets(f"invalid JSON response from {url}: {exc.msg}", secret_list)
+            redact_secrets(f"invalid JSON response from {url}: {exc.msg}", secret_snapshot)
         ) from None
     if not isinstance(parsed, dict):
-        raise SyncError(f"expected JSON object response from {url}")
+        raise SyncError(redact_secrets(f"expected JSON object response from {url}", secret_snapshot))
     return parsed
 
 
@@ -220,6 +336,9 @@ def _exchange_github_oidc_for_gcp_token(
     *,
     timeout: float,
     secrets: list[str],
+    secrets_lock: threading.Lock | None = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    on_retry: Callable[[], None] | None = None,
 ) -> str | None:
     """Exchange GitHub Actions OIDC JWT for a short-lived GCP access token if configured."""
     wif_provider = env.get("GCP_WIF_PROVIDER", "").strip()
@@ -238,11 +357,14 @@ def _exchange_github_oidc_for_gcp_token(
         method="GET",
         timeout=timeout,
         secrets=secrets,
+        secrets_lock=secrets_lock,
+        max_retries=max_retries,
+        on_retry=on_retry,
     )
     subject_token = str(oidc_resp.get("value", "")).strip()
     if not subject_token:
         raise SyncError("GitHub OIDC endpoint returned an empty token")
-    secrets.append(subject_token)
+    _add_secret(secrets, subject_token, secrets_lock)
 
     sts_body = json.dumps(
         {
@@ -259,11 +381,14 @@ def _exchange_github_oidc_for_gcp_token(
         payload=sts_body,
         timeout=timeout,
         secrets=secrets,
+        secrets_lock=secrets_lock,
+        max_retries=max_retries,
+        on_retry=on_retry,
     )
     fed_token = str(sts_resp.get("access_token", "")).strip()
     if not fed_token:
         raise SyncError("GCP STS token exchange returned no access_token")
-    secrets.append(fed_token)
+    _add_secret(secrets, fed_token, secrets_lock)
 
     iam_url = (
         f"https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
@@ -278,12 +403,41 @@ def _exchange_github_oidc_for_gcp_token(
         headers={"Authorization": f"Bearer {fed_token}"},
         timeout=timeout,
         secrets=secrets,
+        secrets_lock=secrets_lock,
+        max_retries=max_retries,
+        on_retry=on_retry,
     )
     access_token = str(iam_resp.get("accessToken", "")).strip()
     if not access_token:
         raise SyncError("GCP IAM Credentials API returned no accessToken")
-    secrets.append(access_token)
+    _add_secret(secrets, access_token, secrets_lock)
     return access_token
+
+
+def load_spannercg_ignore_file(
+    repo_root: Path,
+    env: Mapping[str, str],
+) -> tuple[str, list[str]] | None:
+    """Validate and load `SPANNERCG_IGNORE_FILE` from `repo_root` when configured."""
+    raw_path = env.get("SPANNERCG_IGNORE_FILE", "").strip()
+    if not raw_path:
+        return None
+    resolved_root = repo_root.resolve()
+    candidate = (resolved_root / raw_path).resolve()
+    try:
+        rel_path = candidate.relative_to(resolved_root)
+    except ValueError:
+        raise SyncError(
+            f"SPANNERCG_IGNORE_FILE must stay inside repository root ({resolved_root}): {raw_path!r}"
+        ) from None
+    if candidate == resolved_root or not candidate.is_file():
+        raise SyncError(f"SPANNERCG_IGNORE_FILE not found: {raw_path!r}")
+    patterns = [
+        line.strip()
+        for line in candidate.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    return rel_path.as_posix(), patterns
 
 
 def fetch_spannercg_status(
@@ -294,6 +448,10 @@ def fetch_spannercg_status(
     dry_run: bool,
     timeout: float,
     secrets: list[str],
+    repo_root: Path = REPO_ROOT,
+    secrets_lock: threading.Lock | None = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    on_retry: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Load SpannerCG status from a local file or query the live SpannerCG endpoint."""
     if spannercg_json_path is not None:
@@ -309,6 +467,7 @@ def fetch_spannercg_status(
             raise SyncError(f"SpannerCG status file must contain a JSON object: {spannercg_json_path}")
         return data
 
+    ignore_spec = load_spannercg_ignore_file(repo_root, env)
     api_url = env["SPANNERCG_API_URL"].strip()
     headers: dict[str, str] = {}
     token = (
@@ -316,19 +475,33 @@ def fetch_spannercg_status(
         or env.get("GOOGLE_OAUTH_ACCESS_TOKEN", "").strip()
     )
     if not token:
-        token = _exchange_github_oidc_for_gcp_token(env, timeout=timeout, secrets=secrets) or ""
+        token = (
+            _exchange_github_oidc_for_gcp_token(
+                env,
+                timeout=timeout,
+                secrets=secrets,
+                secrets_lock=secrets_lock,
+                max_retries=max_retries,
+                on_retry=on_retry,
+            )
+            or ""
+        )
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    request_body = json.dumps(
-        {
-            "project": env["SPANNERCG_PROJECT"].strip(),
-            "instance": env["SPANNERCG_INSTANCE"].strip(),
-            "repo": env["SPANNERCG_REPO_ID"].strip(),
-            "commit_sha": commit_sha,
-            "mode": "dry-run" if dry_run else "update",
-        }
-    ).encode("utf-8")
+    payload_dict: dict[str, Any] = {
+        "project": env["SPANNERCG_PROJECT"].strip(),
+        "instance": env["SPANNERCG_INSTANCE"].strip(),
+        "repo": env["SPANNERCG_REPO_ID"].strip(),
+        "commit_sha": commit_sha,
+        "mode": "dry-run" if dry_run else "update",
+    }
+    if ignore_spec is not None:
+        ignore_rel_path, ignore_patterns = ignore_spec
+        payload_dict["ignore_file"] = ignore_rel_path
+        payload_dict["ignore_patterns"] = ignore_patterns
+
+    request_body = json.dumps(payload_dict).encode("utf-8")
     response = _http_json_request(
         api_url,
         payload=request_body,
@@ -336,6 +509,9 @@ def fetch_spannercg_status(
         method="POST",
         timeout=timeout,
         secrets=secrets,
+        secrets_lock=secrets_lock,
+        max_retries=max_retries,
+        on_retry=on_retry,
     )
     if isinstance(response.get("spannercg"), dict):
         return response["spannercg"]
@@ -360,7 +536,7 @@ def _run_stitch_snapshot(
     *,
     repo_root: Path,
     env: Mapping[str, str],
-    secrets: list[str],
+    secrets: Sequence[str],
 ) -> None:
     snapshot_script = repo_root / "scripts" / "automation" / "stitch_snapshot.py"
     if not snapshot_script.is_file():
@@ -392,7 +568,10 @@ def publish_snapshot_to_stitch(
     api_key: str,
     commit_sha: str,
     timeout: float,
-    secrets: list[str],
+    secrets: Sequence[str],
+    secrets_lock: threading.Lock | None = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    on_retry: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Upload the validated compact snapshot payload to Stitch."""
     headers = {
@@ -406,6 +585,9 @@ def publish_snapshot_to_stitch(
         method="POST",
         timeout=timeout,
         secrets=secrets,
+        secrets_lock=secrets_lock,
+        max_retries=max_retries,
+        on_retry=on_retry,
     )
 
 
@@ -424,10 +606,13 @@ def render_step_summary(telemetry: Mapping[str, Any]) -> str:
         f"| SpannerCG Status | `{telemetry.get('spannercg_status', 'unknown')}` |",
         f"| References Resolved | `{telemetry.get('references_resolved_pct', 'n/a')}%` |",
         f"| Snapshot Bytes | `{telemetry.get('payload_bytes', 0)}` |",
+        f"| HTTP Retries | `{telemetry.get('http_retries', 0)}` |",
         f"| Total Turnaround | `{telemetry.get('total_turnaround_s', 0.0):.3f}s` |",
         (
-            f"| Phase Timings | spannercg=`{telemetry.get('spannercg_s', 0.0):.3f}s`, "
-            f"build=`{telemetry.get('snapshot_build_s', 0.0):.3f}s`, "
+            f"| Phase Timings | overlap=`{telemetry.get('overlap_wall_s', 0.0):.3f}s` "
+            f"(spannercg=`{telemetry.get('spannercg_s', 0.0):.3f}s`, "
+            f"build=`{telemetry.get('snapshot_build_s', 0.0):.3f}s`), "
+            f"validate=`{telemetry.get('snapshot_validate_s', 0.0):.3f}s`, "
             f"upload=`{telemetry.get('stitch_upload_s', 0.0):.3f}s` |"
         ),
     ]
@@ -441,7 +626,7 @@ def _write_telemetry_and_summary(
     *,
     telemetry_out: Path | None,
     step_summary: Path | None,
-    secrets: list[str],
+    secrets: Sequence[str],
 ) -> None:
     line = redact_secrets(json.dumps(telemetry, separators=(",", ":")), secrets)
     if telemetry_out is not None:
@@ -469,9 +654,12 @@ def run_sync(
     ord_bin: str | None = None,
     allow_dirty: bool = False,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> tuple[int, dict[str, Any]]:
     t_total_start = time.monotonic()
     secrets = collect_secret_values(env)
+    secrets_lock = threading.Lock()
+    retry_lock = threading.Lock()
     mode = "dry-run" if dry_run else "update"
 
     telemetry: dict[str, Any] = {
@@ -489,9 +677,16 @@ def run_sync(
         "spannercg_status": None,
         "spannercg_s": 0.0,
         "snapshot_build_s": 0.0,
+        "snapshot_validate_s": 0.0,
+        "overlap_wall_s": 0.0,
         "stitch_upload_s": 0.0,
+        "http_retries": 0,
         "total_turnaround_s": 0.0,
     }
+
+    def record_retry() -> None:
+        with retry_lock:
+            telemetry["http_retries"] += 1
 
     try:
         config = validate_required_env(
@@ -502,51 +697,17 @@ def run_sync(
         resolved_sha = resolve_commit_sha(repo_root, explicit_sha=commit_sha)
         telemetry["commit_sha"] = resolved_sha
 
-        t_cg_start = time.monotonic()
-        spannercg_data = fetch_spannercg_status(
-            spannercg_json_path=spannercg_json,
-            env=env,
-            commit_sha=resolved_sha,
-            dry_run=dry_run,
-            timeout=timeout,
-            secrets=secrets,
-        )
-        telemetry["spannercg_s"] = round(time.monotonic() - t_cg_start, 4)
-
-        telemetry["repo"] = spannercg_data.get("repo") or telemetry["repo"]
-        telemetry["project"] = spannercg_data.get("project") or telemetry["project"]
-        telemetry["instance"] = spannercg_data.get("instance") or telemetry["instance"]
-        telemetry["spannercg_status"] = spannercg_data.get("status")
-        telemetry["references_resolved_pct"] = extract_references_resolved_pct(spannercg_data)
-
-        cg_errors = stitch_snapshot.validate_spannercg_block(spannercg_data)
-        if cg_errors:
-            raise SyncError(
-                "SpannerCG status validation failed: " + "; ".join(cg_errors)
-            )
-
         with tempfile.TemporaryDirectory(prefix="stitch-loop-sync-") as tmp_dir:
             tmp_path = Path(tmp_dir)
-            if spannercg_json is not None:
-                cg_file = spannercg_json
-            else:
-                cg_file = tmp_path / "spannercg-status.json"
-                cg_file.write_text(
-                    json.dumps(spannercg_data, separators=(",", ":")),
-                    encoding="utf-8",
-                )
-
             target_snapshot = snapshot_out if snapshot_out is not None else (tmp_path / "snapshot.json")
             if snapshot_out is not None:
                 target_snapshot.parent.mkdir(parents=True, exist_ok=True)
 
-            t_build_start = time.monotonic()
             build_args = [
                 "build",
                 "--repo-root",
                 str(repo_root),
-                "--spannercg-json",
-                str(cg_file),
+                "--allow-missing-spannercg",
                 "--output",
                 str(target_snapshot),
             ]
@@ -556,8 +717,78 @@ def run_sync(
                 build_args.append("--allow-dirty")
             if ord_bin:
                 build_args.extend(["--ord-bin", ord_bin])
-            _run_stitch_snapshot(build_args, repo_root=repo_root, env=env, secrets=secrets)
 
+            build_secrets = _snapshot_secrets(secrets, secrets_lock)
+
+            def _fetch_cg_branch() -> tuple[dict[str, Any], float]:
+                t0 = time.monotonic()
+                data = fetch_spannercg_status(
+                    spannercg_json_path=spannercg_json,
+                    env=env,
+                    commit_sha=resolved_sha,
+                    dry_run=dry_run,
+                    timeout=timeout,
+                    secrets=secrets,
+                    repo_root=repo_root,
+                    secrets_lock=secrets_lock,
+                    max_retries=max_retries,
+                    on_retry=record_retry,
+                )
+                return data, round(time.monotonic() - t0, 4)
+
+            def _build_local_branch() -> float:
+                t0 = time.monotonic()
+                _run_stitch_snapshot(build_args, repo_root=repo_root, env=env, secrets=build_secrets)
+                return round(time.monotonic() - t0, 4)
+
+            t_overlap_start = time.monotonic()
+            cg_error: BaseException | None = None
+            build_error: BaseException | None = None
+            spannercg_data: dict[str, Any] | None = None
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                cg_future = pool.submit(_fetch_cg_branch)
+                build_future = pool.submit(_build_local_branch)
+                try:
+                    spannercg_data, telemetry["spannercg_s"] = cg_future.result()
+                except BaseException as exc:
+                    cg_error = exc
+                try:
+                    telemetry["snapshot_build_s"] = build_future.result()
+                except BaseException as exc:
+                    build_error = exc
+            telemetry["overlap_wall_s"] = round(time.monotonic() - t_overlap_start, 4)
+
+            if cg_error is not None:
+                raise cg_error
+            if build_error is not None:
+                raise build_error
+            assert spannercg_data is not None
+
+            telemetry["repo"] = spannercg_data.get("repo") or telemetry["repo"]
+            telemetry["project"] = spannercg_data.get("project") or telemetry["project"]
+            telemetry["instance"] = spannercg_data.get("instance") or telemetry["instance"]
+            telemetry["spannercg_status"] = spannercg_data.get("status")
+            telemetry["references_resolved_pct"] = extract_references_resolved_pct(spannercg_data)
+
+            cg_errors = stitch_snapshot.validate_spannercg_block(
+                spannercg_data,
+                expected_commit_sha=resolved_sha,
+            )
+            if cg_errors:
+                raise SyncError(
+                    "SpannerCG status validation failed: " + "; ".join(cg_errors)
+                )
+
+            snapshot_payload = json.loads(target_snapshot.read_text(encoding="utf-8"))
+            snapshot_payload["spannercg"] = spannercg_data
+            rendered = (
+                json.dumps(snapshot_payload, separators=(",", ":"))
+                if compact
+                else json.dumps(snapshot_payload, indent=2)
+            ) + "\n"
+            target_snapshot.write_text(rendered, encoding="utf-8")
+
+            t_validate_start = time.monotonic()
             validate_args = [
                 "validate",
                 str(target_snapshot),
@@ -566,8 +797,13 @@ def run_sync(
             ]
             if allow_dirty:
                 validate_args.append("--allow-dirty")
-            _run_stitch_snapshot(validate_args, repo_root=repo_root, env=env, secrets=secrets)
-            telemetry["snapshot_build_s"] = round(time.monotonic() - t_build_start, 4)
+            _run_stitch_snapshot(
+                validate_args,
+                repo_root=repo_root,
+                env=env,
+                secrets=_snapshot_secrets(secrets, secrets_lock),
+            )
+            telemetry["snapshot_validate_s"] = round(time.monotonic() - t_validate_start, 4)
 
             snapshot_bytes = target_snapshot.read_bytes()
             telemetry["payload_bytes"] = len(snapshot_bytes)
@@ -582,6 +818,9 @@ def run_sync(
                     commit_sha=resolved_sha,
                     timeout=timeout,
                     secrets=secrets,
+                    secrets_lock=secrets_lock,
+                    max_retries=max_retries,
+                    on_retry=record_retry,
                 )
                 telemetry["stitch_upload_s"] = round(time.monotonic() - t_upload_start, 4)
                 telemetry["published"] = True
@@ -592,11 +831,12 @@ def run_sync(
             telemetry,
             telemetry_out=telemetry_out,
             step_summary=step_summary,
-            secrets=secrets,
+            secrets=_snapshot_secrets(secrets, secrets_lock),
         )
         return 0, telemetry
     except SyncError as exc:
-        safe_err = redact_secrets(str(exc), secrets)
+        final_secrets = _snapshot_secrets(secrets, secrets_lock)
+        safe_err = redact_secrets(str(exc), final_secrets)
         telemetry["status"] = "error"
         telemetry["error"] = safe_err
         telemetry["total_turnaround_s"] = round(time.monotonic() - t_total_start, 4)
@@ -605,7 +845,7 @@ def run_sync(
             telemetry,
             telemetry_out=telemetry_out,
             step_summary=step_summary,
-            secrets=secrets,
+            secrets=final_secrets,
         )
         return 1, telemetry
 
@@ -687,6 +927,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_TIMEOUT_SECONDS,
         help="HTTP timeout in seconds for SpannerCG and Stitch requests.",
     )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=DEFAULT_MAX_RETRIES,
+        help="Maximum retry attempts for transient HTTP 429/5xx and network errors.",
+    )
     return parser
 
 
@@ -707,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
         ord_bin=args.ord_bin,
         allow_dirty=args.allow_dirty,
         timeout=args.timeout,
+        max_retries=args.max_retries,
     )
     return rc
 

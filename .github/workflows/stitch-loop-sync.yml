@@ -73,6 +73,7 @@ jobs:
           SPANNERCG_PROJECT: ${{ vars.SPANNERCG_PROJECT || 'ordinality-spannercg' }}
           SPANNERCG_INSTANCE: ${{ vars.SPANNERCG_INSTANCE || 'spannercg-free' }}
           SPANNERCG_REPO_ID: ${{ vars.SPANNERCG_REPO_ID || 'Ordinality-Labs/ordinality' }}
+          SPANNERCG_IGNORE_FILE: ${{ vars.SPANNERCG_IGNORE_FILE || '.spannercgignore' }}
           SPANNERCG_API_URL: ${{ secrets.SPANNERCG_API_URL }}
           SPANNERCG_ACCESS_TOKEN: ${{ secrets.SPANNERCG_ACCESS_TOKEN }}
           STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
@@ -138,6 +139,7 @@ jobs:
           SPANNERCG_PROJECT: ${{ vars.SPANNERCG_PROJECT || 'ordinality-spannercg' }}
           SPANNERCG_INSTANCE: ${{ vars.SPANNERCG_INSTANCE || 'spannercg-free' }}
           SPANNERCG_REPO_ID: ${{ vars.SPANNERCG_REPO_ID || 'Ordinality-Labs/ordinality' }}
+          SPANNERCG_IGNORE_FILE: ${{ vars.SPANNERCG_IGNORE_FILE || '.spannercgignore' }}
           SPANNERCG_API_URL: ${{ secrets.SPANNERCG_API_URL || vars.SPANNERCG_API_URL }}
           STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
           STITCH_API_URL: ${{ vars.STITCH_API_URL }}
