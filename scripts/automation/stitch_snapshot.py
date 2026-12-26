@@ -34,6 +34,7 @@ CLI_SCHEMA = "ordinality.cli.v1"
 DEFAULT_REPO_NAME = "ordinality"
 DEFAULT_RECENT_COMMITS = 20
 COMPACT_RECENT_COMMITS = 5
+COMPACT_RECENT_COMMIT_MAX_CHARS = 72
 SNAPSHOT_INDEX_DIRS: tuple[tuple[str, str], ...] = (
     ("docsIndex", "docs"), ("artifactsIndex", "artifacts"),
     ("workflowsIndex", ".github/workflows"), ("scriptsIndex", "scripts"),
@@ -736,8 +737,14 @@ def build_snapshot(
         doc_drift_errors = check_context_doc_drift(repo_root, expected_hashes=doc_hashes, workspace_crates=crates, actual_hashes=doc_hashes)
         ord_cli = collect_ord_cli(repo_root, ord_bin=ord_bin)
         git = _assemble_git_state(status_proc, log_proc, log_args) if status_proc is not None else collect_git_state(repo_root, recent_commits=commit_limit)
-        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list) and len(git["recent_commits"]) > commit_limit:
-            git = {**git, "recent_commits": git["recent_commits"][:commit_limit]}
+        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list):
+            trimmed = git["recent_commits"][:commit_limit]
+            if compact:
+                trimmed = [
+                    e if len(e) <= COMPACT_RECENT_COMMIT_MAX_CHARS else f"{e[:COMPACT_RECENT_COMMIT_MAX_CHARS - 3]}..."
+                    for e in trimmed
+                ]
+            git = {**git, "recent_commits": trimmed}
         dir_indexes: dict[str, dict[str, Any]] | None = None
         if ls_proc is not None:
             try:

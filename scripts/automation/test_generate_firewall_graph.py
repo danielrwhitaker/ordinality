@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/generate-firewall-graph.py and CI build overlap."""
+"""Unit tests for scripts/generate-firewall-graph.py and CI build ordering."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import threading
-import time
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -52,18 +50,36 @@ def _completed(
     )
 
 
-def _extract_tree_scope_and_pkg(cmd: list[str]) -> tuple[str, str]:
-    pkg_idx = cmd.index("-i") + 1
-    pkg = cmd[pkg_idx]
+def _extract_tree_scope(cmd: list[str]) -> str:
+    prefix_idx = cmd.index("--prefix")
     for scope_name, (scope_args, _) in MOD.TREE_SCOPES.items():
         scope_list = list(scope_args)
         for i in range(len(cmd) - len(scope_list) + 1):
             if cmd[i : i + len(scope_list)] == scope_list:
                 # Distinguish -no-dev/-no-build scopes from shorter prefix scopes.
-                if scope_name in ("pqvcs-cli", "workspace") and "-e" in cmd[i + len(scope_list) : pkg_idx]:
+                if scope_name in ("pqvcs-cli", "workspace") and "-e" in cmd[i + len(scope_list) : prefix_idx]:
                     continue
-                return scope_name, pkg
+                return scope_name
     raise AssertionError(f"could not match tree scope in command: {cmd!r}")
+
+
+def _fake_scope_tree_output(scope_name: str, scope_packages: tuple[str, ...]) -> str:
+    lines = [
+        "",
+        "[build-dependencies]",
+        "syn v2.0.99\tshould-not-match",
+    ]
+    for pkg in scope_packages:
+        if "@" in pkg:
+            name, version = pkg.split("@", 1)
+            lines.append(f"{name} v{version}\tzeta")
+            lines.append(f"{name} v{version}\t{scope_name}-{pkg} (*)")
+            lines.append(f"{name} v{version} (proc-macro)\talpha  (*) ")
+            lines.append(f"{name} v{version}\t{scope_name}-{pkg}")
+        else:
+            lines.append(f"{pkg} v0.1.0 (/workspace/crates/{pkg})\t")
+            lines.append(f"{pkg} v0.1.0 (/workspace/crates/{pkg})\t (*)")
+    return "\n".join(lines) + "\n"
 
 
 class GenerateFirewallGraphTest(unittest.TestCase):
@@ -76,65 +92,61 @@ class GenerateFirewallGraphTest(unittest.TestCase):
         (self.repo_root / "Cargo.lock").write_bytes(self.lock_bytes)
         self.expected_lock_sha = hashlib.sha256(self.lock_bytes).hexdigest()
 
-    def test_parallel_out_of_order_completion_preserves_deterministic_json(self) -> None:
-        all_pairs = [
-            (scope_name, pkg)
-            for scope_name, (_, scope_packages) in MOD.TREE_SCOPES.items()
-            for pkg in scope_packages
-        ]
-        total_queries = 1 + len(all_pairs)
-        barrier = threading.Barrier(total_queries, timeout=5.0)
-        lock = threading.Lock()
+    def test_sequential_consolidated_queries_preserve_deterministic_json(self) -> None:
         active = 0
         peak_active = 0
-        completion_order: list[str] = []
-
-        # Reverse delays so the last scope/package finishes first and metadata finishes last.
-        delays: dict[str, float] = {
-            f"{scope_name}:{pkg}": idx * 0.005
-            for idx, (scope_name, pkg) in enumerate(reversed(all_pairs))
-        }
-        delays["metadata"] = len(all_pairs) * 0.005
+        call_order: list[str] = []
+        recorded_cmds: list[list[str]] = []
         metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
 
         def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             nonlocal active, peak_active
-            with lock:
-                active += 1
-                peak_active = max(peak_active, active)
+            active += 1
+            peak_active = max(peak_active, active)
             try:
-                barrier.wait()
+                recorded_cmds.append(list(cmd))
                 if cmd[1] == "metadata":
-                    key = "metadata"
-                    time.sleep(delays[key])
-                    with lock:
-                        completion_order.append(key)
+                    call_order.append("metadata")
                     return _completed(cmd, stdout=metadata_payload)
 
-                scope, pkg = _extract_tree_scope_and_pkg(cmd)
-                key = f"{scope}:{pkg}"
-                time.sleep(delays[key])
-                with lock:
-                    completion_order.append(key)
-                stdout = f"zeta\n{scope}-{pkg}\nalpha\n{scope}-{pkg}\n"
-                return _completed(cmd, stdout=stdout)
+                self.assertEqual(cmd[1], "tree")
+                self.assertNotIn("-i", cmd)
+                self.assertIn("--prefix", cmd)
+                self.assertEqual(cmd[cmd.index("--prefix") + 1], "none")
+                self.assertIn("-f", cmd)
+                self.assertEqual(cmd[cmd.index("-f") + 1], "{p}\t{f}")
+
+                scope = _extract_tree_scope(cmd)
+                call_order.append(scope)
+                _, scope_packages = MOD.TREE_SCOPES[scope]
+                return _completed(
+                    cmd,
+                    stdout=_fake_scope_tree_output(scope, scope_packages),
+                )
             finally:
-                with lock:
-                    active -= 1
+                active -= 1
 
         with mock.patch.object(MOD.subprocess, "run", side_effect=fake_run):
             bundle_a = MOD.generate_bundle(self.repo_root, [])
-            completion_order.clear()
+            first_order = list(call_order)
+            call_order.clear()
             bundle_b = MOD.generate_bundle(self.repo_root, [])
 
-        self.assertEqual(peak_active, total_queries)
-        self.assertEqual(list(bundle_a.keys()), [
-            "schema_version",
-            "cargo_lock_sha256",
-            "workspace_root",
-            "metadata_json",
-            "tree_features",
-        ])
+        expected_order = ["metadata", *MOD.TREE_SCOPES.keys()]
+        self.assertEqual(peak_active, 1)
+        self.assertEqual(first_order, expected_order)
+        self.assertEqual(call_order, expected_order)
+        self.assertEqual(len(recorded_cmds), 2 * (1 + len(MOD.TREE_SCOPES)))
+        self.assertEqual(
+            list(bundle_a.keys()),
+            [
+                "schema_version",
+                "cargo_lock_sha256",
+                "workspace_root",
+                "metadata_json",
+                "tree_features",
+            ],
+        )
         tree_features = bundle_a["tree_features"]
         assert isinstance(tree_features, dict)
         self.assertEqual(list(tree_features.keys()), list(MOD.TREE_SCOPES.keys()))
@@ -144,30 +156,129 @@ class GenerateFirewallGraphTest(unittest.TestCase):
                 list(scope_packages),
             )
             for pkg in scope_packages:
-                self.assertEqual(
-                    tree_features[scope_name][pkg],
-                    sorted({"alpha", f"{scope_name}-{pkg}", "zeta"}),
-                )
+                if "@" in pkg:
+                    self.assertEqual(
+                        tree_features[scope_name][pkg],
+                        sorted({"alpha", f"{scope_name}-{pkg}", "zeta"}),
+                    )
+                else:
+                    self.assertEqual(tree_features[scope_name][pkg], [])
 
         serialized_a = json.dumps(bundle_a, separators=(",", ":"))
         serialized_b = json.dumps(bundle_b, separators=(",", ":"))
         self.assertEqual(serialized_a, serialized_b)
         self.assertEqual(bundle_a["cargo_lock_sha256"], self.expected_lock_sha)
 
-    def test_locked_online_fallback_propagates_and_preserves_cargo_args(self) -> None:
-        recorded_cmds: list[list[str]] = []
-        lock = threading.Lock()
+    def test_missing_package_in_scope_fails_closed(self) -> None:
         metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
 
         def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-            with lock:
-                recorded_cmds.append(list(cmd))
             if cmd[1] == "metadata":
                 return _completed(cmd, stdout=metadata_payload)
-            scope, pkg = _extract_tree_scope_and_pkg(cmd)
-            if scope == "interim" and pkg == "rand@0.10.4" and "--offline" in cmd:
+            scope = _extract_tree_scope(cmd)
+            _, scope_packages = MOD.TREE_SCOPES[scope]
+            if scope == "workspace":
+                # Simulate Cargo.lock bumping syn@3.0.10 -> syn@3.0.11.
+                lines = [
+                    "syn v3.0.11\tdefault",
+                    "rand v0.10.4\tstd",
+                    "pqvcs-wire v0.1.0 (/workspace/crates/pqvcs-wire)\t",
+                    "pqvcs-wire-proofs v0.1.0 (/workspace/crates/pqvcs-wire-proofs)\t",
+                    "rustix v1.1.6\tstd",
+                ]
+                return _completed(cmd, stdout="\n".join(lines) + "\n")
+            return _completed(cmd, stdout=_fake_scope_tree_output(scope, scope_packages))
+
+        with mock.patch.object(MOD.subprocess, "run", side_effect=fake_run):
+            with self.assertRaises(ValueError) as ctx:
+                MOD.generate_bundle(self.repo_root, [])
+
+        self.assertIn("workspace", str(ctx.exception))
+        self.assertIn("syn@3.0.10", str(ctx.exception))
+
+    def test_unix_only_packages_resolve_empty_on_windows_and_fail_closed_on_unix(
+        self,
+    ) -> None:
+        metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
+
+        def fake_windows_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            if cmd[1] == "metadata":
+                return _completed(cmd, stdout=metadata_payload)
+            scope = _extract_tree_scope(cmd)
+            _, scope_packages = MOD.TREE_SCOPES[scope]
+            non_unix_packages = tuple(
+                pkg for pkg in scope_packages if pkg not in MOD.UNIX_ONLY_PACKAGES
+            )
+            return _completed(
+                cmd,
+                stdout=_fake_scope_tree_output(scope, non_unix_packages),
+            )
+
+        with (
+            mock.patch.object(MOD.os, "name", "nt"),
+            mock.patch.object(MOD.subprocess, "run", side_effect=fake_windows_run),
+        ):
+            bundle = MOD.generate_bundle(self.repo_root, [])
+
+        tree_features = bundle["tree_features"]
+        assert isinstance(tree_features, dict)
+        for scope_name, (_, scope_packages) in MOD.TREE_SCOPES.items():
+            for pkg in scope_packages:
+                if pkg in MOD.UNIX_ONLY_PACKAGES:
+                    self.assertEqual(tree_features[scope_name][pkg], [])
+                elif "@" in pkg:
+                    self.assertEqual(
+                        tree_features[scope_name][pkg],
+                        sorted({"alpha", f"{scope_name}-{pkg}", "zeta"}),
+                    )
+                else:
+                    self.assertEqual(tree_features[scope_name][pkg], [])
+
+        # On Windows, missing a cross-platform package still fails closed.
+        with (
+            mock.patch.object(MOD.os, "name", "nt"),
+            self.assertRaises(ValueError) as win_ctx,
+        ):
+            MOD.parse_scope_tree_features(
+                "workspace",
+                MOD.TREE_SCOPES["workspace"][1],
+                "rand v0.10.4\tstd\npqvcs-wire v0.1.0\t\npqvcs-wire-proofs v0.1.0\t\n",
+                optional_packages=MOD.UNIX_ONLY_PACKAGES,
+            )
+        self.assertIn("syn@3.0.10", str(win_ctx.exception))
+        self.assertNotIn("rustix@1.1.6", str(win_ctx.exception))
+
+        # On Unix, missing rustix@1.1.6 still fails closed.
+        with (
+            mock.patch.object(MOD.os, "name", "posix"),
+            mock.patch.object(MOD.subprocess, "run", side_effect=fake_windows_run),
+            self.assertRaises(ValueError) as unix_ctx,
+        ):
+            MOD.generate_bundle(self.repo_root, [])
+        self.assertIn("rustix@1.1.6", str(unix_ctx.exception))
+
+    def test_locked_online_fallback_propagates_and_preserves_cargo_args(self) -> None:
+        recorded_cmds: list[list[str]] = []
+        metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
+
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            recorded_cmds.append(list(cmd))
+            if cmd[1] == "metadata":
+                return _completed(cmd, stdout=metadata_payload)
+            scope = _extract_tree_scope(cmd)
+            _, scope_packages = MOD.TREE_SCOPES[scope]
+            if scope == "interim" and "--offline" in cmd:
                 return _completed(cmd, returncode=101, stderr="offline cache miss")
-            return _completed(cmd, stdout="default\nstd\n")
+            lines = []
+            for pkg in scope_packages:
+                if "@" in pkg:
+                    name, version = pkg.split("@", 1)
+                    lines.append(f"{name} v{version}\tdefault,std")
+                else:
+                    lines.append(f"{pkg} v0.1.0 (/workspace/crates/{pkg})\t")
+            return _completed(cmd, stdout="\n".join(lines) + "\n")
 
         stderr_buf = io.StringIO()
         cargo_args = ["--config", "net.git-fetch-with-cli=true"]
@@ -177,7 +288,8 @@ class GenerateFirewallGraphTest(unittest.TestCase):
 
         tree_features = bundle["tree_features"]
         assert isinstance(tree_features, dict)
-        self.assertEqual(tree_features["interim"]["rand@0.10.4"], ["default", "std"])
+        self.assertEqual(tree_features["interim"]["rand@0.10.4"], ["default,std"])
+        self.assertEqual(tree_features["interim"]["pqvcs-wire"], [])
         self.assertIn("retrying locked online", stderr_buf.getvalue())
 
         online_retries = [
@@ -226,16 +338,19 @@ class GenerateFirewallGraphTest(unittest.TestCase):
         self.assertEqual(calls, 1)
         self.assertEqual(no_fb_ctx.exception.returncode, 2)
 
-    def test_generate_bundle_reports_stderr_and_exits_nonzero_on_worker_failure(self) -> None:
+    def test_generate_bundle_reports_stderr_and_exits_nonzero_on_tree_failure(self) -> None:
         metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
+        seen_scopes: list[str] = []
 
         def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             if cmd[1] == "metadata":
                 return _completed(cmd, stdout=metadata_payload)
-            scope, pkg = _extract_tree_scope_and_pkg(cmd)
-            if scope == "workspace" and pkg == "pqvcs-wire":
+            scope = _extract_tree_scope(cmd)
+            seen_scopes.append(scope)
+            if scope == "workspace":
                 return _completed(cmd, returncode=101, stderr="simulated tree failure")
-            return _completed(cmd, stdout="default\n")
+            _, scope_packages = MOD.TREE_SCOPES[scope]
+            return _completed(cmd, stdout=_fake_scope_tree_output(scope, scope_packages))
 
         stderr_buf = io.StringIO()
         with mock.patch.object(MOD.subprocess, "run", side_effect=fake_run):
@@ -244,6 +359,8 @@ class GenerateFirewallGraphTest(unittest.TestCase):
                     MOD.generate_bundle(self.repo_root, [])
 
         self.assertEqual(ctx.exception.code, 101)
+        # Sequential execution stops at the failing scope (offline + online retry).
+        self.assertEqual(seen_scopes, ["workspace", "workspace"])
         err_text = stderr_buf.getvalue()
         self.assertIn("generate-firewall-graph: command failed (101):", err_text)
         self.assertIn("simulated tree failure", err_text)
@@ -252,14 +369,14 @@ class GenerateFirewallGraphTest(unittest.TestCase):
         out_path = self.repo_root / "out" / "firewall-graph.json"
         metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
         seen_cmds: list[list[str]] = []
-        lock = threading.Lock()
 
         def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-            with lock:
-                seen_cmds.append(list(cmd))
+            seen_cmds.append(list(cmd))
             if cmd[1] == "metadata":
                 return _completed(cmd, stdout=metadata_payload)
-            return _completed(cmd, stdout="default\n")
+            scope = _extract_tree_scope(cmd)
+            _, scope_packages = MOD.TREE_SCOPES[scope]
+            return _completed(cmd, stdout=_fake_scope_tree_output(scope, scope_packages))
 
         with mock.patch.object(MOD.subprocess, "run", side_effect=fake_run):
             rc = MOD.main(
@@ -281,7 +398,7 @@ class GenerateFirewallGraphTest(unittest.TestCase):
         self.assertEqual(parsed["schema_version"], MOD.SCHEMA_VERSION)
         self.assertEqual(parsed["cargo_lock_sha256"], self.expected_lock_sha)
         self.assertEqual(list(out_path.parent.glob("*.tmp.*")), [])
-        expected_queries = 1 + sum(len(pkgs) for _, pkgs in MOD.TREE_SCOPES.values())
+        expected_queries = 1 + len(MOD.TREE_SCOPES)
         self.assertEqual(len(seen_cmds), expected_queries)
         for cmd in seen_cmds:
             self.assertIn("--config", cmd)
@@ -318,68 +435,72 @@ class CiBuildOverlapContractTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.tmp_root = Path(self.tmp.name)
 
-    def test_check_ps1_ci_build_overlaps_firewall_graph_with_archive_and_cleans_up(self) -> None:
+    def test_check_ps1_ci_build_runs_firewall_graph_synchronously_after_archive(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
-        start = text.index("if ($CiBuild) {")
-        end = text.index("} elseif ($CiStatic) {", start)
+        end = text.index("} elseif ($CiStatic) {")
+        start = text.rindex("if ($CiBuild) {", 0, end)
         block = text[start:end]
 
-        launch_idx = block.index("scripts/generate-firewall-graph.py")
         archive_idx = block.index('Step "cargo nextest archive"')
-        flush_idx = block.index('Write-BgStepResult "generate precomputed firewall graph"')
-        finally_idx = block.index("} finally {", flush_idx)
+        script_idx = block.index("scripts/generate-firewall-graph.py")
+        step_idx = block.index('Step "generate precomputed firewall graph"')
 
         self.assertLess(
-            launch_idx,
             archive_idx,
-            "check.ps1 -CiBuild must start generate-firewall-graph.py before cargo nextest archive",
+            script_idx,
+            "check.ps1 -CiBuild must invoke generate-firewall-graph.py after cargo nextest archive",
         )
         self.assertLess(
             archive_idx,
-            flush_idx,
-            "check.ps1 -CiBuild must flush generate-firewall-graph.py via Write-BgStepResult after archive",
+            step_idx,
+            "check.ps1 -CiBuild must run Step 'generate precomputed firewall graph' after archive",
         )
-        self.assertIn(".BeginInvoke()", block[launch_idx:archive_idx])
-        self.assertIn(".EndInvoke(", block[archive_idx:flush_idx])
-        self.assertIn(".Kill($true)", block[finally_idx:])
+        self.assertNotIn(".BeginInvoke()", block)
+        self.assertNotIn(".EndInvoke(", block)
+        self.assertNotIn("Write-BgStepResult", block)
 
     @unittest.skipUnless(
         os.name != "nt" and shutil.which("bash") is not None,
-        "check.sh --ci-build subprocess overlap tests require POSIX bash",
+        "check.sh --ci-build subprocess ordering tests require POSIX bash",
     )
-    def test_check_sh_ci_build_overlaps_and_propagates_firewall_graph_failure(self) -> None:
+    def test_check_sh_ci_build_runs_firewall_graph_after_archive_and_propagates_failure(
+        self,
+    ) -> None:
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir()
-        overlap_marker = self.tmp_root / "graph-started"
-        archive_saw_marker = self.tmp_root / "archive-saw-graph"
+        event_log = self.tmp_root / "events.log"
 
         cargo_stub = textwrap.dedent(
             """\
             import json
             import os
             import sys
-            import time
             from pathlib import Path
 
             args = sys.argv[1:]
             mode = os.environ.get("STUB_MODE", "ok")
+            log_path = Path(os.environ["STUB_EVENT_LOG"])
+
+            def record(event: str) -> None:
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write(event + "\\n")
 
             if args[:2] == ["nextest", "archive"]:
-                marker = Path(os.environ["STUB_OVERLAP_MARKER"])
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline and not marker.exists():
-                    time.sleep(0.02)
-                if marker.exists():
-                    Path(os.environ["STUB_ARCHIVE_SAW_MARKER"]).write_text("yes", encoding="utf-8")
+                record("archive_start")
+                if mode == "archive_fail":
+                    sys.stderr.write("simulated archive failure\\n")
+                    record("archive_fail")
+                    raise SystemExit(7)
                 if "--archive-file" in args:
                     idx = args.index("--archive-file")
                     archive = Path(args[idx + 1])
                     archive.parent.mkdir(parents=True, exist_ok=True)
                     archive.write_bytes(b"stub-archive")
+                record("archive_end")
                 raise SystemExit(0)
 
             if args[:1] == ["metadata"]:
-                Path(os.environ["STUB_OVERLAP_MARKER"]).write_text("started", encoding="utf-8")
+                record("metadata")
                 print(json.dumps({
                     "workspace_root": os.getcwd(),
                     "packages": [{"name": "pqvcs-kernel", "targets": [{"doctest": True}]}],
@@ -387,10 +508,19 @@ class CiBuildOverlapContractTest(unittest.TestCase):
                 raise SystemExit(0)
 
             if args[:1] == ["tree"]:
+                record("tree")
                 if mode == "graph_fail":
                     sys.stderr.write("stub tree exploded\\n")
                     raise SystemExit(42)
-                print("default")
+                for line in [
+                    "syn v3.0.10\\tdefault",
+                    "rand v0.10.4\\tstd",
+                    "pqvcs-wire v0.1.0 (/workspace/crates/pqvcs-wire)\\t",
+                    "pqvcs-wire-proofs v0.1.0 (/workspace/crates/pqvcs-wire-proofs)\\t (*)",
+                    "rustix v1.1.6\\talloc,fs,process,std (*)",
+                    "libc v0.2.191\\tdefault,std",
+                ]:
+                    print(line)
                 raise SystemExit(0)
 
             raise SystemExit(0)
@@ -403,20 +533,20 @@ class CiBuildOverlapContractTest(unittest.TestCase):
         if shutil.which("zstd", path=minimal_path):
             clean_bin = self.tmp_root / "clean_bin"
             clean_bin.mkdir()
-            for tool in ("bash", "sh", "dirname", "mkdir", "mktemp", "rm", "cat", "pgrep", "pkill", "kill", "python3"):
+            for tool in ("bash", "sh", "dirname", "mkdir", "mktemp", "rm", "cat", "python3"):
                 resolved = shutil.which(tool)
                 if resolved:
                     os.symlink(resolved, clean_bin / tool)
             minimal_path = f"{bin_dir}:{clean_bin}"
 
         def run_check_sh(mode: str, suffix: str) -> subprocess.CompletedProcess[str]:
+            event_log.unlink(missing_ok=True)
             env = {
                 "PATH": minimal_path,
                 "HOME": str(self.tmp_root),
                 "RUNNER_TEMP": str(self.tmp_root),
                 "STUB_MODE": mode,
-                "STUB_OVERLAP_MARKER": str(overlap_marker),
-                "STUB_ARCHIVE_SAW_MARKER": str(archive_saw_marker),
+                "STUB_EVENT_LOG": str(event_log),
             }
             return subprocess.run(
                 [
@@ -436,105 +566,28 @@ class CiBuildOverlapContractTest(unittest.TestCase):
 
         ok_proc = run_check_sh("ok", "ok")
         self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
-        self.assertTrue(
-            archive_saw_marker.exists(),
-            "expected generate-firewall-graph.py to overlap with cargo nextest archive",
-        )
+        events = event_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(events[:3], ["archive_start", "archive_end", "metadata"])
+        self.assertEqual(events[3:], ["tree"] * len(MOD.TREE_SCOPES))
         graph_file = self.tmp_root / "graph-ok.json"
         self.assertTrue(graph_file.is_file())
         parsed = json.loads(graph_file.read_text(encoding="utf-8"))
         self.assertEqual(parsed["schema_version"], "1")
 
-        overlap_marker.unlink(missing_ok=True)
-        archive_saw_marker.unlink(missing_ok=True)
         fail_proc = run_check_sh("graph_fail", "fail")
-        self.assertEqual(fail_proc.returncode, 42, fail_proc.stdout + fail_proc.stderr)
-        self.assertIn("FAILED: generate precomputed firewall graph", fail_proc.stdout)
-        self.assertIn("stub tree exploded", fail_proc.stdout)
+        self.assertNotEqual(fail_proc.returncode, 0, fail_proc.stdout + fail_proc.stderr)
+        combined_fail = fail_proc.stdout + fail_proc.stderr
+        self.assertIn("FAILED: generate precomputed firewall graph", combined_fail)
+        self.assertIn("stub tree exploded", combined_fail)
 
-    @unittest.skipUnless(
-        os.name != "nt" and shutil.which("bash") is not None,
-        "check.sh --ci-build cleanup trap test requires POSIX bash",
-    )
-    def test_check_sh_ci_build_kills_background_graph_on_archive_failure(self) -> None:
-        bin_dir = self.tmp_root / "bin_cleanup"
-        bin_dir.mkdir()
-        pid_file = self.tmp_root / "bg-cargo.pid"
-
-        cargo_stub = textwrap.dedent(
-            """\
-            import os
-            import sys
-            import time
-            from pathlib import Path
-
-            args = sys.argv[1:]
-            pid_file = Path(os.environ["STUB_BG_PID_FILE"])
-
-            if args[:2] == ["nextest", "archive"]:
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline and not pid_file.exists():
-                    time.sleep(0.02)
-                sys.stderr.write("simulated archive failure\\n")
-                raise SystemExit(7)
-
-            if args[:1] == ["metadata"]:
-                pid_file.write_text(str(os.getpid()), encoding="utf-8")
-                time.sleep(30.0)
-                raise SystemExit(0)
-
-            time.sleep(30.0)
-            raise SystemExit(0)
-            """
+        archive_fail_proc = run_check_sh("archive_fail", "archive-fail")
+        self.assertNotEqual(
+            archive_fail_proc.returncode,
+            0,
+            archive_fail_proc.stdout + archive_fail_proc.stderr,
         )
-        _write_stub_binary(bin_dir, "cargo", cargo_stub)
-        _write_stub_binary(bin_dir, "cargo-nextest", "raise SystemExit(0)\n")
-
-        clean_bin = self.tmp_root / "clean_bin_cleanup"
-        clean_bin.mkdir()
-        for tool in ("bash", "sh", "dirname", "mkdir", "mktemp", "rm", "cat", "pgrep", "pkill", "kill", "python3"):
-            resolved = shutil.which(tool)
-            if resolved:
-                os.symlink(resolved, clean_bin / tool)
-
-        env = {
-            "PATH": f"{bin_dir}:{clean_bin}",
-            "HOME": str(self.tmp_root),
-            "RUNNER_TEMP": str(self.tmp_root),
-            "STUB_BG_PID_FILE": str(pid_file),
-        }
-        t0 = time.monotonic()
-        proc = subprocess.run(
-            [
-                "bash",
-                str(CHECK_SH),
-                "--ci-build",
-                "--archive-file",
-                str(self.tmp_root / "archive-cleanup.tar.zst"),
-                "--firewall-graph-json",
-                str(self.tmp_root / "graph-cleanup.json"),
-            ],
-            cwd=REPO_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        elapsed = time.monotonic() - t0
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertLess(elapsed, 10.0, "check.sh should not wait for 30s background process")
-        self.assertTrue(pid_file.exists(), "background metadata stub should have started")
-
-        bg_pid = int(pid_file.read_text(encoding="utf-8").strip())
-        alive = True
-        for _ in range(25):
-            try:
-                os.kill(bg_pid, 0)
-            except ProcessLookupError:
-                alive = False
-                break
-            time.sleep(0.05)
-        self.assertFalse(alive, f"background cargo process {bg_pid} survived archive failure")
+        archive_fail_events = event_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(archive_fail_events, ["archive_start", "archive_fail"])
 
 
 if __name__ == "__main__":
