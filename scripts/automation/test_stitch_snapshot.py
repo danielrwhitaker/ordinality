@@ -15,8 +15,10 @@ AUTOMATION_DIR = Path(__file__).resolve().parent
 
 try:
     from scripts.automation import stitch_snapshot
+    from scripts.automation.stitch_workspace_map_test import StitchWorkspaceMapTest
 except ModuleNotFoundError:
     import stitch_snapshot
+    from stitch_workspace_map_test import StitchWorkspaceMapTest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -930,6 +932,28 @@ class StitchSnapshotTest(unittest.TestCase):
             within_file_drift = stitch_snapshot.check_context_doc_drift(repo)
             self.assertEqual(len(within_file_drift), 1, within_file_drift)
             self.assertIn("AGENTS.md", within_file_drift[0])
+
+    def test_validate_spannercg_block_checks_ready_status_and_commit_sha(self) -> None:
+        base = _sample_spannercg()
+        sha = "a" * 40
+        self.assertEqual(
+            stitch_snapshot.validate_spannercg_block(
+                {**base, "commit_sha": sha}, expected_commit_sha=sha
+            ),
+            [],
+        )
+
+        mismatch_errors = stitch_snapshot.validate_spannercg_block(
+            {**base, "commit_sha": "b" * 40}, expected_commit_sha=sha
+        )
+        self.assertTrue(any("commit_sha mismatch" in e for e in mismatch_errors), mismatch_errors)
+
+        for status in ("stale", "indexing", "pending", "queued"):
+            status_errors = stitch_snapshot.validate_spannercg_block({**base, "status": status})
+            self.assertTrue(any("non-ready" in e for e in status_errors), status_errors)
+
+
+__all__ = ["StitchSnapshotTest", "StitchWorkspaceMapTest"]
 
 
 if __name__ == "__main__":

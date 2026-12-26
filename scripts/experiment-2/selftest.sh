@@ -811,42 +811,109 @@ EOF
         git -C "$dir/base-colocated" commit -q -m 'base'
         cp -a "$dir/base-colocated/." "$dir/base-plain/"
 
-        E2E_BASE_COLOCATED="$dir/base-colocated"
-        E2E_BASE_PLAIN="$dir/base-plain"
-        e2e_capture_base_fingerprints || exit 1
+        # Direct caller with E2E_FIND_HAS_PRINTF unset must probe and populate it.
+        (
+            unset E2E_FIND_HAS_PRINTF
+            e2e_capture_objects_fingerprint "$dir/base-colocated" "$dir/probe.objects" || exit 1
+            [ "${E2E_FIND_HAS_PRINTF:-}" = "0" ] || [ "${E2E_FIND_HAS_PRINTF:-}" = "1" ] || exit 1
+        ) || exit 1
 
-        run_case() {
-            local name="$1" category="$2" setup="$3" guide="$4" mutate="$5"
-            local row="$dir/row-$name"
-            mkdir -p "$row"
-            cp -a "$E2E_BASE_COLOCATED" "$row/colocated"
-            cp -a "$E2E_BASE_PLAIN" "$row/plain"
-            case "$mutate" in
-                ref)
-                    git -C "$row/colocated" update-ref refs/heads/extra HEAD
-                    ;;
-                object)
-                    printf 'extra loose object\n' | git -C "$row/colocated" hash-object -w --stdin >/dev/null
-                    ;;
-            esac
-            e2e_capture_state "$row/colocated" "$row/state-colocated" || return 1
-            e2e_capture_state "$row/plain" "$row/state-plain" || return 1
-            : > "$row/fsck.log"
-            E2E_ROW_PROBLEMS=()
-            E2E_ROW_NOTES=()
-            E2E_GIT_BIN="$dir/bin/git" FSCK_LOG="$row/fsck.log" \
-                e2e_run_postchecks "$row" "$row/colocated" "$row/plain" "$category" "$guide" "$setup"
-            [ "${#E2E_ROW_PROBLEMS[@]}" -eq 0 ] || return 1
-            wc -l < "$row/fsck.log" | tr -d ' '
-        }
+        # Build a packed base fixture as well to verify in-place packfile mutation detection.
+        mkdir -p "$dir/packed-colocated" "$dir/packed-plain"
+        cp -a "$dir/base-colocated/." "$dir/packed-colocated/"
+        git -C "$dir/packed-colocated" repack -a -d -q
+        cp -a "$dir/packed-colocated/." "$dir/packed-plain/"
 
-        [ "$(run_case inspect-unchanged inspect - - none)" = "0" ] || exit 1
-        [ "$(run_case helper-unchanged helper - - none)" = "0" ] || exit 1
-        [ "$(run_case service-unchanged service - - none)" = "0" ] || exit 1
-        [ "$(run_case inspect-custom-setup inspect prepare_tag - none)" = "2" ] || exit 1
-        [ "$(run_case change-unchanged change - '#doc' none)" = "2" ] || exit 1
-        [ "$(run_case inspect-ref-changed inspect - - ref)" = "2" ] || exit 1
-        [ "$(run_case inspect-obj-changed inspect - - object)" = "2" ] || exit 1
+        local modes=(0)
+        e2e_probe_find_printf
+        if [ "${E2E_FIND_HAS_PRINTF:-0}" = "1" ]; then
+            modes=(1 0)
+        fi
+
+        local mode
+        for mode in "${modes[@]}"; do
+            E2E_FIND_HAS_PRINTF="$mode"
+            export E2E_FIND_HAS_PRINTF
+
+            E2E_BASE_COLOCATED="$dir/base-colocated"
+            E2E_BASE_PLAIN="$dir/base-plain"
+            e2e_capture_base_fingerprints || exit 1
+
+            run_case() {
+                local name="$1" category="$2" setup="$3" guide="$4" mutate="$5" expect_problems="${6:-0}"
+                local row="$dir/row-m${mode}-$name"
+                mkdir -p "$row"
+                cp -a "$E2E_BASE_COLOCATED" "$row/colocated"
+                cp -a "$E2E_BASE_PLAIN" "$row/plain"
+                case "$mutate" in
+                    ref)
+                        git -C "$row/colocated" update-ref refs/heads/extra HEAD
+                        ;;
+                    object)
+                        printf 'extra loose object\n' | git -C "$row/colocated" hash-object -w --stdin >/dev/null
+                        ;;
+                    loose-modify)
+                        local loose_obj
+                        loose_obj="$(find "$row/colocated/.git/objects" -mindepth 2 -maxdepth 2 -type f | head -n 1)"
+                        [ -n "$loose_obj" ] || return 1
+                        chmod u+w "$loose_obj"
+                        printf 'corrupted loose object\n' > "$loose_obj"
+                        ;;
+                    symlink)
+                        ln -s target-a "$row/colocated/.git/objects/extra-link"
+                        ;;
+                    pack-modify)
+                        local pack_file
+                        pack_file="$(find "$row/colocated/.git/objects/pack" -maxdepth 1 -name '*.pack' -type f | head -n 1)"
+                        [ -n "$pack_file" ] || return 1
+                        touch -r "$pack_file" "$row/pack.mtime"
+                        chmod u+w "$pack_file"
+                        # Flip the first byte ('P' -> 'Q') in-place while preserving size and mtime.
+                        printf 'Q' | dd of="$pack_file" bs=1 seek=0 count=1 conv=notrunc 2>/dev/null
+                        touch -r "$row/pack.mtime" "$pack_file"
+                        ;;
+                esac
+                e2e_capture_state "$row/colocated" "$row/state-colocated" || return 1
+                e2e_capture_state "$row/plain" "$row/state-plain" || return 1
+                : > "$row/fsck.log"
+                E2E_ROW_PROBLEMS=()
+                E2E_ROW_NOTES=()
+                E2E_GIT_BIN="$dir/bin/git" FSCK_LOG="$row/fsck.log" \
+                    e2e_run_postchecks "$row" "$row/colocated" "$row/plain" "$category" "$guide" "$setup"
+                if [ "$expect_problems" = "0" ]; then
+                    [ "${#E2E_ROW_PROBLEMS[@]}" -eq 0 ] || return 1
+                else
+                    [ "${#E2E_ROW_PROBLEMS[@]}" -gt 0 ] || return 1
+                fi
+                wc -l < "$row/fsck.log" | tr -d ' '
+            }
+
+            [ "$(run_case inspect-unchanged inspect - - none)" = "0" ] || exit 1
+            [ "$(run_case helper-unchanged helper - - none)" = "0" ] || exit 1
+            [ "$(run_case service-unchanged service - - none)" = "0" ] || exit 1
+            [ "$(run_case inspect-custom-setup inspect prepare_tag - none)" = "2" ] || exit 1
+            [ "$(run_case change-unchanged change - '#doc' none)" = "2" ] || exit 1
+            [ "$(run_case inspect-ref-changed inspect - - ref)" = "2" ] || exit 1
+            [ "$(run_case inspect-obj-changed inspect - - object)" = "2" ] || exit 1
+            [ "$(run_case inspect-loose-modified inspect - - loose-modify 1)" = "2" ] || exit 1
+            [ "$(run_case inspect-symlink-added inspect - - symlink)" = "2" ] || exit 1
+
+            # Verify symlink target change (same target length) changes the objects fingerprint.
+            local sym_repo="$dir/sym-m${mode}"
+            cp -a "$dir/base-colocated" "$sym_repo"
+            ln -s target-aaa "$sym_repo/.git/objects/extra-link"
+            e2e_capture_objects_fingerprint "$sym_repo" "$dir/sym-m${mode}-a.objects" || exit 1
+            ln -sfn target-bbb "$sym_repo/.git/objects/extra-link"
+            e2e_capture_objects_fingerprint "$sym_repo" "$dir/sym-m${mode}-b.objects" || exit 1
+            ! cmp -s "$dir/sym-m${mode}-a.objects" "$dir/sym-m${mode}-b.objects" || exit 1
+
+            # Verify packed fixture skips fsck when unchanged and runs fsck on in-place packfile corruption.
+            E2E_BASE_COLOCATED="$dir/packed-colocated"
+            E2E_BASE_PLAIN="$dir/packed-plain"
+            e2e_capture_base_fingerprints || exit 1
+            [ "$(run_case packed-unchanged inspect - - none)" = "0" ] || exit 1
+            [ "$(run_case packed-mutated inspect - - pack-modify 1)" = "2" ] || exit 1
+        done
     )
 }
 check 'e2e_run_postchecks skips fsck only on unchanged inspect/helper/service rows' postchecks_fsck_guard

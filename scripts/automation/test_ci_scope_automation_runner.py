@@ -565,6 +565,7 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_ci_scope_gha_events",
                     "test_ci_scope_push_doctest",
                     "test_ci_scope_secondary_lanes",
+                    "test_ci_scope_treeless_fallback",
                     "test_ci_scope_workflow_contracts",
                     "test_ci_scope_workflows",
                     "test_docs_static_scope",
