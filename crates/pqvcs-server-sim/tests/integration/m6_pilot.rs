@@ -41,7 +41,7 @@ use super::m6_journey::{
     CLIENT_B1, SVC_ARCHIVE_INTAKE_MS, SVC_CANCEL_MS, SVC_REVIEW_MS,
 };
 use super::m6_witness::positive_receipt_for_journey;
-use crate::common::m6_signed_proof::load_repo_trust_anchors;
+use crate::common::m6_signed_proof::{load_repo_signer_keys, trust_anchors_from_signer_keys};
 
 const ALLOWED_PATH: &str = "demo/allowed.txt";
 const OUT_OF_SCOPE_PATH: &str = "demo/out-of-scope.txt";
@@ -149,7 +149,8 @@ fn json_field<'a>(value: &'a Value, field: &str) -> &'a Value {
 }
 
 use crate::m6_cache::{
-    alter_first_object_root_file, copy_tree, remove_first_object_root_file, warrant_eval_time,
+    alter_first_object_root_file, copy_tree, load_or_produce_pilot_production_in, m6_cache_dir,
+    ord_binary_sha384_hex, remove_first_object_root_file, warrant_eval_time, SignerKeyPairs,
 };
 
 fn negative_replay_variant(
@@ -203,17 +204,17 @@ fn first_string(value: &Value, field: &str) -> String {
         .to_owned()
 }
 
-struct PilotProduction {
-    produced: ProducedProof,
-    positive_create: Value,
-    refusal: Value,
-    refusal_bytes: Vec<u8>,
-    agent_wrapper_exit_code: i32,
-    negative_exit_code: i32,
-    verify_exit_code: i32,
+pub(crate) struct PilotProduction {
+    pub(crate) produced: ProducedProof,
+    pub(crate) positive_create: Value,
+    pub(crate) refusal: Value,
+    pub(crate) refusal_bytes: Vec<u8>,
+    pub(crate) agent_wrapper_exit_code: i32,
+    pub(crate) negative_exit_code: i32,
+    pub(crate) verify_exit_code: i32,
 }
 
-fn produce_agent_pilot_proof() -> PilotProduction {
+fn produce_agent_pilot_proof_uncached() -> (PilotProduction, SignerKeyPairs) {
     let dir = TestDir::new("pilot-producer");
     let repo = dir.path().join("repo");
     let keys = dir.path().join("device-keys");
@@ -355,30 +356,45 @@ fn produce_agent_pilot_proof() -> PilotProduction {
     );
     let verify_exit_code = original_verify.status.code().unwrap_or(1);
     let objects = archive_objects_for_proof(&repo, &proof_bytes);
-    let trust_anchors = load_repo_trust_anchors(&repo, true);
+    let signer_keys = load_repo_signer_keys(&repo);
+    let trust_anchors = trust_anchors_from_signer_keys(&signer_keys, true).expect("trust anchors");
     let signer_files = super::m6_export::collect_signer_files(&repo);
 
     let mut stderr_bytes = init.stderr;
     stderr_bytes.extend_from_slice(&agent.stderr);
     stderr_bytes.extend_from_slice(&original_verify.stderr);
-    PilotProduction {
-        produced: ProducedProof {
-            proof_bytes,
-            objects,
-            trust_anchors,
-            signer_files,
-            original_verify_stdout: original_verify.stdout,
-            create_stdout,
-            stderr_bytes,
-            ord_invocations: 5,
+    (
+        PilotProduction {
+            produced: ProducedProof {
+                proof_bytes,
+                objects,
+                trust_anchors,
+                signer_files,
+                original_verify_stdout: original_verify.stdout,
+                create_stdout,
+                stderr_bytes,
+                ord_invocations: 5,
+            },
+            positive_create,
+            refusal,
+            refusal_bytes,
+            agent_wrapper_exit_code,
+            negative_exit_code: agent_wrapper_exit_code,
+            verify_exit_code,
         },
-        positive_create,
-        refusal,
-        refusal_bytes,
-        agent_wrapper_exit_code,
-        negative_exit_code: agent_wrapper_exit_code,
-        verify_exit_code,
-    }
+        signer_keys,
+    )
+}
+
+fn produce_agent_pilot_proof() -> PilotProduction {
+    let ord_digest = ord_binary_sha384_hex();
+    let agent_helper_digest = hex(&sha384(AGENT_HELPER.as_bytes()));
+    load_or_produce_pilot_production_in(
+        &m6_cache_dir(),
+        &ord_digest,
+        &agent_helper_digest,
+        produce_agent_pilot_proof_uncached,
+    )
 }
 
 struct IsolatedVerification {

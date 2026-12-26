@@ -1045,14 +1045,26 @@ fn m6_export_positive_replays_frozen_export_disconnected_without_writes() {
     write_signer_files(&retained.signer_files, &signers);
     make_read_only(replay.path());
     let before = snapshot(replay.path());
-    let self_contained = verify_in(replay.path(), false, &signers);
+    let replay_path = replay.path();
+    let signers_path = signers.as_path();
+    let (self_contained, with_objects) = std::thread::scope(|scope| {
+        let self_contained_handle = scope.spawn(|| verify_in(replay_path, false, signers_path));
+        let with_objects_handle = scope.spawn(|| verify_in(replay_path, true, signers_path));
+        (
+            self_contained_handle
+                .join()
+                .expect("self-contained replay thread"),
+            with_objects_handle
+                .join()
+                .expect("object-root replay thread"),
+        )
+    });
     assert!(
         self_contained.status.success(),
         "self-contained verifier failed: {}{}",
         String::from_utf8_lossy(&self_contained.stdout),
         String::from_utf8_lossy(&self_contained.stderr)
     );
-    let with_objects = verify_in(replay.path(), true, &signers);
     assert!(
         with_objects.status.success(),
         "object-root verifier failed: {}{}",
@@ -1074,97 +1086,130 @@ fn m6_export_positive_replays_frozen_export_disconnected_without_writes() {
 #[test]
 fn m6_export_missing_or_mutated_object_is_incomplete_in_disconnected_replay() {
     let retained = retain_and_export();
-    for mutate in [false, true] {
-        let replay = TestDir::new(if mutate {
-            "mutated-object-replay"
-        } else {
-            "missing-object-replay"
-        });
-        materialize_export(&retained.artifact, replay.path());
-        let objects = replay.path().join("objects");
-        let victim = fs::read_dir(&objects)
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        if mutate {
-            let mut bytes = fs::read(&victim).unwrap();
-            bytes[0] ^= 1;
-            fs::write(&victim, bytes).unwrap();
-        } else {
-            fs::remove_file(&victim).unwrap();
+    std::thread::scope(|scope| {
+        let handles = [false, true]
+            .into_iter()
+            .map(|mutate| {
+                let retained = &retained;
+                scope.spawn(move || {
+                    let replay = TestDir::new(if mutate {
+                        "mutated-object-replay"
+                    } else {
+                        "missing-object-replay"
+                    });
+                    materialize_export(&retained.artifact, replay.path());
+                    let objects = replay.path().join("objects");
+                    let victim = fs::read_dir(&objects)
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path();
+                    if mutate {
+                        let mut bytes = fs::read(&victim).unwrap();
+                        bytes[0] ^= 1;
+                        fs::write(&victim, bytes).unwrap();
+                    } else {
+                        fs::remove_file(&victim).unwrap();
+                    }
+                    assert_eq!(
+                        inventory_mismatches(&retained.artifact, replay.path()).len(),
+                        1,
+                        "inventory comparison must identify exactly the missing or mutated entry"
+                    );
+                    let signers = replay.path().join("signers");
+                    write_signer_files(&retained.signer_files, &signers);
+                    let victim_hex = victim.file_name().unwrap().to_string_lossy().into_owned();
+                    let output = verify_in(replay.path(), true, &signers);
+                    assert_eq!(
+                        output.status.code(),
+                        Some(3),
+                        "expected incomplete exit 3: {}{}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    assert!(
+                        output.stdout.is_empty(),
+                        "expected empty stdout for incomplete JSON verdict: {}",
+                        String::from_utf8_lossy(&output.stdout)
+                    );
+                    let text = String::from_utf8(output.stderr).unwrap();
+                    assert!(text.contains("\"schema\":\"ordinality.cli.v1\""), "{text}");
+                    assert!(text.contains("\"ok\":false"), "{text}");
+                    assert!(text.contains("\"kind\":\"proof_incomplete\""), "{text}");
+                    assert!(text.contains("\"accepted\":false"), "{text}");
+                    assert!(
+                        text.contains("ERR_PCC_MISSING_OBJECT"),
+                        "incomplete output must carry ERR_PCC_MISSING_OBJECT: {text}"
+                    );
+                    assert!(
+                        text.contains(&victim_hex),
+                        "missing dependencies must name the missing object {victim_hex}: {text}"
+                    );
+                })
+            })
+            .collect::<Vec<_>>();
+        for handle in handles {
+            handle.join().expect("incomplete object replay thread");
         }
-        assert_eq!(
-            inventory_mismatches(&retained.artifact, replay.path()).len(),
-            1,
-            "inventory comparison must identify exactly the missing or mutated entry"
-        );
-        let signers = replay.path().join("signers");
-        write_signer_files(&retained.signer_files, &signers);
-        let victim_hex = victim.file_name().unwrap().to_string_lossy().into_owned();
-        let output = verify_in(replay.path(), true, &signers);
-        assert_eq!(
-            output.status.code(),
-            Some(3),
-            "expected incomplete exit 3: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            output.stdout.is_empty(),
-            "expected empty stdout for incomplete JSON verdict: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("\"schema\":\"ordinality.cli.v1\""), "{text}");
-        assert!(text.contains("\"ok\":false"), "{text}");
-        assert!(text.contains("\"kind\":\"proof_incomplete\""), "{text}");
-        assert!(text.contains("\"accepted\":false"), "{text}");
-        assert!(
-            text.contains("ERR_PCC_MISSING_OBJECT"),
-            "incomplete output must carry ERR_PCC_MISSING_OBJECT: {text}"
-        );
-        assert!(
-            text.contains(&victim_hex),
-            "missing dependencies must name the missing object {victim_hex}: {text}"
-        );
-    }
+    });
 }
 
 #[test]
 fn m6_export_mutated_embedded_policy_or_witness_evidence_is_refused() {
     let retained = retain_and_export();
-    for (kind, field_id, expected_code) in [
-        (RecordKind::Policy, 4, "ERR_PCC_POLICY_MISMATCH"),
-        (RecordKind::Publication, 8, "ERR_PCC_PUBLICATION_MISMATCH"),
-    ] {
-        let replay = TestDir::new("mutated-evidence-replay");
-        materialize_export(&retained.artifact, replay.path());
-        let signers = replay.path().join("signers");
-        write_signer_files(&retained.signer_files, &signers);
-        let mutated = mutated_embedded_evidence(&retained.input.proof_bytes, kind, field_id);
-        fs::write(replay.path().join("change.ocp"), mutated).unwrap();
-        let output = verify_in(replay.path(), true, &signers);
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "expected refusal exit 1: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            output.stdout.is_empty(),
-            "expected empty stdout for refused JSON verdict: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("\"schema\":\"ordinality.cli.v1\""), "{text}");
-        assert!(text.contains("\"ok\":false"), "{text}");
-        assert!(text.contains("\"kind\":\"proof_refused\""), "{text}");
-        assert!(text.contains(expected_code), "{text}");
-        assert!(text.contains("\"accepted\":false"), "{text}");
-    }
+    std::thread::scope(|scope| {
+        let handles = [
+            (
+                RecordKind::Policy,
+                4,
+                "ERR_PCC_POLICY_MISMATCH",
+                "mutated-policy-evidence-replay",
+            ),
+            (
+                RecordKind::Publication,
+                8,
+                "ERR_PCC_PUBLICATION_MISMATCH",
+                "mutated-witness-evidence-replay",
+            ),
+        ]
+        .into_iter()
+        .map(|(kind, field_id, expected_code, dir_name)| {
+            let retained = &retained;
+            scope.spawn(move || {
+                let replay = TestDir::new(dir_name);
+                materialize_export(&retained.artifact, replay.path());
+                let signers = replay.path().join("signers");
+                write_signer_files(&retained.signer_files, &signers);
+                let mutated =
+                    mutated_embedded_evidence(&retained.input.proof_bytes, kind, field_id);
+                fs::write(replay.path().join("change.ocp"), mutated).unwrap();
+                let output = verify_in(replay.path(), true, &signers);
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "expected refusal exit 1: {}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(
+                    output.stdout.is_empty(),
+                    "expected empty stdout for refused JSON verdict: {}",
+                    String::from_utf8_lossy(&output.stdout)
+                );
+                let text = String::from_utf8(output.stderr).unwrap();
+                assert!(text.contains("\"schema\":\"ordinality.cli.v1\""), "{text}");
+                assert!(text.contains("\"ok\":false"), "{text}");
+                assert!(text.contains("\"kind\":\"proof_refused\""), "{text}");
+                assert!(text.contains(expected_code), "{text}");
+                assert!(text.contains("\"accepted\":false"), "{text}");
+            })
+        })
+        .collect::<Vec<_>>();
+        for handle in handles {
+            handle.join().expect("mutated evidence replay thread");
+        }
+    });
 }
 
 #[test]
