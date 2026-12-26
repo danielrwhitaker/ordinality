@@ -924,15 +924,10 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
 
         steps = re.split(r"(?=^    - name: )", action_text, flags=re.MULTILINE)
         steps_by_name = {block.splitlines()[0].split("- name: ", 1)[1].strip(): block for block in steps[1:]}
-        self.assertEqual(
-            list(steps_by_name.keys()),
-            [
-                "Resolve pinned Rust toolchain cache path",
-                "Restore pinned Rust toolchain cache",
-                "Install pinned Rust toolchain",
-                "Save pinned Rust toolchain cache",
-            ],
-        )
+        self.assertEqual(list(steps_by_name.keys()), [
+            "Resolve pinned Rust toolchain cache path", "Restore pinned Rust toolchain cache",
+            "Install pinned Rust toolchain", "Save pinned Rust toolchain cache",
+        ])
 
         resolve_step = steps_by_name["Resolve pinned Rust toolchain cache path"]
         self.assertNotIn("runner.os", resolve_step)
@@ -940,22 +935,18 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "id: rust_toolchain", "if: runner.environment == 'github-hosted'", "shell: bash",
             "RUSTUP_HOME", "USERPROFILE", "settings.toml", "default_host_triple", "RUNNER_OS", "RUNNER_ARCH",
             "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin",
-            "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
-            "RUNNER_TEMP", "rustc -vV", "cygpath -w", "GITHUB_OUTPUT",
+            "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "RUNNER_TEMP", "rustc -vV", "cygpath -w", "GITHUB_OUTPUT",
         ):
             self.assertIn(token, resolve_step)
         self.assertLess(resolve_step.index("default_host_triple"), resolve_step.index("x86_64-pc-windows-msvc"))
         self.assertLess(resolve_step.index("x86_64-pc-windows-msvc"), resolve_step.index("rustc -vV"))
 
         cache_expr = "steps.rust_toolchain.outputs.toolchain_dir"
-        restore_step = steps_by_name["Restore pinned Rust toolchain cache"]
-        self.assertIn(f"{cache_expr} != ''", restore_step)
-        self.assertIn(f"path: ${{{{ {cache_expr} }}}}", restore_step)
+        restore_step, save_step = steps_by_name["Restore pinned Rust toolchain cache"], steps_by_name["Save pinned Rust toolchain cache"]
+        for step in (restore_step, save_step):
+            self.assertIn(f"{cache_expr} != ''", step)
+            self.assertIn(f"path: ${{{{ {cache_expr} }}}}", step)
         self.assertIn("key: rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}", restore_step)
-
-        save_step = steps_by_name["Save pinned Rust toolchain cache"]
-        self.assertIn(f"{cache_expr} != ''", save_step)
-        self.assertIn(f"path: ${{{{ {cache_expr} }}}}", save_step)
 
         install_step = steps_by_name["Install pinned Rust toolchain"]
         for forbidden in ("if:", "runner.os", "runner.environment"):
@@ -982,30 +973,12 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         for path in (".ignore", ".spannercgignore"):
             with self.subTest(path=path):
                 for mode in ("check", "codeql"):
-                    parsed = self.run_classify_stdin(
-                        f"{path}\n", mode=mode, include_metadata=True
-                    )
-                    self.assertEqual(parsed["rust"], "false")
-                    self.assertEqual(parsed["linux_rust"], "false")
-                    self.assertEqual(parsed["windows_rust"], "false")
-                    self.assertEqual(parsed["deps"], "false")
-                    self.assertEqual(parsed["automation"], "true")
-                    self.assertEqual(parsed["tier"], "automation")
-
-                selected = run_tests.select_modules_for_paths([path])
-                self.assertEqual(selected, ["test_agent_navigation_hygiene"])
-
-                graph_proc = subprocess.run(
-                    [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)],
-                    input=f"{path}\n",
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                self.assertEqual(
-                    parse_kv(graph_proc.stdout),
-                    {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
-                )
+                    parsed = self.run_classify_stdin(f"{path}\n", mode=mode, include_metadata=True)
+                    for key, expected in (("rust", "false"), ("linux_rust", "false"), ("windows_rust", "false"), ("deps", "false"), ("automation", "true"), ("tier", "automation")):
+                        self.assertEqual(parsed[key], expected)
+                self.assertEqual(run_tests.select_modules_for_paths([path]), ["test_agent_navigation_hygiene"])
+                graph_proc = subprocess.run([sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)], input=f"{path}\n", capture_output=True, text=True, check=True)
+                self.assertEqual(parse_kv(graph_proc.stdout), {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"})
 
 
 if __name__ == "__main__":
