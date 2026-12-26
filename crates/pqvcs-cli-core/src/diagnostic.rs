@@ -100,10 +100,15 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
             format!("config key '{key}' cannot be changed after repository initialization: {reason}"),
             "create a new repository with 'ord init' if you need a different setting",
         ),
-        err @ CliError::Locked { .. } => CliDiagnostic::with_hint(
-            err.to_string(),
-            "wait for the other 'ord' command to finish and retry; if no 'ord' process is running, check for a stale '.ord/lock'",
-        ),
+        err @ CliError::Locked { holder_pid, .. } => {
+            let hint = match holder_pid {
+                Some(pid) => format!(
+                    "OS file locks release automatically when the holding process exits (do not delete '.ord/lock'); wait for pid {pid} to finish, inspect that process, or retry with '--lock-timeout'"
+                ),
+                None => "OS file locks release automatically when the holding process exits (do not delete '.ord/lock'); wait for the other 'ord' command to finish or retry with '--lock-timeout'".to_owned(),
+            };
+            CliDiagnostic::with_hint(err.to_string(), hint)
+        }
         CliError::Kernel(err) => format_kernel_diagnostic(err),
         CliError::KeyStore(err) => format_keystore_diagnostic(err),
         CliError::KeyStoreInWorkingCopy {

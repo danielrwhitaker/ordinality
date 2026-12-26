@@ -13,12 +13,14 @@ use pqvcs_kernel::history::View;
 use pqvcs_kernel::store::{FsStore, ObjectStore};
 
 use crate::error::CliError;
+use crate::repo::lock::open_or_create_lock_file;
+use crate::repo::nonblocking::probe_lock_file_nonblocking;
 use crate::repo::{
     check_entry_owner, check_file_owner, check_oplog_owner, claim, create_flushed, exists,
     flush_dir, io_err, lock_open_file, make_init_dir, not_repo_dir_error, open_file_nofollow,
     probe_repo_dir, read_config_from_file, resolve_lock_wait, set_metadata_entries_owner, unclaim,
-    validate_repo_owner, write_lock_info, LockMode, OplogCheck, Repo, DEFAULT_WORKSPACE_NAME,
-    FORMAT, LOCK_INFO_FILE, LOCK_WAIT_ENV, REPO_DIR,
+    validate_repo_owner, write_lock_info, LockMode, LockProbeStatus, OplogCheck, Repo,
+    DEFAULT_WORKSPACE_NAME, FORMAT, LOCK_INFO_FILE, LOCK_WAIT_ENV, REPO_DIR,
 };
 use crate::temp_name;
 
@@ -202,9 +204,69 @@ fn discover_secondary_workspace_dir(
     };
     check_owner(&primary_dir, &primary_subject)?;
     check_entry_owner(&primary_dir.join("config"), false, check_owner)?;
-    check_entry_owner(&dir.join("lock"), false, check_owner)?;
+    check_entry_owner(&dir.join("lock"), true, check_owner)?;
     check_oplog_owner(&primary_dir.join("oplog"), check_owner)?;
     Ok(primary_dir)
+}
+
+pub(crate) fn try_open_secondary_workspace_nonblocking(
+    root: &Path,
+    dir: &Path,
+    dir_subject: &OwnerCheckSubject,
+    check_owner: &mut impl FnMut(&Path, &OwnerCheckSubject) -> Result<(), CliError>,
+) -> Option<Result<(Repo, LockProbeStatus), CliError>> {
+    let ws_path = dir.join(WORKSPACE_POINTER_FILE);
+    let (ws_file, ws_meta) = open_file_nofollow(&ws_path, FileAccess::Read).ok()?;
+    Some(open_secondary_workspace_nonblocking(
+        root,
+        dir,
+        dir_subject,
+        &ws_path,
+        ws_file,
+        &ws_meta,
+        check_owner,
+    ))
+}
+
+fn open_secondary_workspace_nonblocking(
+    root: &Path,
+    dir: &Path,
+    dir_subject: &OwnerCheckSubject,
+    ws_path: &Path,
+    ws_file: File,
+    ws_meta: &fs::Metadata,
+    check_owner: &mut impl FnMut(&Path, &OwnerCheckSubject) -> Result<(), CliError>,
+) -> Result<(Repo, LockProbeStatus), CliError> {
+    check_owner(dir, dir_subject)?;
+    check_file_owner(ws_path, &ws_file, ws_meta, check_owner)?;
+    let pointer = read_workspace_pointer_from_file(ws_path, ws_file)?;
+    let primary_dir = pointer.primary;
+    let Some(primary_subject) = probe_repo_dir(&primary_dir) else {
+        return Err(not_repo_dir_error(&primary_dir));
+    };
+    check_owner(&primary_dir, &primary_subject)?;
+
+    let config_path = primary_dir.join("config");
+    let (config_file, config_meta) =
+        open_file_nofollow(&config_path, FileAccess::Read).map_err(|e| io_err(&config_path, e))?;
+    check_file_owner(&config_path, &config_file, &config_meta, check_owner)?;
+    check_oplog_owner(&primary_dir.join("oplog"), check_owner)?;
+
+    let config = read_config_from_file(&config_path, config_file)?;
+    let lock_path = dir.join("lock");
+    let (lock, probe_status) = probe_lock_file_nonblocking(&lock_path, check_owner)?;
+    let repo = Repo {
+        root: root.to_path_buf(),
+        dir: primary_dir.clone(),
+        workspace_dir: dir.to_path_buf(),
+        workspace_name: pointer.name,
+        store: FsStore::new(&primary_dir, config.hash),
+        config,
+        mode: LockMode::Read,
+        _lock: lock,
+        oplog_owner_checked: AtomicBool::new(true),
+    };
+    Ok((repo, probe_status))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -267,9 +329,7 @@ fn open_secondary_workspace(
     check_file_owner(&config_path, &config_file, &config_meta, check_owner)?;
 
     let lock_path = dir.join("lock");
-    let (lock_file, lock_meta) =
-        open_file_nofollow(&lock_path, lock_access).map_err(|e| io_err(&lock_path, e))?;
-    check_file_owner(&lock_path, &lock_file, &lock_meta, check_owner)?;
+    let lock_file = open_or_create_lock_file(dir, &lock_path, lock_access, check_owner)?;
 
     if oplog_check == OplogCheck::Verify {
         check_oplog_owner(&primary_dir.join("oplog"), check_owner)?;
