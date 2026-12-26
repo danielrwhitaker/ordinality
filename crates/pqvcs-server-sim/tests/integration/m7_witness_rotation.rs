@@ -1,8 +1,7 @@
 //! M7-2.3 verified non-zero-epoch witness publication and rotation tests.
 
 use aws_lc_rs::digest;
-use pqvcs_server_foundation::config::Profile;
-use pqvcs_server_foundation::config::ProfileSet;
+use pqvcs_server_foundation::config::{Profile, ProfileSet};
 use pqvcs_server_foundation::rec_codec::{Ctx, HashAlg, SignedHeader, TypedId};
 use pqvcs_server_foundation::storage::StoragePath;
 use pqvcs_server_foundation::time::TimeIntervalMs;
@@ -30,6 +29,7 @@ use pqvcs_server_proofs::witness_quorum_v2::{
     WitnessQuorumV2Pins,
 };
 use pqvcs_server_sim::SimFs;
+use pqvcs_server_sim_test_support as common;
 use pqvcs_wire::hosted_enrollment::{HostedRepositoryIdentity, HostedScope};
 use pqvcs_wire::roster_transition::{
     PolicyCommitFacts, PriorAuthorityFacts, RosterEpochScope, RosterPolicyPin, RosterScopePins,
@@ -40,16 +40,16 @@ use pqvcs_wire::signer_roster::Roster;
 use crate::at18_at19_witness_intake_reconciliation::{
     head as reconciliation_head, obligation as reconciliation_obligation,
 };
-use crate::common::encoding::{base64_encode, sha384_array};
-use crate::common::publication::{checkpoint as pub_checkpoint, operator, sh_strict_key};
+use common::encoding::{base64_encode, sha384_array};
+use common::publication::{checkpoint as pub_checkpoint, operator, sh_strict_key};
 use std::collections::BTreeSet;
 
 fn publication_pins() -> PublicationPins {
-    crate::common::publication::publication_pins(DOMAIN, IDENTITY_LOG, JOURNAL_LOG, ORIGIN)
+    common::publication::publication_pins(DOMAIN, IDENTITY_LOG, JOURNAL_LOG, ORIGIN)
 }
 
 fn verifiers<'a>(notes: &'a Notes) -> WitnessQuorumVerifiers<'a> {
-    crate::common::publication::verifiers(notes, &StrictSignatures, &Hasher, &TestKeys)
+    common::publication::verifiers(notes, &StrictSignatures, &Hasher, &TestKeys)
 }
 
 const DOMAIN: [u8; 16] = [0xd0; 16];
@@ -94,7 +94,7 @@ fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }
 
-use crate::common::RingNativeHasher as Hasher;
+use common::RingNativeHasher as Hasher;
 #[derive(Debug)]
 struct TestKeys;
 impl KeyIdDerivation for TestKeys {
@@ -377,7 +377,7 @@ impl RosterTransitionVerifier for FixedVerifier {
     }
 }
 
-use crate::common::publication::cut;
+use common::publication::cut;
 #[derive(Clone)]
 struct Frame {
     head: pqvcs_server_proofs::publication_pair::PublicationHead,

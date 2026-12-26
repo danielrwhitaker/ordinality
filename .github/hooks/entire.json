@@ -4,49 +4,56 @@
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli agent-stop'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 30
       }
     ],
     "errorOccurred": [
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli error-occurred'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 10
       }
     ],
     "sessionEnd": [
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli session-end'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 10
       }
     ],
     "sessionStart": [
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli session-start'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 10
       }
     ],
     "subagentStart": [
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli subagent-start'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 10
       }
     ],
     "subagentStop": [
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli subagent-stop'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 30
       }
     ],
     "userPromptSubmitted": [
       {
         "type": "command",
         "bash": "sh -c 'if ! command -v entire >/dev/null 2>&1; then exit 0; fi; exec entire hooks copilot-cli user-prompt-submitted'",
-        "comment": "Entire CLI"
+        "comment": "Entire CLI",
+        "timeoutSec": 10
       }
     ]
   },
