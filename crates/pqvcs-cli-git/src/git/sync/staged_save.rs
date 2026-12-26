@@ -34,7 +34,7 @@ use super::{
     write_marker_with_durability, ApplyRefsError, ApplyRefsOutcome, AttemptError, AttemptOutcome,
     BridgeContext, ExportSummary, MarkPlan, Marker,
 };
-use crate::bridge_context::DesiredHead;
+use crate::bridge_context::{BridgeContextGitExt, DesiredHead};
 
 #[cfg(target_os = "linux")]
 pub(crate) fn same_filesystem(a: &std::path::Path, b: &std::path::Path) -> bool {
@@ -75,7 +75,9 @@ pub(super) fn export_once(
         return Ok(AttemptOutcome::Unavailable);
     };
     let interrupted_export = marker_exists(repo);
-    let observed = ctx.as_deref_mut().and_then(BridgeContext::take_git_state);
+    let observed = ctx
+        .as_deref_mut()
+        .and_then(BridgeContextGitExt::take_git_state);
     let initial_state = if interrupted_export { None } else { observed };
     let export_batch = repo.store().batch();
     let (report, writer, reader) = if let Some(view_id) = idx.current_view() {

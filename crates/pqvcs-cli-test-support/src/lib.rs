@@ -62,14 +62,19 @@ pub struct TestDir(PathBuf);
 pub use pqvcs_cli::test_tmp::{disk_tmp_disabled, disk_tmp_requested};
 
 impl TestDir {
+    fn alloc_path(root: PathBuf, name: &str) -> PathBuf {
+        pqvcs_cli::register_runtime_hooks();
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let p = root.join(format!("pqvcs-cli-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        p
+    }
+
     /// Creates a unique directory removed on drop. On Linux, places it under
     /// `/dev/shm` when `/dev/shm` exists and is writable unless
     /// `ORD_TEST_DISK_TMP` is set, falling back to [`std::env::temp_dir`].
     pub fn new(name: &str) -> Self {
-        let root = pqvcs_cli::test_tmp::temp_root();
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let p = root.join(format!("pqvcs-cli-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
+        let p = Self::alloc_path(pqvcs_cli::test_tmp::temp_root(), name);
         if std::fs::create_dir_all(&p).is_ok() {
             return Self(p);
         }
@@ -79,10 +84,7 @@ impl TestDir {
     /// Creates `<temp>/pqvcs-cli-<name>-<pid>-<n>` under
     /// [`std::env::temp_dir`], opting out of Linux `/dev/shm` tmpfs storage.
     pub fn new_on_disk(name: &str) -> Self {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let p = pqvcs_cli::test_tmp::executable_root()
-            .join(format!("pqvcs-cli-{name}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
+        let p = Self::alloc_path(pqvcs_cli::test_tmp::executable_root(), name);
         std::fs::create_dir_all(&p).unwrap();
         Self(p)
     }

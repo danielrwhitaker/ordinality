@@ -1,0 +1,16 @@
+# Workspace binary targets packaged into primary Linux and Windows nextest
+# archives alongside `--lib --tests`.
+#
+# Keep this list restricted to binaries invoked by tests via `CARGO_BIN_EXE_*`
+# or `NEXTEST_BIN_EXE_*`. Enforced by `scripts/check-archive-bin-allowlist.py`.
+ord
+pqvcs-bench
+pqvcs-build-firewall
+pqvcs-evidence-gate-adapter
+pqvcs-hosted-service
+pqvcs-sign
+real_os_sim_helper
+race_git
+fake_git
+probe_git
+filter_process

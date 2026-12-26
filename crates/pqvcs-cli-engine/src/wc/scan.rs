@@ -1,11 +1,11 @@
 //! Snapshot facade wiring [`pqvcs_cli_wc::wc::scan`] with colocated
-//! [`pqvcs_cli_git::git_wc_rules`].
+//! [`pqvcs_cli_bridge_api::git_wc_rules`].
 
+use pqvcs_cli_bridge_api::{git_wc_rules, git_wc_rules_read_only, BridgeContext};
 use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::keys::SignerProvider;
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
-use pqvcs_cli_git::{git_wc_rules, git_wc_rules_read_only, BridgeContext};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::store::ObjectStore;
 
@@ -220,7 +220,7 @@ pub fn scan_revision_with_store_and_context(
 
 /// Fast stat-only verification that the working copy still matches `state`,
 /// reusing cached [`BridgeContext`] Git rules.
-pub(crate) fn verify_wc_matches_state_with_context(
+pub fn verify_wc_matches_state_with_context(
     repo: &Repo,
     state: &pqvcs_cli_core::wc::state::WcState,
     ctx: Option<&mut BridgeContext>,

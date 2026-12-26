@@ -260,8 +260,7 @@ fn push(args: &ShelvePushArgs, ctx: &RunContext) -> Result<(), CliError> {
     let now = SystemClock.now();
     let signer = LazySigner::new(&repo, &key_store, now)?.with_notice(ctx.stderr_writer());
     let paths = paths_for_repo(&repo, ctx.work_dir(), &args.paths)?;
-    let (report, mut bridge) =
-        super::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
 
     let view_id = idx
@@ -537,8 +536,7 @@ fn apply_or_pop(
     let key_store = ctx.key_store()?;
     let now = SystemClock.now();
     let signer = LazySigner::new(&repo, &key_store, now)?.with_notice(ctx.stderr_writer());
-    let (report, mut bridge) =
-        super::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
 
     let view_id = idx
