@@ -435,6 +435,7 @@ class WorkflowConcurrencyContractTest(unittest.TestCase):
 
     def test_opt_in_labeled_workflows_isolate_unrelated_and_draft_label_events(self) -> None:
         cases = (
+            ("check.yml", "check", "full-ci"),
             ("repro.yml", "repro", "run-repro"),
             ("bencher.yml", "bencher", "run-bench"),
         )

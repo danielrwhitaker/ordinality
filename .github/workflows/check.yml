@@ -16,12 +16,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: check-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci')) && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
     name: check (scope)
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1876,7 +1877,7 @@ jobs:
   linux:
     name: check (linux)
     needs: [scope, linux_automation, linux_conformance_static, linux_docs_static, linux_prototype_browser, linux_pulumi, linux_build, linux_static, linux_secondary, linux_shard, linux_refusals, linux_e5, linux_sign_action, linux_sign_action_cold, linux_verify_proof_action, linux_verify_proof_action_cold, linux_sentry_sidecar, prune_target_caches_dry_run]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci'))
     runs-on: ${{ github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (inputs.runner || vars.ORD_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -3519,7 +3520,7 @@ jobs:
   windows:
     name: check (windows)
     needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_secondary_build, windows_secondary_shard, windows_shard, windows_sentry_sidecar]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
