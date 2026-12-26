@@ -385,8 +385,10 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
             "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_BUILD_RESULT": "skipped",
             "WINDOWS_PR_CORE_RESULT": "skipped",
-            "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
-            "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
             "WINDOWS_SHARD_RESULT": "skipped",
             "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped",
         }
