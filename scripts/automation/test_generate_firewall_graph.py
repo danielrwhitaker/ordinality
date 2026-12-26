@@ -59,8 +59,8 @@ def _extract_tree_scope_and_pkg(cmd: list[str]) -> tuple[str, str]:
         scope_list = list(scope_args)
         for i in range(len(cmd) - len(scope_list) + 1):
             if cmd[i : i + len(scope_list)] == scope_list:
-                # Distinguish pqvcs-cli-no-dev from pqvcs-cli (which is a prefix).
-                if scope_name == "pqvcs-cli" and "-e" in cmd[i + len(scope_list) : pkg_idx]:
+                # Distinguish -no-dev/-no-build scopes from shorter prefix scopes.
+                if scope_name in ("pqvcs-cli", "workspace") and "-e" in cmd[i + len(scope_list) : pkg_idx]:
                     continue
                 return scope_name, pkg
     raise AssertionError(f"could not match tree scope in command: {cmd!r}")
@@ -286,6 +286,30 @@ class GenerateFirewallGraphTest(unittest.TestCase):
         for cmd in seen_cmds:
             self.assertIn("--config", cmd)
             self.assertIn('build.rustc-wrapper=""', cmd)
+
+    def test_tree_scopes_include_target_libc_pass3_clippy_drift_check(self) -> None:
+        self.assertIn("workspace-no-build", MOD.TREE_SCOPES)
+        self.assertIn("interim-clippy", MOD.TREE_SCOPES)
+        ws_args, ws_pkgs = MOD.TREE_SCOPES["workspace-no-build"]
+        self.assertEqual(ws_args, ("--workspace", "-e", "no-build"))
+        self.assertIn("libc@0.2.191", ws_pkgs)
+
+        clippy_args, clippy_pkgs = MOD.TREE_SCOPES["interim-clippy"]
+        self.assertEqual(
+            clippy_args,
+            (
+                "-p",
+                "pqvcs-kernel",
+                "-p",
+                "pqvcs-sign",
+                "-p",
+                "pqvcs-keystore",
+                "--no-default-features",
+                "-e",
+                "no-build",
+            ),
+        )
+        self.assertIn("libc@0.2.191", clippy_pkgs)
 
 
 class CiBuildOverlapContractTest(unittest.TestCase):

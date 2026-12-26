@@ -29,7 +29,7 @@ use pqvcs_kernel::store::fs::{
 #[cfg(target_os = "linux")]
 use pqvcs_kernel::store::fs::{sync_data_hook, syncfs_hook, LINUX_SYNCFS_THRESHOLD};
 
-use crate::unit::test_dir::TestDir;
+use crate::test_dir::TestDir;
 
 use std::cell::RefCell;
 
