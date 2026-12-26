@@ -1174,7 +1174,7 @@ Device keys are separate from the signing on-ramp's keys. `ord` never reads or s
 - After Ctrl-C kills `ord agent`, the next device-mode writing command records a Device-signed `run closed` snapshot. An agent-mode writer can recover only when its own delegating Device_Key is already available. That snapshot is part of the dead run for undo by run; other agent-mode commands fail closed until recovery happens.
 - New untracked files over 1 MiB are not added automatically unless `max_new_file_size` is changed. Use `ord save --include <path>`.
 - Device keys are plaintext files protected by file permissions and disk encryption, not hardware-backed keys. Back them up like SSH keys.
-- macOS is not a supported platform in this preview.
+- Intel macOS (`x86_64-apple-darwin`) and Apple Developer notarization are not supported in this preview (Apple Silicon macOS preview binaries are ad-hoc signed).
 
 ## Exit statuses and error output
 

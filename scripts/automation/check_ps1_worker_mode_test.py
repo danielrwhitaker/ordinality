@@ -31,6 +31,53 @@ class CheckPs1WorkerModeMixin:
         self.assertIn("skipped; outside fault closure", text)
         self.assertIn("skipped; outside no_default closure", text)
 
+        worker_start = text.index("    if ($Worker) {\n")
+        worker_end = text.index('    $runFormat = Test-StepEnabled "Format"', worker_start)
+        worker_block = text[worker_start:worker_end]
+        self.assertIn("Start-StaticCargoMetadataBg", worker_block)
+        self.assertIn("CreateRunspacePool", worker_block)
+        self.assertNotIn("Start-Job", worker_block)
+        self.assertIn('Args = @("--metadata-path", $workerMetadataPath, ".")', worker_block)
+        self.assertNotIn("cargo run @cargoWrapperArgs -q --locked -p pqvcs-build-firewall", worker_block)
+
+    def test_check_ps1_local_pre_clippy_weights_follow_lpt_order_and_overlap_metadata(self) -> None:
+        import re
+
+        text = CHECK_PS1.read_text(encoding="utf-8")
+        local_start = text.index('    $runFormat = Test-StepEnabled "Format"')
+        local_end = text.index("    function Invoke-BinaryConformanceSuites {", local_start)
+        local_block = text[local_start:local_end]
+        self.assertIn("Start-StaticCargoMetadataBg", local_block)
+
+        weights: dict[str, int] = {}
+        for key, weight in re.findall(
+            r'\$prefix = Join-Path \$localPreClippyTmpDir "([a-z0-9_]+)".*?Weight = (\d+)',
+            local_block,
+            flags=re.DOTALL,
+        ):
+            weights[key] = int(weight)
+
+        expected_keys = {
+            "deny",
+            "visibility_ratchet",
+            "fmt",
+            "python_imports",
+            "wildcard_reexports",
+            "legacy_names",
+            "file_size_ratchet",
+            "cli_mldsa_cfg",
+            "no_path_attrs",
+            "firewall",
+        }
+        self.assertEqual(set(weights), expected_keys, weights)
+        self.assertGreater(weights["deny"], weights["fmt"])
+        self.assertGreater(weights["visibility_ratchet"], weights["fmt"])
+        self.assertGreater(weights["fmt"], weights["legacy_names"])
+        self.assertGreater(weights["python_imports"], weights["legacy_names"])
+        self.assertGreater(weights["wildcard_reexports"], weights["legacy_names"])
+        self.assertGreater(weights["wildcard_reexports"], weights["firewall"])
+        self.assertLessEqual(weights["firewall"], weights["no_path_attrs"])
+
     @unittest.skipUnless(
         shutil.which("pwsh"),
         "pwsh is required to execute scripts/check.ps1",
@@ -59,6 +106,29 @@ class CheckPs1WorkerModeMixin:
             with log_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(args) + "\\n")
 
+            if args[:1] == ["build"] and "pqvcs-build-firewall" in args:
+                debug_dir = Path(os.environ["CARGO_TARGET_DIR"]) / "debug"
+                debug_dir.mkdir(parents=True, exist_ok=True)
+                if os.name == "nt":
+                    import shutil
+                    fw_path = debug_dir / "pqvcs-build-firewall.exe"
+                    true_exe = shutil.which("true")
+                    if not true_exe:
+                        git_exe = shutil.which("git")
+                        if git_exe:
+                            cand = Path(git_exe).resolve().parents[1] / "usr" / "bin" / "true.exe"
+                            if cand.is_file():
+                                true_exe = str(cand)
+                    if true_exe:
+                        shutil.copy2(true_exe, fw_path)
+                    else:
+                        fw_path.write_bytes(b"")
+                else:
+                    fw_path = debug_dir / "pqvcs-build-firewall"
+                    fw_path.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+                    fw_path.chmod(0o755)
+                raise SystemExit(0)
+
             if args and args[0] == "nextest":
                 print("1 passed")
             raise SystemExit(0)
@@ -76,6 +146,7 @@ class CheckPs1WorkerModeMixin:
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["STUB_CARGO_LOG"] = str(log_path)
+            env["CARGO_TARGET_DIR"] = str(self.tmp_root / "worker_target")
             env["RUSTC_WRAPPER"] = ""
             env.pop("CI", None)
             env.pop("ORD_WORKER_CHANGED_FILES_FILE", None)
