@@ -33,11 +33,16 @@ def _parse_kv(text: str) -> dict[str, str]:
     return out
 
 
+from scripts import ci_scope_graph as _ci_scope_graph
 from scripts import prune_gha_target_caches as _prune_gha_target_caches
 
 
 def _load_prune_gha_module():
     return _prune_gha_target_caches
+
+
+def _load_ci_scope_graph_module():
+    return _ci_scope_graph
 
 
 class GhaSccacheProbeAndActionTest(unittest.TestCase):
@@ -286,12 +291,10 @@ cat "{caches_file.as_posix()}"
         self.assertNotIn("cargo nextest archive --archive-file \"$archive_file\" --zstd-level 1 --locked --workspace --lib --tests", check_sh)
 
     def test_lane_cache_hash_is_scoped_to_transitive_crate_closure(self) -> None:
+        graph_mod = _load_ci_scope_graph_module()
+
         def run_hash(repo_dir: Path, lane: str) -> str:
-            res = subprocess.run(
-                [sys.executable, str(GRAPH_HELPER), "--repo-root", str(repo_dir), "--lane-cache-hash", lane],
-                capture_output=True, text=True, check=True,
-            )
-            digest = res.stdout.strip()
+            digest = graph_mod.compute_lane_cache_hash(repo_dir, lane)
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
             return digest
 
@@ -328,6 +331,11 @@ cat "{caches_file.as_posix()}"
                 (crate_dir / "tests" / "it.rs").write_text("#[test] fn t() {}\n", encoding="utf-8")
 
             base_fault, base_no_default = run_hash(ws, "FaultInjection"), run_hash(ws, "NoDefaultBackend")
+            cli_res = subprocess.run(
+                [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ws), "--lane-cache-hash", "FaultInjection"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(cli_res.stdout.strip(), base_fault)
             (ws / "crates" / "pqvcs-unrelated" / "src" / "lib.rs").write_text(
                 "pub fn v() -> u32 { 2 }\n", encoding="utf-8"
             )

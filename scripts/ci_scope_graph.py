@@ -98,7 +98,6 @@ FAIL_CLOSED_PATTERNS = (
     "scripts/ci_scope_graph.py",
     "docs/onramp/format.md",
     ".github/workflows/check.yml",
-    "sidecars/*",
 )
 
 # Binary replay inputs exercised by the E5 lane (docs/m8/test_qualification_cases.py).
@@ -214,6 +213,7 @@ NON_RUST_ALLOWLIST_PATTERNS = (
     "actions/compare-repro-records/*",
     "actions/sign/*",
     "actions/verify-proof/*",
+    "sidecars/sentry-telemetry/*",
 )
 
 # Dependency-only subtrees that Cargo never compiles when a crate is only used

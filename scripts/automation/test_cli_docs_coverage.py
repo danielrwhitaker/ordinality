@@ -48,7 +48,13 @@ class CliDocsCoverageTests(unittest.TestCase):
         cls.mod = load_module()
 
     def test_repo_passes_with_full_coverage(self) -> None:
-        cli_commands, documented, errors = self.mod.check_coverage()
+        (
+            cli_commands,
+            documented,
+            visible_surface,
+            hidden_commands,
+            errors,
+        ) = self.mod.check_coverage_details()
         self.assertEqual(errors, [], f"unexpected coverage errors: {errors}")
         self.assertEqual(len(cli_commands), 48)
         self.assertIn("bisect", cli_commands)
@@ -60,10 +66,6 @@ class CliDocsCoverageTests(unittest.TestCase):
         for cmd in cli_commands:
             self.assertIn(cmd, documented)
 
-        visible_surface, hidden_commands = self.mod.extract_visible_cli_surface(
-            self.mod.CLI_MAIN.read_text(encoding="utf-8"),
-            commands_dir=self.mod.CLI_COMMANDS_DIR,
-        )
         self.assertEqual(len(visible_surface), 46)
         self.assertEqual(hidden_commands, {"hosted", "rehearse"})
         self.assertNotIn("hosted", visible_surface)
@@ -486,6 +488,122 @@ class CliDocsCoverageTests(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("actions/verify-proof/README.md", errors[0])
             self.assertIn("README.md", errors[0])
+
+    def test_strip_rust_comments_fast_path_and_block_fallback(self) -> None:
+        plain = 'const URL: &str = "https://example.com";\nfn main() {}\n'
+        self.assertEqual(self.mod.strip_rust_comments(plain), plain)
+
+        no_comments = "struct Args { pub verbose: bool }\n"
+        self.assertEqual(self.mod.strip_rust_comments(no_comments), no_comments)
+
+        line_comments = (
+            'let url = "https://example.com/a//b"; // trailing comment\n'
+            'let escaped = "quote \\" // still string \\\\"; // real comment\n'
+            "/// doc comment\n"
+            "fn ok() {}\n"
+        )
+        self.assertEqual(
+            self.mod.strip_rust_comments(line_comments),
+            (
+                'let url = "https://example.com/a//b"; \n'
+                'let escaped = "quote \\" // still string \\\\"; \n'
+                "\n"
+                "fn ok() {}\n"
+            ),
+        )
+
+        nested_block = (
+            "enum Command {\n"
+            "    /* outer comment\n"
+            "       /* nested block\n"
+            "          comment */\n"
+            "       still outer */\n"
+            '    /* trailing */ Init, // keep newline\n'
+            '    Status, // "/* not a block"\n'
+            "}\n"
+        )
+        self.assertEqual(
+            self.mod.strip_rust_comments(nested_block),
+            (
+                "enum Command {\n"
+                "    \n"
+                "\n"
+                "\n"
+                "\n"
+                "     Init, \n"
+                "    Status, \n"
+                "}\n"
+            ),
+        )
+
+        block_token_in_string = (
+            'let glob = "crates/*/*.rs"; // trailing\n'
+            "let x = 1;\n"
+        )
+        self.assertEqual(
+            self.mod.strip_rust_comments(block_token_in_string),
+            'let glob = "crates/*/*.rs"; \nlet x = 1;\n',
+        )
+
+    def test_extract_visible_cli_surface_indexes_multi_file_structs_and_enums(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            commands_dir = Path(tmp) / "commands"
+            commands_dir.mkdir()
+
+            main_rs_text = (
+                "enum Command {\n"
+                "    Branch(BranchArgs),\n"
+                "    #[command(subcommand)]\n"
+                "    Git(GitCommand),\n"
+                "    #[command(hide = true)]\n"
+                "    Internal(InternalArgs),\n"
+                "}\n"
+                "enum GitCommand {\n"
+                "    Sync,\n"
+                "    #[command(hide = true)]\n"
+                "    Debug,\n"
+                "}\n"
+            )
+            # Earlier sorted file contains a helper struct with the same name
+            # (without #[command(subcommand)]) and a shadowing GitCommand enum.
+            (commands_dir / "a_helper.rs").write_text(
+                "struct BranchArgs {\n"
+                "    pub dry_run: bool,\n"
+                "}\n"
+                "enum GitCommand {\n"
+                "    WrongShadow,\n"
+                "}\n"
+                "enum BranchCommand {\n"
+                "    List,\n"
+                "    Create,\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # Later sorted file contains the real args struct with #[command(subcommand)]
+            # and a later duplicate BranchCommand enum that must not override a_helper.rs.
+            (commands_dir / "z_branch.rs").write_text(
+                "struct BranchArgs {\n"
+                "    #[command(subcommand)]\n"
+                "    pub command: BranchCommand,\n"
+                "}\n"
+                "enum BranchCommand {\n"
+                "    Shadowed,\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            visible_surface, hidden_commands = self.mod.extract_visible_cli_surface(
+                main_rs_text,
+                commands_dir=commands_dir,
+            )
+            self.assertEqual(hidden_commands, {"internal"})
+            self.assertEqual(
+                visible_surface,
+                {
+                    "branch": ["list", "create"],
+                    "git": ["sync"],
+                },
+            )
 
 
 if __name__ == "__main__":

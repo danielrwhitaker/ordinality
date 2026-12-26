@@ -41,14 +41,32 @@ class WindowsShardWeightsManifestTest(unittest.TestCase):
         self.assertEqual(mod.DEFAULT_SHARD_OVERHEAD_SECS, {"1": 0.0})
 
         module_weights = data.get("module_weights_secs")
+        test_weights = data.get("test_weights_secs")
         self.assertIsInstance(module_weights, dict)
+        self.assertIsInstance(test_weights, dict)
         for key in (
-            "pqvcs-server-sim::m6_export",
-            "pqvcs-server-sim::m6_journey",
-            "pqvcs-server-sim::m6_pilot",
+            "pqvcs-server-sim::sim_kernel::m6_export",
+            "pqvcs-server-sim::sim_kernel::m6_journey",
+            "pqvcs-server-sim::sim_kernel::m6_pilot",
         ):
             self.assertIn(key, module_weights)
             self.assertLess(module_weights[key], 25.0, f"{key} must not retain hardcoded 25.0s phantom weight")
+
+        for phantom_module in ("at15_floor_custody", "at09_group_hwm"):
+            self.assertNotIn(f"pqvcs-server-sim::{phantom_module}", module_weights)
+            for key, secs in module_weights.items():
+                if key.endswith(f"::{phantom_module}"):
+                    self.assertLess(secs, 5.0, f"{key} must not retain phantom 15.0s weight")
+
+        self.assertNotIn("pqvcs-cli::git::import::tests", module_weights)
+        self.assertTrue(
+            any(key.startswith("pqvcs-cli-git::") for key in module_weights),
+            "Extracted crate pqvcs-cli-git must have calibrated module weights",
+        )
+        self.assertTrue(
+            any(key.startswith("pqvcs-cli-git::") for key in test_weights),
+            "Extracted crate pqvcs-cli-git must have calibrated test weights",
+        )
 
         for section in ("module_weights_secs", "test_weights_secs"):
             entries = data.get(section)
