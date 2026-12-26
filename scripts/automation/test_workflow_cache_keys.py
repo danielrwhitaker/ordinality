@@ -845,19 +845,6 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     self.assertNotIn("--max-age-days 1", body)
 
 
-def _extract_check_job_body(
-    test_case: unittest.TestCase, workflow_text: str, job_name: str
-) -> str:
-    match = re.search(
-        rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-        workflow_text,
-        flags=re.MULTILINE | re.DOTALL,
-    )
-    test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
-    assert match is not None
-    return match.group(1)
-
-
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
@@ -866,16 +853,31 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_secondary_fault_build", "windows_secondary_no_default_build",
     }
     target_cache_jobs = (
-        "linux_build", "linux_static", "linux_secondary",
-        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
-        "windows_secondary_fault_build", "windows_secondary_no_default_build",
-        "macos_build", "macos_clippy", "macos_secondary",
+        "linux_build",
+        "linux_static",
+        "linux_secondary",
+        "windows_build",
+        "windows_static",
+        "windows_e5",
+        "windows_pr_core",
+        "windows_secondary_fault_build",
+        "windows_secondary_no_default_build",
+        "macos_build",
+        "macos_clippy",
+        "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
+            match = re.search(
+                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                check_text,
+                flags=re.MULTILINE | re.DOTALL,
+            )
+            test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
+            assert match is not None
             step_match = re.search(
                 r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)",
-                _extract_check_job_body(test_case, check_text, job_name),
+                match.group(1),
                 flags=re.MULTILINE,
             )
             test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
@@ -899,27 +901,16 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
                 )
 
     bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
-    bencher_step = re.search(
-        r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)",
-        bencher_text,
-        flags=re.MULTILINE,
-    )
+    bencher_step = re.search(r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)", bencher_text, flags=re.MULTILINE)
     test_case.assertIsNotNone(bencher_step, "missing mtime restore step in bencher.yml")
     assert bencher_step is not None
-    test_case.assertIn(
-        "if: steps.target_cache.outputs.cache-matched-key != ''",
-        bencher_step.group(1),
-    )
-    test_case.assertIn(
-        "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
-        bencher_step.group(1),
-    )
+    test_case.assertIn("if: steps.target_cache.outputs.cache-matched-key != ''", bencher_step.group(1))
+    test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", bencher_step.group(1))
 
 
-def assert_secondary_jobs_restore_cargo_nextest_cache(
-    test_case: unittest.TestCase,
-) -> None:
-    workflow_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCase) -> None:
+    check_path = ROOT / ".github" / "workflows" / "check.yml"
+    workflow_text = check_path.read_text(encoding="utf-8")
     expected_restore_step = (
         "      - name: Restore cargo-nextest cache\n"
         "        if: runner.environment == 'github-hosted'\n"
@@ -929,20 +920,23 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
         "      - name: Check preinstalled cargo-nextest\n"
     )
-    for job_name in (
-        "linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build",
-    ):
+    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
         with test_case.subTest(nextest_restore_job=job_name):
-            body = _extract_check_job_body(test_case, workflow_text, job_name)
+            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
+            test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
+            assert match is not None
+            body = match.group(1)
             test_case.assertIn(expected_restore_step, body)
             test_case.assertNotIn("- name: Cache cargo-nextest", body)
 
 
-def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
-    test_case: unittest.TestCase,
-) -> None:
-    workflow_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    body = _extract_check_job_body(test_case, workflow_text, "macos_build")
+def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(test_case: unittest.TestCase) -> None:
+    check_path = ROOT / ".github" / "workflows" / "check.yml"
+    workflow_text = check_path.read_text(encoding="utf-8")
+    match = re.search(r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
+    test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
+    assert match is not None
+    body = match.group(1)
 
     expected_block = (
         "      - name: Restore cargo-nextest cache\n"
