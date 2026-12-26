@@ -339,10 +339,15 @@ class CheckPs1ActiveUnitsTest(
             for line in log_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        self.assertEqual(len(invocations), 1, invocations)
+        self.assertEqual(len(invocations), 2, invocations)
         self.assertEqual(invocations[0][:2], ["nextest", "archive"])
         self.assertIn("--zstd-level", invocations[0])
         self.assertEqual(invocations[0][invocations[0].index("--zstd-level") + 1], "1")
+        self.assertEqual(
+            invocations[1][:4],
+            ["build", "--locked", "-p", "pqvcs-e5-test-adapter"],
+        )
+        self.assertNotIn("--message-format=json", invocations[1])
 
 
 def _parse_combined_default_filter(toml_text: str) -> set[tuple[str, str]]:

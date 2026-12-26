@@ -16,7 +16,7 @@ SCOPE_SCRIPT = ROOT / "scripts" / "ci-scope.sh"
 BASH = shutil.which("bash") or "bash"
 
 
-def _write_stub_binary(bin_dir: Path, name: str, python_body: str) -> None:
+def _write_stub_binary(bin_dir: Path, name: str, python_body: str) -> Path:
     impl_path = bin_dir / f"{name}_stub.py"
     impl_path.write_text(python_body, encoding="utf-8")
     if os.name == "nt":
@@ -32,6 +32,7 @@ def _write_stub_binary(bin_dir: Path, name: str, python_body: str) -> None:
             encoding="utf-8",
         )
         wrapper.chmod(0o755)
+    return wrapper
 
 
 def _git(repo: Path, *args: str) -> str:
