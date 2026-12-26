@@ -563,7 +563,7 @@
               <div class="kv-table" id="proof-detail-meta"></div>
 
               <!-- Fault & Tamper Simulator Toolbar -->
-              <div class="card-section fault-simulator-bar" id="proof-fault-simulator" aria-label="Fault and Tamper Simulator">
+              <section class="card-section fault-simulator-bar" id="proof-fault-simulator" aria-label="Fault and Tamper Simulator">
                 <div class="fault-simulator-head">
                   <h3 class="section-label">FAULT SIMULATOR</h3>
                   <button type="button" class="link-btn" id="reset-faults-btn">Reset</button>
@@ -574,17 +574,17 @@
                   <button type="button" class="fault-chip" data-fault="scope" aria-pressed="false">Out-of-scope path</button>
                   <button type="button" class="fault-chip" data-fault="parent" aria-pressed="false">Missing parent object</button>
                 </div>
-              </div>
+              </section>
 
               <!-- Live Warrant Scope Path Tester -->
-              <div class="card-section warrant-tester-bar" id="warrant-scope-tester" aria-label="Warrant Scope Path Tester">
+              <section class="card-section warrant-tester-bar" id="warrant-scope-tester" aria-label="Warrant Scope Path Tester">
                 <div class="warrant-tester-row">
                   <label class="section-label" for="scope-path-input">WARRANT SCOPE TESTER</label>
                   <input type="text" class="warrant-input" id="scope-path-input" placeholder="e.g. src/auth/token.rs" aria-label="Test file path against warrant scope">
                   <button type="button" class="btn btn-sm" id="test-path-btn">Test Path</button>
                 </div>
                 <div class="warrant-result" id="scope-test-result"></div>
-              </div>
+              </section>
 
               <!-- Verification Checklist -->
               <div class="card-section">
@@ -998,7 +998,7 @@
           </div>
 
           <!-- Bottom CLI JSON Output Strip -->
-          <div class="rehearsal-cli-strip" aria-label="Rehearsal CLI JSON Output">
+          <section class="rehearsal-cli-strip" aria-label="Rehearsal CLI JSON Output">
             <div class="cli-strip-head">
               <div class="file-header-left">
                 <h2 class="section-label">CLI COMMAND OUTPUT</h2>
@@ -1006,8 +1006,8 @@
               </div>
               <span class="mono badge badge-ok">exit 0</span>
             </div>
-            <pre class="cli-strip-json" id="rehearsal-cli-json" tabindex="0" aria-label="Rehearsal JSON output"></pre>
-          </div>
+            <pre class="cli-strip-json" id="rehearsal-cli-json" tabindex="0" role="region" aria-label="Rehearsal JSON output"></pre>
+          </section>
         </div>
       </section>
 

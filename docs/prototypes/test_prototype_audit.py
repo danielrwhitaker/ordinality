@@ -33,6 +33,10 @@ from docs.prototypes.prototype_audit import (
     run_audit,
     validate_ord_command,
 )
+from docs.prototypes.prototype_audit_a11y import (
+    audit_html_prohibited_generic_aria,
+    audit_js_prohibited_generic_aria,
+)
 
 
 class PrototypeAuditTest(unittest.TestCase):
@@ -607,6 +611,86 @@ class PrototypeAuditTest(unittest.TestCase):
             html = (PROTOTYPES_DIR / non_sticky_page).read_text(encoding="utf-8")
             self.assertIn('<html lang="en">', html)
             self.assertNotIn("has-sticky-header", html)
+
+    def test_prohibited_generic_aria_allows_valid_landmarks_and_explicit_roles(self) -> None:
+        valid_html = (
+            '<section id="proof-fault-simulator" aria-label="Fault and Tamper Simulator"></section>\n'
+            '<nav aria-label="Primary"><a href="#main-content">Home</a></nav>\n'
+            '<aside aria-labelledby="panel-title"><h2 id="panel-title">Details</h2></aside>\n'
+            '<pre id="rehearsal-cli-json" tabindex="0" role="region" aria-label="Rehearsal JSON output"></pre>\n'
+            '<div role="group" aria-label="Filters"></div>\n'
+            '<div role="tabpanel" aria-labelledby="tab-1"></div>\n'
+            '<span role="img" aria-label="Verified">ok</span>\n'
+            '<span class="diff-marker-base"><span class="sr-only">Changed base line </span>'
+            '<span aria-hidden="true">~</span></span>\n'
+        )
+        self.assertEqual(audit_html_prohibited_generic_aria("Valid.html", valid_html), [])
+
+        valid_js = (
+            "var a = '<div class=\"diff-code\" tabindex=\"0\" role=\"region\" aria-label=\"' + lbl + '\"></div>';\n"
+            "var b = `<pre tabindex=\"0\" role=\"region\" aria-label=\"${title}\"></pre>`;\n"
+            "var c = '<span class=\"diff-marker-base\"><span class=\"sr-only\">Changed base line </span>"
+            "<span aria-hidden=\"true\">~</span></span>';\n"
+        )
+        self.assertEqual(audit_js_prohibited_generic_aria("valid.js", valid_js), [])
+
+    def test_prohibited_generic_aria_rejects_html_and_js_regressions(self) -> None:
+        bad_html = (
+            '<div aria-label="Unroled container"></div>\n'
+            '<span aria-labelledby="heading-1">~</span>\n'
+            '<pre tabindex="0" role="" aria-label="Empty role"></pre>\n'
+            '<p role="generic" aria-label="Generic role"></p>\n'
+            '<code role="none" aria-label="None role">ord</code>\n'
+            '<div role="presentation" aria-labelledby="h2"></div>\n'
+        )
+        html_errors = audit_html_prohibited_generic_aria("Bad.html", bad_html)
+        self.assertEqual(len(html_errors), 6, html_errors)
+        self.assertIn("Bad.html:1: generic <div> uses aria-label with no explicit role", html_errors[0])
+        self.assertIn("Bad.html:2: generic <span> uses aria-labelledby with no explicit role", html_errors[1])
+        self.assertIn('Bad.html:3: generic <pre> uses aria-label with role=""', html_errors[2])
+        self.assertIn('Bad.html:4: generic <p> uses aria-label with role="generic"', html_errors[3])
+        self.assertIn('Bad.html:5: generic <code> uses aria-label with role="none"', html_errors[4])
+        self.assertIn(
+            'Bad.html:6: generic <div> uses aria-labelledby with role="presentation"',
+            html_errors[5],
+        )
+
+        bad_js = (
+            "var line1 = '<span class=\"diff-marker-base\" aria-label=\"Changed base line\">~</span>';\n"
+            "var line2 = '<div class=\"panel\" ' +\n"
+            "  'aria-labelledby=\"panel-head\"></div>';\n"
+            "var line4 = `<pre role=\"presentation\" aria-label=\"${out}\"></pre>`;\n"
+            "var line5 = '<p role=\"generic\" aria-label=\"Note\"></p>';\n"
+            "var line6 = '<code role=\"\" aria-label=\"Snippet\"></code>';\n"
+        )
+        js_errors = audit_js_prohibited_generic_aria("bad.js", bad_js)
+        self.assertEqual(len(js_errors), 5, js_errors)
+        self.assertIn("bad.js:1: generic <span> uses aria-label with no explicit role", js_errors[0])
+        self.assertIn("bad.js:2: generic <div> uses aria-labelledby with no explicit role", js_errors[1])
+        self.assertIn('bad.js:4: generic <pre> uses aria-label with role="presentation"', js_errors[2])
+        self.assertIn('bad.js:5: generic <p> uses aria-label with role="generic"', js_errors[3])
+        self.assertIn('bad.js:6: generic <code> uses aria-label with role=""', js_errors[4])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            (tmp_path / "Sample.html").write_text(bad_html, encoding="utf-8")
+            (tmp_path / "sample.js").write_text(bad_js, encoding="utf-8")
+            dir_errors = audit_prototype_html_a11y(tmp_path)
+            self.assertEqual(len(dir_errors), 11, dir_errors)
+
+        core_errors = audit_core_suite_structure(
+            '<!DOCTYPE html><html lang="en"><body>'
+            '<a class="skip-link" href="#main-content">Skip</a>'
+            '<main id="main-content" tabindex="-1">'
+            '<section class="view-panel" data-view-panel="demo"><h1>Title</h1>'
+            '<div aria-label="Bad panel"></div>'
+            "</section></main></body></html>",
+            "function switchView(n) { document.title = n; }\n"
+            "var x = '<span aria-label=\"Bad span\">~</span>';\n",
+        )
+        self.assertEqual(len(core_errors), 2, core_errors)
+        self.assertTrue(any("index.html:1: generic <div>" in err for err in core_errors))
+        self.assertTrue(any("app.js:2: generic <span>" in err for err in core_errors))
 
 
 if __name__ == "__main__":
