@@ -373,8 +373,9 @@ def run_verification(screenshots_dir: Path | None) -> None:
                 screenshots_dir.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(screenshots_dir / "home-workbench-default.png"), full_page=False)
 
-            # 1b. Keyboard Tab navigation reaches every topbar control with a 2px #2151DA focus ring
+            # 1b. Keyboard Tab navigation reaches the skip link and every topbar control with a 2px #2151DA focus ring
             expected_topbar = [
+                ("a.skip-link", "Skip to main content link"),
                 ("a.wordmark", "Ordinality wordmark link"),
                 ("#repo-selector", "Repository selector"),
                 ("#command-palette-input", "Command palette input"),
