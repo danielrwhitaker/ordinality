@@ -1425,6 +1425,7 @@ textarea.hunk-card-editor:focus-visible {
 }
 
 .tree-hash {
+  display: block;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink);
@@ -1434,6 +1435,7 @@ textarea.hunk-card-editor:focus-visible {
 }
 
 .tree-ref {
+  display: block;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-muted);
