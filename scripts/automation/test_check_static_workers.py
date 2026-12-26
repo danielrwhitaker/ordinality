@@ -901,10 +901,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 
@@ -914,13 +911,10 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         m8_log = self.tmp_root / "m8-replay.log"
 
         # Fail immediately if `cargo` is invoked at all during archive-based E5.
-        cargo_fail = bin_dir / "cargo"
-        cargo_fail.write_text("#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n", encoding="utf-8")
-        cargo_fail.chmod(0o755)
-
-        nextest_stub = bin_dir / "cargo-nextest"
-        nextest_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nextest_stub.chmod(0o755)
+        for name, body in (("cargo", "echo 'unexpected cargo call' >&2\nexit 99\n"), ("cargo-nextest", "exit 0\n")):
+            stub = bin_dir / name
+            stub.write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+            stub.chmod(0o755)
 
         adapter_bin = self.tmp_root / "pqvcs-e5-test-adapter"
         adapter_bin.write_text(
@@ -962,12 +956,14 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         )
         python_stub.chmod(0o755)
 
-        env = os.environ.copy()
-        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
-        env["CI"] = "true"
-        env["PQVCS_E5_TEST_ADAPTER_BIN"] = str(adapter_bin)
-        env["E5_ADAPTER_LOG"] = str(adapter_log)
-        env["M8_REPLAY_LOG"] = str(m8_log)
+        env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "CI": "true",
+            "PQVCS_E5_TEST_ADAPTER_BIN": str(adapter_bin),
+            "E5_ADAPTER_LOG": str(adapter_log),
+            "M8_REPLAY_LOG": str(m8_log),
+        }
         env.pop("ORD_M8_REPLAY_BIN", None)
 
         proc = subprocess.run(
@@ -982,12 +978,9 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertNotIn("==> cargo test --doc", proc.stdout)
 
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
-        self.assertIn("--profile", adapter_args)
-        self.assertIn("ci", adapter_args)
-        self.assertIn("--e5-only", adapter_args)
-        self.assertIn("--archive-file", adapter_args)
+        for expected_arg in ("--profile", "ci", "--e5-only", "--archive-file", "--extract-to"):
+            self.assertIn(expected_arg, adapter_args)
         self.assertEqual(adapter_args[adapter_args.index("--archive-file") + 1], str(archive_file))
-        self.assertIn("--extract-to", adapter_args)
         extract_dir = adapter_args[adapter_args.index("--extract-to") + 1]
 
         m8_record = m8_log.read_text(encoding="utf-8").strip()
