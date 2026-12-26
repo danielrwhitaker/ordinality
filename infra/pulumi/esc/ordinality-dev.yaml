@@ -4,6 +4,7 @@ values:
     SPANNERCG_PROJECT: "ordinality-spannercg"
     SPANNERCG_INSTANCE: "spannercg-free"
     SPANNERCG_REPO_ID: "Ordinality-Labs/ordinality"
+    SPANNERCG_API_URL: "https://spannercg.example/v1/status"
     SPANNERCG_IGNORE_FILE: ".spannercgignore"
   pulumiConfig:
     gcp:project: "ordinality-spannercg"
