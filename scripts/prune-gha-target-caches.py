@@ -5,13 +5,13 @@ Queries the GitHub Actions Caches API via `gh api`, groups managed entries on
 the target git ref (default: `refs/heads/main`) across managed cache families:
   - `rust-target-<lane>-<os>-<arch>-*`
   - `v0-rust-<prefix>-<os>[-<arch>]-*` (`cargo-registry`, `shard`, `codeql`, `bench`)
+  - `cargo-registry-packed-<os>-<arch>-*`
   - `codeql-rust-target-<os>-<arch>-*`
   - `action-build`: `ord-verify-proof-build-<os>-<arch>-*`, `pqvcs-sign-build-<os>-<arch>-*`,
     and `pqvcs-build-firewall-<os>-<arch>-*`
   - `cargo-deny-advisory-db-<os>-<arch>-*`
   - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
     `sentry-sidecar-cargo-registry-<os>-<arch>-*`
-  - `cargo-registry-packed-<os>-<arch>-*`
   - `aws-lc-prefix-[v<N>-]<os>-<arch>-*`
   - `sccache-gha-<os>-<arch>-*` (age-only expiration)
 
@@ -52,6 +52,7 @@ V0_RUST_KEY_RE = re.compile(
     r"^(v0-rust-.+?-(?:Linux|Windows|macOS)(?:-(?:X64|X86|ARM64|ARM))?)-",
     re.IGNORECASE,
 )
+CARGO_REGISTRY_PACKED_KEY_RE = re.compile(r"^(cargo-registry-packed-[^-]+-[^-]+)-")
 CODEQL_TARGET_KEY_RE = re.compile(r"^(codeql-rust-target-[^-]+-[^-]+)-")
 ACTION_BUILD_KEY_RE = re.compile(
     r"^((?:ord-verify-proof-build|pqvcs-sign-build|pqvcs-build-firewall)-[^-]+-[^-]+)-"
@@ -60,7 +61,6 @@ ADVISORY_DB_KEY_RE = re.compile(r"^(cargo-deny-advisory-db-[^-]+-[^-]+)-")
 SENTRY_SIDECAR_KEY_RE = re.compile(
     r"^(sentry-sidecar-(?:target|cargo-registry)-[^-]+-[^-]+)-"
 )
-CARGO_REGISTRY_PACKED_KEY_RE = re.compile(r"^(cargo-registry-packed-[^-]+-[^-]+)-")
 AWS_LC_PREFIX_KEY_RE = re.compile(
     r"^aws-lc-prefix-(?:v\d+-)?((?:Linux|Windows|macOS)-[^-]+)-",
     re.IGNORECASE,
@@ -75,11 +75,11 @@ AGE_ONLY_FAMILIES = frozenset({"sccache-gha"})
 FAMILY_ORDER = (
     "rust-target",
     "v0-rust",
+    "cargo-registry-packed",
     "codeql-rust-target",
     "action-build",
     "cargo-deny-advisory-db",
     "sentry-sidecar",
-    "cargo-registry-packed",
     "aws-lc-prefix",
     "sccache-gha",
     "stale-pr",
@@ -127,6 +127,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith("v0-rust-"):
         match = V0_RUST_KEY_RE.match(cache_key)
         return ("v0-rust", match.group(1)) if match else None
+    if cache_key.startswith("cargo-registry-packed-"):
+        match = CARGO_REGISTRY_PACKED_KEY_RE.match(cache_key)
+        return ("cargo-registry-packed", match.group(1)) if match else None
     if cache_key.startswith("codeql-rust-target-"):
         match = CODEQL_TARGET_KEY_RE.match(cache_key)
         return ("codeql-rust-target", match.group(1)) if match else None
@@ -139,9 +142,6 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
         match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
         return ("sentry-sidecar", match.group(1)) if match else None
-    if cache_key.startswith("cargo-registry-packed-"):
-        match = CARGO_REGISTRY_PACKED_KEY_RE.match(cache_key)
-        return ("cargo-registry-packed", match.group(1)) if match else None
     if cache_key.startswith("aws-lc-prefix-"):
         match = AWS_LC_PREFIX_KEY_RE.match(cache_key)
         return ("aws-lc-prefix", f"aws-lc-prefix-{match.group(1)}") if match else None
@@ -488,11 +488,11 @@ def _delete_cache_result(repo: str, cache_id: int) -> tuple[bool, str, str | Non
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Delete superseded or stale rust-target-*, v0-rust-*, codeql-rust-target-*, "
-            "ord-verify-proof-build-*, pqvcs-sign-build-*, pqvcs-build-firewall-*, "
-            "cargo-deny-advisory-db-*, sentry-sidecar-target-*, sentry-sidecar-cargo-registry-*, "
-            "cargo-registry-packed-*, aws-lc-prefix-*, and sccache-gha-* GitHub Actions caches "
-            "on main, plus all caches on stale PR refs."
+            "Delete superseded or stale rust-target-*, v0-rust-*, cargo-registry-packed-*, "
+            "codeql-rust-target-*, ord-verify-proof-build-*, pqvcs-sign-build-*, "
+            "pqvcs-build-firewall-*, cargo-deny-advisory-db-*, sentry-sidecar-target-*, "
+            "sentry-sidecar-cargo-registry-*, aws-lc-prefix-*, and sccache-gha-* GitHub Actions "
+            "caches on main, plus all caches on stale PR refs."
         )
     )
     parser.add_argument(
