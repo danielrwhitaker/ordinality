@@ -899,8 +899,13 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         if tok in bool_flags:
             ns[bool_flags[tok]] = True
             idx += 1
-        elif "=" in tok and tok.startswith("--"):
-            flag, raw_val = tok.split("=", 1)
+        elif tok in val_flags or ("=" in tok and tok.startswith("--")):
+            if "=" in tok and tok.startswith("--"):
+                flag, raw_val, step = *tok.split("=", 1), 1
+            elif idx + 1 < len(rest):
+                flag, raw_val, step = tok, rest[idx + 1], 2
+            else:
+                return None
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -908,16 +913,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
                 ns[dest] = conv(raw_val)
             except ValueError:
                 return None
-            idx += 1
-        elif tok in val_flags:
-            if idx + 1 >= len(rest):
-                return None
-            dest, conv = val_flags[tok]
-            try:
-                ns[dest] = conv(rest[idx + 1])
-            except ValueError:
-                return None
-            idx += 2
+            idx += step
         elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
             ns[pos_key] = Path(tok)
             idx += 1
@@ -955,10 +951,7 @@ def _parse_args_argparse(argv: list[str] | None) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    args = _fast_parse_args(raw_argv)
-    if args is None:
-        args = _parse_args_argparse(raw_argv)
-
+    args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
     if args.command == "check":
         errors = run_offline_check(args.repo_root.resolve())
         if errors:
@@ -967,12 +960,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print("OK: workspace crates, context docs, and snapshot schema checks passed.")
         return 0
-
     if args.command == "workspace-map":
-        return _import_workspace_map().run_workspace_map_cli(
-            args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates
-        )
-
+        return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
     if args.command == "build":
         import json
 
@@ -987,28 +976,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         rendered = (json.dumps(payload, separators=(",", ":")) if args.compact else json.dumps(payload, indent=2)) + "\n"
-        if args.output is not None:
-            args.output.write_text(rendered, encoding="utf-8")
-        else:
-            sys.stdout.write(rendered)
+        args.output.write_text(rendered, encoding="utf-8") if args.output is not None else sys.stdout.write(rendered)
         return 0
-
     if args.command == "validate":
         import json
 
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
-        errors = validate_snapshot(
-            payload, repo_root=repo_root,
-            require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-        )
+        errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
         if errors:
             for err in errors:
                 print(f"error: {err}", file=sys.stderr)
             return 1
         print("OK: snapshot payload is valid.")
         return 0
-
     return 2
 
 
