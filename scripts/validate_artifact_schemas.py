@@ -12,7 +12,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 DRAFT_2020_12_SCHEMA_URI = "https://json-schema.org/draft/2020-12/schema"
 
@@ -464,22 +464,149 @@ def validate_instance(
     return errors
 
 
+SchemaCache = dict[Path, tuple[Any | None, list[str]]]
+
+
+def _load_validated_schema(
+    schema_path: Path, cache: SchemaCache
+) -> tuple[Any | None, list[str]]:
+    resolved = schema_path.resolve()
+    cached = cache.get(resolved)
+    if cached is not None:
+        return cached
+
+    try:
+        schema = load_json_strict(schema_path)
+    except (OSError, SchemaError, json.JSONDecodeError) as exc:
+        result: tuple[Any | None, list[str]] = (
+            None,
+            [f"schema load error ({schema_path}): {exc}"],
+        )
+        cache[resolved] = result
+        return result
+
+    meta_errors = validate_metaschema(schema, source=str(schema_path))
+    if meta_errors:
+        result = (None, [f"metaschema error: {err}" for err in meta_errors])
+        cache[resolved] = result
+        return result
+
+    result = (schema, [])
+    cache[resolved] = result
+    return result
+
+
+def process_batch_line(raw_line: str, schema_cache: SchemaCache) -> dict[str, Any]:
+    """Validate a single JSON-lines batch request and return a result object."""
+    try:
+        req = loads_json_strict(raw_line)
+    except (SchemaError, json.JSONDecodeError) as exc:
+        return {"ok": False, "errors": [f"request parse error: {exc}"]}
+
+    if not isinstance(req, dict):
+        return {"ok": False, "errors": ["batch request must be a JSON object"]}
+
+    schema_raw = req.get("schema")
+    if not isinstance(schema_raw, str) or not schema_raw:
+        return {
+            "ok": False,
+            "errors": ["batch request 'schema' must be a non-empty string"],
+        }
+
+    has_path = "instance_path" in req
+    has_inline = "instance" in req
+    if has_path and has_inline:
+        return {
+            "ok": False,
+            "errors": [
+                "batch request must specify exactly one of 'instance_path' or 'instance'"
+            ],
+        }
+    if not has_path and not has_inline:
+        return {
+            "ok": False,
+            "errors": [
+                "batch request must specify either 'instance_path' or 'instance'"
+            ],
+        }
+
+    if has_path:
+        instance_path_raw = req["instance_path"]
+        if not isinstance(instance_path_raw, str) or not instance_path_raw:
+            return {
+                "ok": False,
+                "errors": ["batch request 'instance_path' must be a non-empty string"],
+            }
+
+    schema, schema_errors = _load_validated_schema(Path(schema_raw), schema_cache)
+    if schema_errors:
+        return {"ok": False, "errors": schema_errors}
+
+    if has_path:
+        instance_path = Path(req["instance_path"])
+        try:
+            instance = load_json_strict(instance_path)
+        except (OSError, SchemaError, json.JSONDecodeError) as exc:
+            return {
+                "ok": False,
+                "errors": [f"instance load error ({instance_path}): {exc}"],
+            }
+    else:
+        instance = req["instance"]
+
+    try:
+        errors = validate_instance(instance, schema)
+    except SchemaError as exc:
+        return {"ok": False, "errors": [f"validation error: {exc}"]}
+
+    if errors:
+        return {"ok": False, "errors": [f"validation error: {err}" for err in errors]}
+    return {"ok": True, "errors": []}
+
+
+def run_batch(stdin: TextIO, stdout: TextIO) -> int:
+    """Process newline-delimited JSON validation requests from stdin to stdout."""
+    schema_cache: SchemaCache = {}
+    for raw_line in stdin:
+        if not raw_line.strip():
+            continue
+        result = process_batch_line(raw_line, schema_cache)
+        stdout.write(json.dumps(result) + "\n")
+        stdout.flush()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Validate a JSON document against a Draft 2020-12 JSON Schema offline."
     )
     parser.add_argument(
+        "--batch",
+        action="store_true",
+        help="Read newline-delimited JSON validation requests from stdin and emit JSON result lines to stdout.",
+    )
+    parser.add_argument(
         "--schema",
-        required=True,
         type=Path,
+        default=None,
         help="Path to the Draft 2020-12 JSON Schema file.",
     )
     parser.add_argument(
         "instance",
+        nargs="?",
         type=Path,
+        default=None,
         help="Path to the JSON instance file to validate.",
     )
     args = parser.parse_args(argv)
+
+    if args.batch:
+        if args.schema is not None or args.instance is not None:
+            parser.error("--batch cannot be combined with --schema or instance")
+        return run_batch(sys.stdin, sys.stdout)
+
+    if args.schema is None or args.instance is None:
+        parser.error("--schema and instance are required unless --batch is specified")
 
     try:
         schema = load_json_strict(args.schema)
