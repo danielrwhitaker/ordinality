@@ -134,7 +134,6 @@ if ($TestListJson -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
 if ($TestListJson -ne "" -and $CiLane -ne "") {
     throw "-TestListJson cannot be combined with -CiLane $CiLane."
 }
-if ($TestListJson -ne "" -and $CiPrCore) { throw "-TestListJson cannot be combined with -CiPrCore." }
 if ($TestListJson -ne "" -and -not [IO.Path]::IsPathRooted($TestListJson)) {
     $TestListJson = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $TestListJson))
 }
