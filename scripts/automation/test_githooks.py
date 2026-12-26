@@ -13,6 +13,7 @@ try:
     from scripts.automation.githooks_parallel_test import ParallelPreCommitHooksMixin
     from scripts.automation.githooks_test_support import (
         assert_shared_deps_metadata,
+        cargo_stub_script,
         cleanup_template_cache as _cleanup_template_cache,
         copy_hook_support_into,
         get_template_fixture,
@@ -27,6 +28,7 @@ except ModuleNotFoundError:
     from githooks_parallel_test import ParallelPreCommitHooksMixin
     from githooks_test_support import (
         assert_shared_deps_metadata,
+        cargo_stub_script,
         cleanup_template_cache as _cleanup_template_cache,
         copy_hook_support_into,
         get_template_fixture,
@@ -102,10 +104,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
     def make_cargo_stubs(self, include_rustfmt=True):
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir(exist_ok=True)
-        write_executable(
-            bin_dir / "cargo",
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
-        )
+        write_executable(bin_dir / "cargo", cargo_stub_script())
         write_executable(bin_dir / "cargo-deny", "#!/bin/sh\nexit 0\n")
         if include_rustfmt:
             write_executable(
@@ -1420,10 +1419,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             no_rustfmt_bin / "python3",
             f'#!/bin/sh\nexec "{shell_path(sys.executable)}" "$@"\n',
         )
-        write_executable(
-            no_rustfmt_bin / "cargo",
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
-        )
+        write_executable(no_rustfmt_bin / "cargo", cargo_stub_script())
         write_executable(no_rustfmt_bin / "cargo-deny", "#!/bin/sh\nexit 0\n")
         env_no_rustfmt = os.environ.copy()
         env_no_rustfmt["PATH"] = str(no_rustfmt_bin)
@@ -1660,16 +1656,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
     def test_policy_only_edits_run_firewall_and_deny_without_fmt_clippy_or_check_sh(self):
         base_sha = self.init_hook_repo()
         bin_dir = self.make_cargo_stubs()
-        write_executable(
-            bin_dir / "cargo",
-            "#!/bin/sh\n"
-            "if [ -n \"${GIT_DIR:-}\" ] || [ -n \"${GIT_WORK_TREE:-}\" ] || [ -n \"${GIT_INDEX_FILE:-}\" ]; then\n"
-            "  printf 'git environment leaked into cargo\\n' >&2\n"
-            "  exit 98\n"
-            "fi\n"
-            "printf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\n"
-            "exit 0\n",
-        )
+        write_executable(bin_dir / "cargo", cargo_stub_script(check_git_env=True))
         write_executable(
             bin_dir / "pwsh",
             "#!/bin/sh\nprintf 'ran\\n' >> \"$HOOK_TEST_CHECK_LOG\"\nexit 0\n",
@@ -2210,15 +2197,11 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         static_log_dir = self.tmp_root / "worker_static_logs"
         write_executable(
             bin_dir / "cargo",
-            f"#!/usr/bin/env bash\n"
-            f"if [ \"${{1:-}}\" = \"metadata\" ]; then\n"
-            f"  exec \"{shell_path(real_cargo)}\" \"$@\"\n"
-            f"fi\n"
-            f"printf '%s\\n' \"$*\" >> \"$WORKER_TEST_CARGO_LOG\"\n"
-            f"if [ \"${{1:-}}\" = \"nextest\" ]; then\n"
-            f"  printf '1 passed\\n'\n"
-            f"fi\n"
-            f"exit 0\n",
+            cargo_stub_script(
+                log_env="WORKER_TEST_CARGO_LOG",
+                real_cargo_metadata=real_cargo,
+                nextest_ok=True,
+            ),
         )
         write_executable(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
         write_executable(
@@ -2249,6 +2232,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["WORKER_TEST_CARGO_LOG"] = str(cargo_log)
+            env["CARGO_TARGET_DIR"] = str(self.tmp_root / "worker_target")
             env.pop("WORKER_TEST_STATIC_LOG_DIR", None)
             if stub_static:
                 static_log_dir.mkdir(parents=True, exist_ok=True)
