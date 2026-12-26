@@ -4,7 +4,7 @@ use pqvcs_kernel::error::DecodeError;
 use pqvcs_kernel::record::delegation::{DelegationRecord, DelegationScope};
 use pqvcs_kernel::record::{ActionType, SignedHeader};
 
-use crate::unit::test_helpers::strict_header;
+use crate::test_helpers::strict_header;
 use pqvcs_kernel::crypto::{Profile, SigAlgorithm};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::Payload;
