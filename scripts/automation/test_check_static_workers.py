@@ -88,21 +88,9 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
             ci_static_block,
         )
         self.assertTrue(launched, "expected background steps in --ci-static")
-        self.assertEqual(
-            len(launched),
-            len(set(launched)),
-            f"duplicate launched step prefixes in --ci-static: {launched}",
-        )
-        self.assertEqual(
-            len(flushed),
-            len(set(flushed)),
-            f"duplicate flushed step prefixes in --ci-static: {flushed}",
-        )
-        self.assertEqual(
-            set(launched),
-            set(flushed),
-            "every launched --ci-static step must be paired with a flush_bg_step",
-        )
+        self.assertEqual(len(launched), len(set(launched)), f"duplicate launched step prefixes in --ci-static: {launched}")
+        self.assertEqual(len(flushed), len(set(flushed)), f"duplicate flushed step prefixes in --ci-static: {flushed}")
+        self.assertEqual(set(launched), set(flushed), "every launched --ci-static step must be paired with a flush_bg_step")
 
     def test_check_sh_local_path_retains_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")
@@ -184,17 +172,17 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
         block = _extract_block(
             CHECK_SH.read_text(encoding="utf-8"),
             'local_static_tmp="$(mktemp -d "${local_static_tmp_base%/}/ord-local-static-XXXXXX")"',
-            "cleanup_local_static\ntrap - EXIT INT TERM",
+            'if [[ "$local_fg_rc" -ne 0 ]]; then',
         )
         launched = re.findall(r'bg_pool_launch\s+"[^"]+"\s+"\$local_static_tmp/([a-z0-9_]+)"', block)
         flushed = re.findall(r'flush_bg_step\s+"[^"]+"\s+"\$local_static_tmp/([a-z0-9_]+)"', block)
         self.assertEqual(set(launched), set(flushed))
         self.assertTrue({"fmt", "legacy_names", "no_path_attrs", "file_size_ratchet", "wildcard_reexports"}.issubset(launched))
         self.assertIn("PYTHONDONTWRITEBYTECODE=1", block)
+        self.assertIn('--verify-parity --parity-receipt "$local_static_fmt_receipt"', block)
 
     def test_check_ps1_record_cargo_json_units_and_local_overlap_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
-
         record_block = _extract_block(
             text,
             "    function Record-CargoJsonUnits(",

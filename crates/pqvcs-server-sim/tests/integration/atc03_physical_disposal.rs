@@ -3,11 +3,6 @@
 //! Keys, hashes and signatures in this fixture are deterministic test artifacts
 //! generated in memory; they are not cryptographic evidence or secret material.
 
-use crate::common::closure_backup::HASHER;
-use crate::common::tombstones::{
-    authorization, digest, pins, redaction_payload, row, successor, successor_with_rows,
-    tombstone_path, TOMBSTONE_GENERATION,
-};
 use pqvcs_server_error::error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_foundation::storage::StorageObjectMetadata;
@@ -20,6 +15,11 @@ use pqvcs_server_hosted::physical_disposal::{
 };
 use pqvcs_server_hosted::tombstones::{SyncedTombstone, TombstoneStore};
 use pqvcs_server_sim::{CrashPlan, SimFs, SimStorageFs, SimStorageOperation};
+use pqvcs_server_sim_test_support::closure_backup::HASHER;
+use pqvcs_server_sim_test_support::tombstones::{
+    authorization, digest, pins, redaction_payload, row, successor, successor_with_rows,
+    tombstone_path, TOMBSTONE_GENERATION,
+};
 
 const COPY0: [u8; 16] = [0x10; 16];
 const COPY1: [u8; 16] = [0x20; 16];
@@ -103,7 +103,7 @@ impl StorageFs for TestFs {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.sync_log.push(path.as_bytes());
@@ -967,41 +967,45 @@ fn atc03_recreate_fences_are_fresh_in_simfs_after_crash() {
     ));
 }
 
-fn disposal_succeeds_with_object_bound(object_bytes: usize) -> bool {
-    let witness = phase2_witness();
-    let inner = seeded_fs();
+fn disposal_succeeds_with_object_bound(
+    witness: &SyncedTombstone,
+    inner: SimFs,
+    object_bytes: usize,
+) -> bool {
     let bounds = StorageBounds::new(4096, object_bytes, 256).expect("test storage bounds");
     let mut fs = BoundedStorageFs::new(inner, bounds);
-    let copy_metadata = fs
-        .inner_mut()
-        .stat(&copy_path(0x10))
-        .expect("copy metadata");
+    let copy_metadata = metadata(fs.inner_mut());
     let mut store =
         PhysicalDisposalStore::new(&mut fs, disposal_journal_path()).expect("disposal store");
     store
         .dispose_copy(
-            request(&witness, copy_metadata, false),
+            request(witness, copy_metadata, false),
             &FixedAckSigner::<64>,
         )
         .is_ok()
 }
 
 fn minimum_removed_object_bound() -> usize {
-    let mut low = 1usize;
-    let mut high = 32 * 1024;
-    assert!(
-        disposal_succeeds_with_object_bound(high),
-        "test upper bound must allow disposal"
-    );
-    while low < high {
-        let mid = low + (high - low) / 2;
-        if disposal_succeeds_with_object_bound(mid) {
-            high = mid;
-        } else {
-            low = mid + 1;
+    static BOUND: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BOUND.get_or_init(|| {
+        let witness = phase2_witness();
+        let seeded = seeded_fs();
+        let mut low = 1usize;
+        let mut high = 32 * 1024;
+        assert!(
+            disposal_succeeds_with_object_bound(&witness, seeded.clone(), high),
+            "test upper bound must allow disposal"
+        );
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if disposal_succeeds_with_object_bound(&witness, seeded.clone(), mid) {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
         }
-    }
-    low
+        low
+    })
 }
 
 #[test]
@@ -1010,10 +1014,7 @@ fn atc03_copy_sync_failure_recovery_fits_reserved_journal_space() {
     let witness = phase2_witness();
     let bounds = StorageBounds::new(4096, object_bytes, 256).expect("test storage bounds");
     let mut fs = BoundedStorageFs::new(seeded_fs(), bounds);
-    let copy_metadata = fs
-        .inner_mut()
-        .stat(&copy_path(0x10))
-        .expect("copy metadata");
+    let copy_metadata = metadata(fs.inner_mut());
     fs.inner_mut().inject_failure_after(
         SimStorageOperation::SyncDir,
         2,
@@ -1045,10 +1046,7 @@ fn atc03_outstanding_recovery_reservation_blocks_second_intent_before_append() {
     let witness = phase2_witness();
     let bounds = StorageBounds::new(4096, object_bytes, 256).expect("test storage bounds");
     let mut fs = BoundedStorageFs::new(seeded_fs(), bounds);
-    let copy0_metadata = fs
-        .inner_mut()
-        .stat(&copy_path(0x10))
-        .expect("copy zero metadata");
+    let copy0_metadata = metadata(fs.inner_mut());
     let copy1_metadata = fs
         .inner_mut()
         .stat(&copy_path(0x20))

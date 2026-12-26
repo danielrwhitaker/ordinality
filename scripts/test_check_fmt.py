@@ -117,9 +117,50 @@ class CheckFmtUnitTests(unittest.TestCase):
                 metadata_path.resolve(),
             )
 
+    def _run_check_fmt_main(self, argv: list[str]) -> tuple[int, str, str]:
+        stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            rc = check_fmt.main(argv)
+        return rc, stdout_buf.getvalue(), stderr_buf.getvalue()
+
+    def _write_temp_workspace_metadata(
+        self, workspace_root: Path, out_path: Path, *, include_deps: bool = False
+    ) -> Path:
+        cmd = ["cargo", "metadata", "--format-version", "1"] + ([] if include_deps else ["--no-deps"])
+        proc = subprocess.run(cmd, cwd=workspace_root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out_path.write_text(proc.stdout, encoding="utf-8")
+        return out_path
+
     def test_workspace_discovery_matches_cargo_fmt_verbose_1_to_1(self) -> None:
         env_metadata_path = _env_path(ENV_CARGO_METADATA_PATH)
         receipt_path = _env_path(ENV_FMT_PARITY_RECEIPT)
+
+        if receipt_path is not None:
+            _wait_for_parity_receipt(receipt_path, _env_path(ENV_FMT_PARITY_RC_PATH))
+            self.assertTrue(
+                receipt_path.is_file(),
+                msg=f"CI parity receipt missing at {receipt_path}; refusing to skip full-workspace rustfmt parity verification",
+            )
+            meta = check_fmt.load_workspace_metadata(REPO_ROOT, metadata_path=env_metadata_path, include_deps=True)
+            files_by_edition = check_fmt.discover_rust_files(meta.workspace_root, meta.members)
+            discovered = {rel_path for entries in files_by_edition.values() for rel_path, _size in entries}
+            member_names = {member.name for member in meta.members}
+            self.assertGreater(len(discovered), 0)
+            self.assertEqual(
+                member_names,
+                meta.local_package_names,
+                msg=f"workspace members differ from local path packages: extra={sorted(member_names - meta.local_package_names)}; missing={sorted(meta.local_package_names - member_names)}",
+            )
+            self._validate_parity_receipt(
+                receipt_path,
+                workspace_root=meta.workspace_root,
+                member_names=member_names,
+                local_packages=meta.local_package_names,
+                discovered=discovered,
+                metadata_path=env_metadata_path,
+            )
+            return
 
         preloaded_local_packages: set[str] | None = None
         if env_metadata_path is not None:
@@ -141,33 +182,6 @@ class CheckFmtUnitTests(unittest.TestCase):
         discovered = {rel_path for rel_path, _size in discovered_entries}
         member_names = {member.name for member in members}
         self.assertGreater(len(discovered), 0)
-
-        if receipt_path is not None:
-            rc_path = _env_path(ENV_FMT_PARITY_RC_PATH)
-            _wait_for_parity_receipt(receipt_path, rc_path)
-            if preloaded_local_packages is None:
-                full_meta = check_fmt.load_workspace_metadata(
-                    REPO_ROOT, include_deps=True
-                )
-                preloaded_local_packages = full_meta.local_package_names
-            self.assertEqual(
-                member_names,
-                preloaded_local_packages,
-                msg=(
-                    f"workspace members differ from local path packages: "
-                    f"extra={sorted(member_names - preloaded_local_packages)}; "
-                    f"missing={sorted(preloaded_local_packages - member_names)}"
-                ),
-            )
-            self._validate_parity_receipt(
-                receipt_path,
-                workspace_root=workspace_root,
-                member_names=member_names,
-                local_packages=preloaded_local_packages,
-                discovered=discovered,
-                metadata_path=env_metadata_path,
-            )
-            return
 
         # Attribute discovered file byte sizes to their owning workspace member
         # without re-walking the filesystem.
@@ -361,7 +375,8 @@ class CheckFmtUnitTests(unittest.TestCase):
 
     def test_unformatted_temp_file_exits_nonzero_with_diff_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir) / "ws"
+            root.mkdir()
             (root / "Cargo.toml").write_text(
                 '[workspace]\nresolver = "2"\nmembers = ["crate-a", "crate-b"]\n',
                 encoding="utf-8",
@@ -378,38 +393,31 @@ class CheckFmtUnitTests(unittest.TestCase):
                 )
                 (pkg_dir / "src" / "lib.rs").write_text(body, encoding="utf-8")
 
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc = check_fmt.main(["--workspace-root", str(root), "--workers", "2"])
-
+            meta_file = self._write_temp_workspace_metadata(
+                root, Path(tmpdir) / "cargo-metadata.json"
+            )
+            rc, stdout, _ = self._run_check_fmt_main(
+                ["--workspace-root", str(root), "--metadata-path", str(meta_file), "--workers", "2"]
+            )
             self.assertNotEqual(rc, 0)
-            self.assertIn("Diff in", stdout_buf.getvalue())
-            self.assertIn("badly_formatted", stdout_buf.getvalue())
+            self.assertIn("Diff in", stdout)
+            self.assertIn("badly_formatted", stdout)
 
             # Fixing the file causes check_fmt.main to exit 0 with no diff.
             (root / "crate-b" / "src" / "lib.rs").write_text(
                 "pub fn badly_formatted(x: u32) -> u32 {\n    x + 1\n}\n",
                 encoding="utf-8",
             )
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_clean = check_fmt.main(
-                    ["--workspace-root", str(root), "--workers", "2"]
-                )
+            rc_clean, stdout, _ = self._run_check_fmt_main(
+                ["--workspace-root", str(root), "--metadata-path", str(meta_file), "--workers", "2"]
+            )
             self.assertEqual(rc_clean, 0)
-            self.assertEqual(stdout_buf.getvalue(), "")
+            self.assertEqual(stdout, "")
 
     def test_explicit_path_filtering_formats_only_target_file_with_member_edition(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir) / "ws"
+            root.mkdir()
             (root / "Cargo.toml").write_text(
                 '[workspace]\nresolver = "2"\nmembers = ["crate-a", "crate-b"]\n',
                 encoding="utf-8",
@@ -427,51 +435,35 @@ class CheckFmtUnitTests(unittest.TestCase):
                 (pkg_dir / "src" / "lib.rs").write_text(body, encoding="utf-8")
             (root / "README.md").write_text("# docs\n", encoding="utf-8")
 
+            meta_file = self._write_temp_workspace_metadata(
+                root, Path(tmpdir) / "cargo-metadata.json"
+            )
             # Discovery scoped to crate-a/src/lib.rs returns only that file with edition 2021.
             _, scoped = check_fmt.discover_workspace_rust_files(
-                root, paths=["crate-a/src/lib.rs", "README.md"]
+                root, paths=["crate-a/src/lib.rs", "README.md"], metadata_path=meta_file
             )
             self.assertEqual(list(scoped.keys()), ["2021"])
             self.assertEqual([p for p, _ in scoped["2021"]], ["crate-a/src/lib.rs"])
 
             # Running CLI scoped to clean crate-a/src/lib.rs passes even though crate-b is unformatted.
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_ok = check_fmt.main(
-                    ["--workspace-root", str(root), "--workers", "2", "crate-a/src/lib.rs"]
-                )
-            self.assertEqual(rc_ok, 0, stderr_buf.getvalue())
-            self.assertEqual(stdout_buf.getvalue(), "")
+            base = ["--workspace-root", str(root), "--metadata-path", str(meta_file)]
+            rc_ok, stdout, stderr = self._run_check_fmt_main(
+                [*base, "--workers", "2", "crate-a/src/lib.rs"]
+            )
+            self.assertEqual(rc_ok, 0, stderr)
+            self.assertEqual(stdout, "")
 
             # Directory path scopes to crate-b and catches its formatting diff.
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_dir = check_fmt.main(
-                    ["--workspace-root", str(root), "--workers", "2", "crate-b"]
-                )
+            rc_dir, stdout, _ = self._run_check_fmt_main([*base, "--workers", "2", "crate-b"])
             self.assertNotEqual(rc_dir, 0)
-            self.assertIn("unformatted", stdout_buf.getvalue())
+            self.assertIn("unformatted", stdout)
 
             # Non-existent path exits non-zero cleanly.
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_missing = check_fmt.main(
-                    ["--workspace-root", str(root), "crate-a/src/does_not_exist.rs"]
-                )
+            rc_missing, _, stderr = self._run_check_fmt_main(
+                [*base, "crate-a/src/does_not_exist.rs"]
+            )
             self.assertNotEqual(rc_missing, 0)
-            self.assertIn("path not found", stderr_buf.getvalue())
+            self.assertIn("path not found", stderr)
 
     def test_repo_single_file_scoped_check_passes_with_edition_2024(self) -> None:
         target = "crates/pqvcs-server-ops/src/lib.rs"
@@ -626,26 +618,25 @@ class CheckFmtUnitTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            meta_file = self._write_temp_workspace_metadata(
+                root, Path(tmpdir) / "cargo-metadata.json", include_deps=True
+            )
+            parity_argv = [
+                "--workspace-root",
+                str(root),
+                "--metadata-path",
+                str(meta_file),
+                "--workers",
+                "2",
+                "--verify-parity",
+                "--parity-receipt",
+                str(receipt_path),
+            ]
+
             # 1. Clean workspace passes and writes a valid receipt.
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_ok = check_fmt.main(
-                    [
-                        "--workspace-root",
-                        str(root),
-                        "--workers",
-                        "2",
-                        "--verify-parity",
-                        "--parity-receipt",
-                        str(receipt_path),
-                    ]
-                )
-            self.assertEqual(rc_ok, 0, stdout_buf.getvalue() + stderr_buf.getvalue())
-            self.assertEqual(stdout_buf.getvalue(), "")
+            rc_ok, stdout, stderr = self._run_check_fmt_main(parity_argv)
+            self.assertEqual(rc_ok, 0, stdout + stderr)
+            self.assertEqual(stdout, "")
             self.assertTrue(receipt_path.is_file())
             self._validate_parity_receipt(
                 receipt_path,
@@ -657,7 +648,7 @@ class CheckFmtUnitTests(unittest.TestCase):
                     "crate-a/src/sub.rs",
                     "crate-b/src/lib.rs",
                 },
-                metadata_path=None,
+                metadata_path=meta_file,
             )
 
             # 2. Unformatted file fails closed and does not leave a stale receipt.
@@ -665,25 +656,9 @@ class CheckFmtUnitTests(unittest.TestCase):
                 "pub fn   other()->u32{7}\n",
                 encoding="utf-8",
             )
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_diff = check_fmt.main(
-                    [
-                        "--workspace-root",
-                        str(root),
-                        "--workers",
-                        "2",
-                        "--verify-parity",
-                        "--parity-receipt",
-                        str(receipt_path),
-                    ]
-                )
+            rc_diff, stdout, _ = self._run_check_fmt_main(parity_argv)
             self.assertNotEqual(rc_diff, 0)
-            self.assertIn("Diff in", stdout_buf.getvalue())
+            self.assertIn("Diff in", stdout)
             self.assertFalse(receipt_path.exists())
 
             # 3. Orphaned .rs file outside any Cargo target root fails parity and writes no receipt.
@@ -695,26 +670,10 @@ class CheckFmtUnitTests(unittest.TestCase):
                 "pub fn orphan() {}\n",
                 encoding="utf-8",
             )
-            stdout_buf = io.StringIO()
-            stderr_buf = io.StringIO()
-            with (
-                contextlib.redirect_stdout(stdout_buf),
-                contextlib.redirect_stderr(stderr_buf),
-            ):
-                rc_orphan = check_fmt.main(
-                    [
-                        "--workspace-root",
-                        str(root),
-                        "--workers",
-                        "2",
-                        "--verify-parity",
-                        "--parity-receipt",
-                        str(receipt_path),
-                    ]
-                )
+            rc_orphan, _, stderr = self._run_check_fmt_main(parity_argv)
             self.assertNotEqual(rc_orphan, 0)
-            self.assertIn("extra in check_fmt", stderr_buf.getvalue())
-            self.assertIn("crate-b/src/orphan.rs", stderr_buf.getvalue())
+            self.assertIn("extra in check_fmt", stderr)
+            self.assertIn("crate-b/src/orphan.rs", stderr)
             self.assertFalse(receipt_path.exists())
 
     def test_ci_parity_receipt_fails_closed_when_missing_or_invalid(self) -> None:
@@ -949,6 +908,56 @@ class CheckFmtUnitTests(unittest.TestCase):
             res_direct = subprocess.run([sh, ".githooks/pre-commit"], cwd=repo, env=env, capture_output=True, text=True)
             self.assertEqual(res_direct.returncode, 0, res_direct.stdout + res_direct.stderr)
             self.assertIn("crates/a/src/lib.rs", direct_log.read_text(encoding="utf-8"))
+
+    def test_weight_target_roots_multi_root_mod_attribution_and_shared_modules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            base = "crates/multi/tests/integration"
+            fixtures = {
+                "crates/single/src/lib.rs": ("mod helper;\n", 100),
+                "crates/single/src/helper.rs": ("pub fn h() {}\n", 250),
+                f"{base}/alpha.rs": ("// mod beta_only;\nmod common;\nmod alpha_only;\n#[cfg(unix)] mod alpha_dir;\nmod inline { mod beta_only; }\n", 10),
+                f"{base}/beta.rs": ("pub mod common;\nmod beta_only;\n", 20),
+                f"{base}/common.rs": ("pub mod helpers;\n", 300),
+                f"{base}/common/helpers.rs": ("pub fn c() {}\n", 400),
+                f"{base}/alpha_only.rs": ("pub fn a() {}\n", 500),
+                f"{base}/alpha_dir/mod.rs": ("pub mod nested;\n", 600),
+                f"{base}/alpha_dir/nested.rs": ("pub fn n() {}\n", 700),
+                f"{base}/beta_only.rs": ("pub fn b() {}\n", 800),
+                f"{base}/unclaimed.rs": ("pub fn u() {}\n", 900),
+            }
+            for rel, (content, _size) in fixtures.items():
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+
+            roots_by_ed = {"2024": [f"{base}/alpha.rs", f"{base}/beta.rs", "crates/single/src/lib.rs"]}
+            files_by_ed = {"2024": sorted((rel, sz) for rel, (_c, sz) in fixtures.items())}
+            weighted = dict(check_fmt.weight_target_roots(roots_by_ed, files_by_ed, workspace_root=root)["2024"])
+            self.assertEqual(weighted["crates/single/src/lib.rs"], 100 + 250)
+            self.assertEqual(weighted[f"{base}/alpha.rs"], 10 + 300 + 400 + 500 + 600 + 700 + 900)
+            self.assertEqual(weighted[f"{base}/beta.rs"], 20 + 300 + 400 + 800)
+            fallback = dict(check_fmt.weight_target_roots(roots_by_ed, files_by_ed)["2024"])
+            self.assertEqual(fallback[f"{base}/beta.rs"], 20)
+
+    def test_weight_target_roots_pqvcs_cli_integration_distribution(self) -> None:
+        meta = check_fmt.load_workspace_metadata(
+            REPO_ROOT, metadata_path=_env_path(ENV_CARGO_METADATA_PATH), include_deps=False
+        )
+        files_by_ed = check_fmt.discover_rust_files(meta.workspace_root, meta.members)
+        weighted = {
+            rel: weight
+            for entries in check_fmt.weight_target_roots(
+                meta.target_roots_by_edition, files_by_ed, workspace_root=meta.workspace_root
+            ).values()
+            for rel, weight in entries
+        }
+        backend = "crates/pqvcs-cli/tests/integration/backend_integration.rs"
+        cli_core = "crates/pqvcs-cli/tests/integration/cli_core_integration.rs"
+        fault = "crates/pqvcs-cli/tests/integration/fault_integration.rs"
+        self.assertGreater(weighted[cli_core], weighted[backend])
+        self.assertGreater(weighted[backend], (REPO_ROOT / backend).stat().st_size)
+        self.assertGreater(weighted[fault], (REPO_ROOT / fault).stat().st_size)
 
 
 if __name__ == "__main__":

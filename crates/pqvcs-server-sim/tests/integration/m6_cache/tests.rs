@@ -4,11 +4,11 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use crate::common::m6_signed_proof::trust_anchors_from_signer_keys;
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_STRICT_M6_DEVICE_KEY};
 use crate::m6_export::{hex_bytes, ProducedProof};
 use pqvcs_server_hosted::hosted_archive::ArchiveObjectKind;
 use pqvcs_server_proofs::change_proof::sha384;
+use pqvcs_server_sim_test_support::m6_signed_proof::trust_anchors_from_signer_keys;
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_STRICT_M6_DEVICE_KEY};
 use pqvcs_wire::hosted_enrollment::EvidenceClass;
 
 use super::pilot_and_baseline::{
