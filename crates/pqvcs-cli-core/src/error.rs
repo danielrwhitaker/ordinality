@@ -82,6 +82,9 @@ pub enum CliError {
     /// `ord save` found no change against the parent Revision.
     #[error("nothing to save")]
     NothingToSave,
+    /// `ord proof create` found no uncommitted working-copy changes to capture.
+    #[error("no uncommitted working-copy changes to include in proof")]
+    ProofNothingToCapture,
     /// `--no-verify` was passed during an `ord agent` session.
     #[error("refusing --no-verify during an agent run: repository hooks are mandatory for agents")]
     AgentNoVerify,
@@ -443,7 +446,7 @@ impl CliError {
             Self::Kernel(_) => "kernel_error",
             Self::KeyStore(_) => "key_store_error",
             Self::KeyStoreInWorkingCopy { .. } => "key_store_in_working_copy",
-            Self::NothingToSave => "nothing_to_save",
+            Self::NothingToSave | Self::ProofNothingToCapture => "nothing_to_save",
             Self::AgentNoVerify => "agent_no_verify",
             Self::AgentGcForce => "agent_gc_force",
             Self::GcBlocked(_) => "gc_blocked_by_orphans",
