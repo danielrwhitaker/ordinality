@@ -22,3 +22,6 @@ pqvcs-server-ops.workspace = true
 pqvcs-server-proofs.workspace = true
 pqvcs-server-sim.workspace = true
 pqvcs-wire.workspace = true
+
+[lints]
+workspace = true

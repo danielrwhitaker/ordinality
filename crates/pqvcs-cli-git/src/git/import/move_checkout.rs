@@ -1,6 +1,18 @@
 //! Structural three-way directory diff for Git HEAD moves.
 
-use super::*;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+use super::{
+    attribute_probe_tree_inner, available_commit_root_tree, check_entry_name, convert_git_leaf,
+    foreign_warning, is_supported_git_mode, join, load, object, parse_commit_body, print_warning,
+    store, validate_git_tree_budget, AttributeScratch, Attributes, AttributesLoader, CatFile,
+    CheckoutMoveScope, CliError, EntryKind, Git, GitConfig, GitId, GitObjectType, KernelError,
+    ObjectId, ObjectStore, ParsedGitTreeCache, ProbeCache, ProbeOutcome, Repo, Tree, TreeBudget,
+    TreeBudgetCache, TreeEntry,
+};
+#[cfg(debug_assertions)]
+use super::{record_checkout_move_git_tree_read, record_checkout_move_ord_tree_load};
 use crate::git::objects::GitTreeEntry;
 
 #[doc(hidden)]

@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Property 7 of M2 (design.md, "Correctness Properties"). Task 4.2.
 //!
 //! Runs on Linux and, through `scripts/windows-check.sh`, on Windows.

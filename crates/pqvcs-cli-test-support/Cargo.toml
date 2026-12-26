@@ -17,3 +17,6 @@ pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
 pqvcs-keystore = { path = "../pqvcs-keystore", default-features = false }
 hex.workspace = true
 proptest.workspace = true
+
+[lints]
+workspace = true

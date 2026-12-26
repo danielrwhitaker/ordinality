@@ -23,7 +23,18 @@ use rustix::fs::{
 #[cfg(unix)]
 use rustix::io::Errno;
 
-use super::*;
+use super::dir_cache::note_file_read;
+#[cfg(unix)]
+use super::dir_cache::{
+    abs_path_or_root, is_non_dir_errno, stat_exec_bit, stat_of_unix, DirLookup,
+};
+#[cfg(any(unix, windows))]
+use super::dir_cache::{FileFingerprint, PrepassFile};
+use super::{
+    abs_path, fault, is_busy, os_name, remove_entry, set_exec, split_last, state, wait_for_retry,
+    CliError, Ctx, Disk, Entry, ObjectId, ObjectStore, Point, Repo, WcState, BACKOFF_MS,
+    MAX_PREALLOC_FILE_BYTES,
+};
 #[cfg(not(target_os = "linux"))]
 use crate::wc::file_kind;
 
