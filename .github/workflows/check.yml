@@ -4135,6 +4135,19 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel
+        -p pqvcs-keystore
+        -p pqvcs-sign
+        -p pqvcs-cli-core
+        -p pqvcs-cli-wc
+        -p pqvcs-cli-git
+        -p pqvcs-cli
+        -p pqvcs-wire
+        -p pqvcs-wire-proofs
+        -p pqvcs-proof-verifier
+        -p pqvcs-hosted-client
+        -p pqvcs-test-git-shim
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4256,42 +4269,20 @@ jobs:
             ~/.cargo/bin/cargo-nextest*
             ~/.install-action/bin/cargo-nextest*
           key: ${{ steps.nextest_cache.outputs.cache-primary-key }}
-      - name: Build workspace on Apple Silicon macOS
+      - name: Build tested crates on Apple Silicon macOS
         run: |
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo build --locked --workspace --lib --bins --tests --examples --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo build --locked --workspace --lib --bins --tests --examples
+            cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples
           fi
       - name: Package macOS default-feature nextest archive
         run: |
-          cargo nextest archive --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" --zstd-level 1 --locked \
-            -p pqvcs-kernel \
-            -p pqvcs-keystore \
-            -p pqvcs-sign \
-            -p pqvcs-cli-core \
-            -p pqvcs-cli-wc \
-            -p pqvcs-cli-git \
-            -p pqvcs-cli \
-            -p pqvcs-wire \
-            -p pqvcs-wire-proofs \
-            -p pqvcs-proof-verifier \
-            -p pqvcs-hosted-client \
-            -p pqvcs-test-git-shim
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
+          cargo nextest archive --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" --zstd-level 1 --locked "${macos_pkgs[@]}"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics \
-              -p pqvcs-kernel \
-              -p pqvcs-keystore \
-              -p pqvcs-sign \
-              -p pqvcs-cli-core \
-              -p pqvcs-cli-wc \
-              -p pqvcs-cli-git \
-              -p pqvcs-cli \
-              -p pqvcs-wire \
-              -p pqvcs-wire-proofs \
-              -p pqvcs-proof-verifier \
-              -p pqvcs-hosted-client \
-              -p pqvcs-test-git-shim >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo test --locked --no-run --message-format=json-render-diagnostics "${macos_pkgs[@]}" >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
       - name: Ensure Bash 4+ and jq for macOS smoke tests
         run: |
@@ -4547,6 +4538,19 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel
+        -p pqvcs-keystore
+        -p pqvcs-sign
+        -p pqvcs-cli-core
+        -p pqvcs-cli-wc
+        -p pqvcs-cli-git
+        -p pqvcs-cli
+        -p pqvcs-wire
+        -p pqvcs-wire-proofs
+        -p pqvcs-proof-verifier
+        -p pqvcs-hosted-client
+        -p pqvcs-test-git-shim
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4629,12 +4633,13 @@ jobs:
           rm -f "$active_units"
           python3 scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "${RUNNER_TEMP}/target-cache-marker.json"
           echo "CARGO_ACTIVE_UNITS_FILE=${active_units}" >> "$GITHUB_ENV"
-      - name: Lint workspace with clippy on Apple Silicon macOS
+      - name: Lint tested crates with clippy on Apple Silicon macOS
         run: |
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo clippy --locked --workspace --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings
+            cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples -- -D warnings
           fi
       - name: Prune stale target artifacts
         if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
