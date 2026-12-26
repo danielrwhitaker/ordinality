@@ -169,6 +169,11 @@ class CheckPs1ActiveUnitsTest(
             '"-p", "pqvcs-cli-git"',
             '"-p", "pqvcs-cli"',
             '"-p", "pqvcs-proof-verifier"',
+            "$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore)",
+            "-and -not $CiPrCore",
+            "Resolve-WindowsShardPartition",
+            "New-CombinedShardNextestConfig",
+            "ci-windows-shard-combined",
         ):
             self.assertIn(needle, text)
 
