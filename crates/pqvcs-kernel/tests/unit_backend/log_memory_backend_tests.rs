@@ -1,7 +1,7 @@
 use pqvcs_kernel::error::KernelError;
 use pqvcs_kernel::log::{LogStorage, MemoryLogStorage};
 
-use crate::unit::log_backend_tests::entry;
+use crate::log_backend_tests::entry;
 
 #[test]
 fn append_get_iter_and_len() {

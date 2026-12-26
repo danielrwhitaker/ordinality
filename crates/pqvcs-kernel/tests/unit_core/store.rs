@@ -2,7 +2,7 @@ use pqvcs_kernel::error::KernelError;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::store::{FsStore, MemoryStore, ObjectStore};
 
-use crate::unit::test_dir::TestDir;
+use crate::test_dir::TestDir;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::object::{Blob, Chunk};
