@@ -509,6 +509,45 @@ class PrototypeAuditTest(unittest.TestCase):
         self.assertIn("dynamic .section-label", joined)
         self.assertIn(".sr-only", joined)
 
+    def test_core_suite_structural_a11y_rejects_table_and_aria_state_regressions(self) -> None:
+        bad_html = """<!DOCTYPE html>
+        <html lang="en"><body>
+          <a class="skip-link" href="#main-content">Skip</a>
+          <main id="main-content" tabindex="-1">
+            <section class="view-panel" data-view-panel="demo">
+              <h1>Demo</h1>
+              <div id="agent-status-filters">
+                <button type="button" class="status-chip-btn is-active" data-run-status="all">All</button>
+              </div>
+              <button type="button" id="agent-mode-diff-btn">Unified Diff</button>
+              <button type="button" id="agent-mode-stat-btn" aria-pressed="maybe">File Stat</button>
+              <table class="blame-table">
+                <thead><tr><th>Ln</th><th>Rev</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </section>
+          </main>
+        </body></html>
+        """
+        bad_js = """
+        function switchView(name) {
+          document.title = name;
+        }
+        function renderRehearsalMatrix() {
+          var tableEl = document.getElementById('rehearsal-matrix-table');
+          tableEl.innerHTML = '<thead><tr><th>Pair</th></tr></thead>';
+        }
+        """
+        errors = audit_core_suite_structure(bad_html, bad_js)
+        joined = "\n".join(errors)
+        self.assertIn("must include a non-empty <caption>", joined)
+        self.assertIn("missing a valid scope attribute", joined)
+        self.assertIn("static filter/mode button(s) missing valid aria-pressed", joined)
+        self.assertIn("OrdAriaState.syncPressedGroup", joined)
+        self.assertIn("OrdAriaState.syncCurrentGroup", joined)
+        self.assertIn("#rehearsal-matrix-table markup must include a <caption>", joined)
+        self.assertIn('scope="col" and scope="row"', joined)
+
     def test_structural_parser_detects_nested_aside_and_div_in_button(self) -> None:
         bad_html = """<html><body>
           <main id="main-content" tabindex="-1">
