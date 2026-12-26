@@ -2250,7 +2250,7 @@ jobs:
   windows_build:
     name: check (windows build)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -3664,7 +3664,7 @@ jobs:
               fi
             done
           fi
-          if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
+          if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
             if [[ "$WINDOWS_BUILD_RESULT" != "skipped" && "$WINDOWS_BUILD_RESULT" != "success" ]]; then
               echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
               failed=1

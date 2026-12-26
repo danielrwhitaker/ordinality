@@ -479,6 +479,62 @@ resolve_main_push_base() {
     printf '%s\n' "$resolved"
 }
 
+treeless_diff_ready() {
+    local base_sha="$1"
+    local head_sha="$2"
+    local event_name="$3"
+    if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
+        return 1
+    fi
+    if [[ "$event_name" == "pull_request" ]]; then
+        git merge-base "$base_sha" "$head_sha" >/dev/null 2>&1
+    else
+        git merge-base --is-ancestor "$base_sha" "$head_sha" 2>/dev/null
+    fi
+}
+
+fetch_treeless_diff() {
+    local base_sha="$1"
+    local head_sha="$2"
+    local event_name="$3"
+
+    if ! is_valid_oid "$base_sha" || ! is_valid_oid "$head_sha"; then
+        return 1
+    fi
+    if ! git remote get-url origin >/dev/null 2>&1; then
+        return 1
+    fi
+
+    if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags --filter=blob:none --depth=1 origin "$base_sha" "$head_sha" 2>/dev/null; then
+        return 1
+    fi
+
+    if ! treeless_diff_ready "$base_sha" "$head_sha" "$event_name"; then
+        local deepen
+        for deepen in 64 256 1024; do
+            if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || true)" != "true" ]]; then
+                break
+            fi
+            if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags --filter=blob:none --deepen="$deepen" origin "$base_sha" "$head_sha" 2>/dev/null; then
+                return 1
+            fi
+            if treeless_diff_ready "$base_sha" "$head_sha" "$event_name"; then
+                break
+            fi
+        done
+    fi
+
+    if ! treeless_diff_ready "$base_sha" "$head_sha" "$event_name"; then
+        return 1
+    fi
+
+    if [[ "$event_name" == "pull_request" ]]; then
+        git diff --name-only --no-renames "${base_sha}...${head_sha}" 2>/dev/null
+    else
+        git diff --name-only --no-renames "${base_sha}..${head_sha}" 2>/dev/null
+    fi
+}
+
 build_json_array() {
     local first=true
     local item
@@ -570,6 +626,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
         # A shallow checkout normally cannot resolve the diff locally.
         # Ask GitHub for the comparison between the event's exact base and head commits;
         # unlike the pull-request files endpoint, this cannot drift to a newer head on rerun.
+        compare_truncated=false
         if [[ "$can_diff" == true && -z "$changed" ]]; then
             if [[ -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
                 if [[ "${EVENT_NAME:-}" == "push" ]]; then
@@ -579,13 +636,19 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
                 fi
                 if api_rows="$(gh api "repos/${repo}/compare/${BASE_SHA}...${HEAD_SHA}" --jq "$compare_jq" 2>/dev/null)" && [[ -n "$api_rows" ]]; then
                     file_count="$(printf '%s\n' "$api_rows" | grep -c . || true)"
-                    # The compare endpoint truncates its file list at 300 entries. Treat the
-                    # ceiling as unknown rather than risk classifying a partial list.
+                    # The compare endpoint truncates its file list at 300 entries.
+                    # Fall back to an on-demand treeless git fetch when the ceiling is reached.
                     if [[ "$file_count" -gt 0 && "$file_count" -lt 300 ]]; then
                         changed="$(printf '%s\n' "$api_rows" | tr '\t' '\n')"
+                    elif [[ "$file_count" -ge 300 ]]; then
+                        compare_truncated=true
                     fi
                 fi
             fi
+        fi
+
+        if [[ "$can_diff" == true && -z "$changed" && "$compare_truncated" == true ]]; then
+            changed="$(fetch_treeless_diff "$BASE_SHA" "$HEAD_SHA" "${EVENT_NAME:-}" || true)"
         fi
     fi
 
