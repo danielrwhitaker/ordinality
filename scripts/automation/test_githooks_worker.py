@@ -1,4 +1,9 @@
+"""scripts/check.sh worker manifest and fail-closed tests."""
+
+from __future__ import annotations
+
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -6,14 +11,162 @@ import unittest
 from pathlib import Path
 
 try:
-    from scripts.automation.githooks_test_support import cargo_stub_script, shell_path, write_executable
+    from scripts.automation.githooks_test_support import (
+        GitHooksTestBase,
+        ROOT,
+        ZERO_OID,
+        assert_shared_deps_metadata,
+        cargo_stub_script,
+        git,
+        link_tool,
+        shell_path,
+        write_executable,
+        write_text,
+    )
 except ModuleNotFoundError:
-    from githooks_test_support import cargo_stub_script, shell_path, write_executable
+    from githooks_test_support import (
+        GitHooksTestBase,
+        ROOT,
+        ZERO_OID,
+        assert_shared_deps_metadata,
+        cargo_stub_script,
+        git,
+        link_tool,
+        shell_path,
+        write_executable,
+        write_text,
+    )
 
-ROOT = Path(__file__).resolve().parents[2]
 
+class CheckShWorkerHooksTest(GitHooksTestBase):
+    def test_pre_push_passes_worker_manifest_needs_deps_and_cleans_up_temp_file(self):
+        base_sha = self.init_hook_repo()
+        write_text(
+            self.repo / "crates" / "pqvcs-server-ops" / "Cargo.toml",
+            '[package]\nname = "pqvcs-server-ops"\nversion = "0.1.0"\nedition = "2021"\n',
+        )
+        write_text(
+            self.repo / "crates" / "pqvcs-server-ops" / "src" / "lib.rs",
+            "pub fn init() {}\n",
+        )
+        write_text(
+            self.repo / "Cargo.toml",
+            '[workspace]\nmembers = ["crates/pqvcs-server-ops"]\n',
+        )
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-m", "add sample crate")
+        crate_base_sha = git(self.repo, "rev-parse", "HEAD")
 
-class CheckShWorkerHarnessMixin:
+        # Replace stub check.sh to record args, env vars, manifest content, and manifest path.
+        write_executable(
+            self.repo / "scripts" / "check.sh",
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "printf 'ARGS=%s\\n' \"$*\" > \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "printf 'NEEDS_DEPS=%s\\n' \"${ORD_WORKER_NEEDS_DEPS-<unset>}\" >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "printf 'MANIFEST_PATH=%s\\n' \"${ORD_WORKER_CHANGED_FILES_FILE-<unset>}\" >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "if [ -n \"${ORD_WORKER_CHANGED_FILES_FILE:-}\" ] && [ -f \"$ORD_WORKER_CHANGED_FILES_FILE\" ]; then\n"
+            "  printf 'MANIFEST_CONTENT_START\\n' >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "  cat \"$ORD_WORKER_CHANGED_FILES_FILE\" >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "  printf 'MANIFEST_CONTENT_END\\n' >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "fi\n"
+            "exit \"${HOOK_TEST_CHECK_EXIT:-0}\"\n",
+        )
+        bin_dir = self.make_cargo_stubs()
+        write_executable(
+            bin_dir / "pwsh",
+            "#!/bin/sh\n"
+            "printf 'ARGS=%s\\n' \"$*\" > \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "printf 'NEEDS_DEPS=%s\\n' \"${ORD_WORKER_NEEDS_DEPS-<unset>}\" >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "printf 'MANIFEST_PATH=%s\\n' \"${ORD_WORKER_CHANGED_FILES_FILE-<unset>}\" >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "if [ -n \"${ORD_WORKER_CHANGED_FILES_FILE:-}\" ] && [ -f \"$ORD_WORKER_CHANGED_FILES_FILE\" ]; then\n"
+            "  printf 'MANIFEST_CONTENT_START\\n' >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "  cat \"$ORD_WORKER_CHANGED_FILES_FILE\" >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "  printf 'MANIFEST_CONTENT_END\\n' >> \"$HOOK_TEST_WORKER_ENV_LOG\"\n"
+            "fi\n"
+            "exit \"${HOOK_TEST_CHECK_EXIT:-0}\"\n",
+        )
+
+        # 1. Crate-local Rust edit -> needs_deps=0, manifest contains changed file, temp file cleaned up.
+        write_text(
+            self.repo / "crates" / "pqvcs-server-ops" / "src" / "lib.rs",
+            "pub fn updated() {}\n",
+        )
+        git(self.repo, "add", "crates/pqvcs-server-ops/src/lib.rs")
+        git(self.repo, "commit", "-m", "update crate lib")
+        crate_edit_sha = git(self.repo, "rev-parse", "HEAD")
+
+        worker_env_log = self.tmp_root / "worker_env.log"
+        env = self.hook_env(bin_dir, HOOK_TEST_WORKER_ENV_LOG=worker_env_log)
+        res = self.run_hook(
+            ".githooks/pre-push",
+            env,
+            f"refs/heads/main {crate_edit_sha} refs/heads/main {crate_base_sha}\n",
+            "origin",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        log_text = worker_env_log.read_text(encoding="utf-8")
+        self.assertIn("NEEDS_DEPS=0\n", log_text)
+        self.assertIn("crates/pqvcs-server-ops/src/lib.rs\n", log_text)
+        manifest_match = re.search(r"MANIFEST_PATH=(.+)", log_text)
+        self.assertIsNotNone(manifest_match)
+        manifest_path = Path(manifest_match.group(1).strip())
+        self.assertFalse(manifest_path.exists(), f"temp manifest was not cleaned up: {manifest_path}")
+
+        # 2. Failed worker run still cleans up the temp manifest via EXIT trap.
+        fail_env = env.copy()
+        fail_env["HOOK_TEST_CHECK_EXIT"] = "7"
+        res_fail = self.run_hook(
+            ".githooks/pre-push",
+            fail_env,
+            f"refs/heads/main {crate_edit_sha} refs/heads/main {crate_base_sha}\n",
+            "origin",
+        )
+        self.assertEqual(res_fail.returncode, 7, res_fail.stdout + res_fail.stderr)
+        fail_log_text = worker_env_log.read_text(encoding="utf-8")
+        fail_manifest_match = re.search(r"MANIFEST_PATH=(.+)", fail_log_text)
+        self.assertIsNotNone(fail_manifest_match)
+        self.assertFalse(
+            Path(fail_manifest_match.group(1).strip()).exists(),
+            "temp manifest was not cleaned up after failing push",
+        )
+
+        # 3. Root Cargo.toml edit -> needs_deps=1 and manifest contains Cargo.toml.
+        write_text(
+            self.repo / "Cargo.toml",
+            '[workspace]\nresolver = "2"\nmembers = ["crates/pqvcs-server-ops"]\n',
+        )
+        git(self.repo, "add", "Cargo.toml")
+        git(self.repo, "commit", "-m", "update root Cargo.toml")
+        manifest_edit_sha = git(self.repo, "rev-parse", "HEAD")
+
+        res_deps = self.run_hook(
+            ".githooks/pre-push",
+            env,
+            f"refs/heads/main {manifest_edit_sha} refs/heads/main {crate_edit_sha}\n",
+            "origin",
+        )
+        self.assertEqual(res_deps.returncode, 0, res_deps.stdout + res_deps.stderr)
+        deps_log_text = worker_env_log.read_text(encoding="utf-8")
+        self.assertIn("NEEDS_DEPS=1\n", deps_log_text)
+        self.assertIn("Cargo.toml\n", deps_log_text)
+
+        # 4. ORD_FULL_PREPUSH=1 bypasses worker mode and invokes full scripts/check.sh.
+        full_env = env.copy()
+        full_env["ORD_FULL_PREPUSH"] = "1"
+        res_full = self.run_hook(
+            ".githooks/pre-push",
+            full_env,
+            f"refs/heads/main {crate_edit_sha} refs/heads/main {crate_base_sha}\n",
+            "origin",
+        )
+        self.assertEqual(res_full.returncode, 0, res_full.stdout + res_full.stderr)
+        self.assertIn("ORD_FULL_PREPUSH=1", res_full.stdout)
+        full_log_text = worker_env_log.read_text(encoding="utf-8")
+        self.assertNotIn("--worker", full_log_text)
+        self.assertNotIn("-Worker", full_log_text)
+        _ = base_sha
+
     WORKER_EXPECTED_UNSCOPED_STATIC_CALLS = {
         ("scripts/check_fmt.py",),
         ("scripts/naming-guard.py",),
@@ -130,7 +283,7 @@ class CheckShWorkerHarnessMixin:
             f"fail-closed run must invoke all seven static checks unscoped: {static_calls}",
         )
         self.assertTrue(any("pqvcs-build-firewall" in c for c in cargo_calls), cargo_calls)
-        self.assertTrue(any("clippy --locked --workspace --all-targets" in c for c in cargo_calls), cargo_calls)
+        self.assertTrue(any("clippy --locked --workspace --lib --bins --tests --examples" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("--features fault-injection" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("--no-default-features" in c for c in cargo_calls), cargo_calls)
 
@@ -148,7 +301,7 @@ class CheckShWorkerHarnessMixin:
         self.assertEqual(static_calls, [("scripts/check-visibility-ratchet.py",)])
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-server-ops --lib --bins --tests --examples -- -D warnings",
             calls,
         )
         self.assertFalse(any("--features fault-injection" in c for c in calls), calls)
@@ -164,7 +317,7 @@ class CheckShWorkerHarnessMixin:
         self.assertIn(("scripts/check-visibility-ratchet.py",), static_calls)
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-kernel --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-kernel --lib --bins --tests --examples -- -D warnings",
             calls,
         )
         self.assertTrue(any("--features fault-injection" in c for c in calls), calls)
@@ -200,7 +353,7 @@ class CheckShWorkerHarnessMixin:
         self.assertNotIn(("scripts/check-visibility-ratchet.py",), static_calls)
         self.assertEqual(static_calls, [])
         self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-server-ops --lib --bins --tests --examples -- -D warnings",
             calls,
         )
 
@@ -237,3 +390,7 @@ class CheckShWorkerHarnessMixin:
         run_worker = self._make_check_sh_worker_runner()
         proc, cargo_calls, static_calls = run_worker(missing_manifest=True, stub_static=True)
         self._assert_fail_closed_worker_run(proc, cargo_calls, static_calls)
+
+
+if __name__ == "__main__":
+    unittest.main()
