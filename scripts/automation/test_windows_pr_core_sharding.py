@@ -319,7 +319,11 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn(f"PR core shard {shard}/3 bin-packed:", proc.stdout)
-            self.assertNotIn("M7 offline isolation preflight probe", proc.stdout)
+            self.assertIn(
+                "skipping offline cargo metadata check and M7 offline isolation preflight probe",
+                proc.stdout,
+            )
+            self.assertNotIn("==> M7 offline isolation preflight probe", proc.stdout)
             self.assertNotIn("offline cargo metadata cache warm", proc.stdout)
             records = [
                 json.loads(line)
