@@ -59,6 +59,7 @@ class DocsStaticScopeAndWorkflowTest(unittest.TestCase):
             "SECURITY.md",
             "docs/guides/integration-and-conflicts.md",
             "sidecars/sentry-telemetry/README.md",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
         ):
             with self.subTest(docs_path=docs_path):
                 out = self.classify_stdin(f"{docs_path}\n", mode="check")
