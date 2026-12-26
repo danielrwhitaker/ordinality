@@ -4,10 +4,8 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use clap::{Args, Subcommand};
-use pqvcs_cli_core::helpers::strip_windows_verbatim_prefix;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
@@ -20,6 +18,7 @@ use super::log::{hex_prefix, prefix, CHANGE_PREFIX, HEX_PREFIX};
 use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
+use crate::git::binary::Git;
 use crate::git::colocate;
 use crate::git::mapping;
 use crate::json::{self, Json};
@@ -74,6 +73,7 @@ pub struct WorkspaceUpdateStaleArgs {}
 
 /// Dispatches an `ord workspace` subcommand.
 pub fn workspace(command: &WorkspaceCommand, ctx: &RunContext) -> Result<(), CliError> {
+    let _git_guard = ctx.scope_git_executable();
     match command {
         WorkspaceCommand::Add(args) => add(args, ctx),
         WorkspaceCommand::List(args) => list(args, ctx),
@@ -392,8 +392,12 @@ fn update_stale(_args: &WorkspaceUpdateStaleArgs, ctx: &RunContext) -> Result<()
     let mut idx = super::open_index_write(&repo)?;
     let key_store = crate::keys::device_key_store()?;
     let mut notice = ctx.stderr_writer();
-    let signer =
-        crate::keys::current_signer_with_notice(&repo, &key_store, SystemClock.now(), &mut notice)?;
+    let signer = pqvcs_cli_core::keys::current_signer_with_notice(
+        &repo,
+        &key_store,
+        SystemClock.now(),
+        &mut notice,
+    )?;
 
     let view_id = idx
         .current_view()
@@ -458,23 +462,18 @@ fn resolve_git_commit_for_worktree(
             return Ok(hex::encode(git_id.bytes()));
         }
     }
-    let root = strip_windows_verbatim_prefix(repo.root());
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root.as_ref())
-        .args(["rev-parse", "--verify", "HEAD"])
-        .output()
-        .map_err(|source| CliError::Io {
-            path: PathBuf::from("git"),
-            source,
-        })?;
-    if !output.status.success() {
-        return Err(CliError::Workspace(
+    let git = Git::find(repo.root()).map_err(|unavail| {
+        CliError::Workspace(format!(
+            "cannot create a linked Git worktree: {}",
+            unavail.0
+        ))
+    })?;
+    let hex = git.rev_parse_head().map_err(|_| {
+        CliError::Workspace(
             "cannot create a linked Git worktree before the first Git commit; run `ord save` first"
                 .to_owned(),
-        ));
-    }
-    let hex = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        )
+    })?;
     if hex.is_empty() {
         return Err(CliError::Workspace(
             "git rev-parse HEAD returned an empty commit ID".to_owned(),
@@ -488,37 +487,22 @@ fn run_git_worktree_add(
     ws_root: &Path,
     commit_hex: &str,
 ) -> Result<(), CliError> {
-    let primary_root = strip_windows_verbatim_prefix(primary_root);
-    let ws_root = strip_windows_verbatim_prefix(ws_root);
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(primary_root.as_ref())
-        .args(["worktree", "add", "--detach"])
-        .arg(ws_root.as_ref())
-        .arg(commit_hex)
-        .output()
-        .map_err(|source| CliError::Io {
-            path: PathBuf::from("git"),
-            source,
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(CliError::Workspace(format!(
-            "git worktree add failed: {stderr}"
-        )));
-    }
-    Ok(())
+    let git = Git::find(primary_root).map_err(|unavail| {
+        CliError::Workspace(format!("git worktree add failed: {}", unavail.0))
+    })?;
+    git.worktree_add(ws_root, commit_hex)
+        .map_err(|err| match err {
+            CliError::Git { stderr, .. } => {
+                CliError::Workspace(format!("git worktree add failed: {}", stderr.trim()))
+            }
+            other => other,
+        })
 }
 
 fn run_git_worktree_remove(primary_root: &Path, ws_root: &Path) -> Result<(), CliError> {
-    let primary_root = strip_windows_verbatim_prefix(primary_root);
-    let ws_root = strip_windows_verbatim_prefix(ws_root);
-    let _ = Command::new("git")
-        .arg("-C")
-        .arg(primary_root.as_ref())
-        .args(["worktree", "remove", "--force"])
-        .arg(ws_root.as_ref())
-        .output();
+    if let Ok(git) = Git::find(primary_root) {
+        let _ = git.worktree_remove(ws_root);
+    }
     Ok(())
 }
 
