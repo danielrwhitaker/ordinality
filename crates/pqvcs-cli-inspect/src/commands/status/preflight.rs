@@ -167,7 +167,7 @@ pub(super) fn status_write_path(
     let key_store = ctx.key_store()?;
     let signer = ctx.lazy_signer(&repo, &key_store, SystemClock.now())?;
     let ops_before = idx.ops().len();
-    let snapshot = prepare_for_status(&repo, &mut idx, &signer, signer.verified_key_store());
+    let snapshot = prepare_for_status(&repo, &mut idx, &signer, &signer);
     let snapshot_op = if idx.ops().len() == ops_before {
         None
     } else {

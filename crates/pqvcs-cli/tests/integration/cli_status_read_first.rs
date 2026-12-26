@@ -13,6 +13,13 @@ fn open_repo(ord: &OrdHarness, mode: LockMode) -> Repo {
     Repo::open(&ord.work(), mode).unwrap()
 }
 
+fn remove_lock_info_if_present(ord: &OrdHarness) {
+    let path = ord.work().join(".ord/lock.info");
+    if let Err(err) = fs::remove_file(&path) {
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{path:?}: {err}");
+    }
+}
+
 fn backdate_past_fast_path_margin(path: &Path) {
     // Backdate past FAST_PATH_MARGIN_NS (2 s) so `wc-state` records are already
     // fresh on Windows and coarse-timestamp filesystems, not just Unix
@@ -72,6 +79,7 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
     assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
     assert_wc_state_fresh_cross_platform(&saved, b"tracked.txt");
 
+    remove_lock_info_if_present(&saved);
     {
         let _read_guard = Repo::open(&saved.work(), LockMode::Read).unwrap();
         let out = saved.run(["status", "--json"]);
@@ -111,6 +119,7 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
     );
     assert_wc_state_fresh_cross_platform(&unsaved, b"draft.txt");
 
+    remove_lock_info_if_present(&unsaved);
     {
         let _read_guard = Repo::open(&unsaved.work(), LockMode::Read).unwrap();
         let out = unsaved.run(["status", "--json"]);
@@ -164,6 +173,7 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
     );
     assert_wc_state_fresh_cross_platform(&imported, b"a.txt");
 
+    remove_lock_info_if_present(&imported);
     {
         let _read_guard = Repo::open(&imported.work(), LockMode::Read).unwrap();
         let out = imported.run(["status", "--json"]);
@@ -322,6 +332,7 @@ fn read_first_status_upgrades_to_refresh_missing_config_cache() {
     );
 
     // Subsequent status succeeds under a concurrent LockMode::Read.
+    remove_lock_info_if_present(&ord);
     let _read_guard = Repo::open(&ord.work(), LockMode::Read).unwrap();
     let out = ord.run(["status", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));

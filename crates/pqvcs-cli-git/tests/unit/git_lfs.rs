@@ -8,7 +8,7 @@ use pqvcs_kernel::chunk::{ChunkerParams, CHUNKER_ID};
 use pqvcs_kernel::crypto::keys::Profile;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
-use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
+use pqvcs_kernel::history::{ChangeId, EntryKind, Tree, TreeEntry};
 use pqvcs_kernel::object::{Blob, FileManifest};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
@@ -62,7 +62,7 @@ fn temp_repo() -> (std::path::PathBuf, Repo) {
     let dir = std::env::temp_dir().join(format!(
         "pqvcs-lfs-test-{}-{}",
         std::process::id(),
-        rand::random::<u64>()
+        hex::encode(ChangeId::random().unwrap().0)
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let repo = Repo::init(&dir, HashAlgorithm::Sha384, Profile::Default).unwrap();

@@ -391,12 +391,7 @@ fn commit_wizard_resolution(
     let key_store = crate::keys::device_key_store()?;
     let signer =
         LazySigner::new(&repo, &key_store, SystemClock.now())?.with_notice(ctx.stderr_writer());
-    let mut bridge = crate::commands::prepare_before_snapshot(
-        &repo,
-        &mut idx,
-        &signer,
-        signer.verified_key_store(),
-    )?;
+    let mut bridge = crate::commands::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
 
     let pre_wc = load_working_copy(&repo, &idx)?;
     let pre_entry = verify_expected_conflict(&pre_wc.flat, path, expected_conflict_id)?;
