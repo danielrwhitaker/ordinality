@@ -21,7 +21,9 @@ the target ref whose `last_accessed_at` (falling back to `created_at`) exceeds
 `--main-max-age-days` (default: 5; 0 to disable). Also prunes all cache keys
 (including tool/toolchain caches) on `refs/pull/*/merge` when their pull
 request is closed or exceeds the configurable inactivity threshold
-(`--pr-max-age-days`, default: 3).
+(`--pr-max-age-days`, default: 3), and deduplicates active managed non-age-only
+cache families on open pull requests to the newest `--keep` entry/entries per
+`(pr_number, family, group_key)`.
 
 Pinned tool and toolchain caches (`ord-verify-proof-toolchain-*`,
 `rust-toolchain-*`, `playwright-chromium-*`, `sccache-*`, `mold-*`,
@@ -327,6 +329,7 @@ def plan_cache_pruning(
 
     if prune_stale_prs:
         pr_entries.sort(key=lambda item: (item[0], _entry_sort_key(item[1])))
+        open_pr_managed_groups: dict[tuple[int, str, str], list[dict[str, Any]]] = defaultdict(list)
         for pr_number, entry in pr_entries:
             key = entry.get("key")
             state = states.get(pr_number)
@@ -348,10 +351,39 @@ def plan_cache_pruning(
                 to_delete.append(PruneAction(entry=entry, family="stale-pr", reason=reason))
                 stats_accum["stale-pr"][2] += 1
                 stats_accum["stale-pr"][3] += size_bytes
+                continue
+
+            classified = classify_cache_key(str(entry["key"]))
+            if classified is not None and classified[0] not in AGE_ONLY_FAMILIES:
+                family, group_key = classified
+                open_pr_managed_groups[(pr_number, family, group_key)].append(entry)
             else:
                 kept.append(entry)
                 stats_accum["stale-pr"][0] += 1
                 stats_accum["stale-pr"][1] += size_bytes
+
+        for pr_number, family, group_key in sorted(open_pr_managed_groups):
+            entries = sorted(
+                open_pr_managed_groups[(pr_number, family, group_key)],
+                key=_entry_sort_key,
+                reverse=True,
+            )
+            group_kept = entries[:keep]
+            group_delete = entries[keep:]
+            for entry in group_kept:
+                kept.append(entry)
+                stats_accum["stale-pr"][0] += 1
+                stats_accum["stale-pr"][1] += int(entry.get("size_in_bytes") or 0)
+            for entry in group_delete:
+                to_delete.append(
+                    PruneAction(
+                        entry=entry,
+                        family="stale-pr",
+                        reason=f"superseded on PR #{pr_number} in {group_key}",
+                    )
+                )
+                stats_accum["stale-pr"][2] += 1
+                stats_accum["stale-pr"][3] += int(entry.get("size_in_bytes") or 0)
 
     family_stats = {
         family: FamilyStats(

@@ -770,6 +770,22 @@ cat "{caches_file.as_posix()}"
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
 
+    def test_deduplicates_open_pr_managed_caches_and_preserves_age_only_and_closed_pr_pruning(self) -> None:
+        mod, s, g, c, t = _load_prune_gha_module(), "pqvcs-sign-build-Linux-X64-release-dist-tc1-lock1-", "rust-target-build-Linux-X64-tc1-lock1-", "sccache-gha-Linux-X64-tc1-", lambda h: f"2026-12-25T0{h}:00:00Z"
+        caches = [self._cache_entry(cid, f"refs/pull/{pr}/merge", k, ts, ts, sz) for cid, pr, k, ts, sz in (
+            (9001, 610, s + "src1", t(1), 60_000_000), (9002, 610, s + "src2", t(2), 60_000_000), (9003, 610, s + "src3", t(3), 60_000_000), (9011, 610, g + "src1", t(1), 150_000_000),
+            (9012, 610, g + "src2", t(4), 150_000_000), (9021, 610, c + "unit1", t(1), 5_000_000), (9022, 610, c + "unit2", t(2), 5_000_000), (9031, 610, "mold-Linux-X64-3.0.0", t(1), 20_000_000),
+            (9032, 610, "cargo-nextest-Linux-X64-0.9.152", t(2), 10_000_000), (9041, 611, s + "src1", t(1), 60_000_000), (9042, 611, s + "src2", t(5), 60_000_000),
+            (9051, 612, s + "old", "2026-12-20T01:00:00Z", 60_000_000), (9061, 613, s + "closed", t(6), 60_000_000), (9062, 613, c + "closed", t(6), 5_000_000))]
+        pr_states = {610: "open", 611: "open", 612: "open", 613: "closed"}
+        p1, p2 = (mod.plan_cache_pruning(caches, target_ref="refs/heads/main", keep=k, pr_states=pr_states, pr_max_age_days=3, now=mod.parse_iso_timestamp("2026-12-26T00:00:00Z")) for k in (1, 2))
+        self.assertEqual(({e["id"] for e in p1.kept}, {a.entry["id"] for a in p1.to_delete}, {e["id"] for e in p2.kept}, {a.entry["id"] for a in p2.to_delete}), ({9003, 9012, 9021, 9022, 9031, 9032, 9042}, {9001, 9002, 9011, 9041, 9051, 9061, 9062}, {9002, 9003, 9011, 9012, 9021, 9022, 9031, 9032, 9041, 9042}, {9001, 9051, 9061, 9062}))
+        reasons = {a.entry["id"]: a.reason for a in p1.to_delete}
+        self.assertTrue(all(f in reasons[i] for i, f in ((9001, "superseded on PR #610 in pqvcs-sign-build-Linux-X64"), (9002, "superseded on PR #610 in pqvcs-sign-build-Linux-X64"), (9011, "superseded on PR #610 in rust-target-build-Linux-X64"), (9041, "superseded on PR #611 in pqvcs-sign-build-Linux-X64"), (9051, "inactive PR #612"))) and (reasons[9061], reasons[9062]) == ("closed PR #613", "closed PR #613"))
+        env, deleted_log = self.make_gh_stub(caches, pr_states=pr_states)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--pr-max-age-days", "3", "--now", "2026-12-26T00:00:00Z")
+        self.assertEqual((live.returncode, {x.strip() for x in deleted_log.read_text(encoding="utf-8").splitlines() if x.strip()}), (0, {"9001", "9002", "9011", "9041", "9051", "9061", "9062"}))
+
     def test_classify_and_prune_packed_registry_and_aws_lc_prefix_caches(self) -> None:
         mod = _load_prune_gha_module()
         for key, expected in (

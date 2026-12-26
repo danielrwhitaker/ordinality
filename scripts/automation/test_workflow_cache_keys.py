@@ -690,24 +690,11 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         action_path = by_rel["actions/verify-proof/action.yml"]
         text = action_path.read_text(encoding="utf-8")
         for crate_dir in (
-            "crates/pqvcs-cli",
-            "crates/pqvcs-cli-agent",
-            "crates/pqvcs-cli-core",
-            "crates/pqvcs-cli-engine",
-            "crates/pqvcs-cli-git",
-            "crates/pqvcs-cli-hosted",
-            "crates/pqvcs-cli-inspect",
-            "crates/pqvcs-cli-mutate",
-            "crates/pqvcs-cli-proof",
-            "crates/pqvcs-cli-rehearse",
-            "crates/pqvcs-cli-runtime",
-            "crates/pqvcs-cli-wc",
-            "crates/pqvcs-kernel",
-            "crates/pqvcs-keystore",
-            "crates/pqvcs-path-guard",
-            "crates/pqvcs-wire",
-            "crates/pqvcs-wire-proofs",
-            "crates/pqvcs-server-error",
+            "crates/pqvcs-cli", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-core", "crates/pqvcs-cli-engine",
+            "crates/pqvcs-cli-git", "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate",
+            "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-runtime", "crates/pqvcs-cli-wc",
+            "crates/pqvcs-kernel", "crates/pqvcs-keystore", "crates/pqvcs-path-guard",
+            "crates/pqvcs-wire", "crates/pqvcs-wire-proofs", "crates/pqvcs-server-error",
         ):
             self.assertIn(crate_dir, text)
         self.assertIn("local-bin-hit=", text)
@@ -777,22 +764,17 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             for dep in ws_deps.get(cur, ()):
                 if dep in ws_deps:
                     stack.append(dep)
-        self.assertEqual(
-            sorted(closure),
-            ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-path-guard", "pqvcs-sign"],
-        )
+        self.assertEqual(sorted(closure), ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-path-guard", "pqvcs-sign"])
         self.assertNotIn("LC_ALL=C find Cargo.toml crates ", text)
+        self.assertNotIn("restore-keys:", text)
         for crate_name in sorted(closure):
             self.assertIn(f"crates/{crate_name}", text)
-        self.assertIn("local-bin-hit=", text)
-        self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
-        self.assertIn("pqvcs-sign.cache-stamp", text)
-        self.assertIn("-path 'crates/*/tests'", text)
-        self.assertIn("-path 'crates/*/benches'", text)
-        self.assertIn("-path 'crates/*/examples'", text)
-        self.assertIn("-prune -o", text)
-        self.assertIn("key: pqvcs-sign-build-", text)
-        self.assertIn("restore-keys: |\n          pqvcs-sign-build-", text)
+        for token in (
+            "local-bin-hit=", "steps.cache_keys.outputs.local-bin-hit != 'true'", "pqvcs-sign.cache-stamp",
+            "-path 'crates/*/tests'", "-path 'crates/*/benches'", "-path 'crates/*/examples'", "-prune -o",
+            "key: pqvcs-sign-build-",
+        ):
+            self.assertIn(token, text)
 
     def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
@@ -802,11 +784,11 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         cache_keys_step = steps.get("Resolve cache keys and toolchain path")
         self.assertIsNotNone(cache_keys_step)
         assert cache_keys_step is not None and cache_keys_step.run is not None
-        self.assertIn('bin_name="ord"', cache_keys_step.run)
-        self.assertIn('if [[ "${RUNNER_OS:-}" == "Windows" ]]; then', cache_keys_step.run)
-        self.assertIn('bin_name="ord.exe"', cache_keys_step.run)
-        self.assertIn('bin="$target/release-dist/$bin_name"', cache_keys_step.run)
-        self.assertIn('echo "bin-name=$bin_name"', cache_keys_step.run)
+        for token in (
+            'bin_name="ord"', 'if [[ "${RUNNER_OS:-}" == "Windows" ]]; then',
+            'bin_name="ord.exe"', 'bin="$target/release-dist/$bin_name"', 'echo "bin-name=$bin_name"',
+        ):
+            self.assertIn(token, cache_keys_step.run)
 
         expected_target = "${{ runner.temp }}/ord-verify-proof-target"
         for step_name in ("Restore pqvcs-cli build cache", "Save pqvcs-cli build cache"):
@@ -831,51 +813,41 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             body = match.group(1)
-            self.assertIn("CARGO_INCREMENTAL: 0", body)
-            self.assertIn("CARGO_PROFILE_DEV_DEBUG: 0", body)
-            self.assertNotIn("Swatinem/rust-cache", body)
-            self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
-            self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
-            self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
-            self.assertIn("uses: ./actions/export-gha-cache-env", body)
-            self.assertIn("run: scripts/sccache-probe.sh", body)
-            self.assertIn("run: sccache --show-stats", body)
-            self.assertIn("scripts/aws-lc-prefix.py cache-key", body)
-            self.assertIn("scripts/aws-lc-prefix.py verify", body)
-            self.assertIn('build-from-source: "true"', body)
-            self.assertNotIn("cargo run ", body)
-            self.assertNotIn("cargo build ", body)
-            self.assertNotIn("$PWD/target/debug/ord", body)
+            for token in (
+                "CARGO_INCREMENTAL: 0", "CARGO_PROFILE_DEV_DEBUG: 0", f"uses: {CARGO_REGISTRY_CACHE_ACTION}",
+                "key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0",
+                "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold",
+                "uses: ./actions/export-gha-cache-env", "run: scripts/sccache-probe.sh", "run: sccache --show-stats",
+                "scripts/aws-lc-prefix.py cache-key", "scripts/aws-lc-prefix.py verify", 'build-from-source: "true"',
+            ):
+                self.assertIn(token, body)
+            for forbidden in (
+                "Swatinem/rust-cache", "cargo run ", "cargo build ", "$PWD/target/debug/ord",
+                "Restore target cache", "key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-",
+                "python3 scripts/prune-target-cache.py --restore-mtimes --target target",
+            ):
+                self.assertNotIn(forbidden, body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
-                self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-                self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
-                self.assertLess(
-                    body.index("- name: Activate AWS-LC static prefix"),
-                    body.index("- name: Run actions/sign"),
-                )
-                self.assertLess(
-                    body.index("- name: Configure sccache"),
-                    body.index("- name: Run actions/sign"),
-                )
+                next_step = "- name: Run actions/sign"
             else:
-                self.assertLess(
-                    body.index("- name: Activate AWS-LC static prefix"),
-                    body.index("- name: Restore target cache"),
-                )
-                self.assertLess(
-                    body.index("- name: Configure sccache"),
-                    body.index("- name: Restore target cache"),
-                )
-                self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-                self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-                self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+                next_step = "- name: Prepare bootstrap placeholder for source-build"
+            self.assertLess(body.index("- name: Activate AWS-LC static prefix"), body.index(next_step))
+            self.assertLess(body.index("- name: Configure sccache"), body.index(next_step))
 
         sign_action_text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         cache_block = re.search(r"  cache:\n(?:    .*\n)+", sign_action_text)
         self.assertIsNotNone(cache_block)
         assert cache_block is not None
         self.assertIn('default: "false"', cache_block.group(0))
+        for token in (
+            "crates/pqvcs-sign", "crates/pqvcs-kernel", "crates/pqvcs-keystore", "crates/pqvcs-path-guard",
+            "path: ${{ runner.temp }}/pqvcs-sign-target/release-dist/pqvcs-sign",
+            "(github.repository != 'Ordinality-Labs/ordinality' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))",
+        ):
+            self.assertIn(token, sign_action_text)
+        for forbidden in ("find Cargo.toml crates ", "~/.cargo/registry/", "restore-keys:"):
+            self.assertNotIn(forbidden, sign_action_text)
 
     def test_mtime_restore_steps_gated_on_cache_match_and_windows_cmd(self) -> None:
         assert_mtime_restore_contract(self)
