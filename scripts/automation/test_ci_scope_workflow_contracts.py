@@ -920,12 +920,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         steps_by_name = {block.splitlines()[0].split("- name: ", 1)[1].strip(): block for block in steps[1:]}
         self.assertEqual(
             list(steps_by_name.keys()),
-            [
-                "Resolve pinned Rust toolchain cache path",
-                "Restore pinned Rust toolchain cache",
-                "Install pinned Rust toolchain",
-                "Save pinned Rust toolchain cache",
-            ],
+            ["Resolve pinned Rust toolchain cache path", "Restore pinned Rust toolchain cache", "Install pinned Rust toolchain", "Save pinned Rust toolchain cache"],
         )
 
         resolve_step = steps_by_name["Resolve pinned Rust toolchain cache path"]
@@ -976,30 +971,12 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         for path in (".ignore", ".spannercgignore"):
             with self.subTest(path=path):
                 for mode in ("check", "codeql"):
-                    parsed = self.run_classify_stdin(
-                        f"{path}\n", mode=mode, include_metadata=True
-                    )
-                    self.assertEqual(parsed["rust"], "false")
-                    self.assertEqual(parsed["linux_rust"], "false")
-                    self.assertEqual(parsed["windows_rust"], "false")
-                    self.assertEqual(parsed["deps"], "false")
-                    self.assertEqual(parsed["automation"], "true")
-                    self.assertEqual(parsed["tier"], "automation")
-
-                selected = run_tests.select_modules_for_paths([path])
-                self.assertEqual(selected, ["test_agent_navigation_hygiene"])
-
-                graph_proc = subprocess.run(
-                    [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)],
-                    input=f"{path}\n",
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                self.assertEqual(
-                    parse_kv(graph_proc.stdout),
-                    {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
-                )
+                    parsed = self.run_classify_stdin(f"{path}\n", mode=mode, include_metadata=True)
+                    for key, expected in (("rust", "false"), ("linux_rust", "false"), ("windows_rust", "false"), ("deps", "false"), ("automation", "true"), ("tier", "automation")):
+                        self.assertEqual(parsed[key], expected)
+                self.assertEqual(run_tests.select_modules_for_paths([path]), ["test_agent_navigation_hygiene"])
+                graph_proc = subprocess.run([sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)], input=f"{path}\n", capture_output=True, text=True, check=True)
+                self.assertEqual(parse_kv(graph_proc.stdout), {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"})
 
 
 if __name__ == "__main__":
