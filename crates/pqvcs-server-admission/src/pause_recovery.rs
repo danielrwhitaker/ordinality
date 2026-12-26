@@ -26,7 +26,7 @@ use crate::delivery_predicate::VerifiedFinalityCursor;
 use crate::trace_oracle::AdmissionGate;
 use pqvcs_server_foundation::storage::StorageFs;
 use pqvcs_server_foundation::time::TimeIntervalMs;
-use pqvcs_server_hosted::stop_priority::OrdinaryInstallFence;
+use pqvcs_server_hosted_types::stop_priority::OrdinaryInstallFence;
 use pqvcs_server_identity::identity_replay::ReplayedRecoveryState;
 use pqvcs_server_identity::recovery_authorization::RecoveryAuthorization;
 use pqvcs_server_ops::envelope_v2::NativeHash;

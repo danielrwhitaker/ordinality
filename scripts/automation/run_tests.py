@@ -126,6 +126,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_worker",
         "test_githooks_zero_diff",
         "test_naming_guard",
+        "test_worker_overlap",
     ),
     "scripts/ci-scope.sh": (
         *CI_SCOPE_MODULES,
@@ -149,6 +150,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_gha_sccache_and_scoped_caches",
         "test_githooks_worker",
         "test_sparse_registry_config",
+        "test_worker_overlap",
     ),
     "scripts/check.ps1": (
         "test_check_debuginfo",
@@ -215,7 +217,6 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/stitch_snapshot_support.py": ("test_stitch_snapshot",),
     "scripts/automation/stitch_workspace_map.py": ("test_stitch_snapshot",),
     "scripts/automation/stitch_workspace_map_test.py": ("test_stitch_snapshot",),
-    "scripts/automation/workflow_cache_keys_support.py": ("test_workflow_cache_keys",),
     "scripts/automation/ci_scope_conformance_test.py": ("test_ci_scope",),
     "scripts/automation/ci_scope_pulumi_test.py": ("test_ci_scope",),
     "scripts/stitch_loop_sync.py": ("test_stitch_loop_sync",),
@@ -232,13 +233,17 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_pre_commit",
         "test_githooks_pre_push",
     ),
-    "scripts/automation/githooks_parallel_test.py": ("test_githooks_pre_commit",),
+    "scripts/automation/githooks_parallel_test.py": (
+        "test_githooks_pre_commit",
+        "test_githooks_pre_push",
+    ),
     "scripts/automation/githooks_rustfmt_test.py": ("test_githooks_pre_commit",),
     "scripts/automation/githooks_test_support.py": (
         *GITHOOKS_MODULES,
         "test_githooks_zero_diff",
         "test_docs_static_scope",
         "test_run_tests",
+        "test_worker_overlap",
     ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
@@ -253,6 +258,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_privacy_guard",
         "test_prune_gha_target_caches",
         "test_required_checks",
+        "test_worker_overlap",
         "test_workflow_concurrency",
     ),
 }
