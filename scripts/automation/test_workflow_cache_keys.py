@@ -306,7 +306,7 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
     test_case.assertIn("using: composite", action_text)
     test_case.assertRegex(
         action_text,
-        r"(?ms)^inputs:\n\s+save:\n(?:.*\n)*?\s+required:\s*false\n\s+default:\s*[\"']false[\"']",
+        r"(?m)^inputs:\n\s+save:\n(?:.*\n)*?\s+required:\s*false\n\s+default:\s*[\"']false[\"']",
     )
     test_case.assertNotIn("Swatinem/rust-cache", action_text)
     test_case.assertIn(

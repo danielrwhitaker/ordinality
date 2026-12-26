@@ -10,8 +10,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use crate::cli_git_colocate::{git_ok, ok, ord_command};
 use pqvcs_cli_test_support::git::{colocated_with_save_repo, disable_git_maintenance_at, git_text};
+use pqvcs_cli_test_support::git::{git_ok, ok, ord_command};
 use pqvcs_cli_test_support::{binary, shared_keys, stderr, stdout, OrdHarness, TestDir};
 
 fn run_ord(ord: &OrdHarness, args: &[&str]) -> Output {
