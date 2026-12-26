@@ -165,42 +165,87 @@ class CheckPs1ActiveUnitsTest(
         text = CHECK_PS1.read_text(encoding="utf-8")
         for needle in (
             "[switch]$CiPrCore",
+            "$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore -and $CiLane -eq \"\")",
             'if ($CiPrCore -and -not $env:PROPTEST_CASES) { $env:PROPTEST_CASES = "32" }',
+            'Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }',
             "} elseif ($CiPrCore) {",
-            '"-p", "pqvcs-kernel"',
-            '"-p", "pqvcs-keystore"',
-            '"-p", "pqvcs-sign"',
-            '"-p", "pqvcs-cli-core"',
-            '"-p", "pqvcs-cli-wc"',
-            '"-p", "pqvcs-cli-git"',
-            '"-p", "pqvcs-cli"',
-            '"-p", "pqvcs-proof-verifier"',
+            'Step-TestRun "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --workspace-remap $workspaceRoot @nextestProfileArgs @prCorePartitionArgs -E "not test(/prop_/)" }',
+            '"-p", "pqvcs-kernel"', '"-p", "pqvcs-keystore"', '"-p", "pqvcs-sign"',
+            '"-p", "pqvcs-cli-core"', '"-p", "pqvcs-cli-wc"', '"-p", "pqvcs-cli-git"',
+            '"-p", "pqvcs-cli"', '"-p", "pqvcs-proof-verifier"', '"-p", "pqvcs-test-git-shim"',
+            'Step "cargo nextest list (precomputed Windows PR core list)"',
+            "-and -not $CiPrCore", "Resolve-WindowsShardPartition",
+            "New-CombinedShardNextestConfig", "ci-windows-shard-combined",
         ):
             self.assertIn(needle, text)
+        self.assertNotIn("-TestListJson cannot be combined with -CiPrCore.", text)
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
     def test_ci_pr_core_invokes_nextest_for_core_crates(self) -> None:
         bin_dir, log_path = self._install_cargo_stubs()
         proc = self._run_check_ps1(bin_dir, log_path, ["-CiPrCore"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        invocations = [
-            json.loads(line)
-            for line in log_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        invocations = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(len(invocations), 1, invocations)
         self.assertEqual(invocations[0][:3], ["nextest", "run", "--locked"])
         for crate in (
-            "pqvcs-kernel",
-            "pqvcs-keystore",
-            "pqvcs-sign",
-            "pqvcs-cli-core",
-            "pqvcs-cli-wc",
-            "pqvcs-cli-git",
-            "pqvcs-cli",
-            "pqvcs-proof-verifier",
+            "pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign", "pqvcs-cli-core",
+            "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli", "pqvcs-proof-verifier", "pqvcs-test-git-shim",
         ):
             self.assertIn(crate, invocations[0])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
+    def test_ci_build_pr_core_archives_core_crates_and_records_active_units(self) -> None:
+        bin_dir, log_path = self._install_cargo_stubs()
+        archive_path, list_path = self.tmp_root / "pr-core-archive.tar.zst", self.tmp_root / "pr-core-list.json"
+        active_units_path = self.tmp_root / "pr-core-active-units.jsonl"
+        proc = self._run_check_ps1(
+            bin_dir, log_path,
+            ["-CiBuild", "-CiPrCore", "-ArchiveFile", str(archive_path), "-TestListJson", str(list_path), "-ActiveUnitsFile", str(active_units_path)],
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(archive_path.is_file() and list_path.is_file() and active_units_path.is_file())
+        invocations = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(invocations), 3, invocations)
+        self.assertEqual(invocations[0][:2], ["nextest", "archive"])
+        self.assertEqual(invocations[0][invocations[0].index("--zstd-level") + 1], "1")
+        self.assertIn("pqvcs-test-git-shim", invocations[0])
+        self.assertEqual(invocations[1][:2], ["nextest", "list"])
+        self.assertEqual(invocations[1][invocations[1].index("-E") + 1], "not test(/prop_/)")
+        self.assertEqual(invocations[2][:4], ["test", "--locked", "--no-run", "--message-format=json"])
+        for crate in ("pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign", "pqvcs-cli-core", "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli", "pqvcs-proof-verifier"):
+            self.assertIn(crate, invocations[0])
+            self.assertIn(crate, invocations[1])
+            self.assertIn(crate, invocations[2])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
+    def test_ci_pr_core_archive_shard_runs_cargo_nextest_directly(self) -> None:
+        bin_dir, log_path = self._install_cargo_stubs()
+        nextest_log = self.tmp_root / "nextest-invocations.jsonl"
+        _write_stub_binary(
+            bin_dir, "cargo-nextest",
+            f'import json, sys\nfrom pathlib import Path\nPath({str(nextest_log)!r}).open("a", encoding="utf-8").write(json.dumps(sys.argv[1:]) + "\\n")\nprint("Summary [   0.010s] 1 tests run: 1 passed, 0 skipped", file=sys.stderr)\nraise SystemExit(0)\n',
+        )
+        archive_path, list_path = self.tmp_root / "pr-core-archive.tar.zst", self.tmp_root / "pr-core-list.json"
+        archive_path.write_bytes(b"stub-pr-core-archive")
+        list_path.write_text(json.dumps({"rust-suites": {"pqvcs-kernel": {
+            "package-name": "pqvcs-kernel", "binary-id": "pqvcs-kernel", "status": "listed",
+            "testcases": {f"test_core_{i}": {"filter-match": {"status": "matches"}} for i in range(6)},
+        }}}), encoding="utf-8")
+        proc = self._run_check_ps1(
+            bin_dir, log_path,
+            ["-CiPrCore", "-CiShard", "2", "-CiShardCount", "3", "-ArchiveFile", str(archive_path), "-TestListJson", str(list_path)],
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(log_path.exists(), "archive shard must not invoke cargo")
+        invocations = [json.loads(line) for line in nextest_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(invocations), 1, invocations)
+        cmd = invocations[0]
+        self.assertEqual(cmd[:2], ["nextest", "run"])
+        self.assertEqual(cmd[cmd.index("--archive-file") + 1], str(archive_path))
+        self.assertEqual(cmd[cmd.index("--workspace-remap") + 1], str(ROOT))
+        self.assertEqual(cmd[cmd.index("--profile") + 1], "ci-windows-shard-combined")
+        self.assertIn("--config-file", cmd)
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
     def test_ci_build_with_active_units_file_records_json_units(self) -> None:
