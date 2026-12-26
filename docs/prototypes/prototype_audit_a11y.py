@@ -14,6 +14,8 @@ class StructuralA11yParser(HTMLParser):
     """Inspects skip links, landmarks, headings, button phrasing, and div/span section-labels."""
 
     _HEADING_TAGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+    _VALID_TH_SCOPES = {"col", "row", "colgroup", "rowgroup"}
+    _STATIC_PRESSED_IDS = {"agent-mode-diff-btn", "agent-mode-stat-btn"}
     _VOID_TAGS = {
         "area", "base", "br", "col", "embed", "hr", "img", "input",
         "link", "meta", "param", "source", "track", "wbr",
@@ -27,6 +29,10 @@ class StructuralA11yParser(HTMLParser):
         self._button_depth = 0
         self._nav_stack: list[dict[str, object]] = []
         self._panel_stack: list[tuple[int, str, list[int]]] = []
+        self._table_stack: list[dict[str, object]] = []
+        self._in_caption = False
+        self._caption_parts: list[str] = []
+        self._agent_filters_depth: int | None = None
 
         self.first_focusable: dict[str, str] | None = None
         self.main_elements: list[dict[str, str]] = []
@@ -36,6 +42,8 @@ class StructuralA11yParser(HTMLParser):
         self.section_label_non_headings: list[str] = []
         self.all_headings: list[int] = []
         self.view_panel_headings: list[tuple[str, list[int]]] = []
+        self.tables: list[dict[str, object]] = []
+        self.static_pressed_controls_missing_aria: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_l = tag.lower()
@@ -76,6 +84,31 @@ class StructuralA11yParser(HTMLParser):
 
         if tag_l == "button":
             self._button_depth += 1
+            btn_id = attr_map.get("id", "")
+            in_agent_filters = self._agent_filters_depth is not None
+            if in_agent_filters or btn_id in self._STATIC_PRESSED_IDS:
+                aria_pressed = attr_map.get("aria-pressed", "").strip().lower()
+                if aria_pressed not in {"true", "false"}:
+                    btn_label = btn_id or attr_map.get("data-run-status", "") or "button"
+                    self.static_pressed_controls_missing_aria.append(btn_label)
+
+        if tag_l == "table":
+            table_label = attr_map.get("id") or attr_map.get("class") or "table"
+            self._table_stack.append(
+                {
+                    "label": table_label,
+                    "has_caption": False,
+                    "th_missing_scope": 0,
+                }
+            )
+        elif tag_l == "caption" and self._table_stack:
+            self._in_caption = True
+            self._caption_parts = []
+        elif tag_l == "th" and self._table_stack:
+            scope = attr_map.get("scope", "").strip().lower()
+            if scope not in self._VALID_TH_SCOPES:
+                current_table = self._table_stack[-1]
+                current_table["th_missing_scope"] = int(current_table["th_missing_scope"]) + 1
 
         if tag_l == "nav":
             self._nav_stack.append(
@@ -101,18 +134,33 @@ class StructuralA11yParser(HTMLParser):
 
         if tag_l not in self._VOID_TAGS:
             self._depth += 1
+            if attr_map.get("id") == "agent-status-filters" and self._agent_filters_depth is None:
+                self._agent_filters_depth = self._depth
             if "view-panel" in classes:
                 panel_name = attr_map.get("data-view-panel") or attr_map.get("id") or "view-panel"
                 self._panel_stack.append((self._depth, panel_name, []))
+
+    def handle_data(self, data: str) -> None:
+        if self._in_caption:
+            self._caption_parts.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         tag_l = tag.lower()
         if tag_l in self._VOID_TAGS:
             return
+        if self._agent_filters_depth is not None and self._depth == self._agent_filters_depth:
+            self._agent_filters_depth = None
         if self._panel_stack and self._panel_stack[-1][0] == self._depth:
             _, panel_name, headings = self._panel_stack.pop()
             self.view_panel_headings.append((panel_name, headings))
         self._depth = max(0, self._depth - 1)
+        if tag_l == "caption" and self._in_caption:
+            self._in_caption = False
+            if self._table_stack and "".join(self._caption_parts).strip():
+                self._table_stack[-1]["has_caption"] = True
+            self._caption_parts = []
+        elif tag_l == "table" and self._table_stack:
+            self.tables.append(self._table_stack.pop())
         if tag_l == "main" and self._main_depth > 0:
             self._main_depth -= 1
         elif tag_l == "button" and self._button_depth > 0:
@@ -163,6 +211,24 @@ def audit_core_suite_structure(
             ".section-label <div>/<span> elements (use semantic <h2>/<h3>)"
         )
 
+    for tbl in parser.tables:
+        if not tbl["has_caption"]:
+            errors.append(
+                f"index.html: <table> '{tbl['label']}' must include a non-empty <caption>"
+            )
+        missing_scope = int(tbl["th_missing_scope"])
+        if missing_scope > 0:
+            errors.append(
+                f"index.html: <table> '{tbl['label']}' has {missing_scope} <th> element(s) "
+                "missing a valid scope attribute"
+            )
+
+    if parser.static_pressed_controls_missing_aria:
+        errors.append(
+            "index.html: static filter/mode button(s) missing valid aria-pressed: "
+            + ", ".join(parser.static_pressed_controls_missing_aria)
+        )
+
     if not parser.view_panel_headings:
         errors.append("index.html: no .view-panel sections found for heading audit")
     for panel_name, headings in parser.view_panel_headings:
@@ -199,6 +265,19 @@ def audit_core_suite_structure(
         switch_view_body = app_js_text[switch_view_match.end() : idx]
     if not switch_view_body or "document.title" not in switch_view_body:
         errors.append("app.js: switchView() must update document.title for the active view")
+
+    if "OrdAriaState.syncPressedGroup" not in app_js_text:
+        errors.append("app.js: must use OrdAriaState.syncPressedGroup for toggle button groups")
+    if "OrdAriaState.syncCurrentGroup" not in app_js_text:
+        errors.append("app.js: must use OrdAriaState.syncCurrentGroup for current-item rail selectors")
+
+    if "rehearsal-matrix-table" in app_js_text:
+        if "<caption" not in app_js_text:
+            errors.append("app.js: #rehearsal-matrix-table markup must include a <caption>")
+        if 'scope="col"' not in app_js_text or 'scope="row"' not in app_js_text:
+            errors.append(
+                'app.js: #rehearsal-matrix-table markup must include scope="col" and scope="row" on <th> headers'
+            )
 
     if layout_css_text is not None:
         for css_token in (".sr-only", ".skip-link", ".skip-link:focus", ".skip-link:focus-visible"):
