@@ -2,7 +2,7 @@
 """Prune superseded GitHub Actions cache entries on `main` and stale PR refs.
 
 Queries the GitHub Actions Caches API via `gh api`, groups managed entries on
-the target git ref (default: `refs/heads/main`) across six cache families:
+the target git ref (default: `refs/heads/main`) across seven cache families:
   - `rust-target-<lane>-<os>-<arch>-*`
   - `v0-rust-<prefix>-<os>[-<arch>]-*` (`cargo-registry`, `shard`, `codeql`, `bench`)
   - `codeql-rust-target-<os>-<arch>-*`
@@ -11,21 +11,25 @@ the target git ref (default: `refs/heads/main`) across six cache families:
   - `cargo-deny-advisory-db-<os>-<arch>-*`
   - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
     `sentry-sidecar-cargo-registry-<os>-<arch>-*`
+  - `sccache-gha`: `sccache/*` (age- and size-bounded compilation object caches)
 
 Keeps the newest `--keep` entry/entries per lane or prefix (default: 1),
 deletes all older superseded entries, and expires retained managed entries on
 the target ref whose `last_accessed_at` (falling back to `created_at`) exceeds
-`--main-max-age-days` (default: 5; 0 to disable). Also prunes all cache keys
-(including tool/toolchain caches) on `refs/pull/*/merge` when their pull
-request is closed or exceeds the configurable inactivity threshold
-(`--pr-max-age-days`, default: 3).
+`--main-max-age-days` (default: 5; 0 to disable). For `sccache-gha`, also
+enforces an optional total byte budget (`--sccache-max-bytes`, default: 3 GiB;
+0 to disable) by evicting least-recently-accessed entries when exceeded. Also
+prunes all cache keys (including tool/toolchain caches) on `refs/pull/*/merge`
+when their pull request is closed or exceeds the configurable inactivity
+threshold (`--pr-max-age-days`, default: 3).
 
 Pinned tool and toolchain caches (`ord-verify-proof-toolchain-*`,
-`rust-toolchain-*`, `mold-*`, `cargo-deny-<os>-<arch>-<version>`,
-`gitleaks-cache-*`, `cargo-nextest-*`) on `refs/heads/main` are never modified.
+`rust-toolchain-*`, `mold-*`, `aws-lc-prefix-*`, `sccache-<os>-<arch>-<version>`,
+`cargo-deny-<os>-<arch>-<version>`, `gitleaks-cache-*`, `cargo-nextest-*`) on
+`refs/heads/main` are never modified.
 
 Usage:
-    python3 scripts/prune-gha-target-caches.py [--repo OWNER/REPO] [--ref refs/heads/main] [--keep 1] [--main-max-age-days 5] [--pr-max-age-days 3] [--max-workers 4] [--dry-run]
+    python3 scripts/prune-gha-target-caches.py [--repo OWNER/REPO] [--ref refs/heads/main] [--keep 1] [--main-max-age-days 5] [--sccache-max-bytes 3221225472] [--pr-max-age-days 3] [--max-workers 4] [--dry-run]
 """
 
 from __future__ import annotations
@@ -58,6 +62,9 @@ SENTRY_SIDECAR_KEY_RE = re.compile(
 )
 SCCACHE_GHA_KEY_RE = re.compile(r"^(sccache-gha-[^-]+-[^-]+)-")
 PR_REF_RE = re.compile(r"^refs/pull/(\d+)/merge$")
+
+# Default total byte cap for sccache-gha compilation caches on target_ref (3 GiB).
+DEFAULT_SCCACHE_MAX_BYTES = 3 * 1024 * 1024 * 1024
 
 # Cache families that store many distinct compilation-unit entries under one prefix
 # and must be expired by inactivity age rather than `--keep N`.
@@ -128,6 +135,8 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
         match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
         return ("sentry-sidecar", match.group(1)) if match else None
+    if cache_key.startswith("sccache/") and len(cache_key) > len("sccache/"):
+        return ("sccache-gha", "sccache/")
     if cache_key.startswith("sccache-gha-"):
         match = SCCACHE_GHA_KEY_RE.match(cache_key)
         return ("sccache-gha", match.group(1)) if match else None
@@ -166,6 +175,15 @@ def _entry_sort_key(entry: dict[str, Any]) -> tuple[str, str, int]:
     )
 
 
+def _lru_sort_key(entry: dict[str, Any]) -> tuple[datetime, datetime, int]:
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+    last_accessed = parse_iso_timestamp(entry.get("last_accessed_at"))
+    created = parse_iso_timestamp(entry.get("created_at"))
+    primary = last_accessed or created or epoch
+    secondary = created or epoch
+    return (primary, secondary, int(entry.get("id") or 0))
+
+
 def _dedupe_caches_by_id(caches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deduplicate cache records by integer `id`, keeping the highest `_entry_sort_key()`."""
     by_id: dict[int, int] = {}
@@ -195,6 +213,7 @@ def plan_cache_pruning(
     target_ref: str = "refs/heads/main",
     keep: int = 1,
     main_max_age_days: int = 5,
+    sccache_max_bytes: int = DEFAULT_SCCACHE_MAX_BYTES,
     pr_states: dict[int, str | None] | None = None,
     pr_max_age_days: int = 3,
     prune_stale_prs: bool = True,
@@ -229,6 +248,7 @@ def plan_cache_pruning(
         by_group[(family, group_key)].append(entry)
 
     kept: list[dict[str, Any]] = []
+    sccache_kept: list[dict[str, Any]] = []
     to_delete: list[PruneAction] = []
     stats_accum: dict[str, list[int]] = {
         family: [0, 0, 0, 0] for family in FAMILY_ORDER
@@ -259,13 +279,36 @@ def plan_cache_pruning(
                 stats_accum[family][2] += 1
                 stats_accum[family][3] += size_bytes
             else:
-                kept.append(entry)
+                if family == "sccache-gha":
+                    sccache_kept.append(entry)
+                else:
+                    kept.append(entry)
                 stats_accum[family][0] += 1
                 stats_accum[family][1] += size_bytes
         for entry in group_delete:
             to_delete.append(PruneAction(entry=entry, family=family, reason=f"superseded in {group_key}"))
             stats_accum[family][2] += 1
             stats_accum[family][3] += int(entry.get("size_in_bytes") or 0)
+
+    if sccache_kept:
+        total_sccache_bytes = sum(int(entry.get("size_in_bytes") or 0) for entry in sccache_kept)
+        if sccache_max_bytes > 0 and total_sccache_bytes > sccache_max_bytes:
+            total_before_mib = total_sccache_bytes / (1024 * 1024)
+            cap_mib = sccache_max_bytes / (1024 * 1024)
+            reason = f"sccache budget exceeded ({total_before_mib:.1f} MiB > {cap_mib:.1f} MiB)"
+            for entry in sorted(sccache_kept, key=_lru_sort_key):
+                size_bytes = int(entry.get("size_in_bytes") or 0)
+                if total_sccache_bytes > sccache_max_bytes:
+                    to_delete.append(PruneAction(entry=entry, family="sccache-gha", reason=reason))
+                    total_sccache_bytes -= size_bytes
+                    stats_accum["sccache-gha"][0] -= 1
+                    stats_accum["sccache-gha"][1] -= size_bytes
+                    stats_accum["sccache-gha"][2] += 1
+                    stats_accum["sccache-gha"][3] += size_bytes
+                else:
+                    kept.append(entry)
+        else:
+            kept.extend(sccache_kept)
 
     if prune_stale_prs:
         pr_entries.sort(key=lambda item: (item[0], _entry_sort_key(item[1])))
@@ -311,6 +354,7 @@ def select_superseded_caches(
     target_ref: str = "refs/heads/main",
     keep: int = 1,
     main_max_age_days: int = 5,
+    sccache_max_bytes: int = DEFAULT_SCCACHE_MAX_BYTES,
     pr_states: dict[int, str | None] | None = None,
     pr_max_age_days: int = 3,
     prune_stale_prs: bool = True,
@@ -322,6 +366,7 @@ def select_superseded_caches(
         target_ref=target_ref,
         keep=keep,
         main_max_age_days=main_max_age_days,
+        sccache_max_bytes=sccache_max_bytes,
         pr_states=pr_states,
         pr_max_age_days=pr_max_age_days,
         prune_stale_prs=prune_stale_prs,
@@ -472,8 +517,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Delete superseded or stale rust-target-*, v0-rust-*, codeql-rust-target-*, "
-            "ord-verify-proof-build-*, pqvcs-sign-build-*, pqvcs-build-firewall-*, and "
-            "cargo-deny-advisory-db-* GitHub Actions caches on main, plus all caches on stale PR refs."
+            "ord-verify-proof-build-*, pqvcs-sign-build-*, pqvcs-build-firewall-*, "
+            "cargo-deny-advisory-db-*, and sccache/* GitHub Actions caches on main, "
+            "plus all caches on stale PR refs."
         )
     )
     parser.add_argument(
@@ -497,6 +543,15 @@ def main(argv: list[str]) -> int:
         type=int,
         default=5,
         help="Delete managed target-ref caches inactive longer than this many days (0 to disable; default: 5).",
+    )
+    parser.add_argument(
+        "--sccache-max-bytes",
+        type=int,
+        default=DEFAULT_SCCACHE_MAX_BYTES,
+        help=(
+            "Maximum total bytes of sccache-gha caches to retain on target ref; "
+            f"evicts least-recently-accessed entries when exceeded (0 to disable; default: {DEFAULT_SCCACHE_MAX_BYTES})."
+        ),
     )
     parser.add_argument(
         "--pr-max-age-days",
@@ -539,6 +594,9 @@ def main(argv: list[str]) -> int:
     if args.main_max_age_days < 0:
         print("prune-gha-target-caches: error: --main-max-age-days must be >= 0.", file=sys.stderr)
         return 2
+    if args.sccache_max_bytes < 0:
+        print("prune-gha-target-caches: error: --sccache-max-bytes must be >= 0.", file=sys.stderr)
+        return 2
     if args.pr_max_age_days < 0:
         print("prune-gha-target-caches: error: --pr-max-age-days must be >= 0.", file=sys.stderr)
         return 2
@@ -578,6 +636,7 @@ def main(argv: list[str]) -> int:
         target_ref=args.ref,
         keep=args.keep,
         main_max_age_days=args.main_max_age_days,
+        sccache_max_bytes=args.sccache_max_bytes,
         pr_states=pr_states,
         pr_max_age_days=args.pr_max_age_days,
         prune_stale_prs=prune_stale_prs,
