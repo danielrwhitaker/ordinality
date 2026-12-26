@@ -1,6 +1,6 @@
 //! Batch-staging and coalesced flush helpers for Git export.
 
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::CliError;
@@ -63,7 +63,7 @@ pub(crate) fn export_with_config_and_head(
     let (report, writer) = stage_export_with_batch(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         mapping,
         git,
         cfg,

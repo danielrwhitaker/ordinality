@@ -2,7 +2,7 @@
 //! [`pqvcs_cli_git::git_wc_rules`].
 
 use pqvcs_cli_core::error::CliError;
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_git::{git_wc_rules, git_wc_rules_read_only, BridgeContext};
@@ -67,6 +67,24 @@ pub(crate) fn snapshot_with_context_options(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
+    include: &[Vec<u8>],
+    ctx: &mut BridgeContext,
+    check_portability: bool,
+) -> Result<SnapshotReport, CliError> {
+    snapshot_with_context_options_dyn(
+        repo,
+        idx,
+        &DynSignerRef(signer),
+        include,
+        ctx,
+        check_portability,
+    )
+}
+
+fn snapshot_with_context_options_dyn(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &dyn SignerProvider,
     include: &[Vec<u8>],
     ctx: &mut BridgeContext,
     check_portability: bool,

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use clap::{Command as ClapCommand, CommandFactory, FromArgMatches};
+use clap::Command as ClapCommand;
 
 use super::dispatch::{
     build_scoped_command, parse_cli_from, scan_stage_one, NestedChild, TopCommand,

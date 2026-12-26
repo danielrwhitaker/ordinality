@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI_MAIN = ROOT / "crates" / "pqvcs-cli" / "src" / "cli.rs"
+CLI_DISPATCH = ROOT / "crates" / "pqvcs-cli" / "src" / "cli" / "dispatch.rs"
 CLI_COMMANDS_DIR = ROOT / "crates" / "pqvcs-cli" / "src" / "commands"
 README = ROOT / "README.md"
 USER_GUIDES: tuple[Path, ...] = (
@@ -327,9 +328,33 @@ def _resolve_command_source_dirs(
     return tuple(commands_dir)
 
 
+def _extract_dispatch_metadata(dispatch_text: str) -> tuple[set[str], set[str]]:
+    """Extract (hidden_cmd_names, group_cmd_names) from `cli/dispatch.rs`."""
+    stripped = strip_rust_comments(dispatch_text)
+    hidden_cmds: set[str] = set()
+    group_cmds: set[str] = set()
+
+    about_match = re.search(r"\bfn\s+apply_about\b[^{]*\{", stripped)
+    if about_match:
+        about_body = _extract_braced_body(stripped, about_match.end(), "fn apply_about")
+        for arm in re.split(r"\bSelf::", about_body)[1:]:
+            ident_match = re.match(r"([A-Z][A-Za-z0-9_]*)\s*=>", arm)
+            if ident_match and ".hide(true)" in arm:
+                hidden_cmds.add(pascal_to_kebab(ident_match.group(1)))
+
+    group_match = re.search(r"\bfn\s+is_group\b[^{]*\{", stripped)
+    if group_match:
+        group_body = _extract_braced_body(stripped, group_match.end(), "fn is_group")
+        for ident in re.findall(r"\bSelf::([A-Z][A-Za-z0-9_]*)\b", group_body):
+            group_cmds.add(pascal_to_kebab(ident))
+
+    return hidden_cmds, group_cmds
+
+
 def extract_visible_cli_surface(
     main_rs_text: str,
     commands_dir: Path | Sequence[Path] | None = None,
+    dispatch_rs_text: str | None = None,
 ) -> tuple[dict[str, list[str]], set[str]]:
     """Return (visible_cmd -> visible_subcommands, hidden_top_commands)."""
     stripped_main = strip_rust_comments(main_rs_text)
@@ -340,15 +365,28 @@ def extract_visible_cli_surface(
             for rs_file in sorted(source_dir.rglob("*.rs")):
                 stripped_sources.append(strip_rust_comments(rs_file.read_text(encoding="utf-8")))
 
+    dispatch_hidden: set[str] = set()
+    dispatch_groups: set[str] = set()
+    if dispatch_rs_text is not None:
+        dispatch_hidden, dispatch_groups = _extract_dispatch_metadata(dispatch_rs_text)
+    elif (
+        isinstance(commands_dir, Path)
+        and commands_dir.resolve() == CLI_COMMANDS_DIR.resolve()
+        and CLI_DISPATCH.is_file()
+    ):
+        dispatch_hidden, dispatch_groups = _extract_dispatch_metadata(
+            CLI_DISPATCH.read_text(encoding="utf-8")
+        )
+
     visible_surface: dict[str, list[str]] = {}
     hidden_commands: set[str] = set()
 
     for variant in variants:
-        if variant.hidden:
+        if variant.hidden or variant.name in dispatch_hidden:
             hidden_commands.add(variant.name)
             continue
         sub_enum_name: str | None = None
-        if variant.is_subcommand and variant.payload_type:
+        if (variant.is_subcommand or variant.name in dispatch_groups) and variant.payload_type:
             sub_enum_name = variant.payload_type
         elif variant.payload_type:
             sub_enum_name = _extract_struct_subcommand_enum(

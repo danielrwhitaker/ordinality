@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, View};
@@ -183,6 +183,15 @@ pub fn finish_with_context(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
+    ctx: Option<&mut BridgeContext>,
+) -> Result<(), CliError> {
+    finish_with_context_dyn(repo, idx, &DynSignerRef(signer), ctx)
+}
+
+fn finish_with_context_dyn(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &dyn SignerProvider,
     mut ctx: Option<&mut BridgeContext>,
 ) -> Result<(), CliError> {
     let colocated = match ctx.as_deref_mut() {
@@ -221,6 +230,16 @@ pub fn finish_sync_with_context(
     repo: &Repo,
     idx: &mut OpIndex,
     signer: &(impl SignerProvider + ?Sized),
+    ctx: Option<&mut BridgeContext>,
+    unavailable_policy: GitUnavailablePolicy,
+) -> Result<ExportSummary, CliError> {
+    finish_sync_with_context_dyn(repo, idx, &DynSignerRef(signer), ctx, unavailable_policy)
+}
+
+fn finish_sync_with_context_dyn(
+    repo: &Repo,
+    idx: &mut OpIndex,
+    signer: &dyn SignerProvider,
     mut ctx: Option<&mut BridgeContext>,
     unavailable_policy: GitUnavailablePolicy,
 ) -> Result<ExportSummary, CliError> {

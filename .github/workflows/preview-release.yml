@@ -105,6 +105,7 @@ jobs:
           cargo build --locked --profile release-dist -p pqvcs-cli --bin ord -p pqvcs-sign --bin pqvcs-sign
           ./target/release-dist/ord --version
           ./target/release-dist/pqvcs-sign --version
+          python3 scripts/check-ord-binary-budget.py --dist-bin target/release-dist/ord
       - name: Package Linux archive
         shell: bash
         env:

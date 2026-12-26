@@ -62,7 +62,7 @@ pub(crate) use batch::flush_export_batch_and_writer;
 pub(crate) fn stage_export_with_batch(
     repo: &Repo,
     idx: &OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     mapping: &Mapping,
     git: &Git,
     cfg: &GitConfig,
@@ -191,7 +191,7 @@ enum Visit {
 
 #[doc(hidden)]
 #[allow(missing_debug_implementations)]
-pub struct Exporter<'a, S: SignerProvider + ?Sized> {
+pub struct Exporter<'a> {
     #[doc(hidden)]
     pub objects: Objects<'a>,
     #[doc(hidden)]
@@ -205,7 +205,7 @@ pub struct Exporter<'a, S: SignerProvider + ?Sized> {
     #[doc(hidden)]
     pub idx: &'a OpIndex,
     #[doc(hidden)]
-    pub signer: &'a S,
+    pub signer: &'a dyn SignerProvider,
     #[doc(hidden)]
     pub mapping: &'a Mapping,
     #[doc(hidden)]
@@ -218,7 +218,7 @@ pub struct Exporter<'a, S: SignerProvider + ?Sized> {
     pub warnings: Vec<String>,
 }
 
-impl<S: SignerProvider + ?Sized> Exporter<'_, S> {
+impl Exporter<'_> {
     #[doc(hidden)]
     pub fn resolve(&mut self, root: &ObjectId, wc: &ObjectId) -> Result<(), CliError> {
         let mut work = vec![Visit::Enter(root.clone())];

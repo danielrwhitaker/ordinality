@@ -82,6 +82,12 @@ strip = "symbols"
 lto = "thin"
 codegen-units = 1
 
+[profile.release.package.clap_builder]
+opt-level = "s"
+
+[profile.release.package.clap_complete]
+opt-level = "s"
+
 [profile.release-debug]
 inherits = "release"
 debug = "line-tables-only"
@@ -89,9 +95,35 @@ strip = "none"
 
 [profile.release-dist]
 inherits = "release"
-lto = "thin"
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
+strip = "symbols"
+
+[profile.release-dist.package.clap_builder]
+opt-level = "s"
+
+[profile.release-dist.package.clap_complete]
+opt-level = "s"
+
+[profile.release-dist.package.pqvcs-kernel]
+opt-level = 3
+
+[profile.release-dist.package.aws-lc-sys]
+opt-level = 3
+
+[profile.release-dist.package.aws-lc-rs]
+opt-level = 3
+
+[profile.release-dist.package.fastcdc]
+opt-level = 3
+
+[profile.release-dist.package.crc32c]
+opt-level = 3
+
+[profile.release-dist.package.lz4_flex]
+opt-level = 3
 
 # Workspace dev builds keep debug assertions and overflow checks active and
 # compile all workspace crates at opt-level = 0 for fast dev and test builds,

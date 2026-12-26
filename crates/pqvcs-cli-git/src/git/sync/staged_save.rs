@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pqvcs_cli_core::keys::SignerProvider;
+use pqvcs_cli_core::keys::{DynSignerRef, SignerProvider};
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::wc::state::WcState;
@@ -62,7 +62,7 @@ pub(super) fn can_defer_linux_barrier(repo: &Repo, git: &Git) -> bool {
 pub(super) fn export_once(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
     mapping: &Mapping,
     expected: Option<&GitState>,
     mut ctx: Option<&mut BridgeContext>,
@@ -423,10 +423,20 @@ impl StagedSaveExport {
     /// Applies Git refs, `HEAD`, index update, and records `GIT_EXPORT` after
     /// `SNAPSHOT`+`SAVE` and the export marker are durable.
     pub fn finish(
-        mut self,
+        self,
         repo: &Repo,
         idx: &mut OpIndex,
         signer: &(impl SignerProvider + ?Sized),
+        bridge: &mut BridgeContext,
+    ) -> Result<(), CliError> {
+        self.finish_dyn(repo, idx, &DynSignerRef(signer), bridge)
+    }
+
+    fn finish_dyn(
+        mut self,
+        repo: &Repo,
+        idx: &mut OpIndex,
+        signer: &dyn SignerProvider,
         bridge: &mut BridgeContext,
     ) -> Result<(), CliError> {
         fault::hit(fault::Point::MarkerWritten)?;
@@ -550,6 +560,27 @@ pub fn try_stage_save_export(
     repo: &Repo,
     idx: &OpIndex,
     signer: &(impl SignerProvider + ?Sized),
+    batch: &pqvcs_kernel::store::FsStoreBatch,
+    next_view: &View,
+    wc_state: &WcState,
+    bridge: &mut BridgeContext,
+) -> Result<StagedSaveExportOutcome, CliError> {
+    try_stage_save_export_dyn(
+        repo,
+        idx,
+        &DynSignerRef(signer),
+        batch,
+        next_view,
+        wc_state,
+        bridge,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_stage_save_export_dyn(
+    repo: &Repo,
+    idx: &OpIndex,
+    signer: &dyn SignerProvider,
     batch: &pqvcs_kernel::store::FsStoreBatch,
     next_view: &View,
     wc_state: &WcState,

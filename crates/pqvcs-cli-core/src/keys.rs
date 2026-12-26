@@ -121,6 +121,22 @@ impl SignerProvider for Signer {
     }
 }
 
+/// Adapts any `&(impl SignerProvider + ?Sized)` into a `Sized` wrapper so
+/// generic public wrappers can coerce directly to `&dyn SignerProvider`.
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct DynSignerRef<'a, S: SignerProvider + ?Sized>(pub &'a S);
+
+impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerRef<'_, S> {
+    fn resolve(&self) -> Result<&Signer, CliError> {
+        self.0.resolve()
+    }
+
+    fn verified_key_store(&self) -> Option<&VerifiedKeyStore<'_>> {
+        self.0.verified_key_store()
+    }
+}
+
 /// Explicit agent-credential override for in-process command execution.
 ///
 /// Secret key text is stored in a [`Zeroizing`] buffer and redacted in

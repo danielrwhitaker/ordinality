@@ -4,7 +4,6 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
 use clap::error::ErrorKind;
-use clap::CommandFactory;
 
 use super::{
     color, dispatch, expand_cli_aliases_from, fast_path_is_json, finish_exit_code, help_topic_text,

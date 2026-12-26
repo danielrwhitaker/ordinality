@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::error::ErrorKind;
-use clap::{ArgAction, Args, Command as ClapCommand, CommandFactory, Parser, Subcommand};
+use clap::{ArgAction, Args, Command as ClapCommand};
 
 mod alias;
 mod color;
@@ -188,142 +188,72 @@ fn parse_unsigned_digits(digits: &str, raw: &str) -> Result<u64, String> {
         .map_err(|_| format!("lock timeout '{raw}' is too large"))
 }
 
-/// Local-first signed, undoable version control with Git colocation,
-/// coding-agent attribution, and offline proof verification.
-///
-/// Early developer preview: runs locally with no remote server or daemon,
-/// contacting the network only for `ord git fetch`, `ord git push`, and
-/// `ord rehearse --github`. Every change is recorded as a signed operation,
-/// and `ord undo` takes it back.
-#[derive(Debug, Parser)]
-#[command(
-    name = "ord",
-    version = version::CLAP_VERSION,
-    arg_required_else_help = true,
-    after_help = CLI_AFTER_HELP
-)]
+#[derive(Debug)]
 struct Cli {
-    #[command(flatten)]
     global: GlobalArgs,
-    #[command(subcommand)]
     command: Command,
 }
 
-#[derive(Debug, Subcommand)]
+impl Cli {
+    fn command() -> ClapCommand {
+        dispatch::build_full_command()
+    }
+
+    #[cfg(test)]
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        dispatch::extract_full_cli(matches)
+    }
+}
+
+#[derive(Debug)]
 enum Command {
-    /// Create a repository in the current or target directory.
     Init(InitArgs),
-    /// Clone a Git repository and initialize Ordinality colocation in one step.
     Clone(CloneArgs),
-    /// Fetch from a Git remote and integrate upstream commits into the active branch.
     Pull(PullArgs),
-    /// Show what changed in the working copy.
     Status(StatusArgs),
-    /// Show line-level changes in the working copy or between revisions.
     Diff(DiffArgs),
-    /// Show revision metadata, signer provenance, and diff output.
     Show(ShowArgs),
-    /// Compare two revision ranges or a revision against its predecessor using Change_IDs.
-    #[command(name = "range-diff")]
     RangeDiff(RangeDiffArgs),
-    /// Describe the current change and start a new one.
     Save(SaveArgs),
-    /// List, create, move, or delete named branches.
-    #[command(visible_alias = "bookmark")]
     Branch(BranchArgs),
-    /// Switch the working copy onto a branch or revision.
-    #[command(visible_alias = "checkout")]
     Switch(SwitchArgs),
-    /// Stash, list, pop, or drop uncommitted working-copy edits.
     Stash(StashArgs),
-    /// Update the description of a revision.
     Describe(DescribeArgs),
-    /// Fold changes from one revision into another.
     Squash(SquashArgs),
-    /// Partition a revision into two sequential revisions by path.
     Split(SplitArgs),
-    /// Remove revisions from the active history and reparent their children.
     Abandon(AbandonArgs),
-    /// Rebase revisions onto a new destination, preserving conflicts.
     Rebase(RebaseArgs),
-    /// Merge two or more revisions into a multi-parent change.
     Merge(MergeArgs),
-    /// Copy revisions with new Change_IDs, optionally onto a new destination.
     Duplicate(DuplicateArgs),
-    /// Inspect and resolve working-copy conflicts.
     Resolve(ResolveArgs),
-    /// Take files back from another revision.
     Restore(RestoreArgs),
-    /// Park and reapply uncommitted working-copy edits as named local shelves.
-    #[command(subcommand)]
     Shelve(ShelveCommand),
-    /// Apply unified diff patches to the working copy.
     Apply(ApplyArgs),
-    /// Take back the last step, files included.
     Undo(UndoArgs),
-    /// Redo the last undone step, files included.
     Redo(RedoArgs),
-    /// List revisions or operations.
     Log(LogArgs),
-    /// Show the predecessor evolution history of a change.
     Evolog(EvologArgs),
-    /// Inspect signed operations and compare repository views between operations.
-    #[command(subcommand)]
     Op(OpCommand),
-    /// Show this computer's key, or who changed a path.
     Who(WhoArgs),
-    /// Check the whole repository offline.
     Verify(VerifyArgs),
-    /// Summarize signed human and agent provenance for a revision range (Git metadata is advisory until verified offline).
     Provenance(ProvenanceArgs),
-    /// Pack loose objects into compressed packfiles and clean up stale files.
     Gc(GcArgs),
-    /// Check local environment, repository health, stranded work, and stale locks (read-only).
     Doctor(DoctorArgs),
-    /// Inspect or update repository configuration in `.ord/config`.
-    #[command(subcommand)]
     Config(ConfigCommand),
-    /// Create, warrant, verify, protect, or show proof bundles.
-    #[command(subcommand)]
     Proof(ProofCommand),
-    /// Identify this Ordinality binary.
     Version(VersionArgs),
-    /// Run a command (a coding agent) under its own key.
     Agent(AgentArgs),
-    /// Manage local-only enrollment pins, signed policies, and sync gates (no remote server).
-    ///
-    /// These subcommands manage local pins and policy state and never contact a remote host.
-    #[command(subcommand, hide = true)]
     Hosted(Box<HostedCommand>),
-    /// Set up, sync, fetch, push, or inspect commit mappings for a colocated Git repository.
-    #[command(subcommand)]
     Git(GitCommand),
-    /// List, view, create, review, or merge pull/merge requests across GitHub and GitLab.
-    #[command(subcommand)]
     Pr(PrCommand),
-    /// Inspect files at any revision without modifying the working copy.
-    #[command(subcommand)]
     File(FileCommand),
-    /// Attribute each line of a file to its originating revision and signer (alias for `ord file annotate`).
     Blame(FileAnnotateArgs),
-    /// Create, list, or delete lightweight tags.
-    #[command(subcommand)]
     Tag(TagCommand),
-    /// Export, list, label, and manage local trust for signer keys.
-    #[command(subcommand)]
     Key(KeyCommand),
-    /// Rehearse integrating several candidates without changing anything.
-    #[command(subcommand, hide = true)]
     Rehearse(RehearseCommand),
-    /// Binary-search revision history to isolate a regression without recording operations.
-    #[command(subcommand)]
     Bisect(BisectCommand),
-    /// Add, list, forget, or update linked workspaces sharing this repository.
-    #[command(subcommand)]
     Workspace(WorkspaceCommand),
-    /// Generate shell completion scripts for bash, zsh, fish, or powershell.
     Completions(CompletionsArgs),
-    /// Generate a sanitized diagnostic bundle for bug reports (read-only).
     Bugreport(BugreportArgs),
 }
 

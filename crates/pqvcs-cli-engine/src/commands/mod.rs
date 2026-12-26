@@ -56,7 +56,7 @@ pub use crate::bridge_context::BridgeContext;
 use crate::error::CliError;
 use crate::git::import::ImportSummary;
 use crate::git::GitUnavailablePolicy;
-use crate::keys::{SignerProvider, VerifiedKeyStore};
+use crate::keys::{DynSignerRef, SignerProvider, VerifiedKeyStore};
 use crate::ops::OpIndex;
 pub use crate::ops::{open_index_read_only, open_index_write};
 use crate::repo::Repo;
@@ -82,24 +82,12 @@ fn close_dead_runs_via_hook(
     repo: &Repo,
     idx: &mut OpIndex,
     key_store: &VerifiedKeyStore<'_>,
-    signer: &(impl SignerProvider + ?Sized),
+    signer: &dyn SignerProvider,
 ) -> Result<(), CliError> {
     if let Some(closer) = DEAD_RUN_CLOSER.get() {
-        closer(repo, idx, key_store, &DynSignerAdapter(signer))?;
+        closer(repo, idx, key_store, signer)?;
     }
     Ok(())
-}
-
-struct DynSignerAdapter<'a, S: SignerProvider + ?Sized>(&'a S);
-
-impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerAdapter<'_, S> {
-    fn resolve(&self) -> Result<&crate::keys::Signer, CliError> {
-        self.0.resolve()
-    }
-
-    fn verified_key_store(&self) -> Option<&VerifiedKeyStore<'_>> {
-        self.0.verified_key_store()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,7 +110,7 @@ pub fn prepare_before_snapshot(
     prepare_before_snapshot_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         key_store,
         ExportResumePolicy::Strict,
         GitUnavailablePolicy::WarnAndContinue,
@@ -131,19 +119,15 @@ pub fn prepare_before_snapshot(
     .map(|(_, ctx)| ctx)
 }
 
-fn prepare_before_snapshot_with_policy<S, F>(
+fn prepare_before_snapshot_with_policy(
     repo: &Repo,
     idx: &mut OpIndex,
-    signer: &S,
+    signer: &dyn SignerProvider,
     key_store: &VerifiedKeyStore<'_>,
     resume_policy: ExportResumePolicy,
     unavailable_policy: GitUnavailablePolicy,
-    close_dead_runs: F,
-) -> Result<(ImportSummary, BridgeContext), CliError>
-where
-    S: SignerProvider + ?Sized,
-    F: FnOnce(&Repo, &mut OpIndex, &VerifiedKeyStore<'_>, &S) -> Result<(), CliError>,
-{
+    close_dead_runs: DeadRunCloser,
+) -> Result<(ImportSummary, BridgeContext), CliError> {
     key_store.ensure_for_repo(repo.root())?;
     let (_, mut cached_state) = wc::checkout::retry_pending_with_state(repo, idx, signer)?;
     if wc::checkout::resume_report(repo, idx, signer)?.is_some() {
@@ -247,7 +231,7 @@ pub fn prepare_for_recovery(
     let (_, mut ctx) = prepare_before_snapshot_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         key_store,
         ExportResumePolicy::AllowRecoverySupersede,
         GitUnavailablePolicy::WarnAndContinue,
@@ -269,7 +253,7 @@ pub fn prepare_sync(
     let (import_summary, mut ctx) = prepare_before_snapshot_with_policy(
         repo,
         idx,
-        signer,
+        &DynSignerRef(signer),
         key_store,
         ExportResumePolicy::Strict,
         unavailable_policy,
