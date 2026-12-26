@@ -430,7 +430,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"):
+        for job_name in (
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        ):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -780,6 +783,8 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/benches'", text)
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
+        self.assertIn("key: pqvcs-sign-build-", text)
+        self.assertIn("restore-keys: |\n          pqvcs-sign-build-", text)
 
     def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
@@ -812,11 +817,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
         for job_name in ("linux_sign_action", "linux_verify_proof_action"):
-            match = re.search(
-                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                check_text,
-                flags=re.MULTILINE | re.DOTALL,
-            )
+            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", check_text, flags=re.MULTILINE | re.DOTALL)
             self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             body = match.group(1)
@@ -831,23 +832,34 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn("run: sccache --show-stats", body)
             self.assertIn("scripts/aws-lc-prefix.py cache-key", body)
             self.assertIn("scripts/aws-lc-prefix.py verify", body)
-            self.assertLess(
-                body.index("- name: Activate AWS-LC static prefix"),
-                body.index("- name: Restore target cache"),
-            )
-            self.assertLess(
-                body.index("- name: Configure sccache"),
-                body.index("- name: Restore target cache"),
-            )
-            self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-            self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-            self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
             self.assertNotIn("cargo run ", body)
             self.assertNotIn("cargo build ", body)
             self.assertNotIn("$PWD/target/debug/ord", body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
+                self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+                self.assertLess(
+                    body.index("- name: Activate AWS-LC static prefix"),
+                    body.index("- name: Run actions/sign"),
+                )
+                self.assertLess(
+                    body.index("- name: Configure sccache"),
+                    body.index("- name: Run actions/sign"),
+                )
+            else:
+                self.assertLess(
+                    body.index("- name: Activate AWS-LC static prefix"),
+                    body.index("- name: Restore target cache"),
+                )
+                self.assertLess(
+                    body.index("- name: Configure sccache"),
+                    body.index("- name: Restore target cache"),
+                )
+                self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
+                self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
 
         sign_action_text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         cache_block = re.search(r"  cache:\n(?:    .*\n)+", sign_action_text)
