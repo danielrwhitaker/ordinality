@@ -6,6 +6,7 @@
 //! - `pqvcs_server_hosted::hosted_archive::tests::positive_proof_with_empty_object_roots_is_refused_at_intake`
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use crate::common::test_keys::{load_key_pair, TEST_ONLY_STRICT_UNRELATED_KEY};
 use pqvcs_server_hosted::hosted_archive::{
@@ -45,9 +46,12 @@ fn set_record_field(rec: &mut ProofRecord, id: u64, value: PccValue) {
     }
 }
 
-fn signed_agent_proof_fixture() -> SignedM6Proof {
-    let scope = scope_from_proof([0x01; 16], POSITIVE_PROOF);
-    signed_agent_proof_for_scope(&scope, 100, 200)
+fn signed_agent_proof_fixture() -> &'static SignedM6Proof {
+    static FIXTURE: LazyLock<SignedM6Proof> = LazyLock::new(|| {
+        let scope = scope_from_proof([0x01; 16], POSITIVE_PROOF);
+        signed_agent_proof_for_scope(&scope, 100, 200)
+    });
+    &FIXTURE
 }
 
 fn other_scope() -> HostedScope {
@@ -297,9 +301,9 @@ fn evaluate_verified_accepts_valid_signed_agent_proof_and_rejects_mutants() {
 #[test]
 fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
     let fixture = signed_agent_proof_fixture();
-    let proof = fixture.proof_bytes;
-    let anchors = fixture.trust_anchors;
-    let scope = fixture.scope;
+    let proof = &fixture.proof_bytes;
+    let anchors = fixture.trust_anchors.clone();
+    let scope = fixture.scope.clone();
     let mut queue = SharedExceptionQueue::new();
     queue
         .set_trust_anchors(scope.clone(), anchors)
@@ -307,7 +311,7 @@ fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
     let mismatched_scope = other_scope();
 
     let IngestOutcome::NewSubject { subject_id, .. } = queue
-        .ingest_proof(&scope, &proof_input(&proof, "attempt-1", 100))
+        .ingest_proof(&scope, &proof_input(proof, "attempt-1", 100))
         .expect("first ingest")
     else {
         panic!("expected new subject");
@@ -317,7 +321,7 @@ fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
     // Exact-byte duplicate hits proof_bytes_groups without decoding.
     assert_eq!(
         queue
-            .ingest_proof(&scope, &proof_input(&proof, "attempt-2", 101))
+            .ingest_proof(&scope, &proof_input(proof, "attempt-2", 101))
             .expect("exact-byte duplicate"),
         IngestOutcome::Duplicate {
             subject_id,
@@ -327,13 +331,13 @@ fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
 
     // Alternate non-authoritative Result record has different raw SHA-384
     // (misses proof_bytes_groups) but shares transport_digest (hits proof_groups).
-    let alt_bytes = proof_with_alternate_result_record(&proof);
+    let alt_bytes = proof_with_alternate_result_record(proof);
     assert_ne!(
-        change_proof::sha384(&proof),
+        change_proof::sha384(proof),
         change_proof::sha384(&alt_bytes)
     );
     assert_eq!(
-        change_proof::decode(&proof)
+        change_proof::decode(proof)
             .expect("decode original")
             .transport_digest,
         change_proof::decode(&alt_bytes)
@@ -366,7 +370,7 @@ fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
         Err(HostedReviewError::ProofEvidence(_))
     ));
     assert_eq!(
-        queue.ingest_proof(&mismatched_scope, &proof_input(&proof, "attempt-6", 105)),
+        queue.ingest_proof(&mismatched_scope, &proof_input(proof, "attempt-6", 105)),
         Err(HostedReviewError::ScopeMismatch)
     );
 }
@@ -374,9 +378,9 @@ fn hosted_review_proof_dedup_exact_bytes_and_transport_digest() {
 #[test]
 fn hosted_review_lane_superseding_include_superseded_and_pruning() {
     let fixture = signed_agent_proof_fixture();
-    let proof = fixture.proof_bytes;
-    let anchors = fixture.trust_anchors;
-    let scope = fixture.scope;
+    let proof = &fixture.proof_bytes;
+    let anchors = fixture.trust_anchors.clone();
+    let scope = fixture.scope.clone();
     let mut queue = SharedExceptionQueue::new();
     queue
         .set_trust_anchors(scope.clone(), anchors)
@@ -386,14 +390,14 @@ fn hosted_review_lane_superseding_include_superseded_and_pruning() {
         subject_id: accepted_id,
         superseded: first_superseded,
     } = queue
-        .ingest_proof(&scope, &proof_input(&proof, "attempt-1", 100))
+        .ingest_proof(&scope, &proof_input(proof, "attempt-1", 100))
         .expect("accepted proof")
     else {
         panic!("expected new subject");
     };
     assert!(first_superseded.is_empty());
 
-    let incomplete_bytes = incomplete_proof_with_commit_seed(&proof, 0x42);
+    let incomplete_bytes = incomplete_proof_with_commit_seed(proof, 0x42);
     let IngestOutcome::NewSubject {
         subject_id: incomplete_id,
         superseded: incomplete_superseded,
@@ -415,7 +419,7 @@ fn hosted_review_lane_superseding_include_superseded_and_pruning() {
         panic!("expected new report");
     };
 
-    let replacement_bytes = proof_with_commit_seed(&proof, 0x99);
+    let replacement_bytes = proof_with_commit_seed(proof, 0x99);
     let IngestOutcome::NewSubject {
         subject_id: replacement_id,
         superseded,
@@ -457,9 +461,9 @@ fn hosted_review_lane_superseding_include_superseded_and_pruning() {
 #[test]
 fn hosted_review_event_capacity_failure_rolls_back_all_indexes() {
     let fixture = signed_agent_proof_fixture();
-    let proof = fixture.proof_bytes;
-    let anchors = fixture.trust_anchors;
-    let scope = fixture.scope;
+    let proof = &fixture.proof_bytes;
+    let anchors = fixture.trust_anchors.clone();
+    let scope = fixture.scope.clone();
     let mut queue = SharedExceptionQueue::new();
     queue
         .set_trust_anchors(scope.clone(), anchors)
@@ -469,7 +473,7 @@ fn hosted_review_event_capacity_failure_rolls_back_all_indexes() {
         subject_id: first_id,
         ..
     } = queue
-        .ingest_proof(&scope, &proof_input(&proof, "attempt-1", 100))
+        .ingest_proof(&scope, &proof_input(proof, "attempt-1", 100))
         .expect("first proof")
     else {
         panic!("expected new subject");
@@ -488,7 +492,7 @@ fn hosted_review_event_capacity_failure_rolls_back_all_indexes() {
         MAX_REVIEW_EVENTS_PER_SUBJECT
     );
 
-    let replacement_bytes = proof_with_commit_seed(&proof, 0x77);
+    let replacement_bytes = proof_with_commit_seed(proof, 0x77);
     assert_eq!(
         queue.ingest_proof(&scope, &proof_input(&replacement_bytes, "attempt-2", 150)),
         Err(HostedReviewError::EventCapacity)
@@ -519,15 +523,15 @@ fn hosted_review_event_capacity_failure_rolls_back_all_indexes() {
 #[test]
 fn positive_proof_with_empty_object_roots_is_refused_at_intake() {
     let fixture = signed_agent_proof_fixture();
-    let proof_bytes = fixture.proof_bytes;
-    let anchors = fixture.trust_anchors;
+    let proof_bytes = fixture.proof_bytes.clone();
+    let anchors = fixture.trust_anchors.clone();
     let mut source = SliceBundleBytes::new(&proof_bytes);
     let bundle = read_change_proof_bundle(&mut source, &OfflineBundleBudget::default()).unwrap();
     assert!(
         !object_closure_roots(&bundle.envelope).is_empty(),
         "signed agent proof must declare closure roots for this regression test"
     );
-    let scope = fixture.scope;
+    let scope = fixture.scope.clone();
     let preview = EnrollmentPreview::new(
         scope.clone(),
         [7; 48],

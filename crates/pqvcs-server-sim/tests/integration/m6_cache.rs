@@ -29,7 +29,7 @@ pub(crate) type LinuxUnshareCandidate = Option<(Vec<String>, &'static str)>;
 const PRODUCED_PROOF_CACHE_VERSION: u32 = 2;
 const LINUX_UNSHARE_CACHE_VERSION: u32 = 1;
 
-fn unhex_bytes(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unhex_bytes(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
     if !bytes.len().is_multiple_of(2) {
         return None;
@@ -43,7 +43,7 @@ fn unhex_bytes(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn unhex_digest(text: &str) -> Option<[u8; 48]> {
+pub(crate) fn unhex_digest(text: &str) -> Option<[u8; 48]> {
     unhex_bytes(text)?.try_into().ok()
 }
 
@@ -219,7 +219,7 @@ pub(crate) fn m6_cache_dir() -> PathBuf {
     target_tmp_dir().join("m6-cache")
 }
 
-fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let file_name = path
