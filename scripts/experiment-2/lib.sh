@@ -947,6 +947,74 @@ e2e_normalize_file() {
         : > "$output"
         return 0
     fi
+
+    # Pure-bash fast path on Bash 4+ for non-binary files up to 64 KiB.
+    # `read -d '' -n 65537` returns 1 only when EOF is reached before any NUL
+    # byte and before 65537 bytes; otherwise (NUL byte or >64 KiB) fall back
+    # to sed below.
+    if [ "${BASH_VERSINFO[0]:-0}" -ge 4 ] && [ -r "$input" ]; then
+        local content="" read_rc=0
+        LC_ALL=C IFS= read -r -d '' -n 65537 content < "$input" || read_rc=$?
+        if [ "$read_rc" -eq 1 ]; then
+            local changed=0 remote_nogit="${remote%.git}"
+            # Longer paths first. On Git Bash also normalize the Windows and
+            # Windows-forward-slash spellings of the same paths in the same pass.
+            if [ -n "$repo" ] && [[ "$content" == *"$repo"* ]]; then
+                content="${content//"$repo"/<repo>}"
+                changed=1
+            fi
+            if [ -n "$remote" ] && [[ "$content" == *"$remote"* ]]; then
+                content="${content//"$remote"/<remote>}"
+                changed=1
+            fi
+            if [ "$remote_nogit" != "$remote" ] && [ -n "$remote_nogit" ] && [[ "$content" == *"$remote_nogit"* ]]; then
+                content="${content//"$remote_nogit"/<remote>}"
+                changed=1
+            fi
+            if [ -n "$work" ] && [[ "$content" == *"$work"* ]]; then
+                content="${content//"$work"/<work>}"
+                changed=1
+            fi
+            if command -v cygpath >/dev/null 2>&1; then
+                local win_repo win_remote win_work win_repo_fwd win_remote_fwd win_work_fwd
+                win_repo="$(cygpath -w "$repo" 2>/dev/null || true)"
+                win_remote="$(cygpath -w "$remote" 2>/dev/null || true)"
+                win_work="$(cygpath -w "$work" 2>/dev/null || true)"
+                win_repo_fwd="${win_repo//\\//}"
+                win_remote_fwd="${win_remote//\\//}"
+                win_work_fwd="${win_work//\\//}"
+                if [ -n "$win_repo" ] && [[ "$content" == *"$win_repo"* ]]; then
+                    content="${content//"$win_repo"/<repo>}"
+                    changed=1
+                fi
+                if [ -n "$win_repo_fwd" ] && [[ "$content" == *"$win_repo_fwd"* ]]; then
+                    content="${content//"$win_repo_fwd"/<repo>}"
+                    changed=1
+                fi
+                if [ -n "$win_remote" ] && [[ "$content" == *"$win_remote"* ]]; then
+                    content="${content//"$win_remote"/<remote>}"
+                    changed=1
+                fi
+                if [ -n "$win_remote_fwd" ] && [[ "$content" == *"$win_remote_fwd"* ]]; then
+                    content="${content//"$win_remote_fwd"/<remote>}"
+                    changed=1
+                fi
+                if [ -n "$win_work" ] && [[ "$content" == *"$win_work"* ]]; then
+                    content="${content//"$win_work"/<work>}"
+                    changed=1
+                fi
+                if [ -n "$win_work_fwd" ] && [[ "$content" == *"$win_work_fwd"* ]]; then
+                    content="${content//"$win_work_fwd"/<work>}"
+                    changed=1
+                fi
+            fi
+            if [ "$input" != "$output" ] || [ "$changed" -ne 0 ]; then
+                printf '%s' "$content" > "$output"
+            fi
+            return 0
+        fi
+    fi
+
     E2E_SED_ARGS=()
     # Longer paths first. On Git Bash also normalize the Windows and
     # Windows-forward-slash spellings of the same paths in the same pass.
@@ -1149,12 +1217,68 @@ e2e_capture_state() {
     local repo="$1" out="$2"
     e2e_probe_git_for_each_ref_exclude "$repo"
     e2e_probe_find_printf
-    (
-        cd "$repo" || exit 1
-        {
-            printf '[head]\n'
-            local head_out head_oid head_ref
-            if head_out="$(git rev-parse HEAD --symbolic-full-name HEAD 2>/dev/null)" && [ "$head_out" != "${head_out#*$'\n'}" ]; then
+    {
+        [ -d "$repo" ] || return 1
+
+        local refs_out="" refs_ok=0
+        if [ "${E2E_GIT_FOR_EACH_REF_EXCLUDE:-0}" = "1" ]; then
+            if refs_out="$(git -C "$repo" for-each-ref --exclude='refs/ord/*' --format='%(refname) %(objectname) %(objecttype)' 2>/dev/null)"; then
+                refs_ok=1
+            else
+                refs_out=""
+            fi
+        else
+            local raw_refs="" rline
+            if raw_refs="$(git -C "$repo" for-each-ref --format='%(refname) %(objectname) %(objecttype)' 2>/dev/null)"; then
+                refs_ok=1
+                if [ -n "$raw_refs" ]; then
+                    while IFS= read -r rline; do
+                        case "$rline" in
+                            refs/ord/*) continue ;;
+                        esac
+                        refs_out+="$rline"$'\n'
+                    done <<< "$raw_refs"
+                    refs_out="${refs_out%$'\n'}"
+                fi
+            fi
+        fi
+
+        local head_oid="" head_ref="" head_resolved=0
+        if [ "$refs_ok" -eq 1 ] && [ -f "$repo/.git/HEAD" ]; then
+            local head_file=""
+            if IFS= read -r head_file < "$repo/.git/HEAD" 2>/dev/null; then
+                head_file="${head_file%$'\r'}"
+                case "$head_file" in
+                    'ref: refs/ord/'*)
+                        # Excluded from refs_out; resolve via git rev-parse below.
+                        ;;
+                    'ref: refs/'*)
+                        head_ref="${head_file#ref: }"
+                        local refs_padded=$'\n'"$refs_out"$'\n'
+                        if [[ "$refs_padded" == *$'\n'"$head_ref "* ]]; then
+                            local rest="${refs_padded#*$'\n'"$head_ref "}"
+                            rest="${rest%%$'\n'*}"
+                            head_oid="${rest%% *}"
+                            head_oid="${head_oid%$'\r'}"
+                        else
+                            head_oid='<no-head>'
+                        fi
+                        head_resolved=1
+                        ;;
+                    *)
+                        if [[ "$head_file" =~ ^[0-9a-f]{40}$ ]] || [[ "$head_file" =~ ^[0-9a-f]{64}$ ]]; then
+                            head_ref='<detached-or-unborn>'
+                            head_oid="$head_file"
+                            head_resolved=1
+                        fi
+                        ;;
+                esac
+            fi
+        fi
+
+        if [ "$head_resolved" -eq 0 ]; then
+            local head_out
+            if head_out="$(git -C "$repo" rev-parse HEAD --symbolic-full-name HEAD 2>/dev/null)" && [ "$head_out" != "${head_out#*$'\n'}" ]; then
                 head_oid="${head_out%%$'\n'*}"
                 head_ref="${head_out#*$'\n'}"
                 head_oid="${head_oid%$'\r'}"
@@ -1162,104 +1286,125 @@ e2e_capture_state() {
                 if [ -z "$head_ref" ] || [ "$head_ref" = "HEAD" ]; then
                     head_ref='<detached-or-unborn>'
                 fi
-                printf '%s\n%s\n' "$head_ref" "$head_oid"
             else
-                git symbolic-ref -q HEAD || printf '<detached-or-unborn>\n'
-                printf '<no-head>\n'
+                head_ref="$(git -C "$repo" symbolic-ref -q HEAD 2>/dev/null)" || head_ref='<detached-or-unborn>'
+                head_ref="${head_ref%$'\r'}"
+                head_oid='<no-head>'
             fi
+        fi
 
-            printf '[refs]\n'
-            if [ "${E2E_GIT_FOR_EACH_REF_EXCLUDE:-0}" = "1" ]; then
-                git for-each-ref --exclude='refs/ord/*' --format='%(refname) %(objectname) %(objecttype)' 2>/dev/null || true
-            else
-                git for-each-ref --format='%(refname) %(objectname) %(objecttype)' 2>/dev/null | grep -v '^refs/ord/' || true
-            fi
+        printf '[head]\n%s\n%s\n' "$head_ref" "$head_oid"
 
-            local ls_out index_stage="" index_tags="" ls_line
-            ls_out="$(git ls-files --stage -t)" || exit 1
-            if [ -n "$ls_out" ]; then
-                while IFS= read -r ls_line; do
-                    ls_line="${ls_line%$'\r'}"
-                    index_stage+="${ls_line#* }"$'\n'
-                    index_tags+="${ls_line%% *} ${ls_line#*$'\t'}"$'\n'
-                done <<< "$ls_out"
-            fi
-            printf '[index]\n%s[index-tags]\n%s' "$index_stage" "$index_tags"
+        printf '[refs]\n'
+        if [ -n "$refs_out" ]; then
+            printf '%s\n' "$refs_out"
+        fi
 
-            printf '[files]\n'
-            e2e_file_manifest_cwd || exit 1
-        }
-    ) >"$out" 2>"$out.err"
+        local ls_out index_stage="" index_tags="" ls_line
+        ls_out="$(git -C "$repo" ls-files --stage -t)" || return 1
+        if [ -n "$ls_out" ]; then
+            while IFS= read -r ls_line; do
+                ls_line="${ls_line%$'\r'}"
+                index_stage+="${ls_line#* }"$'\n'
+                index_tags+="${ls_line%% *} ${ls_line#*$'\t'}"$'\n'
+            done <<< "$ls_out"
+        fi
+        printf '[index]\n%s[index-tags]\n%s' "$index_stage" "$index_tags"
+
+        printf '[files]\n'
+        e2e_file_manifest "$repo" || return 1
+    } >"$out" 2>"$out.err"
 }
 
 e2e_capture_config_hooks() {
     local repo="$1" out="$2"
-    (
-        cd "$repo" || exit 1
-        {
-            printf '[config]\n'
-            if [ -f .git/config ]; then
-                cat .git/config || exit 1
-            else
-                printf '<missing>\n'
-            fi
-            printf '[hooks]\n'
-            if [ -d .git/hooks ]; then
-                local hooks=() hook
-                while IFS= read -r -d '' hook; do
-                    hooks+=("$hook")
-                done < <(find .git/hooks -type f -print0 2>/dev/null | LC_ALL=C sort -z)
-
-                local hook_count="${#hooks[@]}"
-                if [ "$hook_count" -gt 0 ]; then
-                    local chunk_size=500 offset=0 chunk_end chunk_len line i
-                    local chunk=() chunk_modes=() chunk_hashes=()
-                    while [ "$offset" -lt "$hook_count" ]; do
-                        chunk_end=$((offset + chunk_size))
-                        if [ "$chunk_end" -gt "$hook_count" ]; then
-                            chunk_end="$hook_count"
-                        fi
-                        chunk_len=$((chunk_end - offset))
-                        chunk=("${hooks[@]:offset:chunk_len}")
-
-                        chunk_modes=()
-                        while IFS= read -r line; do
-                            chunk_modes+=("${line%$'\r'}")
-                        done < <(stat -c '%a' -- "${chunk[@]}" 2>/dev/null)
-                        if [ "${#chunk_modes[@]}" -ne "$chunk_len" ]; then
-                            chunk_modes=()
-                            local p m
-                            for p in "${chunk[@]}"; do
-                                m="$(stat -c '%a' -- "$p" 2>/dev/null || printf '?')" || exit 1
-                                chunk_modes+=("${m%$'\r'}")
-                            done
-                        fi
-
-                        chunk_hashes=()
-                        while IFS= read -r line; do
-                            chunk_hashes+=("${line%% *}")
-                        done < <(sha256sum -- "${chunk[@]}" 2>/dev/null)
-                        if [ "${#chunk_hashes[@]}" -ne "$chunk_len" ]; then
-                            chunk_hashes=()
-                            local p h
-                            for p in "${chunk[@]}"; do
-                                h="$(sha256sum -- "$p" 2>/dev/null | awk 'NR == 1 { print $1 }')" || exit 1
-                                chunk_hashes+=("$h")
-                            done
-                        fi
-
-                        for ((i = 0; i < chunk_len; i++)); do
-                            printf '%s %s %s\n' "${chunk_modes[i]}" "${chunk_hashes[i]}" "${chunk[i]}"
-                        done
-
-                        offset="$chunk_end"
-                    done
+    {
+        [ -d "$repo" ] || return 1
+        printf '[config]\n'
+        if [ -f "$repo/.git/config" ]; then
+            local cfg="" cfg_rc=0
+            if [ -r "$repo/.git/config" ]; then
+                LC_ALL=C IFS= read -r -d '' cfg < "$repo/.git/config" || cfg_rc=$?
+                if [ "$cfg_rc" -eq 0 ] && [ -s "$repo/.git/config" ]; then
+                    cat "$repo/.git/config" || return 1
+                else
+                    printf '%s' "$cfg"
                 fi
             else
-                printf '<no hooks directory>\n'
+                cat "$repo/.git/config" || return 1
             fi
-        }
-    ) >"$out" 2>"$out.err"
+        else
+            printf '<missing>\n'
+        fi
+        printf '[hooks]\n'
+        if [ -d "$repo/.git/hooks" ]; then
+            local had_nullglob=0 had_dotglob=0
+            shopt -q nullglob && had_nullglob=1
+            shopt -q dotglob && had_dotglob=1
+            shopt -s nullglob dotglob
+            local hook_entries=("$repo/.git/hooks"/*)
+            [ "$had_nullglob" -eq 1 ] || shopt -u nullglob
+            [ "$had_dotglob" -eq 1 ] || shopt -u dotglob
+
+            if [ "${#hook_entries[@]}" -gt 0 ]; then
+                (
+                    cd "$repo" || exit 1
+                    local hooks=() hook
+                    while IFS= read -r -d '' hook; do
+                        hooks+=("$hook")
+                    done < <(find .git/hooks -type f -print0 2>/dev/null | LC_ALL=C sort -z)
+
+                    local hook_count="${#hooks[@]}"
+                    if [ "$hook_count" -gt 0 ]; then
+                        local chunk_size=500 offset=0 chunk_end chunk_len line i
+                        local chunk=() chunk_modes=() chunk_hashes=()
+                        while [ "$offset" -lt "$hook_count" ]; do
+                            chunk_end=$((offset + chunk_size))
+                            if [ "$chunk_end" -gt "$hook_count" ]; then
+                                chunk_end="$hook_count"
+                            fi
+                            chunk_len=$((chunk_end - offset))
+                            chunk=("${hooks[@]:offset:chunk_len}")
+
+                            chunk_modes=()
+                            while IFS= read -r line; do
+                                chunk_modes+=("${line%$'\r'}")
+                            done < <(stat -c '%a' -- "${chunk[@]}" 2>/dev/null)
+                            if [ "${#chunk_modes[@]}" -ne "$chunk_len" ]; then
+                                chunk_modes=()
+                                local p m
+                                for p in "${chunk[@]}"; do
+                                    m="$(stat -c '%a' -- "$p" 2>/dev/null || printf '?')" || exit 1
+                                    chunk_modes+=("${m%$'\r'}")
+                                done
+                            fi
+
+                            chunk_hashes=()
+                            while IFS= read -r line; do
+                                chunk_hashes+=("${line%% *}")
+                            done < <(sha256sum -- "${chunk[@]}" 2>/dev/null)
+                            if [ "${#chunk_hashes[@]}" -ne "$chunk_len" ]; then
+                                chunk_hashes=()
+                                local p h
+                                for p in "${chunk[@]}"; do
+                                    h="$(sha256sum -- "$p" 2>/dev/null | awk 'NR == 1 { print $1 }')" || exit 1
+                                    chunk_hashes+=("$h")
+                                done
+                            fi
+
+                            for ((i = 0; i < chunk_len; i++)); do
+                                printf '%s %s %s\n' "${chunk_modes[i]}" "${chunk_hashes[i]}" "${chunk[i]}"
+                            done
+
+                            offset="$chunk_end"
+                        done
+                    fi
+                ) || return 1
+            fi
+        else
+            printf '<no hooks directory>\n'
+        fi
+    } >"$out" 2>"$out.err"
 }
 
 e2e_problem() {
@@ -1689,7 +1834,7 @@ e2e_verify_undo_recovery() {
 e2e_check_commit_retention() {
     local repo="$1" union="$2" row="$3" case_name="${4:-}"
     local reachable="$row/reachable-after" ord_log="$row/ord-log-after" missing="$row/missing-commits"
-    local mapping="$row/ord-mapping-after" mapped="$row/mapped-git-ids"
+    local mapping="$row/ord-mapping-after"
     local candidates="$row/candidate-missing-commits" recovered="$row/recovered-commits"
     : > "$candidates"
     : > "$recovered"
@@ -1704,28 +1849,42 @@ e2e_check_commit_retention() {
         e2e_problem "could not read ord git mapping while checking commit retention: $(e2e_first_line "$row/ord-mapping.err")"
         return
     fi
-    awk '{ print $1 }' "$mapping" | LC_ALL=C sort -u > "$mapped"
     local log_code
     log_code="$(e2e_run_capture "$repo" "$ord_log" "$row/ord-log.err" "$E2E_ORD_BIN" log)"
     if [ "$log_code" != 0 ]; then
         e2e_problem "could not read ord log while checking commit retention: $(e2e_first_line "$row/ord-log.err")"
         return
     fi
-    local commit prefix
-    while IFS= read -r commit; do
-        [ -n "$commit" ] || continue
-        if grep -Fqx "$commit" "$reachable"; then
-            continue
-        fi
-        if grep -Fqx "$commit" "$mapped"; then
-            continue
-        fi
-        prefix="$(printf '%s' "$commit" | cut -c1-12)"
-        if grep -Fq "git:$prefix" "$ord_log"; then
-            continue
-        fi
-        printf '%s\n' "$commit" >> "$candidates"
-    done < "$union"
+    awk '
+        phase == 1 {
+            sub(/\r$/, "")
+            if ($0 != "") keep[$0] = 1
+            next
+        }
+        phase == 2 {
+            sub(/\r$/, "")
+            if (NF > 0 && $1 != "") keep[$1] = 1
+            next
+        }
+        phase == 3 {
+            sub(/\r$/, "")
+            s = $0
+            while ((pos = index(s, "git:")) > 0) {
+                s = substr(s, pos + 4)
+                if (length(s) >= 12) {
+                    log_prefix[substr(s, 1, 12)] = 1
+                }
+            }
+            next
+        }
+        phase == 4 {
+            sub(/\r$/, "")
+            if ($0 == "") next
+            if ($0 in keep) next
+            if (substr($0, 1, 12) in log_prefix) next
+            print $0
+        }
+    ' phase=1 "$reachable" phase=2 "$mapping" phase=3 "$ord_log" phase=4 "$union" > "$candidates"
 
     # `git gc` may delete an undone commit from `.git` even though its signed
     # export record is retained. That case cannot be checked by object
@@ -1733,13 +1892,24 @@ e2e_check_commit_retention() {
     if [ "$case_name" = gc-after-undo ] && [ -s "$candidates" ]; then
         e2e_verify_undo_recovery "$repo" "$row" "$candidates" "$recovered" || true
     fi
-    while IFS= read -r commit; do
-        [ -n "$commit" ] || continue
-        grep -Fqx "$commit" "$recovered" 2>/dev/null && continue
-        printf '%s\n' "$commit" >> "$missing"
-    done < "$candidates"
-    if [ -s "$missing" ]; then
-        e2e_problem "$(wc -l < "$missing" | tr -d ' ') commit(s) are neither reachable from a Git ref nor recorded in the ord git mapping, shown as mapped in ord log, nor recovered in a scratch copy; first: $(sed -n '1p' "$missing")"
+    if [ -s "$candidates" ]; then
+        if [ ! -s "$recovered" ]; then
+            cp "$candidates" "$missing"
+        else
+            awk '
+                phase == 1 { sub(/\r$/, ""); if ($0 != "") rec[$0] = 1; next }
+                phase == 2 { sub(/\r$/, ""); if ($0 != "" && !($0 in rec)) print $0 }
+            ' phase=1 "$recovered" phase=2 "$candidates" > "$missing"
+        fi
+        local commit missing_count=0 first_missing=""
+        while IFS= read -r commit; do
+            [ -n "$commit" ] || continue
+            [ -n "$first_missing" ] || first_missing="$commit"
+            missing_count=$((missing_count + 1))
+        done < "$missing"
+        if [ "$missing_count" -gt 0 ]; then
+            e2e_problem "$missing_count commit(s) are neither reachable from a Git ref nor recorded in the ord git mapping, shown as mapped in ord log, nor recovered in a scratch copy; first: $first_missing"
+        fi
     fi
 }
 
