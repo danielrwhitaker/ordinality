@@ -3,7 +3,8 @@ use std::ffi::OsString;
 use clap::{Command as ClapCommand, CommandFactory, FromArgMatches};
 
 use super::dispatch::{
-    build_scoped_command, parse_cli_from, scan_stage_one, NestedChild, TopCommand,
+    build_scoped_command, build_shallow_top_level_command, is_top_level_help_request,
+    parse_cli_from, scan_stage_one, NestedChild, TopCommand,
 };
 use super::{
     expand_cli_aliases_from, help_topic_text, match_fast_path, parse_lock_timeout,
@@ -220,14 +221,23 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
         "expected full Cli tree to have >= 70 subcommands, got {total}"
     );
 
+    let mut top_names = Vec::new();
     for top_sub in full.get_subcommands() {
         let top_name = top_sub.get_name();
         if top_name == "help" {
             continue;
         }
+        top_names.push(top_name);
         let top = TopCommand::from_name(top_name)
             .unwrap_or_else(|| panic!("TopCommand missing top-level subcommand {top_name:?}"));
         assert_eq!(top.cli_name(), top_name);
+        for alias in top_sub.get_visible_aliases() {
+            assert_eq!(
+                TopCommand::from_name(alias),
+                Some(top),
+                "TopCommand::from_name missing visible alias {alias:?} for {top_name:?}"
+            );
+        }
 
         if top.is_group() {
             for child_sub in top_sub.get_subcommands() {
@@ -242,6 +252,11 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
             }
         }
     }
+    let all_names: Vec<&str> = TopCommand::ALL.iter().map(|t| t.cli_name()).collect();
+    assert_eq!(
+        all_names, top_names,
+        "TopCommand::ALL order must match Command enum declaration order"
+    );
 }
 
 #[test]
@@ -300,6 +315,10 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["-V"],
         &["--version"],
         &["help"],
+        &["-C", ".", "help"],
+        &["--color", "never", "--help"],
+        &["-C", ".", "-h"],
+        &["--color", "invalid", "--help"],
         &["help", "status"],
         &["help", "config", "get"],
         &["no-such-command"],
@@ -388,9 +407,13 @@ fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
         &["file", "search", "pattern"],
         &["blame", "README.md"],
         &["branch", "list", "--json"],
+        &["bookmark", "list", "--json"],
+        &["bookmark", "--help"],
         &["branch", "set", "feat"],
         &["branch", "delete", "feat", "--force"],
         &["switch", "feat"],
+        &["checkout", "feat"],
+        &["checkout", "--help"],
         &["switch", "-c", "feat", "--dry-run", "--json"],
         &["switch", "--detach", "@-"],
         &["tag", "list", "--json"],
@@ -442,6 +465,11 @@ fn non_fast_path_commands_build_scoped_tree_not_full_tree() {
         (&["ord", "-q", "version"], 1),
         (&["ord", "--verbose", "doctor", "--json"], 1),
         (&["ord", "completions", "bash"], 1),
+        (&["ord", "branch", "list", "--json"], 5),
+        (&["ord", "bookmark", "list", "--json"], 5),
+        (&["ord", "bookmark", "--help"], 5),
+        (&["ord", "checkout", "--help"], 1),
+        (&["ord", "checkout", "feat"], 1),
     ] {
         let os = os_args(args);
         let stage_one =
@@ -452,6 +480,42 @@ fn non_fast_path_commands_build_scoped_tree_not_full_tree() {
             scoped_count, expected_subcommands,
             "expected scoped tree of {expected_subcommands} subcommands for {args:?}, got {scoped_count} (full={full_count})"
         );
+    }
+}
+
+#[test]
+fn shallow_top_level_help_has_no_nested_subcommands_or_extra_args() {
+    let shallow = build_shallow_top_level_command();
+    assert_eq!(count_subcommands(&shallow), TopCommand::ALL.len());
+    for sub in shallow.get_subcommands() {
+        assert_eq!(count_subcommands(sub), 0, "sub={:?}", sub.get_name());
+        assert_eq!(sub.get_arguments().count(), 0, "sub={:?}", sub.get_name());
+        let expect_hidden = matches!(sub.get_name(), "hosted" | "rehearse");
+        assert_eq!(sub.is_hide_set(), expect_hidden, "sub={:?}", sub.get_name());
+    }
+    for yes in [
+        &["ord"][..],
+        &["ord", "-h"],
+        &["ord", "--help"],
+        &["ord", "help"],
+        &["ord", "--color", "never", "--help"],
+        &["ord", "-C", ".", "-h"],
+        &["ord", "-C", ".", "help"],
+    ] {
+        assert!(is_top_level_help_request(&os_args(yes)), "args={yes:?}");
+    }
+    for no in [
+        &["ord", "help", "status"][..],
+        &["ord", "help", "revsets"],
+        &["ord", "status", "--help"],
+        &["ord", "-C", "-h"],
+        &["ord", "--unknown", "--help"],
+        &["ord", "--version"],
+        &["ord", "-V"],
+        &["ord", "--color", "invalid"],
+        &["ord", "completions", "bash"],
+    ] {
+        assert!(!is_top_level_help_request(&os_args(no)), "args={no:?}");
     }
 }
 

@@ -1,11 +1,14 @@
 //! Two-stage lazy `clap` subcommand dispatch for `ord`.
 //!
 //! Stage one scans `expanded_args` past leading global flags to identify the
-//! top-level subcommand (and optional nested child subcommand for the 10
-//! subcommand groups). Stage two builds a scoped `clap::Command` containing
-//! only [`GlobalArgs`] and the selected subcommand, falling back to full
-//! [`Cli::try_parse_from`] whenever top-level help/version, unknown flags, or
-//! unknown subcommands are encountered.
+//! top-level subcommand (including visible aliases `bookmark` and `checkout`,
+//! and optional nested child subcommand for subcommand groups). Stage two
+//! builds a scoped `clap::Command` containing only [`GlobalArgs`] and the
+//! selected subcommand. Top-level help requests (`ord`, `-h`, `--help`, bare
+//! `help`, and valid leading global flags followed by `-h`/`--help`/`help`)
+//! render from a shallow top-level command without nested subcommands or
+//! subcommand-specific arguments, falling back to full [`Cli::try_parse_from`]
+//! for unknown flags, unknown subcommands, version flags, or `help <cmd>`.
 
 use std::ffi::{OsStr, OsString};
 
@@ -16,6 +19,7 @@ mod nested;
 pub(super) use nested::NestedChild;
 
 use super::color::{apply_clap_color, resolve_clap_color_choice};
+use super::help::CLI_AFTER_HELP;
 use super::{Cli, Command, GlobalArgs};
 use crate::commands::abandon::AbandonArgs;
 use crate::commands::agent::AgentArgs;
@@ -116,6 +120,58 @@ pub(super) enum TopCommand {
 }
 
 impl TopCommand {
+    /// All top-level commands in exact [`Command`] enum declaration order.
+    pub(super) const ALL: [Self; 48] = [
+        Self::Init,
+        Self::Clone,
+        Self::Pull,
+        Self::Status,
+        Self::Diff,
+        Self::Show,
+        Self::RangeDiff,
+        Self::Save,
+        Self::Branch,
+        Self::Switch,
+        Self::Stash,
+        Self::Describe,
+        Self::Squash,
+        Self::Split,
+        Self::Abandon,
+        Self::Rebase,
+        Self::Merge,
+        Self::Duplicate,
+        Self::Resolve,
+        Self::Restore,
+        Self::Shelve,
+        Self::Apply,
+        Self::Undo,
+        Self::Redo,
+        Self::Log,
+        Self::Evolog,
+        Self::Op,
+        Self::Who,
+        Self::Verify,
+        Self::Provenance,
+        Self::Gc,
+        Self::Doctor,
+        Self::Config,
+        Self::Proof,
+        Self::Version,
+        Self::Agent,
+        Self::Hosted,
+        Self::Git,
+        Self::Pr,
+        Self::File,
+        Self::Blame,
+        Self::Tag,
+        Self::Key,
+        Self::Rehearse,
+        Self::Bisect,
+        Self::Workspace,
+        Self::Completions,
+        Self::Bugreport,
+    ];
+
     pub(super) fn from_name(name: &str) -> Option<Self> {
         match name {
             "init" => Some(Self::Init),
@@ -126,8 +182,8 @@ impl TopCommand {
             "show" => Some(Self::Show),
             "range-diff" => Some(Self::RangeDiff),
             "save" => Some(Self::Save),
-            "branch" => Some(Self::Branch),
-            "switch" => Some(Self::Switch),
+            "branch" | "bookmark" => Some(Self::Branch),
+            "switch" | "checkout" => Some(Self::Switch),
             "stash" => Some(Self::Stash),
             "describe" => Some(Self::Describe),
             "squash" => Some(Self::Squash),
@@ -221,6 +277,10 @@ impl TopCommand {
             Self::Completions => "completions",
             Self::Bugreport => "bugreport",
         }
+    }
+
+    pub(super) fn is_hidden(self) -> bool {
+        matches!(self, Self::Hosted | Self::Rehearse)
     }
 
     pub(super) fn is_group(self) -> bool {
@@ -402,14 +462,27 @@ fn is_hyphen_prefixed(arg: &OsStr) -> bool {
     arg.as_encoded_bytes().first() == Some(&b'-')
 }
 
-/// Skip leading global flags starting at `idx`, returning the index of the
-/// first non-flag token if all skipped flags are well-formed known global
-/// flags, or `None` to fall back to a broader parser.
-fn skip_global_flags(args: &[OsString], mut idx: usize) -> Option<usize> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LeadingScan {
+    Token(usize),
+    HelpFlag,
+    EndOfArgs,
+    Fallback,
+}
+
+/// Scan leading global flags starting at `idx`, classifying what immediately
+/// follows them so both stage-one dispatch and shallow top-level help share
+/// the exact same global-flag rules.
+fn scan_leading_global_flags(args: &[OsString], mut idx: usize) -> LeadingScan {
     while let Some(arg) = args.get(idx) {
-        let text = arg.to_str()?;
-        if text == "--" || text == "-h" || text == "--help" || text == "-V" || text == "--version" {
-            return None;
+        let Some(text) = arg.to_str() else {
+            return LeadingScan::Fallback;
+        };
+        if text == "-h" || text == "--help" {
+            return LeadingScan::HelpFlag;
+        }
+        if text == "--" || text == "-V" || text == "--version" {
+            return LeadingScan::Fallback;
         }
         if matches!(
             text,
@@ -422,9 +495,11 @@ fn skip_global_flags(args: &[OsString], mut idx: usize) -> Option<usize> {
             text,
             "-C" | "-R" | "--repository" | "--color" | "--time" | "--lock-timeout"
         ) {
-            let next = args.get(idx.saturating_add(1))?;
+            let Some(next) = args.get(idx.saturating_add(1)) else {
+                return LeadingScan::Fallback;
+            };
             if is_hyphen_prefixed(next) {
-                return None;
+                return LeadingScan::Fallback;
             }
             idx = idx.saturating_add(2);
             continue;
@@ -446,11 +521,35 @@ fn skip_global_flags(args: &[OsString], mut idx: usize) -> Option<usize> {
             continue;
         }
         if text.starts_with('-') {
-            return None;
+            return LeadingScan::Fallback;
         }
-        return Some(idx);
+        return LeadingScan::Token(idx);
     }
-    None
+    LeadingScan::EndOfArgs
+}
+
+/// Skip leading global flags starting at `idx`, returning the index of the
+/// first non-flag token if all skipped flags are well-formed known global
+/// flags, or `None` to fall back to a broader parser.
+fn skip_global_flags(args: &[OsString], idx: usize) -> Option<usize> {
+    match scan_leading_global_flags(args, idx) {
+        LeadingScan::Token(token_idx) => Some(token_idx),
+        LeadingScan::HelpFlag | LeadingScan::EndOfArgs | LeadingScan::Fallback => None,
+    }
+}
+
+pub(super) fn is_top_level_help_request(args: &[OsString]) -> bool {
+    if args.len() <= 1 {
+        return true;
+    }
+    match scan_leading_global_flags(args, 1) {
+        LeadingScan::HelpFlag => true,
+        LeadingScan::Token(idx) => {
+            args.get(idx).and_then(|arg| arg.to_str()) == Some("help")
+                && idx.saturating_add(1) == args.len()
+        }
+        LeadingScan::EndOfArgs | LeadingScan::Fallback => false,
+    }
 }
 
 fn has_help_flag_before_separator(args: &[OsString]) -> bool {
@@ -575,6 +674,26 @@ fn build_top_subcommand(top: TopCommand, child: Option<NestedChild>) -> ClapComm
     top.apply_about(cmd)
 }
 
+pub(super) fn build_shallow_top_level_command() -> ClapCommand {
+    let mut root = GlobalArgs::augment_args(ClapCommand::new("ord"))
+        .about("Local-first signed, undoable version control with Git colocation, coding-agent attribution, and offline proof verification")
+        .long_about(
+            "Local-first signed, undoable version control with Git colocation, coding-agent attribution, and offline proof verification.\n\nEarly developer preview: runs locally with no remote server or daemon, contacting the network only for `ord git fetch`, `ord git push`, and `ord rehearse --github`. Every change is recorded as a signed operation, and `ord undo` takes it back.",
+        )
+        .version(version::CLAP_VERSION)
+        .arg_required_else_help(true)
+        .subcommand_required(true)
+        .after_help(CLI_AFTER_HELP);
+    for top in TopCommand::ALL {
+        let mut sub = top.apply_about(ClapCommand::new(top.cli_name()));
+        if top.is_hidden() {
+            sub = sub.hide(true);
+        }
+        root = root.subcommand(sub);
+    }
+    root
+}
+
 pub(super) fn build_scoped_command(stage_one: StageOneMatch) -> ClapCommand {
     let mut root = ClapCommand::new("ord")
         .version(version::CLAP_VERSION)
@@ -685,6 +804,10 @@ pub(super) fn parse_cli_from(args: &[OsString]) -> Result<Cli, clap::Error> {
         {
             return Ok(Cli { global, command });
         }
+    }
+    if is_top_level_help_request(args) {
+        let cmd = apply_clap_color(build_shallow_top_level_command(), clap_color);
+        let _matches = cmd.try_get_matches_from(args)?;
     }
     let matches = apply_clap_color(Cli::command(), clap_color).try_get_matches_from(args)?;
     Cli::from_arg_matches(&matches)
