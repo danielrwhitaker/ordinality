@@ -880,8 +880,20 @@ class CheckFmtUnitTests(unittest.TestCase):
             direct_bin = tmp / "sysroot_rustfmt"
             direct_bin.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TEST_DIRECT_RUSTFMT_LOG\"\n", encoding="utf-8")
             direct_bin.chmod(0o755)
+            cargo_stub = (
+                "#!/bin/sh\n"
+                "printf '%s\\n' \"$*\" >> \"$TEST_CARGO_LOG\"\n"
+                "case \" $* \" in\n"
+                "  *' build '*'pqvcs-build-firewall'*)\n"
+                "    tdir=\"${CARGO_TARGET_DIR:-target}/debug\"\n"
+                "    mkdir -p \"$tdir\"\n"
+                "    printf '#!/bin/sh\\nexit 0\\n' > \"$tdir/pqvcs-build-firewall\"\n"
+                "    chmod +x \"$tdir/pqvcs-build-firewall\"\n"
+                "    ;;\n"
+                "esac\n"
+            )
             for name, body in (
-                ("cargo", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TEST_CARGO_LOG\"\n"),
+                ("cargo", cargo_stub),
                 ("cargo-deny", "#!/bin/sh\nexit 0\n"),
                 ("rustfmt", "#!/bin/sh\nprintf 'shim-used\\n' >&2\nexit 99\n"),
                 ("rustup", f"#!/bin/sh\nprintf '%s\\n' '{direct_bin.as_posix()}'\n"),

@@ -36,6 +36,7 @@ CI_SCOPE_MODULES: tuple[str, ...] = (
     "test_ci_scope_automation_runner",
     "test_ci_scope_gha_events",
     "test_ci_scope_secondary_lanes",
+    "test_ci_scope_treeless_fallback",
     "test_ci_scope_workflow_contracts",
     "test_ci_scope_workflows",
 )
@@ -195,17 +196,22 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/installed_tool.py": ("test_repair_worker",),
     "scripts/automation/resolve_registry.py": ("test_resolve_registry",),
     "scripts/automation/stitch_snapshot.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_workspace_map.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_workspace_map_test.py": ("test_stitch_snapshot",),
     "scripts/automation/ci_scope_conformance_test.py": ("test_ci_scope",),
     "scripts/automation/ci_scope_pulumi_test.py": ("test_ci_scope",),
     "scripts/stitch_loop_sync.py": ("test_stitch_loop_sync",),
     "scripts/automation/storefront_audit.py": ("test_storefront_audit",),
+    "scripts/automation/agent_hook_hygiene_test.py": ("test_agent_navigation_hygiene",),
     "scripts/automation/check_ps1_fault_workers_test.py": ("test_check_ps1",),
     "scripts/automation/prune_target_cache_clippy_test.py": ("test_prune_target_cache",),
+    "scripts/automation/prune_target_cache_macos_test.py": ("test_prune_target_cache",),
     "scripts/automation/check_ps1_worker_mode_test.py": ("test_check_ps1",),
     "scripts/automation/check_static_workers_contract_test.py": ("test_check_static_workers",),
     "scripts/automation/ci_scope_worker_plan_test.py": ("test_ci_scope",),
     "scripts/automation/githooks_binary_replay_test.py": ("test_githooks",),
     "scripts/automation/githooks_parallel_test.py": ("test_githooks",),
+    "scripts/automation/githooks_rustfmt_test.py": ("test_githooks",),
     "scripts/automation/githooks_test_support.py": ("test_githooks",),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
@@ -343,18 +349,31 @@ def _run_batch(start_dir: str, test_ids: list[str]) -> dict[str, Any]:
 _DEFAULT_TEST_WEIGHT: float = 1.0
 _CARGO_TEST_WEIGHT: float = 25.0
 _MAX_BATCH_CHUNK: int = 4
+_MAX_FAST_BATCH_CHUNK: int = 16
 
 _MODULE_TEST_WEIGHTS: dict[str, float] = {
+    "test_check_cli_mldsa_cfg": 16.0,
+    "test_check_static_workers": 12.0,
+    "test_cli_docs_coverage": 12.0,
+    "test_githooks": 10.0,
+    "test_githooks_zero_diff": 10.0,
+    "test_gha_sccache_and_scoped_caches": 8.0,
+    "test_naming_guard": 7.0,
     "test_ci_runner": 6.0,
-    "test_check_static_workers": 5.0,
-    "test_githooks": 4.0,
-    "test_ci_scope": 3.0,
-    "test_naming_guard": 3.0,
+    "test_ci_scope": 5.0,
 }
 
 _SLOW_METHOD_WEIGHTS: dict[str, float] = {
-    "test_idle_container_stops_for_refresh_while_busy_container_finishes": 60.0,
-    "test_non_rust_paths_and_static_scripts_scope_and_allowlist": 40.0,
+    "test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates": 260.0,
+    "test_check_sh_worker_fail_closed_on_root_manifest": 100.0,
+    "test_check_sh_worker_handles_deleted_and_mixed_changed_files": 95.0,
+    "test_check_sh_worker_fail_closed_on_unreadable_manifest": 90.0,
+    "test_check_sh_worker_fail_closed_on_empty_manifest": 88.0,
+    "test_check_sh_worker_fail_closed_on_absent_manifest": 85.0,
+    "test_repo_passes_with_full_coverage": 83.0,
+    "test_clean_workspace_passes": 82.0,
+    "test_pre_push_fast_paths_zero_diff_empty_commit_multi_ref_and_fail_open": 44.0,
+    "test_pre_push_scopes_naming_guard_to_rev_range_and_falls_back_when_required": 34.0,
 }
 
 
@@ -400,7 +419,11 @@ def _build_batches(test_ids: list[str], workers: int) -> list[list[str]]:
         if len(ids) <= 1 or workers <= 1:
             batches.append(ids)
             continue
-        chunk_size = max(1, min(_MAX_BATCH_CHUNK, math.ceil(len(ids) / workers)))
+        module_name = class_key.split(".", 1)[0]
+        if module_name in _MODULE_TEST_WEIGHTS:
+            chunk_size = max(1, min(_MAX_BATCH_CHUNK, math.ceil(len(ids) / workers)))
+        else:
+            chunk_size = _MAX_FAST_BATCH_CHUNK
         for idx in range(0, len(ids), chunk_size):
             batches.append(ids[idx : idx + chunk_size])
 

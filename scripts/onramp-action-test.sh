@@ -131,6 +131,16 @@ new_workspace() {
     : > "$output"
 }
 
+use_readonly_workspace() {
+    ws="$1"
+    local case_name="$2"
+    record="$tmp/record-$case_name"
+    output="$tmp/output-$case_name"
+    log="$tmp/log-$case_name"
+    deferred_record="$tmp/deferred-record-$case_name"
+    : > "$output"
+}
+
 # Runs run.sh in the current workspace. Extra VAR=value arguments override
 # the defaults: a push to a branch, upload: release, tag onramp-test-v0.
 run_action() {
@@ -388,85 +398,88 @@ group_leading_dash() {
 
 # 9. Pre-flight validation (--validate-only) without PQVCS_SIGN_BIN.
 group_validate_only() {
-    new_workspace validate-only-ok
+    local ro_ws="$tmp/ws-validate-only-ro"
+    cp -a "$template_ws" "$ro_ws"
+
+    use_readonly_workspace "$ro_ws" validate-only-ok
     run_validate_only > "$log" 2>&1 || { cat "$log"; exit 1; }
     check "validate-only succeeds without PQVCS_SIGN_BIN" test ! -e "$ws/dist/random.bin.pqsig"
     check "validate-only runs no gh" no_calls
 
-    new_workspace validate-only-bad-key
+    use_readonly_workspace "$ro_ws" validate-only-bad-key
     if run_validate_only INPUT_KEY= > "$log" 2>&1; then echo "FAILED: validate-only empty key fails" >&2; exit 1; fi
     check "validate-only rejects empty key without PQVCS_SIGN_BIN" grep -q 'pqvcs-sign setup-ci' "$log"
 
-    new_workspace validate-only-bad-hash
+    use_readonly_workspace "$ro_ws" validate-only-bad-hash
     if run_validate_only INPUT_HASH=sha256 > "$log" 2>&1; then echo "FAILED: validate-only invalid hash fails" >&2; exit 1; fi
     check "validate-only rejects invalid hash without PQVCS_SIGN_BIN" grep -q "hash must be sha384 or sha512, not 'sha256'" "$log"
 
-    new_workspace validate-only-bad-upload
+    use_readonly_workspace "$ro_ws" validate-only-bad-upload
     if run_validate_only INPUT_UPLOAD=always > "$log" 2>&1; then echo "FAILED: validate-only invalid upload fails" >&2; exit 1; fi
     check "validate-only rejects invalid upload without PQVCS_SIGN_BIN" grep -q "upload must be auto, release or none, not 'always'" "$log"
 
-    new_workspace validate-only-bad-overwrite
+    use_readonly_workspace "$ro_ws" validate-only-bad-overwrite
     if run_validate_only INPUT_OVERWRITE=yes > "$log" 2>&1; then echo "FAILED: validate-only invalid overwrite fails" >&2; exit 1; fi
     check "validate-only rejects invalid overwrite without PQVCS_SIGN_BIN" grep -q "overwrite must be true or false, not 'yes'" "$log"
 
-    new_workspace validate-only-bad-dry-run
+    use_readonly_workspace "$ro_ws" validate-only-bad-dry-run
     if run_validate_only INPUT_DRY_RUN=yes > "$log" 2>&1; then echo "FAILED: validate-only invalid dry-run fails" >&2; exit 1; fi
     check "validate-only rejects invalid dry-run without PQVCS_SIGN_BIN" grep -q "dry-run must be true or false, not 'yes'" "$log"
 
-    new_workspace validate-only-no-tag
+    use_readonly_workspace "$ro_ws" validate-only-no-tag
     if run_validate_only INPUT_TAG= > "$log" 2>&1; then echo "FAILED: validate-only missing release tag fails" >&2; exit 1; fi
     check "validate-only rejects missing release tag without PQVCS_SIGN_BIN" grep -q 'upload is release but no release tag was found' "$log"
 
-    new_workspace validate-only-unmatched
+    use_readonly_workspace "$ro_ws" validate-only-unmatched
     if run_validate_only INPUT_FILES=$'dist/*\nnothing/*.zip' > "$log" 2>&1; then echo "FAILED: validate-only unmatched glob fails" >&2; exit 1; fi
     check "validate-only rejects unmatched glob without PQVCS_SIGN_BIN" grep -q "the pattern 'nothing/\*.zip' matches no regular file" "$log"
 
-    new_workspace validate-only-key-trailing-lf
+    use_readonly_workspace "$ro_ws" validate-only-key-trailing-lf
     run_validate_only INPUT_KEY="${key}"$'\n' > "$log" 2>&1 || { cat "$log"; exit 1; }
     check "validate-only accepts key with single trailing LF" test ! -e "$ws/dist/random.bin.pqsig"
 
-    new_workspace validate-only-key-trailing-crlf
+    use_readonly_workspace "$ro_ws" validate-only-key-trailing-crlf
     run_validate_only INPUT_KEY="${key}"$'\r\n' > "$log" 2>&1 || { cat "$log"; exit 1; }
     check "validate-only accepts key with single trailing CRLF" test ! -e "$ws/dist/random.bin.pqsig"
 
     local bad_key_prefix="not-a-secret-key-secret-value-1234"
-    new_workspace validate-only-bad-key-prefix
+    use_readonly_workspace "$ro_ws" validate-only-bad-key-prefix
     if run_validate_only INPUT_KEY="$bad_key_prefix" > "$log" 2>&1; then echo "FAILED: validate-only key without prefix fails" >&2; exit 1; fi
     check "validate-only rejects key missing prefix" grep -q 'pqvcs-secret-key-v1:' "$log"
     check "validate-only missing-prefix error never leaks key text" bash -c '! grep -Fq -- "$1" "$2"' _ "$bad_key_prefix" "$log"
 
     local bad_key_upper="pqvcs-secret-key-v1:AABBCCDD"
-    new_workspace validate-only-bad-key-upper
+    use_readonly_workspace "$ro_ws" validate-only-bad-key-upper
     if run_validate_only INPUT_KEY="$bad_key_upper" > "$log" 2>&1; then echo "FAILED: validate-only uppercase hex key fails" >&2; exit 1; fi
     check "validate-only rejects uppercase hex key" grep -q 'lowercase hexadecimal' "$log"
     check "validate-only uppercase-hex error never leaks key text" bash -c '! grep -Fq -- "$1" "$2"' _ "AABBCCDD" "$log"
 
     local bad_key_odd="pqvcs-secret-key-v1:aaaa0000a"
-    new_workspace validate-only-bad-key-odd
+    use_readonly_workspace "$ro_ws" validate-only-bad-key-odd
     if run_validate_only INPUT_KEY="$bad_key_odd" > "$log" 2>&1; then echo "FAILED: validate-only odd-length hex key fails" >&2; exit 1; fi
     check "validate-only rejects odd-length hex key" grep -q 'even number of lowercase hexadecimal' "$log"
     check "validate-only odd-length error never leaks key text" bash -c '! grep -Fq -- "$1" "$2"' _ "aaaa0000a" "$log"
 
-    new_workspace validate-only-bad-key-empty-hex
+    use_readonly_workspace "$ro_ws" validate-only-bad-key-empty-hex
     if run_validate_only INPUT_KEY="pqvcs-secret-key-v1:" > "$log" 2>&1; then echo "FAILED: validate-only empty hex key fails" >&2; exit 1; fi
     check "validate-only rejects empty hex after prefix" grep -q 'lowercase hexadecimal' "$log"
 
     local bad_key_long="pqvcs-secret-key-v1:$(printf 'a%.0s' {1..430})"
-    new_workspace validate-only-bad-key-long
+    use_readonly_workspace "$ro_ws" validate-only-bad-key-long
     if run_validate_only INPUT_KEY="$bad_key_long" > "$log" 2>&1; then echo "FAILED: validate-only oversized hex key fails" >&2; exit 1; fi
     check "validate-only rejects hex key longer than 428 chars" grep -q 'up to 428 digits' "$log"
     check "validate-only oversized-key error never leaks key text" bash -c '! grep -Fq -- "$1" "$2"' _ "$bad_key_long" "$log"
 
-    new_workspace validate-only-bad-key-double-lf
+    use_readonly_workspace "$ro_ws" validate-only-bad-key-double-lf
     if run_validate_only INPUT_KEY="${key}"$'\n\n' > "$log" 2>&1; then echo "FAILED: validate-only double-LF key fails" >&2; exit 1; fi
     check "validate-only rejects key with multiple trailing newlines" grep -q 'lowercase hexadecimal' "$log"
     check "validate-only double-LF error never leaks key text" bash -c '! grep -Fq -- "$1" "$2"' _ "$key" "$log"
 
-    new_workspace validate-only-outdir-file
+    use_readonly_workspace "$ro_ws" validate-only-outdir-file
     if run_validate_only INPUT_OUTPUT_DIR="dist/random.bin" > "$log" 2>&1; then echo "FAILED: validate-only file output-dir fails" >&2; exit 1; fi
     check "validate-only rejects regular-file output-dir" grep -q "output-dir 'dist/random.bin' cannot be created because 'dist/random.bin' exists and is not a directory" "$log"
 
-    new_workspace validate-only-outdir-parent-file
+    use_readonly_workspace "$ro_ws" validate-only-outdir-parent-file
     if run_validate_only INPUT_OUTPUT_DIR="dist/random.bin/nested/sigs" > "$log" 2>&1; then echo "FAILED: validate-only parent-file output-dir fails" >&2; exit 1; fi
     check "validate-only rejects output-dir under regular file" grep -q "output-dir 'dist/random.bin/nested/sigs' cannot be created because 'dist/random.bin' exists and is not a directory" "$log"
 
@@ -475,39 +488,39 @@ group_validate_only() {
     if run_validate_only INPUT_OUTPUT_DIR="broken-out/sigs" > "$log" 2>&1; then echo "FAILED: validate-only broken-symlink output-dir fails" >&2; exit 1; fi
     check "validate-only rejects output-dir under broken symlink" grep -q "output-dir 'broken-out/sigs' cannot be created because 'broken-out' exists and is not a directory" "$log"
 
-    new_workspace validate-only-outdir-new
+    use_readonly_workspace "$ro_ws" validate-only-outdir-new
     run_validate_only INPUT_OUTPUT_DIR="new-sigs/nested" > "$log" 2>&1 || { cat "$log"; exit 1; }
     check "validate-only accepts non-existent output-dir without creating it" test ! -e "$ws/new-sigs"
 
-    new_workspace validate-only-no-jq
+    use_readonly_workspace "$ro_ws" validate-only-no-jq
     if run_validate_only PATH="$tmp/stand-in/bin" > "$log" 2>&1; then echo "FAILED: validate-only missing jq fails" >&2; exit 1; fi
     check "validate-only rejects missing jq on PATH" grep -q "required tool 'jq' is not executable on PATH" "$log"
 
-    new_workspace validate-only-no-gh-release
+    use_readonly_workspace "$ro_ws" validate-only-no-gh-release
     if run_validate_only PATH="$tmp/path-jq-only" > "$log" 2>&1; then echo "FAILED: validate-only missing gh fails for upload=release" >&2; exit 1; fi
     check "validate-only rejects missing gh for upload=release" grep -q "required tool 'gh' is not executable on PATH" "$log"
 
-    new_workspace validate-only-no-gh-check
+    use_readonly_workspace "$ro_ws" validate-only-no-gh-check
     if run_validate_only INPUT_UPLOAD=auto INPUT_TAG= GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.9 PATH="$tmp/path-jq-only" > "$log" 2>&1; then echo "FAILED: validate-only missing gh fails for tag push auto" >&2; exit 1; fi
     check "validate-only rejects missing gh for tag push upload=auto" grep -q "required tool 'gh' is not executable on PATH" "$log"
 
-    new_workspace validate-only-empty-token
+    use_readonly_workspace "$ro_ws" validate-only-empty-token
     if run_validate_only GH_TOKEN= > "$log" 2>&1; then echo "FAILED: validate-only empty GH_TOKEN fails" >&2; exit 1; fi
     check "validate-only rejects empty GH_TOKEN for upload=release" grep -q 'GH_TOKEN is empty' "$log"
 
-    new_workspace validate-only-empty-token-check
+    use_readonly_workspace "$ro_ws" validate-only-empty-token-check
     if run_validate_only INPUT_UPLOAD=auto INPUT_TAG= GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.9 GH_TOKEN= > "$log" 2>&1; then echo "FAILED: validate-only empty GH_TOKEN fails for tag push auto" >&2; exit 1; fi
     check "validate-only rejects empty GH_TOKEN for tag push upload=auto" grep -q 'GH_TOKEN is empty' "$log"
 
-    new_workspace validate-only-empty-repo
+    use_readonly_workspace "$ro_ws" validate-only-empty-repo
     if run_validate_only GITHUB_REPOSITORY= > "$log" 2>&1; then echo "FAILED: validate-only empty GITHUB_REPOSITORY fails" >&2; exit 1; fi
     check "validate-only rejects empty GITHUB_REPOSITORY for upload=release" grep -q 'GITHUB_REPOSITORY is empty' "$log"
 
-    new_workspace validate-only-upload-none-skips-upload-prereqs
+    use_readonly_workspace "$ro_ws" validate-only-upload-none-skips-upload-prereqs
     run_validate_only INPUT_UPLOAD=none PATH="$tmp/path-jq-only" GH_TOKEN= GITHUB_REPOSITORY= > "$log" 2>&1 || { cat "$log"; exit 1; }
     check "validate-only with upload=none succeeds without gh, GH_TOKEN, or GITHUB_REPOSITORY" test ! -e "$ws/dist/random.bin.pqsig"
 
-    new_workspace validate-only-dry-run-skips-upload-prereqs
+    use_readonly_workspace "$ro_ws" validate-only-dry-run-skips-upload-prereqs
     run_validate_only INPUT_DRY_RUN=true PATH="$tmp/path-jq-only" GH_TOKEN= GITHUB_REPOSITORY= > "$log" 2>&1 || { cat "$log"; exit 1; }
     check "validate-only with dry-run=true succeeds without gh, GH_TOKEN, or GITHUB_REPOSITORY" test ! -e "$ws/dist/random.bin.pqsig"
 
@@ -569,12 +582,11 @@ group_tamper() {
 #     real RS256 JWT + offline JWKS snapshot, attestation generation, and
 #     offline `pqvcs-sign verify --oidc-repo`.
 group_oidc_keyless() {
-    if ! command -v python3 >/dev/null 2>&1 || ! python3 -c "import cryptography" >/dev/null 2>&1; then
+    if ! command -v python3 >/dev/null 2>&1; then
         echo "ok: keyless OIDC test skipped (python3 cryptography unavailable)"
         passed=$((passed + 1))
         return 0
     fi
-    new_workspace oidc-keyless
     local oidc_dir="$tmp/oidc-mock"
     mkdir -p "$oidc_dir"
     local port_file="$oidc_dir/port"
@@ -582,9 +594,12 @@ group_oidc_keyless() {
     local server_log="$oidc_dir/server.log"
 
     python3 - "$port_file" "$jwks_file" "$repo" > "$server_log" 2>&1 <<'PYEOF' &
-import base64, http.server, json, sys, time, urllib.parse
-from cryptography.hazmat.primitives.asymmetric import rsa, padding
-from cryptography.hazmat.primitives import hashes
+import base64, http.server, json, os, sys, time, urllib.parse
+try:
+    from cryptography.hazmat.primitives.asymmetric import rsa, padding
+    from cryptography.hazmat.primitives import hashes
+except ImportError:
+    sys.exit(42)
 
 port_file, jwks_file, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -645,17 +660,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-with open(port_file, "w") as f:
+port_tmp = f"{port_file}.tmp"
+with open(port_tmp, "w") as f:
     f.write(str(srv.server_address[1]))
+os.replace(port_tmp, port_file)
 srv.handle_request()
 PYEOF
     local server_pid=$!
+    new_workspace oidc-keyless
     local waited=0
-    while [ ! -s "$port_file" ] && [ "$waited" -lt 50 ]; do
-        sleep 0.1
+    while [ ! -s "$port_file" ] && [ "$waited" -lt 500 ]; do
+        if ! kill -0 "$server_pid" 2>/dev/null; then
+            break
+        fi
+        sleep 0.01
         waited=$((waited + 1))
     done
-    [ -s "$port_file" ] || { kill "$server_pid" 2>/dev/null || true; echo "FAILED: mock OIDC server did not start" >&2; exit 1; }
+    if [ ! -s "$port_file" ]; then
+        local server_rc=0
+        if ! kill -0 "$server_pid" 2>/dev/null; then
+            wait "$server_pid" || server_rc=$?
+            if [ "$server_rc" -eq 42 ]; then
+                echo "ok: keyless OIDC test skipped (python3 cryptography unavailable)"
+                passed=$((passed + 1))
+                return 0
+            fi
+        else
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+        fi
+        cat "$server_log" >&2 || true
+        echo "FAILED: mock OIDC server did not start" >&2
+        exit 1
+    fi
     local port
     port="$(cat "$port_file")"
 
@@ -733,27 +770,28 @@ case "$jobs" in
         ;;
 esac
 
+# Longest-processing-time order so slow groups start first across workers.
 groups=(
+    group_validate_only
+    group_oidc_keyless
+    group_prebuilt_binary
+    group_no_gh
+    group_failures
+    group_tamper
+    group_leading_dash
+    group_deferred_hash_upload
+    group_deferred_duplicate_basename
+    group_deferred_hash_outdir
     group_dry_run
     group_upload
     group_clobber
     group_tag_no_release
     group_tag_release
     group_release_event
-    group_no_gh
     group_out_dir
     group_duplicate_globs
     group_hash_mark
     group_hash_asset_collision
-    group_deferred_hash_upload
-    group_deferred_duplicate_basename
-    group_deferred_hash_outdir
-    group_leading_dash
-    group_validate_only
-    group_failures
-    group_tamper
-    group_oidc_keyless
-    group_prebuilt_binary
 )
 
 declare -A pid_to_idx=()
