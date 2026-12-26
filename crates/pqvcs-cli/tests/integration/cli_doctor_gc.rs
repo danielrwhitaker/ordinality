@@ -290,25 +290,6 @@ fn doctor_detects_all_seven_orphan_classes_and_never_mutates_ord() {
 }
 
 #[test]
-fn doctor_does_not_hang_behind_active_writer_lock() {
-    let ord = OrdHarness::new("doctor-nonblocking-lock");
-    assert_ok(&ord.run(["init", "--no-git"]), "init");
-    fs::write(ord.work().join("a.txt"), b"hello\n").unwrap();
-    assert_ok(&ord.run(["save", "-m", "initial"]), "save");
-
-    // Hold an exclusive write lock on `.ord/lock` while invoking `ord doctor --json`.
-    let _write_lock = Repo::open(&ord.work(), LockMode::Write).unwrap();
-    let out = ord.run(["doctor", "--json"]);
-    assert_ok(&out, "doctor --json while write lock held");
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        stdout.contains("\"class\":\"stale_lock_or_root\""),
-        "{stdout}"
-    );
-    assert!(stdout.contains("\".ord/lock\""), "{stdout}");
-}
-
-#[test]
 fn gc_refuses_when_orphans_or_markers_exist_and_deletes_zero_files() {
     let ord = OrdHarness::new("gc-refuse-guard");
     assert_ok(&ord.run(["init", "--no-git"]), "init");
@@ -921,8 +902,9 @@ fn doctor_stale_lock_and_root_guidance_avoids_circular_or_unix_only_commands() {
             !locked_stdout.contains("next: run 'ord doctor'"),
             "active writer lock must not emit circular ord doctor hint:\n{locked_stdout}"
         );
+        let expected_pid = std::process::id();
         assert!(
-            locked_stdout.contains("next: wait for the active ord process to finish, then retry"),
+            locked_stdout.contains(&format!("next: wait for pid {expected_pid} to finish")),
             "expected manual guidance for active writer lock:\n{locked_stdout}"
         );
     }
