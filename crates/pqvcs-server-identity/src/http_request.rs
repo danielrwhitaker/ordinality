@@ -39,8 +39,8 @@
 #![warn(missing_docs)]
 
 use crate::field_wire::{
-    decode_signed_header, define_extended_error_label, encode_signed_header, put_b, put_u,
-    FieldWireError, Reader, SignedHeaderPolicy,
+    decode_signed_header, encode_signed_header, impl_extended_error_label, put_b, put_u,
+    BaseErrorLabel, FieldWireError, Reader, SignedHeaderPolicy,
 };
 use pqvcs_server_error::error::{DomainError, RefusalReason};
 use pqvcs_server_foundation::config::{Profile, ProfileSet};
@@ -63,13 +63,44 @@ const SIGNED_HEADER_POLICY: SignedHeaderPolicy = SignedHeaderPolicy {
     reject_adjacent_duplicate_key_ids: true,
 };
 
-define_extended_error_label! {
-    /// Refusal labels used by this wire format, from table section 3.1.
-    pub enum ErrorLabel {
-        /// The token or nonce was already consumed, or the request is expired.
-        StaleNonce => "ERR_WIRE_STALE_NONCE",
+/// Refusal labels used by this wire format, from table section 3.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ErrorLabel {
+    /// The record tag does not match this format.
+    UnknownRecord,
+    /// The record's capability, era, carrier, purpose, transport, or profile is not enabled.
+    NotEnabled,
+    /// Input ends inside a fixed-width scalar or length prefix.
+    Truncated,
+    /// Bytes remain after the final field.
+    TrailingBytes,
+    /// A length or count exceeds the remaining input or a stated bound.
+    Malformed,
+    /// A value is outside its closed set, range or canonical form.
+    InvalidValue,
+    /// A bound context or pinned field differs from its pin.
+    ScopeMismatch,
+    /// The token or nonce was already consumed, or the request is expired.
+    StaleNonce,
+}
+
+impl ErrorLabel {
+    /// Stable machine-readable refusal code.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::UnknownRecord => BaseErrorLabel::UnknownRecord.code(),
+            Self::NotEnabled => BaseErrorLabel::NotEnabled.code(),
+            Self::Truncated => BaseErrorLabel::Truncated.code(),
+            Self::TrailingBytes => BaseErrorLabel::TrailingBytes.code(),
+            Self::Malformed => BaseErrorLabel::Malformed.code(),
+            Self::InvalidValue => BaseErrorLabel::InvalidValue.code(),
+            Self::ScopeMismatch => BaseErrorLabel::ScopeMismatch.code(),
+            Self::StaleNonce => "ERR_WIRE_STALE_NONCE",
+        }
     }
 }
+
+impl_extended_error_label!(ErrorLabel);
 
 /// A wire refusal with the table field name and decisive byte offset.
 pub type WireError = FieldWireError<ErrorLabel>;
