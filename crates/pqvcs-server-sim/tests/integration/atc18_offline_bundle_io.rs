@@ -1,4 +1,4 @@
-use crate::common::{b, list};
+use pqvcs_server_sim_test_support::{b, list};
 // Feature: m4-server-core, Property AT-13: malformed kind-2 offline bundles fail at exact streaming framing positions with bounded work.
 // Feature: m4-server-core, Property AT-18: local proof export publishes only a complete independently reread object and propagates storage faults without replacement.
 // Feature: m4-server-core, Property AT-C18: profile substitution and stale/no-replace publication cannot turn an offline proof read into unauthorized success.
@@ -118,7 +118,7 @@ impl OfflineBundleChunkSink for SimFsSpool {
 }
 
 impl OfflineBundleExportSpool for SimFsSpool {
-    crate::common::storage::delegate_sync_data!();
+    pqvcs_server_sim_test_support::storage::delegate_sync_data!();
 
     fn staged_len(&mut self) -> Result<u64, StorageFailure> {
         u64::try_from(self.staged.len()).map_err(|_| StorageFailure::BoundsExceeded)

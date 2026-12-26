@@ -50,6 +50,22 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         self.assertEqual(docs["tier"], "docs")
         self.assertEqual(docs["affected_crates"], "")
 
+        onramp_fixture = self.run_classify_stdin(
+            "docs/onramp/format.md\n", mode="check", include_metadata=True
+        )
+        self.assertEqual(onramp_fixture["rust"], "true")
+        self.assertEqual(onramp_fixture["affected_crates"], "pqvcs-sign")
+
+        artifact_fixture = self.run_classify_stdin(
+            "artifacts/m5-handoff/m5-handoff-packet.schema.json\n",
+            mode="check",
+            include_metadata=True,
+        )
+        self.assertEqual(artifact_fixture["rust"], "true")
+        self.assertEqual(
+            artifact_fixture["affected_crates"], "pqvcs-evidence-gate-adapter"
+        )
+
     def test_classify_stdin_empty_diff_fails_open(self) -> None:
         expected = {
             "rust": "true",
@@ -560,7 +576,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             (".github/codeql/codeql-config.yml", "false", "false", "true", "false"),
             (".gitleaks.toml", "false", "false", "false", "false"),
             ("sidecars/sentry-telemetry/src/main.rs", "false", "false", "false", "false"),
-            ("sidecars/sentry-telemetry/Cargo.toml", "true", "false", "false", "false"),
+            ("sidecars/sentry-telemetry/Cargo.toml", "false", "false", "false", "false"),
+            ("sidecars/sentry-telemetry/Cargo.lock", "false", "false", "false", "false"),
             ("scripts/check-action-pins.py", "false", "true", "true", "false"),
             ("scripts/diff-pe-summary.py", "false", "false", "true", "false"),
             ("scripts/install-hooks.ps1", "false", "false", "false", "false"),
@@ -591,6 +608,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         # CodeQL mode must continue analyzing sidecar and CodeQL config paths.
         for path in (
             "sidecars/sentry-telemetry/src/main.rs",
+            "sidecars/sentry-telemetry/Cargo.toml",
+            "sidecars/sentry-telemetry/Cargo.lock",
             ".github/codeql/codeql-config.yml",
         ):
             with self.subTest(codeql_path=path):
@@ -607,6 +626,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         )
         for path, expected_automation, expected_cache_pruning in linux_only_paths:
             with self.subTest(linux_only=path):
+                meta = self.run_classify_stdin(f"{path}\n", mode="check", include_metadata=True)
+                self.assertEqual(meta["macos_rust"], "false")
                 self.assertEqual(
                     self.run_classify_stdin(f"{path}\n", mode="check"),
                     {
@@ -622,6 +643,12 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                         "sign_action": "false",
                     },
                 )
+
+        onramp_out = self.run_classify_stdin("scripts/onramp-action-test.sh\n", mode="check", include_metadata=True)
+        self.assertEqual(onramp_out["rust"], "true")
+        self.assertEqual(onramp_out["linux_rust"], "true")
+        self.assertEqual(onramp_out["windows_rust"], "false")
+        self.assertEqual(onramp_out["macos_rust"], "true")
 
         self.assertEqual(
             self.run_classify_stdin("scripts/check.ps1\n", mode="check"),
@@ -707,6 +734,14 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             "examples/ci/sign-release.yml", "examples/ci/verify-proofs.yml",
             "actions/compare-repro-records/action.yml", "actions/sign/action.yml", "actions/sign/run.sh",
             "actions/verify-proof/action.yml", "actions/verify-proof/run.sh",
+            "actions/fetch-preview-binary.sh",
+            "deploy/appliance/.env.example", "deploy/appliance/Dockerfile",
+            "deploy/appliance/README.md", "deploy/appliance/docker-compose.yml",
+            "packaging/homebrew/ordinality.rb.tmpl",
+            "pyproject.toml",
+            "scripts/__init__.py", "scripts/render-homebrew-formula.py",
+            "scripts/fetch-release-binary.sh", "scripts/test_preview_release.py",
+            "scripts/test_release_distribution.py",
         )
         for path in excluded_non_rust_paths:
             with self.subTest(excluded_non_rust_path=path):
@@ -790,6 +825,18 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 self.assertEqual(check_out["rust"], "true")
                 self.assertEqual(check_out["actions"], "false")
 
+        for path in (
+            "deploy/appliance/.env.example",
+            "deploy/appliance/Dockerfile",
+            "deploy/appliance/docker-compose.yml",
+            "packaging/homebrew/ordinality.rb.tmpl",
+            "pyproject.toml",
+        ):
+            with self.subTest(codeql_non_rust_path=path):
+                codeql_out = self.run_classify_stdin(f"{path}\n", mode="codeql")
+                self.assertEqual(codeql_out["rust"], "false")
+                self.assertEqual(codeql_out["actions"], "false")
+
     def test_classify_stdin_codeql_nested_src_tests_and_mixed_diffs_trigger_rust(self) -> None:
         for paths in (
             "crates/pqvcs-cli/src/tests/example.rs\n",
@@ -807,12 +854,19 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             ("actions/sign/action.yml", "true", "true", "false"),
             ("actions/sign/run.sh", "true", "true", "false"),
             ("actions/sign/README.md", "true", "true", "false"),
+            ("actions/fetch-preview-binary.sh", "true", "true", "true"),
             ("crates/pqvcs-sign/src/main.rs", "false", "true", "false"),
             ("crates/pqvcs-sign/Cargo.toml", "false", "true", "false"),
             ("actions/verify-proof/action.yml", "true", "false", "true"),
             ("actions/verify-proof/run.sh", "true", "false", "true"),
             ("crates/pqvcs-cli/src/main.rs", "false", "false", "true"),
+            ("crates/pqvcs-cli/src/tests/example.rs", "false", "false", "true"),
             ("crates/pqvcs-cli/Cargo.toml", "false", "false", "true"),
+            ("crates/pqvcs-cli/build.rs", "false", "false", "true"),
+            ("crates/pqvcs-cli/tests/integration/m8_protected.rs", "false", "false", "false"),
+            ("crates/pqvcs-cli/tests/smoke.rs", "false", "false", "false"),
+            ("crates/pqvcs-cli/benches/bench.rs", "false", "false", "false"),
+            ("crates/pqvcs-cli/examples/demo.rs", "false", "false", "false"),
             ("actions/setup-rust-toolchain/action.yml", "true", "true", "true"),
             ("Cargo.toml", "false", "true", "true"),
             ("Cargo.lock", "false", "true", "true"),

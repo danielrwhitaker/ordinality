@@ -312,3 +312,77 @@ fn fast_path_rejects_non_utf8_trailing_arg() {
         None
     );
 }
+
+#[test]
+fn run_with_sinks_reuses_caller_cwd_for_c_and_r_and_rejects_conflict() {
+    let dir = pqvcs_cli_test_support::TestDir::new("cli-caller-cwd");
+    let repo_dir = dir.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let init_out = crate::run_in_process(&repo_dir, ["init", "--no-git"]);
+    assert_eq!(
+        init_out.exit_code,
+        0,
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    // -C with relative path resolved against caller_cwd
+    let cli_c = super::dispatch::parse_cli_from(&os_args(&[
+        "ord", "-C", "repo", "log", "-n", "1", "--json",
+    ]))
+    .expect("parse -C");
+    let stdout_c = crate::commands::OutputBuffer::new();
+    let stderr_c = crate::commands::OutputBuffer::new();
+    super::run_with_sinks(
+        &cli_c,
+        Some(dir.path()),
+        Some((stdout_c.clone(), stderr_c)),
+        crate::term::Presentation::json(),
+    )
+    .expect("-C should resolve relative to caller_cwd");
+    let out_c = String::from_utf8(stdout_c.take_bytes()).unwrap();
+    assert!(out_c.contains(r#""command":"log""#), "{out_c}");
+
+    // -R with relative path resolved against caller_cwd
+    let cli_r = super::dispatch::parse_cli_from(&os_args(&[
+        "ord", "-R", "repo", "log", "-n", "1", "--json",
+    ]))
+    .expect("parse -R");
+    let stdout_r = crate::commands::OutputBuffer::new();
+    let stderr_r = crate::commands::OutputBuffer::new();
+    super::run_with_sinks(
+        &cli_r,
+        Some(dir.path()),
+        Some((stdout_r.clone(), stderr_r)),
+        crate::term::Presentation::json(),
+    )
+    .expect("-R should resolve relative to caller_cwd");
+    let out_r = String::from_utf8(stdout_r.take_bytes()).unwrap();
+    assert!(out_r.contains(r#""command":"log""#), "{out_r}");
+
+    // -C combined with -R must still be rejected
+    let cli_both = super::dispatch::parse_cli_from(&os_args(&[
+        "ord", "-C", "repo", "-R", "repo", "log", "-n", "1", "--json",
+    ]));
+    match cli_both {
+        Err(err) => {
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+        Ok(cli) => {
+            let err = super::run_with_sinks(
+                &cli,
+                Some(dir.path()),
+                Some((
+                    crate::commands::OutputBuffer::new(),
+                    crate::commands::OutputBuffer::new(),
+                )),
+                crate::term::Presentation::json(),
+            )
+            .expect_err("-C combined with -R must be rejected");
+            assert!(
+                err.to_string().contains("-C") && err.to_string().contains("-R"),
+                "{err}"
+            );
+        }
+    }
+}

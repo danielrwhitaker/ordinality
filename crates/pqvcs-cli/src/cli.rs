@@ -21,13 +21,15 @@ mod help;
 mod in_process;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod version_tests;
 
 pub use in_process::{run_in_process, InProcessOutput};
 
 use alias::expand_cli_aliases_from;
 #[cfg(test)]
 use alias::scan_leading_for_alias;
-use fast_path::{match_fast_path, run_fast_path};
+use fast_path::{match_fast_path, run_fast_path, FastPathCommand};
 
 use crate::commands::abandon::{self, AbandonArgs};
 use crate::commands::agent::{self, AgentArgs, AgentCommand};
@@ -748,7 +750,7 @@ fn finish_exit_code(
                 }
                 return *exit_code;
             }
-            if let CliError::RehearseExit { exit_code } = &e {
+            if let CliError::RehearseExit { exit_code } | CliError::DoctorExit { exit_code } = &e {
                 return *exit_code;
             }
             if let Some(command) = json_cmd {
@@ -777,6 +779,19 @@ pub fn run_binary() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if let Some(fast) = match_fast_path(rest) {
+            if fast.command == FastPathCommand::Version
+                && fast.change_dir.is_empty()
+                && fast.repository.is_none()
+            {
+                let presentation = if fast.is_json() {
+                    Presentation::json()
+                } else {
+                    Presentation::plain()
+                };
+                let ctx = RunContext::without_directory(presentation);
+                let result = version::version(&VersionArgs {}, &ctx);
+                return ExitCode::from(finish_exit_code(result, fast.json_command(), false, &ctx));
+            }
             let is_json = fast.is_json();
             let presentation =
                 Presentation::resolve(ColorChoice::Auto, false, None, is_json, Verbosity::Normal);
@@ -848,7 +863,7 @@ pub fn run_binary() -> ExitCode {
         Ok(ctx) => {
             let ctx = ctx.with_presentation(presentation);
             ExitCode::from(finish_exit_code(
-                run_with_sinks(&cli, None, None, presentation),
+                run_with_sinks(&cli, Some(ctx.work_dir()), None, presentation),
                 json_cmd,
                 is_proof_verify,
                 &ctx,
