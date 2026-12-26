@@ -1,4 +1,4 @@
-mod test_dir;
+pub(crate) use crate::test_dir;
 
 mod chunk;
 mod object;

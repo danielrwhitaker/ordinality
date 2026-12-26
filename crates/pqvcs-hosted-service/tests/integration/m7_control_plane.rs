@@ -13,9 +13,7 @@ use pqvcs_hosted_net::{
 use pqvcs_hosted_service::{payload, ControlPlaneService};
 use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 use pqvcs_kernel_primitives::encoding::Canonical;
-use pqvcs_kernel_primitives::record::{
-    HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
-};
+use pqvcs_kernel_primitives::record::{self, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_foundation::rec_codec::Reader;
 use pqvcs_server_hosted::hosted_scope::{HostedCaller, HostedOperation};
 use pqvcs_server_proofs::change_proof::{
@@ -52,7 +50,7 @@ fn release(
 ) -> (Vec<u8>, Vec<u8>, [u8; 48]) {
     let policy_bytes = format!("m7-test-policy-{fill}").into_bytes();
     let digest = canonical_policy_digest(&policy_bytes);
-    let record = HostedPolicyRelease {
+    let record = record::HostedPolicyRelease {
         team_id: scope.team_id.to_vec(),
         repository: scope.repository.repository_id.to_vec(),
         branch_or_target: scope.target.clone(),

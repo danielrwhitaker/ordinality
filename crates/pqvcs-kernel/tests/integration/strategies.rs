@@ -29,7 +29,7 @@ use pqvcs_kernel::record::{
     Payload, Signable, SignedHeader, SignedRecord,
 };
 use pqvcs_kernel::root::LogKeyCertificate;
-use pqvcs_kernel::{DecodeError, KernelError};
+use pqvcs_kernel::{DecodeError, KernelError, PrimitiveError};
 use proptest::prelude::*;
 
 /// Either hash algorithm.
@@ -527,9 +527,7 @@ impl AnySigned {
 
     /// Signs with the production [`SignedRecord::sign`]; returns payload and signature.
     pub fn sign(&self, key: &KeyPair, profile: Profile) -> (Vec<u8>, Signature) {
-        fn parts<T>(
-            r: Result<SignedRecord<T>, pqvcs_kernel::PrimitiveError>,
-        ) -> (Vec<u8>, Signature) {
+        fn parts<T>(r: Result<SignedRecord<T>, PrimitiveError>) -> (Vec<u8>, Signature) {
             let r = r.expect("signing succeeds");
             (r.payload, r.signature)
         }

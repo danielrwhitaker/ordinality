@@ -25,5 +25,4 @@ mod prop_git_reference;
 mod prop_git_roundtrip;
 mod prop_history_targets;
 
-#[path = "unit/mod_history_git.rs"]
-mod unit;
+mod unit_history_git;

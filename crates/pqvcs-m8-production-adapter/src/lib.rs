@@ -22,9 +22,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pqvcs_hosted_net::{HostedScope as WireScope, PeerRole};
-use pqvcs_kernel_primitives::atomic_rename::{
-    atomic_publish_file, AtomicPublishOptions, AtomicPublishStep,
-};
+use pqvcs_kernel_primitives::atomic_rename as ar;
 use pqvcs_wire::hosted_enrollment::{HostedRepositoryIdentity, HostedScope as CoreScope};
 use serde_json::{json, Map, Value};
 
@@ -1285,15 +1283,15 @@ fn write_evidence(path: &Path, evidence: &Value) -> Result<(), String> {
     scan_for_secrets(evidence)?;
     let mut bytes = canonical_json(evidence)?;
     bytes.push(b'\n');
-    atomic_publish_file(path, &bytes, AtomicPublishOptions::default()).map_err(|err| {
+    ar::atomic_publish_file(path, &bytes, ar::AtomicPublishOptions::default()).map_err(|err| {
         match err.step {
-            AtomicPublishStep::CreateTemp => {
+            ar::AtomicPublishStep::CreateTemp => {
                 "ERR_M8_ADAPTER_EVIDENCE: cannot create output".to_owned()
             }
-            AtomicPublishStep::WriteTemp => {
+            ar::AtomicPublishStep::WriteTemp => {
                 "ERR_M8_ADAPTER_EVIDENCE: cannot write output".to_owned()
             }
-            AtomicPublishStep::Rename | AtomicPublishStep::SyncDir => {
+            ar::AtomicPublishStep::Rename | ar::AtomicPublishStep::SyncDir => {
                 "ERR_M8_ADAPTER_EVIDENCE: cannot finalize output".to_owned()
             }
         }

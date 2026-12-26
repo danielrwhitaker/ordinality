@@ -24,9 +24,7 @@ use pqvcs_hosted_service::daemon_config::hex_encode;
 use pqvcs_hosted_service::{encode_archive_payload, payload, ExpectedArchiveInventory};
 use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 use pqvcs_kernel_primitives::encoding::Canonical;
-use pqvcs_kernel_primitives::record::{
-    HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
-};
+use pqvcs_kernel_primitives::record::{self, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_hosted::hosted_archive::ProofSetInput;
 use pqvcs_server_ops::hosted_operations::{AuditAction, AuditEvent, AuditOutcome};
 use pqvcs_server_ops::hosted_terms::{
@@ -403,7 +401,7 @@ fn signed_policy_release(
 ) -> (Vec<u8>, Vec<u8>, [u8; 48]) {
     let policy_bytes = format!("m8-acceptance-policy-{label}-epoch-{epoch}").into_bytes();
     let digest = canonical_policy_digest(&policy_bytes);
-    let record = HostedPolicyRelease {
+    let record = record::HostedPolicyRelease {
         team_id: scope.team_id.to_vec(),
         repository: scope.repository.repository_id.to_vec(),
         branch_or_target: scope.target.clone(),

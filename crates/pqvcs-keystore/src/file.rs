@@ -316,8 +316,8 @@ impl KeyStore {
     /// `Key_ID`; otherwise flushes the key directory after its ancestry and
     /// records confirmation only after the flush succeeds.
     pub fn confirm_durability(&self, entry: &str) -> Result<(), KeyStoreError> {
-        if let Ok((key, _pair)) = self.load_existing(entry) {
-            return self.confirm_durability_for(entry, key.key_id());
+        if let Ok(Some((key_id, _alg))) = self.load_metadata(entry) {
+            return self.confirm_durability_for(entry, key_id);
         }
         sync_dir_and_parents(&self.dir).map_err(|(_path, source)| {
             KeyStoreError::PublicationUncertain {

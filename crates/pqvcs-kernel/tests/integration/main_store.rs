@@ -17,5 +17,6 @@ mod golden_objects;
 mod prop_chunking;
 mod prop_store;
 
-#[path = "unit/mod_store.rs"]
-mod unit;
+mod unit_store;
+#[allow(unused_imports)]
+use unit_store as unit;
