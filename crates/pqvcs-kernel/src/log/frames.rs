@@ -212,19 +212,23 @@ struct Scan<T> {
     corruption: Option<u64>,
 }
 
-/// Reads every frame, stopping at an unacknowledged tail. A frame is good
-/// when its CRC is valid and `decode` returns `Some`.
-fn scan<T>(
+/// Reads every frame from `start_offset`, stopping at an unacknowledged tail.
+/// A frame is good when its CRC is valid and `decode` returns `Some`.
+fn scan_from<T>(
     file: &File,
     file_len: u64,
+    start_offset: u64,
+    mut frames: Vec<Frame>,
     decode: &mut impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<Scan<T>, KernelError> {
     let mut reader = BufReader::with_capacity(SCAN_READ_BUF_CAPACITY, file);
-    let mut frames = Vec::new();
+    if start_offset > 0 && start_offset < file_len {
+        reader.seek(SeekFrom::Start(start_offset))?;
+    }
     let mut bodies = Vec::new();
     let mut scratch = Vec::new();
     let mut corruption = None;
-    let mut pos: u64 = 0;
+    let mut pos: u64 = start_offset;
     loop {
         let index = frame_index(&frames);
         let remaining = file_len.saturating_sub(pos);
@@ -487,15 +491,17 @@ fn strict_tail_ok(
     Ok(!hides_a_frame(&tail, body_prefix))
 }
 
-/// Scans `file` and applies `rule`'s corruption boundary without changing anything.
-/// Returns the scan and the file's length.
-fn scan_checked<T>(
+/// Scans `file` from `start_offset` with existing `prefix_frames` and applies
+/// `rule`'s corruption boundary without changing anything.
+fn scan_checked_from<T>(
     file: &File,
+    file_len: u64,
     rule: TailRule,
+    start_offset: u64,
+    prefix_frames: Vec<Frame>,
     decode: &mut impl FnMut(&[u8]) -> Option<T>,
-) -> Result<(Scan<T>, u64), KernelError> {
-    let file_len = file.metadata()?.len();
-    let mut scanned = scan(file, file_len, decode)?;
+) -> Result<Scan<T>, KernelError> {
+    let mut scanned = scan_from(file, file_len, start_offset, prefix_frames, decode)?;
     if scanned.corruption.is_none()
         && let TailRule::Strict {
             max_tail,
@@ -506,6 +512,18 @@ fn scan_checked<T>(
     {
         scanned.corruption = Some(frame_index(&scanned.frames));
     }
+    Ok(scanned)
+}
+
+/// Scans `file` and applies `rule`'s corruption boundary without changing anything.
+/// Returns the scan and the file's length.
+fn scan_checked<T>(
+    file: &File,
+    rule: TailRule,
+    decode: &mut impl FnMut(&[u8]) -> Option<T>,
+) -> Result<(Scan<T>, u64), KernelError> {
+    let file_len = file.metadata()?.len();
+    let scanned = scan_checked_from(file, file_len, rule, 0, Vec::new(), decode)?;
     Ok((scanned, file_len))
 }
 
@@ -653,6 +671,111 @@ pub fn open<T>(
     })
 }
 
+/// Opens the frame file at `path` and scans only frames at or after
+/// `start_offset` once `file_len >= start_offset` and `verify_boundary` returns
+/// `Ok(true)`. Returns `Ok(None)` if the file is shorter than `start_offset` or
+/// `verify_boundary` rejects the prefix, signaling the caller to fall back to a
+/// full byte-0 [`open`].
+#[doc(hidden)]
+pub fn open_from<T>(
+    path: &Path,
+    rule: TailRule,
+    start_offset: u64,
+    prefix_frames: Vec<Frame>,
+    verify_boundary: impl FnOnce(&File, u64) -> Result<bool, KernelError>,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<Option<Opened<T>>, KernelError> {
+    let file = regular_file::open(path, true)?;
+    let file_len = file.metadata()?.len();
+    if file_len < start_offset || !verify_boundary(&file, file_len)? {
+        return Ok(None);
+    }
+    let Scan {
+        frames,
+        end,
+        bodies,
+        corruption,
+    } = scan_checked_from(
+        &file,
+        file_len,
+        rule,
+        start_offset,
+        prefix_frames,
+        &mut decode,
+    )?;
+    if let Some(index) = corruption {
+        return Err(KernelError::Corrupt { index });
+    }
+    let discarded_tail_bytes = file_len.saturating_sub(end);
+    let sidecar = if discarded_tail_bytes > 0 {
+        let sidecar = save_tail(&file, path, end, discarded_tail_bytes)?;
+        file.set_len(end)?;
+        file.sync_data()?;
+        Some(sidecar)
+    } else {
+        None
+    };
+    Ok(Some(Opened {
+        file,
+        frames,
+        end,
+        bodies,
+        report: OpenReport {
+            discarded_tail_bytes,
+            discarded_tail_offset: end,
+            sidecar,
+        },
+    }))
+}
+
+/// Scans newly appended frames on an already-open writable `file` starting at
+/// `start_offset`, applying `rule`'s torn-tail recovery identically to [`open`].
+#[doc(hidden)]
+pub fn refresh_from<T>(
+    file: &File,
+    path: &Path,
+    rule: TailRule,
+    start_offset: u64,
+    prefix_frames: Vec<Frame>,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<(Vec<Frame>, u64, OpenReport), KernelError> {
+    let file_len = file.metadata()?.len();
+    let Scan {
+        frames,
+        end,
+        bodies: _,
+        corruption,
+    } = scan_checked_from(
+        file,
+        file_len,
+        rule,
+        start_offset,
+        prefix_frames,
+        &mut decode,
+    )?;
+    if let Some(index) = corruption {
+        return Err(KernelError::Corrupt { index });
+    }
+    let discarded_tail_bytes = file_len.saturating_sub(end);
+    let sidecar = if discarded_tail_bytes > 0 {
+        let sidecar = save_tail(file, path, end, discarded_tail_bytes)?;
+        file.set_len(end)?;
+        file.sync_data()?;
+        Some(sidecar)
+    } else {
+        None
+    };
+    Ok((
+        frames,
+        end,
+        OpenReport {
+            discarded_tail_bytes,
+            discarded_tail_offset: end,
+            sidecar,
+        },
+    ))
+}
+
 /// Opens the existing frame file at `path` for reading only and reads every
 /// frame, keeping what `decode` returns for each good one. The file is never
 /// created, written, copied or truncated.
@@ -677,6 +800,44 @@ pub fn read<T>(
         bodies: scan.bodies,
         report: read_report(scan.end, file_len, None),
     })
+}
+
+/// Opens the existing frame file at `path` for reading only and scans only
+/// frames at or after `start_offset` once `file_len >= start_offset` and
+/// `verify_boundary` returns `Ok(true)`. Never creates, writes, copies, or
+/// truncates the file. Returns `Ok(None)` if the prefix check fails, signaling
+/// the caller to fall back to a full byte-0 [`read`].
+#[doc(hidden)]
+pub fn read_from<T>(
+    path: &Path,
+    rule: TailRule,
+    start_offset: u64,
+    prefix_frames: Vec<Frame>,
+    verify_boundary: impl FnOnce(&File, u64) -> Result<bool, KernelError>,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<Option<ReadOnly<T>>, KernelError> {
+    let file = regular_file::open(path, false)?;
+    let file_len = file.metadata()?.len();
+    if file_len < start_offset || !verify_boundary(&file, file_len)? {
+        return Ok(None);
+    }
+    let scan = scan_checked_from(
+        &file,
+        file_len,
+        rule,
+        start_offset,
+        prefix_frames,
+        &mut decode,
+    )?;
+    if let Some(index) = scan.corruption {
+        return Err(KernelError::Corrupt { index });
+    }
+    Ok(Some(ReadOnly {
+        file,
+        frames: scan.frames,
+        bodies: scan.bodies,
+        report: read_report(scan.end, file_len, None),
+    }))
 }
 
 /// Opens the existing frame file at `path` for reading only and returns the

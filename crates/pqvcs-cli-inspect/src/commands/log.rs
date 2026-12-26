@@ -518,6 +518,11 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         })
     }
 
+    /// The replayed operation index for this listing.
+    pub(crate) fn idx(&self) -> &'a OpIndex {
+        self.idx
+    }
+
     /// The resolved terminal presentation settings for this listing.
     pub(crate) fn presentation(&self) -> Presentation {
         self.presentation

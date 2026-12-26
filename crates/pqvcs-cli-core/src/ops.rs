@@ -16,6 +16,7 @@
 //! signature bytes (Requirement 5.7; E1).
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::KeyId;
@@ -25,7 +26,7 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::{OpLogFile, OpenReport, ReadReport};
 use pqvcs_kernel::record::{op_id, op_type, LocalOperationRecord, SignedRecord, StoredRecord};
-use pqvcs_kernel::store::ObjectStore;
+use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
@@ -66,11 +67,21 @@ pub struct IndexedOp {
     pub undone: bool,
 }
 
+/// How a Git sync operation's `GitSyncRecord` is supplied to [`IndexData::apply`].
+pub(crate) enum GitSyncApply {
+    /// Not a `GIT_IMPORT` or `GIT_EXPORT` operation.
+    None,
+    /// Already decoded (e.g. validated by `record_batch` before append).
+    Hydrated(ObjectId, GitSyncRecord),
+    /// Deferred during oplog replay; hydrated on demand if revisions/creators are queried.
+    Deferred(ObjectId),
+}
+
 /// The index built by replaying Operations, before the open log that owns
 /// their stored bytes is attached.
 #[derive(Debug, Default)]
 pub(crate) struct IndexData {
-    ops: Vec<IndexedOp>,
+    pub(crate) ops: Vec<IndexedOp>,
     /// Op_Log_Head_Hash per signer.
     heads: HashMap<KeyId, Vec<u8>>,
     /// Which Operation created each Revision.
@@ -80,22 +91,39 @@ pub(crate) struct IndexData {
     /// Git_Sync_Record outputs, in log order (including undone imports).
     git_syncs: Vec<ObjectId>,
     /// `(operation_type, Git_Sync_Record Object_ID)` pairs, in log order.
-    git_sync_entries: Vec<(u64, ObjectId)>,
+    pub(crate) git_sync_entries: Vec<(u64, ObjectId)>,
+    /// `(position, Git_Sync_Record Object_ID)` pairs whose `GitSyncRecord`
+    /// has not been decoded yet.
+    pub(crate) unhydrated_git_syncs: Vec<(usize, ObjectId)>,
     /// Position of each Op_ID.
     positions: HashMap<ObjectId, usize>,
     /// For each Operation, the undo Operations whose marks make it undone.
     marked_by: Vec<Vec<usize>>,
     /// For each undo Operation position, the Operation positions it marked.
-    marks_set_by: HashMap<usize, Vec<usize>>,
+    pub(crate) marks_set_by: HashMap<usize, Vec<usize>>,
+}
+
+/// Lazily hydrated revision/creator tables built on demand when an [`OpIndex`]
+/// contains deferred `GitSyncRecord` entries.
+#[derive(Debug)]
+pub(crate) struct HydratedGitSyncs {
+    ops: Vec<IndexedOp>,
+    revisions: Vec<ObjectId>,
+    revision_creator: HashMap<ObjectId, usize>,
+    error: Option<u64>,
 }
 
 /// The replayed Operation_Log, and the open log that [`record`] appends to.
-///
-/// shortcut: O(n) per command, add a cached index if logs grow past ~100k operations.
 #[derive(Debug)]
 pub struct OpIndex {
     pub(crate) log: OpLogFile,
     pub(crate) index: IndexData,
+    /// Object store handle used for on-demand `GitSyncRecord` hydration.
+    store: FsStore,
+    /// Cached hydrated view populated at most once when `index.unhydrated_git_syncs`
+    /// is non-empty and a caller queries `revisions()`, `creator()`, or
+    /// `created_revisions()` for a Git sync operation.
+    pub(crate) hydrated: OnceLock<HydratedGitSyncs>,
     /// Byte length of `.ord/oplog` when this index was last synced.
     pub(crate) log_file_len: u64,
     /// Process-local notice that export recovery just preserved Git-side
@@ -104,26 +132,79 @@ pub struct OpIndex {
 }
 
 impl IndexData {
-    /// Adds the next Operation to the index, using its decoded Git_Sync_Record
-    /// for the created Revisions of a git import or git export.
-    pub(crate) fn apply(
-        &mut self,
-        id: ObjectId,
-        op: LocalOperationRecord,
-        git_sync: Option<(ObjectId, GitSyncRecord)>,
-    ) {
+    /// Reconstructs secondary lookup tables from verified checkpoint state.
+    pub(crate) fn from_checkpoint(
+        ops: Vec<IndexedOp>,
+        git_sync_entries: Vec<(u64, ObjectId)>,
+        unhydrated_git_syncs: Vec<(usize, ObjectId)>,
+        marks_set_by: HashMap<usize, Vec<usize>>,
+    ) -> Self {
+        let mut heads = HashMap::new();
+        let mut positions = HashMap::with_capacity(ops.len());
+        let mut revision_creator = HashMap::new();
+        let mut revisions = Vec::new();
+        for op in &ops {
+            heads.insert(op.signer, op.op_id.digest().to_vec());
+            positions.insert(op.op_id.clone(), op.position);
+            for rev in &op.created {
+                if !revision_creator.contains_key(rev) {
+                    revision_creator.insert(rev.clone(), op.position);
+                    revisions.push(rev.clone());
+                }
+            }
+        }
+        let git_syncs = git_sync_entries
+            .iter()
+            .map(|(_, sync_id)| sync_id.clone())
+            .collect();
+        let mut marked_by = vec![Vec::new(); ops.len()];
+        let mut sorted_marks: Vec<(usize, &Vec<usize>)> =
+            marks_set_by.iter().map(|(&u, v)| (u, v)).collect();
+        sorted_marks.sort_unstable_by_key(|(u, _)| *u);
+        for (undo_pos, targets) in sorted_marks {
+            for &target_pos in targets {
+                if let Some(marks) = marked_by.get_mut(target_pos) {
+                    marks.push(undo_pos);
+                }
+            }
+        }
+        Self {
+            ops,
+            heads,
+            revision_creator,
+            revisions,
+            git_syncs,
+            git_sync_entries,
+            unhydrated_git_syncs,
+            positions,
+            marked_by,
+            marks_set_by,
+        }
+    }
+
+    /// Adds the next Operation to the index, either with an already-decoded
+    /// `GitSyncRecord` or with a deferred `GitSyncRecord` ID to hydrate lazily.
+    pub(crate) fn apply(&mut self, id: ObjectId, op: LocalOperationRecord, git_sync: GitSyncApply) {
         let position = self.ops.len();
         let mut outputs = op.outputs.into_iter();
         let Some(output_view) = outputs.next() else {
             return;
         };
-        let created = if let Some((sync_id, sync)) = git_sync {
-            self.git_sync_entries
-                .push((op.operation_type, sync_id.clone()));
-            self.git_syncs.push(sync_id);
-            sync.revisions
-        } else {
-            outputs.collect()
+        let created = match git_sync {
+            GitSyncApply::Hydrated(sync_id, sync) => {
+                self.git_sync_entries
+                    .push((op.operation_type, sync_id.clone()));
+                self.git_syncs.push(sync_id);
+                sync.revisions
+            }
+            GitSyncApply::Deferred(sync_id) => {
+                self.git_sync_entries
+                    .push((op.operation_type, sync_id.clone()));
+                self.git_syncs.push(sync_id.clone());
+                self.unhydrated_git_syncs.push((position, sync_id));
+                Vec::new()
+            }
+            GitSyncApply::None => outputs.collect(),
         };
         let mut inputs = op.inputs.into_iter();
         let (input_view, second_input) = if op.operation_type == op_type::INIT {
@@ -206,9 +287,10 @@ impl IndexData {
 }
 
 impl OpIndex {
-    /// Opens `.ord/oplog` (Requirement 4 recovery rules) and replays it in one streaming pass.
+    /// Opens `.ord/oplog` (Requirement 4 recovery rules) and replays it in one streaming pass,
+    /// resuming from `.ord/opindex.cache` when valid.
     /// Records with undecodable payloads or no output View fail with [`KernelError::Corrupt`].
-    /// Git sync Operations must also name a decodable Git_Sync_Record.
+    /// `GitSyncRecord` objects are hydrated lazily on demand.
     pub fn open(repo: &Repo) -> Result<(Self, OpenReport), CliError> {
         if repo.lock_mode() != LockMode::Write {
             return Err(KernelError::InvalidParams(
@@ -219,20 +301,63 @@ impl OpIndex {
         repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Write)?;
         let path = repo.dir().join("oplog");
-        let mut index = IndexData::default();
         let alg = repo.config().hash;
+
+        if let Some(ckpt) = crate::ops_checkpoint::read_checkpoint(repo) {
+            let mut index = ckpt.index;
+            let expected_last = ckpt.last_op_id;
+            let mut streamed_tail = false;
+            if let Some((log, report, replay_err)) = OpLogFile::open_from_offset_and_stream(
+                &path,
+                ckpt.oplog_offset,
+                ckpt.frames,
+                |payload| {
+                    expected_last
+                        .as_ref()
+                        .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
+                },
+                |position, payload, op| {
+                    streamed_tail = true;
+                    crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                },
+            )? {
+                if let Some(err) = replay_err {
+                    return Err(err);
+                }
+                let log_file_len = log.end_offset();
+                if streamed_tail || report.discarded_tail_bytes > 0 {
+                    crate::ops_checkpoint::write_checkpoint(repo, &log, &index);
+                }
+                return Ok((
+                    Self {
+                        log,
+                        index,
+                        store: repo.store().clone(),
+                        hydrated: OnceLock::new(),
+                        log_file_len,
+                        git_recovery_interference: false,
+                    },
+                    report,
+                ));
+            }
+        }
+
+        let mut index = IndexData::default();
         let (log, report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
+                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
             return Err(err);
         }
-        let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let log_file_len = log.end_offset();
+        crate::ops_checkpoint::write_checkpoint(repo, &log, &index);
         Ok((
             Self {
                 log,
                 index,
+                store: repo.store().clone(),
+                hydrated: OnceLock::new(),
                 log_file_len,
                 git_recovery_interference: false,
             },
@@ -247,27 +372,74 @@ impl OpIndex {
         repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Read)?;
         let path = repo.dir().join("oplog");
-        let mut index = IndexData::default();
         let alg = repo.config().hash;
-        let (log, report, replay_err) =
-            OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
-            })
-            .map_err(|e| match e {
+        let map_io = |e: KernelError| -> CliError {
+            match e {
                 KernelError::Io(source) => CliError::Io {
                     path: path.clone(),
                     source,
                 },
                 other => other.into(),
-            })?;
+            }
+        };
+
+        if let Some(ckpt) = crate::ops_checkpoint::read_checkpoint(repo) {
+            let mut index = ckpt.index;
+            let expected_last = ckpt.last_op_id;
+            if let Some((log, report, replay_err)) =
+                OpLogFile::open_read_only_from_offset_and_stream(
+                    &path,
+                    ckpt.oplog_offset,
+                    ckpt.frames,
+                    |payload| {
+                        expected_last
+                            .as_ref()
+                            .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
+                    },
+                    |position, payload, op| {
+                        crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                    },
+                )
+                .map_err(map_io)?
+            {
+                if let Some(err) = replay_err {
+                    return Err(err);
+                }
+                let log_file_len = report
+                    .unrecovered_tail_offset
+                    .saturating_add(report.unrecovered_tail_bytes);
+                return Ok((
+                    Self {
+                        log,
+                        index,
+                        store: repo.store().clone(),
+                        hydrated: OnceLock::new(),
+                        log_file_len,
+                        git_recovery_interference: false,
+                    },
+                    report,
+                ));
+            }
+        }
+
+        let mut index = IndexData::default();
+        let (log, report, replay_err) =
+            OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
+                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+            })
+            .map_err(map_io)?;
         if let Some(err) = replay_err {
             return Err(err);
         }
-        let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let log_file_len = report
+            .unrecovered_tail_offset
+            .saturating_add(report.unrecovered_tail_bytes);
         Ok((
             Self {
                 log,
                 index,
+                store: repo.store().clone(),
+                hydrated: OnceLock::new(),
                 log_file_len,
                 git_recovery_interference: false,
             },
@@ -300,7 +472,53 @@ impl OpIndex {
         op: LocalOperationRecord,
         git_sync: Option<(ObjectId, GitSyncRecord)>,
     ) {
-        self.index.apply(id, op, git_sync);
+        self.hydrated.take();
+        let sync_apply = match git_sync {
+            Some((sync_id, sync)) => GitSyncApply::Hydrated(sync_id, sync),
+            None => GitSyncApply::None,
+        };
+        self.index.apply(id, op, sync_apply);
+    }
+
+    fn get_or_hydrate(&self) -> &HydratedGitSyncs {
+        self.hydrated.get_or_init(|| {
+            let mut ops = self.index.ops.clone();
+            let mut first_error: Option<u64> = None;
+            for (pos, sync_id) in &self.index.unhydrated_git_syncs {
+                let decoded = self
+                    .store
+                    .get(sync_id)
+                    .and_then(|bytes| GitSyncRecord::decode(&bytes).map_err(KernelError::from));
+                match decoded {
+                    Ok(sync) => {
+                        if let Some(op) = ops.get_mut(*pos) {
+                            op.created = sync.revisions;
+                        }
+                    }
+                    Err(_) => {
+                        if first_error.is_none() {
+                            first_error = Some(u64::try_from(*pos).unwrap_or(u64::MAX));
+                        }
+                    }
+                }
+            }
+            let mut revisions = Vec::new();
+            let mut revision_creator = HashMap::new();
+            for op in &ops {
+                for rev in &op.created {
+                    if !revision_creator.contains_key(rev) {
+                        revision_creator.insert(rev.clone(), op.position);
+                        revisions.push(rev.clone());
+                    }
+                }
+            }
+            HydratedGitSyncs {
+                ops,
+                revisions,
+                revision_creator,
+                error: first_error,
+            }
+        })
     }
 
     /// Reads the single [`StoredRecord`] at `position` from `.ord/oplog` on demand.
@@ -340,16 +558,59 @@ impl OpIndex {
 
     /// The Operation that created `revision`.
     pub fn creator(&self, revision: &ObjectId) -> Option<&IndexedOp> {
-        self.index
-            .revision_creator
-            .get(revision)
-            .and_then(|&p| self.index.ops.get(p))
+        if self.index.unhydrated_git_syncs.is_empty() {
+            self.index
+                .revision_creator
+                .get(revision)
+                .and_then(|&p| self.index.ops.get(p))
+        } else {
+            let hydrated = self.get_or_hydrate();
+            hydrated
+                .revision_creator
+                .get(revision)
+                .and_then(|&p| hydrated.ops.get(p))
+        }
     }
 
     /// Every Revision the Operation_Log names as created, Rescue_Revisions
     /// included, in the order created.
     pub fn revisions(&self) -> &[ObjectId] {
-        &self.index.revisions
+        if self.index.unhydrated_git_syncs.is_empty() {
+            &self.index.revisions
+        } else {
+            &self.get_or_hydrate().revisions
+        }
+    }
+
+    /// Created Revisions for the Operation at `position`, hydrating uncached
+    /// `GitSyncRecord` objects on demand only when `position` is a Git sync
+    /// operation with deferred revisions.
+    pub fn created_revisions(&self, position: usize) -> &[ObjectId] {
+        let Some(op) = self.index.ops.get(position) else {
+            return &[];
+        };
+        if self.index.unhydrated_git_syncs.is_empty()
+            || !matches!(op.op_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT)
+        {
+            return op.created.as_slice();
+        }
+        self.get_or_hydrate()
+            .ops
+            .get(position)
+            .map_or(&[], |hydrated_op| hydrated_op.created.as_slice())
+    }
+
+    /// Hydrates any deferred `GitSyncRecord` objects and returns
+    /// [`KernelError::Corrupt`] at the first operation position whose
+    /// `GitSyncRecord` is missing, unreadable, hash-mismatched, or undecodable.
+    pub fn ensure_git_syncs_hydrated(&self) -> Result<(), CliError> {
+        if self.index.unhydrated_git_syncs.is_empty() {
+            return Ok(());
+        }
+        if let Some(index) = self.get_or_hydrate().error {
+            return Err(KernelError::Corrupt { index }.into());
+        }
+        Ok(())
     }
 
     /// Git_Sync_Record IDs named by git import and git export Operations.
@@ -439,11 +700,11 @@ fn is_undoable_op(op: &IndexedOp) -> bool {
     }
 }
 
-/// Reads a Git sync output before applying the Operation or appending it.
-pub(crate) fn read_git_sync(
-    repo: &Repo,
+/// Validates the input/output counts and `GIT_EXPORT` same-view rule for a
+/// Git sync Operation without reading its `GitSyncRecord` from `.ord/objects`.
+pub(crate) fn validate_git_sync_shape(
     op: &LocalOperationRecord,
-) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
+) -> Result<Option<ObjectId>, KernelError> {
     if !matches!(op.operation_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
         return Ok(None);
     }
@@ -458,8 +719,19 @@ pub(crate) fn read_git_sync(
             "this operation type keeps the view unchanged",
         ));
     }
-    let sync = GitSyncRecord::decode(&repo.store().get(sync_id)?)?;
-    Ok(Some((sync_id.clone(), sync)))
+    Ok(Some(sync_id.clone()))
+}
+
+/// Reads a Git sync output before appending the Operation.
+pub(crate) fn read_git_sync(
+    repo: &Repo,
+    op: &LocalOperationRecord,
+) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
+    let Some(sync_id) = validate_git_sync_shape(op)? else {
+        return Ok(None);
+    };
+    let sync = GitSyncRecord::decode(&repo.store().get(&sync_id)?)?;
+    Ok(Some((sync_id, sync)))
 }
 
 /// Allowed number of outputs after the View.
@@ -826,14 +1098,13 @@ pub fn record_batch_coalesced(
         pre_sync,
         force_syncfs,
     )?;
-    idx.log_file_len = std::fs::metadata(repo.dir().join("oplog"))
-        .map(|m| m.len())
-        .unwrap_or(idx.log_file_len);
+    idx.log_file_len = idx.log.end_offset();
     let mut ids = Vec::with_capacity(prepared.len());
     for (id, op, git_sync) in prepared {
         idx.apply(id.clone(), op, git_sync);
         ids.push(id);
     }
+    crate::ops_checkpoint::write_checkpoint(repo, &idx.log, &idx.index);
     Ok(ids)
 }
 
