@@ -7,6 +7,7 @@ mod cli_daily_vcs;
 mod cli_diff;
 mod cli_doctor_gc;
 mod cli_doctor_local_metadata;
+mod cli_doctor_lock;
 mod cli_dsl_diagnostics;
 mod cli_ergonomics;
 mod cli_file;
