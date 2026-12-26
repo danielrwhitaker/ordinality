@@ -561,6 +561,9 @@ pub struct BoundedReadOptions {
     pub max_bytes: Option<usize>,
     /// Preferred per-call chunk size in bytes.
     pub chunk_bytes: usize,
+    /// Optional initial chunk size in bytes for the first read call before
+    /// escalating to `chunk_bytes` after the first full chunk read.
+    pub initial_chunk_bytes: Option<usize>,
     /// Whether to clamp `chunk_bytes` to `storage.max_read_bytes()`.
     pub clamp_to_adapter_max: bool,
     /// When `true` and `max_bytes` is `Some(limit)`, stop cleanly once `limit`
@@ -584,6 +587,7 @@ impl BoundedReadOptions {
             start_offset: 0,
             max_bytes,
             chunk_bytes,
+            initial_chunk_bytes: None,
             clamp_to_adapter_max: false,
             stop_at_limit: false,
             stop_on_short_read: false,
@@ -658,7 +662,12 @@ pub fn read_bounded_object_with_scratch<S: StorageFs + ?Sized>(
 ) -> Result<BoundedReadOutput, BoundedReadError> {
     let mut bytes = Vec::new();
     let mut offset = options.start_offset;
-    let mut chunk_size = options.chunk_bytes;
+    let mut chunk_size = options
+        .initial_chunk_bytes
+        .map_or(options.chunk_bytes, |initial| {
+            initial.min(options.chunk_bytes)
+        });
+    let mut pending_escalation = chunk_size < options.chunk_bytes;
 
     loop {
         if options.stop_at_limit
@@ -686,7 +695,11 @@ pub fn read_bounded_object_with_scratch<S: StorageFs + ?Sized>(
         }
 
         if scratch.len() < buf_len {
-            scratch.resize(buf_len, 0);
+            if scratch.is_empty() && scratch.capacity() == 0 {
+                *scratch = vec![0u8; buf_len];
+            } else {
+                scratch.resize(buf_len, 0);
+            }
         }
         let Some(chunk) = scratch.get_mut(..buf_len) else {
             return Err(BoundedReadError::ZeroReadBound);
@@ -697,6 +710,7 @@ pub fn read_bounded_object_with_scratch<S: StorageFs + ?Sized>(
                 if options.halve_on_bounds_exceeded && chunk_size > 1 =>
             {
                 chunk_size = chunk_size.saturating_div(2).max(1);
+                pending_escalation = false;
                 continue;
             }
             Err(StorageFailure::NotFound) if offset == options.start_offset && bytes.is_empty() => {
@@ -770,6 +784,10 @@ pub fn read_bounded_object_with_scratch<S: StorageFs + ?Sized>(
                 bytes,
                 effective_chunk_bytes: chunk_size,
             });
+        }
+        if pending_escalation && count == buf_len {
+            chunk_size = options.chunk_bytes;
+            pending_escalation = false;
         }
     }
 }

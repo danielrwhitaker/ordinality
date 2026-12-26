@@ -1,5 +1,5 @@
 name: Cache Cargo registry
-description: Restore and optionally save the canonical packed Cargo registry, index, and git cache on GitHub-hosted runners with prefix fallback across Cargo.lock updates.
+description: Restore and optionally save the canonical packed Cargo registry cache on GitHub-hosted runners.
 
 inputs:
   save:
@@ -10,7 +10,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Cache Cargo registry
+    - name: Restore and save packed Cargo registry cache
       if: runner.environment == 'github-hosted' && inputs.save == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -18,11 +18,12 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/registry/index
           ~/.cargo/git/db
-        key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+        key: cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
         restore-keys: |
-          cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-          cargo-registry-${{ runner.os }}-${{ runner.arch }}-
-    - name: Restore Cargo registry
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore packed Cargo registry cache
       if: runner.environment == 'github-hosted' && inputs.save != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -30,7 +31,7 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/registry/index
           ~/.cargo/git/db
-        key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+        key: cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
         restore-keys: |
-          cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-          cargo-registry-${{ runner.os }}-${{ runner.arch }}-
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-

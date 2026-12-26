@@ -22,6 +22,7 @@ from docs.prototypes.prototype_audit import (
     audit_html_icon_and_wordmark_a11y,
     audit_html_text,
     audit_prototype_html_a11y,
+    audit_target_size_rules,
     audit_token_contrast,
     audit_walkthrough_pages,
     collect_css_files,
@@ -32,6 +33,10 @@ from docs.prototypes.prototype_audit import (
     main,
     run_audit,
     validate_ord_command,
+)
+from docs.prototypes.prototype_audit_a11y import (
+    audit_html_prohibited_generic_aria,
+    audit_js_prohibited_generic_aria,
 )
 
 
@@ -236,6 +241,20 @@ class PrototypeAuditTest(unittest.TestCase):
         self.assertAlmostEqual(contrast_ratio("#3B66E0", "#EEF2FF"), 4.51, places=2)
         self.assertAlmostEqual(contrast_ratio("#3B66E0", "#DCE1FF"), 3.91, places=2)
         self.assertAlmostEqual(contrast_ratio("#3B66E0", "#F8FAFC"), 4.82, places=2)
+        self.assertAlmostEqual(contrast_ratio("#475569", "#F2F4F6"), 6.87, places=2)
+        self.assertAlmostEqual(contrast_ratio("#DC2626", "#FEF2F2"), 4.41, places=2)
+        self.assertAlmostEqual(contrast_ratio("#DC2626", "#F8FAFC"), 4.62, places=2)
+        self.assertAlmostEqual(contrast_ratio("#991B1B", "#FEF2F2"), 7.60, places=2)
+        checked_pairs = {(pair["fg"], pair["bg"]) for pair in report["pairs"]}
+        for required_pair in (
+            ("--reverted-fg", "--reverted-bg"),
+            ("--reverted-num", "--reverted-bg"),
+            ("--reverted-label", "--canvas"),
+            ("--reverted-dot-stroke", "--reverted-dot-bg"),
+            ("--reverted-dot-stroke", "--canvas"),
+            ("--reverted-dot-mark", "--reverted-dot-bg"),
+        ):
+            self.assertIn(required_pair, checked_pairs)
 
     def test_rejects_low_contrast_accent_border_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -509,6 +528,45 @@ class PrototypeAuditTest(unittest.TestCase):
         self.assertIn("dynamic .section-label", joined)
         self.assertIn(".sr-only", joined)
 
+    def test_core_suite_structural_a11y_rejects_table_and_aria_state_regressions(self) -> None:
+        bad_html = """<!DOCTYPE html>
+        <html lang="en"><body>
+          <a class="skip-link" href="#main-content">Skip</a>
+          <main id="main-content" tabindex="-1">
+            <section class="view-panel" data-view-panel="demo">
+              <h1>Demo</h1>
+              <div id="agent-status-filters">
+                <button type="button" class="status-chip-btn is-active" data-run-status="all">All</button>
+              </div>
+              <button type="button" id="agent-mode-diff-btn">Unified Diff</button>
+              <button type="button" id="agent-mode-stat-btn" aria-pressed="maybe">File Stat</button>
+              <table class="blame-table">
+                <thead><tr><th>Ln</th><th>Rev</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </section>
+          </main>
+        </body></html>
+        """
+        bad_js = """
+        function switchView(name) {
+          document.title = name;
+        }
+        function renderRehearsalMatrix() {
+          var tableEl = document.getElementById('rehearsal-matrix-table');
+          tableEl.innerHTML = '<thead><tr><th>Pair</th></tr></thead>';
+        }
+        """
+        errors = audit_core_suite_structure(bad_html, bad_js)
+        joined = "\n".join(errors)
+        self.assertIn("must include a non-empty <caption>", joined)
+        self.assertIn("missing a valid scope attribute", joined)
+        self.assertIn("static filter/mode button(s) missing valid aria-pressed", joined)
+        self.assertIn("OrdAriaState.syncPressedGroup", joined)
+        self.assertIn("OrdAriaState.syncCurrentGroup", joined)
+        self.assertIn("#rehearsal-matrix-table markup must include a <caption>", joined)
+        self.assertIn('scope="col" and scope="row"', joined)
+
     def test_structural_parser_detects_nested_aside_and_div_in_button(self) -> None:
         bad_html = """<html><body>
           <main id="main-content" tabindex="-1">
@@ -592,21 +650,150 @@ class PrototypeAuditTest(unittest.TestCase):
 
     def test_sticky_header_scroll_padding_tokens_and_opt_in(self) -> None:
         tokens_css = (PROTOTYPES_DIR / "tokens.css").read_text(encoding="utf-8")
+        aria_state_js = (PROTOTYPES_DIR / "aria-state.js").read_text(encoding="utf-8")
         self.assertIn("--sticky-header-height: 65px;", tokens_css)
         self.assertIn("--sticky-header-scroll-padding: 80px;", tokens_css)
         self.assertIn("html.has-sticky-header", tokens_css)
-        self.assertIn("scroll-padding-top: var(--sticky-header-scroll-padding);", tokens_css)
+        self.assertIn(
+            "scroll-padding-top: var(--sticky-header-offset, var(--sticky-header-scroll-padding));",
+            tokens_css,
+        )
         self.assertIn("@media (max-height: 400px)", tokens_css)
+
+        self.assertIn("function bindStickyMobileMenu", aria_state_js)
+        self.assertIn("--sticky-header-offset", aria_state_js)
+        self.assertIn("event.key === 'Escape'", aria_state_js)
+        self.assertIn("focusout", aria_state_js)
 
         for sticky_page in ("HowItWorks.html", "TryIt.html"):
             html = (PROTOTYPES_DIR / sticky_page).read_text(encoding="utf-8")
             self.assertIn('<html lang="en" class="has-sticky-header">', html)
-            self.assertIn("event.key === 'Escape'", html)
+            self.assertIn("bindStickyMobileMenu", html)
 
         for non_sticky_page in ("Home.html", "index.html"):
             html = (PROTOTYPES_DIR / non_sticky_page).read_text(encoding="utf-8")
             self.assertIn('<html lang="en">', html)
             self.assertNotIn("has-sticky-header", html)
+
+    def test_target_size_audit_passes_on_shipped_files(self) -> None:
+        tokens_css = (PROTOTYPES_DIR / "tokens.css").read_text(encoding="utf-8")
+        styles_css = (PROTOTYPES_DIR / "styles.css").read_text(encoding="utf-8")
+        app_js = (PROTOTYPES_DIR / "app.js").read_text(encoding="utf-8")
+        errors = audit_target_size_rules(tokens_css, styles_css, app_js)
+        self.assertEqual(errors, [], errors)
+
+    def test_target_size_audit_rejects_dimensions_below_24px(self) -> None:
+        bad_tokens = ":root { --target-size-min: 20px; }\n"
+        good_styles = (
+            ".code-line-picker { min-width: var(--target-size-min); min-height: var(--target-size-min); }\n"
+            ".json-field-btn { min-height: var(--target-size-min); }\n"
+        )
+        token_errors = audit_target_size_rules(bad_tokens, good_styles)
+        joined_token_errors = "\n".join(token_errors)
+        self.assertIn("--target-size-min", joined_token_errors)
+        self.assertIn("20px", joined_token_errors)
+
+        good_tokens = ":root { --target-size-min: 24px; }\n"
+        shrunk_styles = (
+            ".code-line-picker { min-width: 18px; min-height: 20px; }\n"
+            ".json-field-btn { min-height: 21px; }\n"
+        )
+        style_errors = audit_target_size_rules(good_tokens, shrunk_styles)
+        self.assertEqual(len(style_errors), 3, style_errors)
+        joined_style_errors = "\n".join(style_errors)
+        self.assertIn(".code-line-picker", joined_style_errors)
+        self.assertIn("18px", joined_style_errors)
+        self.assertIn("20px", joined_style_errors)
+        self.assertIn(".json-field-btn", joined_style_errors)
+        self.assertIn("21px", joined_style_errors)
+
+        span_js = (
+            'pickerHtml = \'<span class="code-line-picker">\' + '
+            '\'<input type="checkbox" class="diff-line-checkbox">\';'
+        )
+        js_errors = audit_target_size_rules(good_tokens, good_styles, span_js)
+        self.assertGreaterEqual(len(js_errors), 1, js_errors)
+        self.assertTrue(any('<label class="code-line-picker">' in err for err in js_errors))
+
+    def test_prohibited_generic_aria_allows_valid_landmarks_and_explicit_roles(self) -> None:
+        valid_html = (
+            '<section id="proof-fault-simulator" aria-label="Fault and Tamper Simulator"></section>\n'
+            '<nav aria-label="Primary"><a href="#main-content">Home</a></nav>\n'
+            '<aside aria-labelledby="panel-title"><h2 id="panel-title">Details</h2></aside>\n'
+            '<pre id="rehearsal-cli-json" tabindex="0" role="region" aria-label="Rehearsal JSON output"></pre>\n'
+            '<div role="group" aria-label="Filters"></div>\n'
+            '<div role="tabpanel" aria-labelledby="tab-1"></div>\n'
+            '<span role="img" aria-label="Verified">ok</span>\n'
+            '<span class="diff-marker-base"><span class="sr-only">Changed base line </span>'
+            '<span aria-hidden="true">~</span></span>\n'
+        )
+        self.assertEqual(audit_html_prohibited_generic_aria("Valid.html", valid_html), [])
+
+        valid_js = (
+            "var a = '<div class=\"diff-code\" tabindex=\"0\" role=\"region\" aria-label=\"' + lbl + '\"></div>';\n"
+            "var b = `<pre tabindex=\"0\" role=\"region\" aria-label=\"${title}\"></pre>`;\n"
+            "var c = '<span class=\"diff-marker-base\"><span class=\"sr-only\">Changed base line </span>"
+            "<span aria-hidden=\"true\">~</span></span>';\n"
+        )
+        self.assertEqual(audit_js_prohibited_generic_aria("valid.js", valid_js), [])
+
+    def test_prohibited_generic_aria_rejects_html_and_js_regressions(self) -> None:
+        bad_html = (
+            '<div aria-label="Unroled container"></div>\n'
+            '<span aria-labelledby="heading-1">~</span>\n'
+            '<pre tabindex="0" role="" aria-label="Empty role"></pre>\n'
+            '<p role="generic" aria-label="Generic role"></p>\n'
+            '<code role="none" aria-label="None role">ord</code>\n'
+            '<div role="presentation" aria-labelledby="h2"></div>\n'
+        )
+        html_errors = audit_html_prohibited_generic_aria("Bad.html", bad_html)
+        self.assertEqual(len(html_errors), 6, html_errors)
+        self.assertIn("Bad.html:1: generic <div> uses aria-label with no explicit role", html_errors[0])
+        self.assertIn("Bad.html:2: generic <span> uses aria-labelledby with no explicit role", html_errors[1])
+        self.assertIn('Bad.html:3: generic <pre> uses aria-label with role=""', html_errors[2])
+        self.assertIn('Bad.html:4: generic <p> uses aria-label with role="generic"', html_errors[3])
+        self.assertIn('Bad.html:5: generic <code> uses aria-label with role="none"', html_errors[4])
+        self.assertIn(
+            'Bad.html:6: generic <div> uses aria-labelledby with role="presentation"',
+            html_errors[5],
+        )
+
+        bad_js = (
+            "var line1 = '<span class=\"diff-marker-base\" aria-label=\"Changed base line\">~</span>';\n"
+            "var line2 = '<div class=\"panel\" ' +\n"
+            "  'aria-labelledby=\"panel-head\"></div>';\n"
+            "var line4 = `<pre role=\"presentation\" aria-label=\"${out}\"></pre>`;\n"
+            "var line5 = '<p role=\"generic\" aria-label=\"Note\"></p>';\n"
+            "var line6 = '<code role=\"\" aria-label=\"Snippet\"></code>';\n"
+        )
+        js_errors = audit_js_prohibited_generic_aria("bad.js", bad_js)
+        self.assertEqual(len(js_errors), 5, js_errors)
+        self.assertIn("bad.js:1: generic <span> uses aria-label with no explicit role", js_errors[0])
+        self.assertIn("bad.js:2: generic <div> uses aria-labelledby with no explicit role", js_errors[1])
+        self.assertIn('bad.js:4: generic <pre> uses aria-label with role="presentation"', js_errors[2])
+        self.assertIn('bad.js:5: generic <p> uses aria-label with role="generic"', js_errors[3])
+        self.assertIn('bad.js:6: generic <code> uses aria-label with role=""', js_errors[4])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            (tmp_path / "Sample.html").write_text(bad_html, encoding="utf-8")
+            (tmp_path / "sample.js").write_text(bad_js, encoding="utf-8")
+            dir_errors = audit_prototype_html_a11y(tmp_path)
+            self.assertEqual(len(dir_errors), 11, dir_errors)
+
+        core_errors = audit_core_suite_structure(
+            '<!DOCTYPE html><html lang="en"><body>'
+            '<a class="skip-link" href="#main-content">Skip</a>'
+            '<main id="main-content" tabindex="-1">'
+            '<section class="view-panel" data-view-panel="demo"><h1>Title</h1>'
+            '<div aria-label="Bad panel"></div>'
+            "</section></main></body></html>",
+            "function switchView(n) { document.title = n; OrdAriaState.syncPressedGroup(); OrdAriaState.syncCurrentGroup(); }\n"
+            "var x = '<span aria-label=\"Bad span\">~</span>';\n",
+        )
+        self.assertEqual(len(core_errors), 2, core_errors)
+        self.assertTrue(any("index.html:1: generic <div>" in err for err in core_errors))
+        self.assertTrue(any("app.js:2: generic <span>" in err for err in core_errors))
 
 
 if __name__ == "__main__":

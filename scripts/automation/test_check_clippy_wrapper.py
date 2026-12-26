@@ -30,7 +30,9 @@ class CheckShClippyWrapperTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_ci_static_bypasses_rustc_wrapper_for_clippy_only(self) -> None:
-        repo, bin_dir, target_dir, py_log = _static_workers.CheckShCiStaticBehaviorTest._prepare_synthetic_repo(self)
+        helper = _static_workers.CheckShCiStaticBehaviorTest()
+        helper.tmp_root = self.tmp_root
+        repo, bin_dir, target_dir, py_log = helper._prepare_synthetic_repo()
         cargo_env_log = self.tmp_root / "cargo-wrapper-env.jsonl"
 
         cargo_stub = textwrap.dedent(

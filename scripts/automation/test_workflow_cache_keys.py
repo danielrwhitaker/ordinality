@@ -10,17 +10,16 @@ SCAN_DIRS = (
     ROOT / "actions",
 )
 
-CANONICAL_RUST_CACHE_KEY = (
-    "cargo-registry-${{ runner.os }}-${{ runner.arch }}-"
+CANONICAL_PACKED_REGISTRY_KEY = (
+    "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
     "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}"
 )
-CANONICAL_RUST_CACHE_RESTORE_KEYS = (
-    "cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-\n"
-    "cargo-registry-${{ runner.os }}-${{ runner.arch }}-"
+CANONICAL_PACKED_REGISTRY_RESTORE_KEYS = (
+    "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-\n"
+    "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
 )
 CARGO_REGISTRY_CACHE_ACTION = "./actions/cargo-registry-cache"
 CARGO_REGISTRY_CACHE_ACTION_FILE = "actions/cargo-registry-cache/action.yml"
-ALLOWED_DIRECT_RUST_CACHE_FILES: tuple[str, ...] = ()
 EXPECTED_ACTIONS_CACHE_SHA = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 EXPECTED_ACTIONS_CACHE_VERSION = "v6.1.0"
 
@@ -263,49 +262,40 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
     test_case.assertIn("using: composite", action_text)
     test_case.assertRegex(
         action_text,
-        r"(?ms)^inputs:\n\s+save:\n(?:.*\n)*?\s+required:\s*false\n\s+default:\s*[\"']false[\"']",
+        r"(?m)^inputs:\n\s+save:\n(?:[^\n]*\n)*?\s+required:\s*false\n\s+default:\s*[\"']false[\"']",
     )
     test_case.assertNotIn("Swatinem/rust-cache", action_text)
     test_case.assertIn("if: runner.environment == 'github-hosted' && inputs.save == 'true'", action_text)
     test_case.assertIn("if: runner.environment == 'github-hosted' && inputs.save != 'true'", action_text)
 
     action_steps = extract_steps(action_text)
-    test_case.assertEqual(len(action_steps), 2, action_steps)
-    save_step, restore_step = action_steps
-    test_case.assertEqual(
-        save_step.uses_raw,
+    test_case.assertEqual(len(action_steps), 2, "expected save and restore-only steps in cargo-registry-cache")
+    expected_uses = [
         f"actions/cache@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}",
-    )
-    test_case.assertEqual(
-        restore_step.uses_raw,
         f"actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}",
-    )
-    for step in (save_step, restore_step):
+    ]
+    for step, want_uses in zip(action_steps, expected_uses, strict=True):
+        test_case.assertEqual(step.uses_raw, want_uses)
         cache_path = step.with_inputs.get("path", "")
         test_case.assertIn("~/.cargo/registry/cache", cache_path)
         test_case.assertIn("~/.cargo/registry/index", cache_path)
         test_case.assertIn("~/.cargo/git/db", cache_path)
         test_case.assertNotIn("~/.cargo/registry/src", cache_path)
         test_case.assertNotIn("~/.cargo/bin", cache_path)
-        test_case.assertEqual(step.with_inputs.get("key"), CANONICAL_RUST_CACHE_KEY)
-        test_case.assertEqual(
-            step.with_inputs.get("restore-keys"),
-            CANONICAL_RUST_CACHE_RESTORE_KEYS,
-        )
+        test_case.assertEqual(step.with_inputs.get("key"), CANONICAL_PACKED_REGISTRY_KEY)
+        test_case.assertEqual(step.with_inputs.get("restore-keys"), CANONICAL_PACKED_REGISTRY_RESTORE_KEYS)
 
-    allowed_direct = set(ALLOWED_DIRECT_RUST_CACHE_FILES)
     shared_action_counts: dict[str, int] = {}
     texts_by_rel: dict[str, str] = {}
     for yaml_path in iter_workflow_and_action_files():
         rel = yaml_path.relative_to(ROOT).as_posix()
         text = yaml_path.read_text(encoding="utf-8")
         texts_by_rel[rel] = text
-        if rel not in allowed_direct:
-            test_case.assertNotIn(
-                "Swatinem/rust-cache",
-                text,
-                f"{rel} bypasses {CARGO_REGISTRY_CACHE_ACTION} by calling Swatinem/rust-cache directly",
-            )
+        test_case.assertNotIn(
+            "Swatinem/rust-cache",
+            text,
+            f"{rel} bypasses {CARGO_REGISTRY_CACHE_ACTION} by calling Swatinem/rust-cache directly",
+        )
         count = len(re.findall(r"uses:\s*\./actions/cargo-registry-cache\b", text))
         if count:
             shared_action_counts[rel] = count
@@ -324,7 +314,7 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
     )
 
     check_text = texts_by_rel[".github/workflows/check.yml"]
-    save_producers = {"linux_static", "macos"}
+    save_producers = {"linux_static", "macos_build"}
     readonly_consumers = {
         "linux_conformance_static",
         "linux_build",
@@ -405,10 +395,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     actions_cache_steps += 1
             all_violations.extend(validate_cache_steps(rel_path, text))
 
-        self.assertEqual(rust_cache_steps, 0, "expected zero Swatinem/rust-cache steps across repo")
+        self.assertEqual(rust_cache_steps, 0, "expected no Swatinem/rust-cache steps across repo")
         self.assertGreaterEqual(
             cargo_registry_cache_steps,
-            15,
+            9,
             "expected ./actions/cargo-registry-cache steps across repo",
         )
         self.assertGreaterEqual(actions_cache_steps, 30, "expected actions/cache steps across repo")
@@ -476,6 +466,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             return match.group(1)
 
         assert_secondary_jobs_restore_cargo_nextest_cache(self)
+        assert_macos_job_caches_cargo_nextest_dual_paths_main_only(self)
 
         windows_static = job_body("windows_static")
         self.assertNotIn("cargo-nextest", windows_static)
@@ -655,6 +646,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("local-bin-hit=", text)
         self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
         self.assertIn("ord.cache-stamp", text)
+        self.assertIn("-path 'crates/*/tests'", text)
+        self.assertIn("-path 'crates/*/benches'", text)
+        self.assertIn("-path 'crates/*/examples'", text)
+        self.assertIn("-prune -o", text)
 
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
@@ -704,7 +699,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_e5",
         "windows_pr_core",
         "windows_secondary_build",
-        "macos",
+        "macos_build",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
@@ -784,6 +779,61 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
             body = match.group(1)
             test_case.assertIn(expected_restore_step, body)
             test_case.assertNotIn("- name: Cache cargo-nextest", body)
+
+
+def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
+    test_case: unittest.TestCase,
+) -> None:
+    check_path = ROOT / ".github" / "workflows" / "check.yml"
+    workflow_text = check_path.read_text(encoding="utf-8")
+    match = re.search(
+        r"^  macos:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+        workflow_text,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    test_case.assertIsNotNone(match, "missing job macos in check.yml")
+    assert match is not None
+    body = match.group(1)
+
+    expected_block = (
+        "      - name: Restore cargo-nextest cache\n"
+        "        id: nextest_cache\n"
+        "        if: runner.environment == 'github-hosted'\n"
+        f"        uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
+        "        with:\n"
+        "          path: |\n"
+        "            ~/.cargo/bin/cargo-nextest*\n"
+        "            ~/.install-action/bin/cargo-nextest*\n"
+        "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
+        "      - name: Check preinstalled cargo-nextest\n"
+        "        id: preinstalled\n"
+        "        run: |\n"
+        '          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do\n'
+        '            if [[ -x "$candidate_dir/cargo-nextest" ]]; then\n'
+        '              export PATH="$candidate_dir:$PATH"\n'
+        '              echo "$candidate_dir" >> "$GITHUB_PATH"\n'
+        "              break\n"
+        "            fi\n"
+        "          done\n"
+        '          if [[ "$(cargo nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then\n'
+        '            echo "nextest=true" >> "$GITHUB_OUTPUT"\n'
+        "          fi\n"
+        "      - name: Install cargo-nextest\n"
+        "        if: steps.preinstalled.outputs.nextest != 'true'\n"
+        "        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2\n"
+        "        with:\n"
+        "          tool: nextest@0.9.152\n"
+        "      - name: Save cargo-nextest cache\n"
+        "        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest_cache.outputs.cache-hit != 'true'\n"
+        f"        uses: actions/cache/save@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
+        "        with:\n"
+        "          path: |\n"
+        "            ~/.cargo/bin/cargo-nextest*\n"
+        "            ~/.install-action/bin/cargo-nextest*\n"
+        "          key: ${{ steps.nextest_cache.outputs.cache-primary-key }}\n"
+    )
+    test_case.assertIn(expected_block, body)
+    test_case.assertNotIn("- name: Cache cargo-nextest", body)
 
 
 if __name__ == "__main__":
