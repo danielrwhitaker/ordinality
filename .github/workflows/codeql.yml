@@ -96,12 +96,7 @@ jobs:
       - name: Setup pinned Rust toolchain
         uses: ./actions/setup-rust-toolchain
       - name: Cache Cargo registry and git dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-targets: false
-          add-rust-environment-hash-key: false
-          shared-key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          save-if: false
+        uses: ./actions/cargo-registry-cache
       - name: Restore CodeQL Rust extraction target cache
         id: codeql_rust_target_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
