@@ -40,7 +40,10 @@ def run_helper_in_process(*args: object, check: bool = True) -> subprocess.Compl
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
     with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
-        rc = evidence_helper.main(argv)
+        try:
+            rc = evidence_helper.main(argv)
+        except SystemExit as exc:
+            rc = 0 if exc.code is None else (exc.code if isinstance(exc.code, int) else 1)
     result = subprocess.CompletedProcess(
         [sys.executable, str(HELPER), *argv],
         rc,
@@ -62,7 +65,7 @@ def make_epoch(
     prior: list[Path] | None = None,
     cuts: list[int] | None = None,
     *,
-    in_process: bool = False,
+    in_process: bool = True,
 ) -> Path:
     evidence = root / f"{name}-git-evidence.bin"
     evidence.write_bytes(f"publication evidence {name}".encode())
@@ -155,7 +158,7 @@ class ProtectedJourneyEvidenceTests(unittest.TestCase):
             bad_root = root / "bad-objects" / object_id[:2]
             bad_root.mkdir(parents=True)
             (bad_root / object_id[2:]).write_bytes(b"corrupt")
-            bad = run_helper(
+            bad = run_helper_in_process(
                 "--v1-proof", V1_PROOF,
                 "--git-evidence", evidence,
                 "--object-source", root / "bad-objects",
@@ -171,7 +174,7 @@ class ProtectedJourneyEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             output = root / "substituted"
-            run_helper(
+            run_helper_in_process(
                 "--substitute",
                 "--v1-proof", V1_PROOF,
                 "--base-descriptor", self.base / "descriptor.bin",
@@ -196,7 +199,7 @@ class ProtectedJourneyEvidenceTests(unittest.TestCase):
     def test_substitute_mode_requires_base_reconciliation(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            result = run_helper(
+            result = run_helper_in_process(
                 "--substitute",
                 "--v1-proof", V1_PROOF,
                 "--base-descriptor", self.base / "descriptor.bin",
@@ -211,6 +214,11 @@ class ProtectedJourneyEvidenceTests(unittest.TestCase):
             )
             self.assertNotEqual(0, result.returncode)
             self.assertIn(b"base reconciliation", result.stderr)
+
+    def test_cli_entrypoint_smoke(self) -> None:
+        result = run_helper("--help")
+        self.assertEqual(0, result.returncode)
+        self.assertIn(b"--v1-proof", result.stdout)
 
 
 if __name__ == "__main__":

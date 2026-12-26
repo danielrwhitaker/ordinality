@@ -286,7 +286,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             tip,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..1,
         )
         .unwrap();
@@ -345,7 +348,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             tip,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..2,
         )
         .unwrap();
@@ -411,7 +417,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             &r_merge,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..6,
         )
         .unwrap();
@@ -492,7 +501,10 @@ mod dag_tests {
             &mut tree_cache,
             &mut blob_cache,
             &r2,
-            &names,
+            blame::BlamePath {
+                names: &names,
+                case_insensitive: false,
+            },
             0..1,
         )
         .unwrap();
