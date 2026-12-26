@@ -28,8 +28,9 @@ disable_sccache() {
             echo "AWS_LC_SYS_CC=" >> "$GITHUB_ENV"
             ;;
     esac
-    if [[ "${SCCACHE_GHA_ENABLED:-}" == "true" ]]; then
+    if [[ "${SCCACHE_GHA_ENABLED:-}" == "true" || -n "${SCCACHE_GHA_RW_MODE:-}" ]]; then
         echo "SCCACHE_GHA_ENABLED=" >> "$GITHUB_ENV"
+        echo "SCCACHE_GHA_RW_MODE=" >> "$GITHUB_ENV"
     fi
     echo "enabled=false" >> "$GITHUB_OUTPUT"
     exit 0
@@ -37,8 +38,7 @@ disable_sccache() {
 
 # Unset empty GHA cache variables so sccache sees them as absent rather than empty strings.
 [[ -z "${SCCACHE_GHA_ENABLED:-}" ]] && unset SCCACHE_GHA_ENABLED
-[[ -z "${SCCACHE_GHA_CACHE_FROM:-}" ]] && unset SCCACHE_GHA_CACHE_FROM
-[[ -z "${SCCACHE_GHA_CACHE_TO:-}" ]] && unset SCCACHE_GHA_CACHE_TO
+[[ -z "${SCCACHE_GHA_RW_MODE:-}" ]] && unset SCCACHE_GHA_RW_MODE
 
 if [[ "${SCCACHE_GHA_ENABLED:-}" == "true" ]]; then
     if [[ -z "${ACTIONS_RUNTIME_TOKEN:-}" ]] || { [[ -z "${ACTIONS_RESULTS_URL:-}" ]] && [[ -z "${ACTIONS_CACHE_URL:-}" ]]; }; then
@@ -85,11 +85,8 @@ if command -v sccache >/dev/null 2>&1 &&
     echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
     if [[ "${SCCACHE_GHA_ENABLED:-}" == "true" ]]; then
         echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
-        if [[ -n "${SCCACHE_GHA_CACHE_FROM:-}" ]]; then
-            echo "SCCACHE_GHA_CACHE_FROM=${SCCACHE_GHA_CACHE_FROM}" >> "$GITHUB_ENV"
-        fi
-        if [[ -n "${SCCACHE_GHA_CACHE_TO:-}" ]]; then
-            echo "SCCACHE_GHA_CACHE_TO=${SCCACHE_GHA_CACHE_TO}" >> "$GITHUB_ENV"
+        if [[ -n "${SCCACHE_GHA_RW_MODE:-}" ]]; then
+            echo "SCCACHE_GHA_RW_MODE=${SCCACHE_GHA_RW_MODE}" >> "$GITHUB_ENV"
         fi
     elif [[ -z "${CC:-}" ]] && command -v cc >/dev/null 2>&1; then
         echo "CC=sccache cc" >> "$GITHUB_ENV"

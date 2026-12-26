@@ -101,16 +101,16 @@ def run_verification(screenshots_dir: Path | None) -> None:
             assert page.locator("#action-cards .action-card:not(.is-hidden)").count() == 3
 
             # 4. Interactive CLI drawer: quick chips, command input, Replay, Copy, Filter, Clear
-            page.locator('#cli-quick-chips .cli-chip-btn[data-quick-cmd="ord log --actor agent"]').click()
+            page.locator('#cli-quick-chips .cli-chip-btn[data-quick-cmd="ord log --author agent"]').click()
             assert page.locator('#view-action-log .filter-pill[data-filter="agent"]').evaluate(
                 "el => el.classList.contains('is-active')"
-            ), "Expected quick chip 'ord log --actor agent' to sync Action Log actor filter"
+            ), "Expected quick chip 'ord log --author agent' to sync Action Log actor filter"
 
-            page.locator("#cli-command-input").fill("ord log --actor all")
+            page.locator("#cli-command-input").fill("ord log --author all")
             page.locator("#cli-run-btn").click()
             assert page.locator('#view-action-log .filter-pill[data-filter="all"]').evaluate(
                 "el => el.classList.contains('is-active')"
-            ), "Expected typed 'ord log --actor all' to reset Action Log actor filter"
+            ), "Expected typed 'ord log --author all' to reset Action Log actor filter"
 
             page.locator("#cli-command-input").fill("ord status")
             page.locator("#cli-run-btn").click()
