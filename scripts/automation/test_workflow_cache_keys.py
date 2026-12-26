@@ -339,7 +339,7 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
     )
 
     check_text = texts_by_rel[".github/workflows/check.yml"]
-    save_producers = {"linux_static", "macos"}
+    save_producers = {"linux_static", "macos_build"}
     readonly_consumers = {
         "linux_conformance_static",
         "linux_build",
@@ -725,7 +725,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_pr_core",
         "windows_secondary_inline",
         "windows_secondary_build",
-        "macos",
+        "macos_build",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
