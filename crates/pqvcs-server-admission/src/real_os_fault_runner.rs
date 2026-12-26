@@ -10,8 +10,8 @@
 
 use crate::history_checker::{check_real_process_record, HistoryCheckOutcome};
 use crate::real_process_recorder::{decode_real_process_history, RealProcessCompletion};
-use pqvcs_server_error::define_positioned_error;
 use pqvcs_server_error::error::StorageFailure;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::storage::StorageObjectMetadata;
 
 /// Maximum canonical object versions accepted in one runner comparison.
@@ -238,21 +238,23 @@ impl RealOsFaultErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// Exact real-OS fault-runner refusal with stable field and position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct RealOsFaultError {
-        /// Failure family.
-        pub kind: RealOsFaultErrorKind,
-        /// Responsible evidence field.
-        pub field: &'static str,
-        /// Version index, event position, or zero for run-level evidence.
-        pub position: usize,
-    }
-    format: "{} at {} position {}",
+/// Exact real-OS fault-runner refusal with stable field and position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealOsFaultError {
+    /// Failure family.
+    pub kind: RealOsFaultErrorKind,
+    /// Responsible evidence field.
+    pub field: &'static str,
+    /// Version index, event position, or zero for run-level evidence.
+    pub position: usize,
 }
 
 impl RealOsFaultError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(kind: RealOsFaultErrorKind, field: &'static str, position: usize) -> Self {
         Self {
             kind,
@@ -261,6 +263,8 @@ impl RealOsFaultError {
         }
     }
 }
+
+impl_positioned_error!(RealOsFaultError, position, "{} at {} position {}");
 
 fn malformed(field: &'static str, position: usize) -> RealOsFaultError {
     RealOsFaultError::new(RealOsFaultErrorKind::MalformedInput, field, position)

@@ -356,6 +356,171 @@ fn load_metadata_refuses_symlinks_and_non_regular_files() {
 }
 
 #[test]
+fn load_metadata_confirmed_reuses_dir_and_handles_marker_states() {
+    let base = std::env::temp_dir().join(format!("pqks-meta-confirmed-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let real_dir = base.join("real");
+    let store = KeyStore::file(&real_dir);
+
+    // Missing directory returns Ok(None).
+    assert_eq!(store.load_metadata_confirmed("missing").unwrap(), None);
+
+    // Existing confirmed key skips directory sync barrier.
+    let (created_key, _) = store.load_or_create("k", Profile::Default).unwrap();
+    fail_next_dir_sync_for_test(&real_dir, DirSyncFault::Flush);
+    let meta = store.load_metadata_confirmed("k").unwrap().unwrap();
+    assert_eq!(meta, (created_key.key_id(), created_key.alg()));
+
+    // Missing entry in existing directory returns Ok(None).
+    assert_eq!(
+        store.load_metadata_confirmed("still-missing").unwrap(),
+        None
+    );
+
+    // Remove the marker; injected flush fault must surface PublicationUncertain.
+    let marker_path = store.durability_marker_path("k");
+    fs::remove_file(&marker_path).unwrap();
+    let err = store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::PublicationUncertain { entry, dir, .. } if entry == "k" && dir == &real_dir),
+        "{err:?}"
+    );
+    assert!(!marker_path.exists());
+
+    // Without a fault, missing marker reconfirms and writes the marker.
+    let meta = store.load_metadata_confirmed("k").unwrap().unwrap();
+    assert_eq!(meta, (created_key.key_id(), created_key.alg()));
+    assert!(marker_path.is_file());
+
+    // Stale marker triggers reconfirmation and updates the marker.
+    let stale = "pqvcs-keystore-durable-v1\n\
+        0000000000000000000000000000000000000000000000000000000000000000\n";
+    fs::write(&marker_path, stale).unwrap();
+    fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600)).unwrap();
+    fail_next_dir_sync_for_test(&real_dir, DirSyncFault::Flush);
+    let err = store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::PublicationUncertain { entry, .. } if entry == "k"),
+        "{err:?}"
+    );
+    let meta = store.load_metadata_confirmed("k").unwrap().unwrap();
+    assert_eq!(meta, (created_key.key_id(), created_key.alg()));
+    let updated = fs::read_to_string(&marker_path).unwrap();
+    let expected_hex: String = created_key
+        .key_id()
+        .as_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert!(updated.contains(&expected_hex));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn load_metadata_confirmed_enforces_symlink_permission_and_ownership_checks() {
+    let base = std::env::temp_dir().join(format!("pqks-meta-conf-sec-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let real_dir = base.join("real");
+    let link_dir = base.join("link");
+    let store = KeyStore::file(&real_dir);
+    let (created_key, _) = store.load_or_create("k", Profile::Strict).unwrap();
+    let key_path = store.path("k");
+    let marker_path = store.durability_marker_path("k");
+
+    // Symlinked key directory is refused.
+    std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+    let symlink_store = KeyStore::file(&link_dir);
+    let err = symlink_store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::Io { path: p, .. } if *p == link_dir),
+        "{err:?}"
+    );
+
+    // Symlinked key file and dangling symlink are refused.
+    let link_file = real_dir.join("link-file");
+    std::os::unix::fs::symlink(&key_path, &link_file).unwrap();
+    let err = store.load_metadata_confirmed("link-file").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::Unreadable { entry, .. } if entry == "link-file"),
+        "{err:?}"
+    );
+    let dangling = real_dir.join("dangling");
+    std::os::unix::fs::symlink(real_dir.join("nope"), &dangling).unwrap();
+    let err = store.load_metadata_confirmed("dangling").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::Unreadable { entry, .. } if entry == "dangling"),
+        "{err:?}"
+    );
+
+    // Non-private key file permissions are refused.
+    fs::set_permissions(&key_path, fs::Permissions::from_mode(0o644)).unwrap();
+    let err = store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::Permissions { path } if *path == key_path),
+        "{err:?}"
+    );
+    fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Non-private directory permissions are refused.
+    fs::set_permissions(&real_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let err = store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::Permissions { path } if *path == real_dir),
+        "{err:?}"
+    );
+    fs::set_permissions(&real_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Non-private marker file permissions are treated as unconfirmed (runs flush barrier).
+    fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o644)).unwrap();
+    fail_next_dir_sync_for_test(&real_dir, DirSyncFault::Flush);
+    let err = store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::PublicationUncertain { entry, .. } if entry == "k"),
+        "{err:?}"
+    );
+    fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    // Symlinked marker file is treated as unconfirmed (runs flush barrier) and never overwritten.
+    let marker_target = real_dir.join("marker-target");
+    fs::copy(&marker_path, &marker_target).unwrap();
+    fs::set_permissions(&marker_target, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::remove_file(&marker_path).unwrap();
+    std::os::unix::fs::symlink(&marker_target, &marker_path).unwrap();
+    fail_next_dir_sync_for_test(&real_dir, DirSyncFault::Flush);
+    let err = store.load_metadata_confirmed("k").unwrap_err();
+    assert!(
+        matches!(&err, KeyStoreError::PublicationUncertain { entry, .. } if entry == "k"),
+        "{err:?}"
+    );
+    // Without fault, succeeds after barrier and leaves the rival symlink untouched.
+    assert_eq!(
+        store.load_metadata_confirmed("k").unwrap(),
+        Some((created_key.key_id(), created_key.alg()))
+    );
+    assert!(fs::symlink_metadata(&marker_path)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    fs::remove_file(&marker_path).unwrap();
+    pqvcs_kernel_primitives::atomic_rename::rename_with_retry(&marker_target, &marker_path)
+        .unwrap();
+
+    // Ownership check on directory handle and marker file via expected_uid.
+    let dir_file = open_private_dir(&real_dir).unwrap();
+    let euid = rustix::process::geteuid().as_raw();
+    let wrong_uid = euid.wrapping_add(1);
+    assert!(store.is_durability_confirmed_in_dir(&dir_file, "k", created_key.key_id()));
+    let dir_meta = dir_file.metadata().unwrap();
+    assert!(matches!(
+        check_private_unix(&real_dir, &dir_meta, wrong_uid),
+        Err(KeyStoreError::WrongOwner { path }) if path == real_dir
+    ));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn missing_entry_in_loose_permission_directory_returns_none() {
     let base = std::env::temp_dir().join(format!("pqks-loose-missing-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
@@ -366,6 +531,7 @@ fn missing_entry_in_loose_permission_directory_returns_none() {
     let store = KeyStore::file(&dir);
     assert!(store.load("missing").unwrap().is_none());
     assert!(store.load_metadata("missing").unwrap().is_none());
+    assert!(store.load_metadata_confirmed("missing").unwrap().is_none());
     assert!(store.load_key_pair("missing").unwrap().is_none());
     assert!(store.load_confirmed_key_pair("missing").unwrap().is_none());
 

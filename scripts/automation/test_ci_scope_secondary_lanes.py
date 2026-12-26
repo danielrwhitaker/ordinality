@@ -13,6 +13,7 @@ from ci_scope_test_support import (
     LINUX_GATE_BASE_ENV,
     assert_docs_static_workflow_contract,
     docs_static_linux_gate_cases,
+    static_scripts_windows_gate_cases,
 )
 
 
@@ -929,20 +930,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                 },
                 1,
             ),
-            *(
-                (
-                    f"static_scripts_only_with_windows_static_{label}",
-                    {
-                        "SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false",
-                        "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false",
-                        "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]",
-                        "WINDOWS_BUILD_RESULT": "skipped", "WINDOWS_STATIC_RESULT": result,
-                        "WINDOWS_SECONDARY_RESULT": "skipped", "WINDOWS_SHARD_RESULT": "skipped",
-                    },
-                    rc,
-                )
-                for label, result, rc in (("success_passes", "success", 0), ("skipped_passes", "skipped", 0), ("failure_fails", "failure", 1))
-            ),
+            *static_scripts_windows_gate_cases(),
         )
 
         self.run_gate_script_cases(

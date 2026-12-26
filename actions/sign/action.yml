@@ -174,17 +174,18 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        unset PQVCS_SIGNING_KEY INPUT_KEY ACTIONS_ID_TOKEN_REQUEST_TOKEN
         action_repo="$(cd "$GITHUB_ACTION_PATH/../.." && pwd)"
         toolchain_hash="$(sha256sum "$action_repo/rust-toolchain.toml" | awk '{print $1}')"
         cargo_lock_hash="$(sha256sum "$action_repo/Cargo.lock" | awk '{print $1}')"
         source_hash="$(
           cd "$action_repo"
           LC_ALL=C find Cargo.toml \
-            crates/pqvcs-sign \
+            crates/pqvcs-kernel-primitives \
             crates/pqvcs-keystore \
-            crates/pqvcs-kernel \
-            crates/pqvcs-path-guard \
-            -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) \
+            crates/pqvcs-sign \
+            \( \( -path 'crates/*/tests' -o -path 'crates/*/benches' -o -path 'crates/*/examples' \) -a ! -path 'crates/*/src/*' \) -prune -o \
+            -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) -print \
             | LC_ALL=C sort \
             | xargs sha256sum \
             | sha256sum \

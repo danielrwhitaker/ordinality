@@ -305,8 +305,7 @@ runs:
         steps.preview_prebuilt.outputs.used-binary != 'true' &&
         steps.download.outputs.used-binary != 'true' &&
         steps.cache_keys.outputs.local-bin-hit != 'true' &&
-        steps.build_cache.outputs.cache-hit != 'true' &&
-        (github.repository != 'Ordinality-Labs/ordinality' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        steps.build_cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       continue-on-error: true
       with:

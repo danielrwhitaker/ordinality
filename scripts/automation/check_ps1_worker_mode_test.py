@@ -86,6 +86,7 @@ class CheckPs1WorkerModeMixin:
             "legacy_names",
             "file_size_ratchet",
             "cli_mldsa_cfg",
+            "archive_bin_allowlist",
             "no_path_attrs",
             "firewall",
         }

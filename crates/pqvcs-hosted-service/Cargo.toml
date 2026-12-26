@@ -12,7 +12,12 @@ test = false
 doctest = false
 
 [features]
-default = ["mldsa-context"]
+default = [
+    "mldsa-context",
+    "pqvcs-kernel-primitives/default",
+    "pqvcs-proof-verifier/default",
+    "pqvcs-hosted-store/default",
+]
 mldsa-context = ["pqvcs-kernel-primitives/mldsa-context", "pqvcs-proof-verifier/mldsa-context"]
 postgres = ["pqvcs-hosted-store/postgres"]
 
