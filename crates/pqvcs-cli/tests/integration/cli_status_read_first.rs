@@ -280,3 +280,53 @@ fn read_first_status_upgrades_to_write_for_dirty_wc_git_drift_and_torn_oplog() {
         "{torn_stdout}"
     );
 }
+
+#[test]
+fn read_first_status_upgrades_to_refresh_missing_config_cache() {
+    let ord = OrdHarness::new("status-read-first-config-cache");
+    let init_out = ord.run(["init"]);
+    assert_eq!(
+        init_out.status.code(),
+        Some(0),
+        "{}",
+        text(&init_out.stderr)
+    );
+    if !ord.work().join(".git").exists() {
+        return;
+    }
+    let tracked = ord.work().join("tracked.txt");
+    fs::write(&tracked, b"hello\n").unwrap();
+    backdate_past_fast_path_margin(&tracked);
+    let save_out = ord.run(["save", "-m", "initial"]);
+    assert_eq!(
+        save_out.status.code(),
+        Some(0),
+        "{}",
+        text(&save_out.stderr)
+    );
+    let warm = ord.run(["status", "--json"]);
+    assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
+    assert_wc_state_fresh_cross_platform(&ord, b"tracked.txt");
+
+    // Removing config-cache on an otherwise clean repo must trigger a write
+    // upgrade so `.ord/git/config-cache` is rebuilt for subsequent read-first runs.
+    let cache_path = ord.work().join(".ord/git/config-cache");
+    assert!(cache_path.is_file(), "config-cache must exist after warm");
+    fs::remove_file(&cache_path).unwrap();
+
+    let rebuild = ord.run(["status", "--json"]);
+    assert_eq!(rebuild.status.code(), Some(0), "{}", text(&rebuild.stderr));
+    assert!(
+        cache_path.is_file(),
+        "ord status must upgrade to rebuild missing .ord/git/config-cache"
+    );
+
+    // Subsequent status succeeds under a concurrent LockMode::Read.
+    let _read_guard = Repo::open(&ord.work(), LockMode::Read).unwrap();
+    let out = ord.run(["status", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        !ord.work().join(".ord/lock.info").exists(),
+        "read-first status after config-cache refresh must not create .ord/lock.info"
+    );
+}

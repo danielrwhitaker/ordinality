@@ -41,8 +41,9 @@ pub fn has_pending_import_with_mapping(
 /// [`BridgeContext`] on the clean fast path.
 ///
 /// Returns `Ok(true)` if Git refs or `HEAD` have drifted from the last sync
-/// point, or if Git is unavailable / refuses ownership (so write-path warning
-/// behavior remains identical).
+/// point, if `.ord/git/config-cache` is missing or stale (so the write path
+/// can refresh and persist it), or if Git is unavailable / refuses ownership
+/// (so write-path warning behavior remains identical).
 pub fn has_pending_import_with_context(
     repo: &Repo,
     idx: &OpIndex,
@@ -50,6 +51,13 @@ pub fn has_pending_import_with_context(
 ) -> Result<bool, CliError> {
     if !ctx.is_colocated(repo) {
         return Ok(false);
+    }
+    if ctx.git().is_none() || ctx.config().is_none() {
+        let Some((git, cfg)) = config::find_warm_cached(repo)? else {
+            return Ok(true);
+        };
+        ctx.set_git(git);
+        ctx.set_config(cfg);
     }
     let git_dirs = ctx.resolved_git_dirs(repo)?;
     let bridge_config = ctx.bridge_config(repo)?;

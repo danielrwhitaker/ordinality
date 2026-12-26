@@ -141,6 +141,17 @@ pub fn find_and_read_read_only(repo: &Repo) -> Result<FoundGitConfig, CliError> 
     find_and_read_inner(repo, false)
 }
 
+/// Returns a cached `(Git, GitConfig)` pair when `.ord/git/config-cache` is
+/// already warm and valid for the current environment, or `Ok(None)` when the
+/// cache is missing or stale.
+pub(crate) fn find_warm_cached(repo: &Repo) -> Result<Option<(Git, GitConfig)>, CliError> {
+    let Ok(root) = std::path::absolute(repo.root()) else {
+        return Ok(None);
+    };
+    let cache_path = repo.dir().join("git").join("config-cache");
+    validate_warm_cache(&root, &cache_path, true)
+}
+
 fn find_and_read_inner(repo: &Repo, write_cache_on_miss: bool) -> Result<FoundGitConfig, CliError> {
     let Ok(root) = std::path::absolute(repo.root()) else {
         return Ok(FoundGitConfig::Unavailable(Unavailable(
