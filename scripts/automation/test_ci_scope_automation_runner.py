@@ -577,6 +577,7 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
             (
                 ["scripts/check.sh"],
                 [
+                    "test_check_clippy_wrapper",
                     "test_check_debuginfo",
                     "test_check_static_workers",
                     "test_ci_scope_push_doctest",
@@ -589,6 +590,7 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
             (
                 ["scripts/check.ps1"],
                 [
+                    "test_check_clippy_wrapper",
                     "test_check_debuginfo",
                     "test_check_ps1",
                     "test_check_static_workers",
