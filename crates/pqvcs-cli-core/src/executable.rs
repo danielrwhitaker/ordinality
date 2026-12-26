@@ -609,15 +609,18 @@ mod tests {
         let dir = TestDir::new("exec-win-script");
         let bin = dir.path().join("bin");
         let work = dir.path().join("work");
+        let tools = work.join("tools");
         fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&tools).unwrap();
 
         let pwsh_bin = bin.join("pwsh.exe");
         write_test_exec(&pwsh_bin);
         let shim = bin.join("mytool.cmd");
         fs::write(&shim, "@echo off\r\n").unwrap();
-        let ps1 = work.join("check.ps1");
+        let ps1 = tools.join("check.ps1");
         fs::write(&ps1, "exit 0\n").unwrap();
+        let path_ps1 = bin.join("path-check.ps1");
+        fs::write(&path_ps1, "exit 0\n").unwrap();
 
         let mut env = EnvGuard::new();
         env.set("PATH", &bin);
@@ -635,7 +638,8 @@ mod tests {
         );
         assert_eq!(shim_cmd.get_args().count(), 0);
 
-        let ps1_cmd = command_for_script(OsStr::new("check.ps1"), Some(&work)).unwrap();
+        // Relative path with separator resolves against `current_dir` and dispatches via PowerShell.
+        let ps1_cmd = command_for_script(OsStr::new(r"tools\check.ps1"), Some(&work)).unwrap();
         assert!(
             ps1_cmd
                 .get_program()
@@ -655,5 +659,64 @@ mod tests {
                 ps1.as_os_str(),
             ]
         );
+
+        // Bare `.ps1` script on `PATH` resolves via `PATH` and dispatches via PowerShell.
+        let path_ps1_cmd = command_for_script(OsStr::new("path-check.ps1"), Some(&work)).unwrap();
+        assert!(
+            path_ps1_cmd
+                .get_program()
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with("pwsh.exe"),
+            "unexpected program: {:?}",
+            path_ps1_cmd.get_program()
+        );
+        assert_eq!(
+            path_ps1_cmd.get_args().collect::<Vec<_>>(),
+            vec![
+                OsStr::new("-NoProfile"),
+                OsStr::new("-ExecutionPolicy"),
+                OsStr::new("Bypass"),
+                OsStr::new("-File"),
+                path_ps1.as_os_str(),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn command_for_script_resolves_relative_paths_against_cwd_and_bare_names_only_on_path() {
+        let dir = TestDir::new("exec-unix-script");
+        let bin = dir.path().join("bin");
+        let work = dir.path().join("work");
+        let tools = work.join("tools");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&tools).unwrap();
+
+        let cwd_bare = work.join("check.sh");
+        write_test_exec(&cwd_bare);
+        let rel_script = tools.join("check.sh");
+        write_test_exec(&rel_script);
+        let path_script = bin.join("path-tool");
+        write_test_exec(&path_script);
+
+        let mut env = EnvGuard::new();
+        env.set("PATH", &bin);
+
+        // Bare filename in `work` (not on `PATH`) is not resolved against `current_dir`.
+        assert_eq!(
+            resolve_executable(OsStr::new("check.sh"), Some(&work)),
+            None
+        );
+        let bare_cmd = command_for_script(OsStr::new("check.sh"), Some(&work)).unwrap();
+        assert_eq!(bare_cmd.get_program(), OsStr::new("check.sh"));
+
+        // Relative path with separator resolves against `current_dir`.
+        let rel_cmd = command_for_script(OsStr::new("tools/check.sh"), Some(&work)).unwrap();
+        assert_eq!(rel_cmd.get_program(), rel_script.as_os_str());
+
+        // Bare name on `PATH` resolves to the `PATH` entry.
+        let path_cmd = command_for_script(OsStr::new("path-tool"), Some(&work)).unwrap();
+        assert_eq!(path_cmd.get_program(), path_script.as_os_str());
     }
 }
