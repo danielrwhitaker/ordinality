@@ -11,10 +11,8 @@ function Disable-Sccache([string]$Reason) {
     if ($env:GITHUB_ENV) {
         "RUSTC_WRAPPER=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         "CARGO_BUILD_RUSTC_WRAPPER=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-        if ($env:SCCACHE_GHA_ENABLED -eq "true") {
+        if ($env:SCCACHE_GHA_ENABLED -eq "true" -or -not [string]::IsNullOrEmpty($env:SCCACHE_GHA_RW_MODE)) {
             "SCCACHE_GHA_ENABLED=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            "SCCACHE_GHA_RW_MODE=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-        } elseif (-not [string]::IsNullOrEmpty($env:SCCACHE_GHA_RW_MODE)) {
             "SCCACHE_GHA_RW_MODE=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         }
     }
@@ -53,9 +51,6 @@ if ($env:SCCACHE_GHA_ENABLED -eq "true") {
     $hasUrl = (-not [string]::IsNullOrEmpty($env:ACTIONS_RESULTS_URL)) -or (-not [string]::IsNullOrEmpty($env:ACTIONS_CACHE_URL))
     if (-not ($hasToken -and $hasUrl)) {
         Disable-Sccache "GitHub Actions cache runtime environment unavailable"
-    }
-    if ([string]::IsNullOrEmpty($env:SCCACHE_GHA_RW_MODE)) {
-        $env:SCCACHE_GHA_RW_MODE = "READ_ONLY"
     }
 }
 
@@ -103,7 +98,9 @@ if ($live) {
         "RUSTC_WRAPPER=$sccacheExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         if ($env:SCCACHE_GHA_ENABLED -eq "true") {
             "SCCACHE_GHA_ENABLED=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            "SCCACHE_GHA_RW_MODE=$($env:SCCACHE_GHA_RW_MODE)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            if (-not [string]::IsNullOrEmpty($env:SCCACHE_GHA_RW_MODE)) {
+                "SCCACHE_GHA_RW_MODE=$($env:SCCACHE_GHA_RW_MODE)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
         }
     }
     if ($env:GITHUB_OUTPUT) {

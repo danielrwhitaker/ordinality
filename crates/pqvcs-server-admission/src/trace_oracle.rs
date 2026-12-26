@@ -20,9 +20,9 @@ use std::fmt;
 
 use pqvcs_server_foundation::id::Digest48;
 use pqvcs_server_governance::request_index::{RequestScope, RequestToken};
-use pqvcs_server_hosted::prepare::HeadPosition;
-use pqvcs_server_hosted::prepare::{
-    ConditionalCasInputs, PreconditionDimension, PreparePrestate, UsageCondition,
+use pqvcs_server_hosted_types::prepare::{
+    ConditionalCasInputs, HeadPosition, PreconditionDimension, PrepareError, PreparePrestate,
+    UsageCondition,
 };
 use pqvcs_server_ops::group_boundary::Tuple;
 
@@ -792,8 +792,7 @@ impl TraceOracle {
         prestate: &SerializedPrestate,
     ) -> Result<(), TraceOracleError> {
         if let Err(error) = conditional.validate_install_prestate(prestate.journal()) {
-            if let pqvcs_server_hosted::prepare::PrepareError::PreconditionFailed(dimension) = error
-            {
+            if let PrepareError::PreconditionFailed(dimension) = error {
                 return Err(self.error(
                     TraceOracleErrorKind::PreparePrestateMismatch(dimension),
                     dimension.code(),

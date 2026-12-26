@@ -10,3 +10,6 @@ license.workspace = true
 doctest = false
 
 [dependencies]
+
+[lints]
+workspace = true

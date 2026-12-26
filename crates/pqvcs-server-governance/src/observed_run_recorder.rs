@@ -34,7 +34,7 @@
 //! later verifier. Consequently the strongest assurance label exposed here is
 //! cooperative `MatchesDeviceBoundary`, never `IndependentlyObserved`.
 
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::rec_codec::{Ctx, HashAlg, SignedHeader, TypedId, MAX_LIST_ITEMS};
 use pqvcs_server_identity::agentrun::{AgentRun, TERMINAL_RUN_CLOSED, TERMINAL_RUN_END};
 use pqvcs_server_identity::agentrun_boundary::order_preimage;
@@ -256,21 +256,25 @@ impl RecorderErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A recorder refusal with a stable field and item position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct RecorderError {
-        /// Refusal label.
-        pub kind: RecorderErrorKind,
-        /// Input field or subfield responsible for the refusal.
-        pub field: &'static str,
-        /// Zero-based operation position, or zero for scalar configuration errors.
-        pub position: usize,
-    }
-    format: "{} in {} at item {}",
+/// A recorder refusal with a stable field and item position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecorderError {
+    /// Refusal label.
+    pub kind: RecorderErrorKind,
+    /// Input field or subfield responsible for the refusal.
+    pub field: &'static str,
+    /// Zero-based operation position, or zero for scalar configuration errors.
+    pub position: usize,
 }
 
+impl_positioned_error!(RecorderError, position, "{} in {} at item {}");
+
 impl RecorderError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(kind: RecorderErrorKind, field: &'static str, position: usize) -> Self {
         Self {
             kind,

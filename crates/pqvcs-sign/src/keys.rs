@@ -124,6 +124,41 @@ pub fn profile_label_for(profile: Profile, alg: SigAlgorithm) -> String {
     format!("{} ({})", profile_name(profile), escape(alg.id()))
 }
 
+/// Flags for `pqvcs-sign key` without nested lifecycle subcommands, used by
+/// two-stage lazy dispatch so `pqvcs-sign key` avoids constructing child
+/// subcommand parsers when no child is requested.
+#[derive(Debug, Args)]
+pub(crate) struct KeyBaseArgs {
+    /// Use the key in this file instead of PQVCS_SIGNING_KEY or the laptop key.
+    #[arg(long, value_name = "F")]
+    pub key_file: Option<PathBuf>,
+    /// Select a pluggable signer backend (`software`, `os-keychain`, `pkcs11`, `cloud-kms`).
+    #[arg(long = "signer-backend", value_enum, value_name = "BACKEND")]
+    pub signer_backend: Option<SignerBackendArg>,
+    /// Key URI for a pluggable signer backend (`keychain://...`, `pkcs11:...`, `kms://...`).
+    #[arg(long = "key-uri", value_name = "URI")]
+    pub key_uri: Option<String>,
+    /// Trusted PEM CA bundle for HTTPS cloud KMS endpoints.
+    #[arg(long = "ca-bundle", value_name = "PATH")]
+    pub ca_bundle: Option<PathBuf>,
+    /// The profile the key must have.
+    #[arg(long, value_enum, value_name = "P")]
+    pub profile: Option<ProfileArg>,
+}
+
+impl KeyBaseArgs {
+    pub(crate) fn into_key_args(self, action: Option<KeyCommand>) -> KeyArgs {
+        KeyArgs {
+            key_file: self.key_file,
+            signer_backend: self.signer_backend,
+            key_uri: self.key_uri,
+            ca_bundle: self.ca_bundle,
+            profile: self.profile,
+            action,
+        }
+    }
+}
+
 /// Flags for `pqvcs-sign key`.
 #[derive(Debug, Args)]
 pub struct KeyArgs {
@@ -145,6 +180,21 @@ pub struct KeyArgs {
     /// Optional key lifecycle subcommand (`rotate`, `revoke`, `attest-oidc`).
     #[command(subcommand)]
     pub(crate) action: Option<KeyCommand>,
+}
+
+impl KeyArgs {
+    /// Constructs `KeyArgs` for a plain `pqvcs-sign key` invocation without a
+    /// lifecycle subcommand or pluggable signer backend flags.
+    pub fn plain(key_file: Option<PathBuf>, profile: Option<ProfileArg>) -> Self {
+        Self {
+            key_file,
+            signer_backend: None,
+            key_uri: None,
+            ca_bundle: None,
+            profile,
+            action: None,
+        }
+    }
 }
 
 /// Lifecycle subcommands under `pqvcs-sign key`.
@@ -278,7 +328,6 @@ fn resolve_effective_key_uri(
     }
     Ok(Some((uri_str, parsed)))
 }
-
 /// Chooses a pluggable [`SelectedSigner`] using `--signer-backend`, `--key-uri`
 /// (or `PQVCS_SIGNING_KEY_URI`), `--key-file`, `PQVCS_SIGNING_KEY`, or the
 /// Laptop_Key.
@@ -484,15 +533,18 @@ pub fn select_key_with_env_and_mode(
             mode,
         )?
     };
-    if let Some(asked) = profile
-        && selected.pair.profile() != asked
-    {
-        return Err(ToolError::ProfileFixed {
-            key: selected.pair.profile(),
-            asked,
-        });
-    }
+    check_profile(selected.pair.profile(), profile)?;
     Ok(selected)
+}
+
+/// Metadata of the selected key for read-only display (`pqvcs-sign key`)
+/// without expanding cryptographic key pairs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SelectedKeyMetadata {
+    key_id: KeyId,
+    alg: SigAlgorithm,
+    backend: SignerBackendKind,
+    source: KeySource,
 }
 
 /// `pqvcs-sign key`: prints the Key_ID and Profile it would sign with
@@ -503,6 +555,14 @@ pub fn key(args: &KeyArgs) -> Result<(), ToolError> {
 
 /// Like [`key`], formatting output according to `mode`.
 pub fn key_with_mode(args: &KeyArgs, mode: OutputMode) -> Result<(), ToolError> {
+    key_with_env_and_mode(args, |name| std::env::var_os(name), mode)
+}
+
+fn key_with_env_and_mode(
+    args: &KeyArgs,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<(), ToolError> {
     if let Some(action) = &args.action {
         return match action {
             KeyCommand::Rotate(a) => revocation::key_rotate_with_mode(a, mode),
@@ -510,26 +570,13 @@ pub fn key_with_mode(args: &KeyArgs, mode: OutputMode) -> Result<(), ToolError> 
             KeyCommand::AttestOidc(a) => oidc::attest_oidc_with_mode(a, mode),
         };
     }
-    let selected = select_signer_with_env_and_mode(
-        args.signer_backend,
-        args.key_uri.as_deref(),
-        args.key_file.as_deref(),
-        args.ca_bundle.as_deref(),
-        args.profile.map(Profile::from),
-        |name| std::env::var_os(name),
-        mode,
-    )?;
+    let selected = select_key_metadata_for_args_with_env_and_mode(args, env, mode)?;
+    let profile = selected.alg.profile();
     match mode {
         OutputMode::Human => {
-            outln!(
-                "key      {}",
-                hex::encode(selected.signer.key_id().as_bytes())
-            );
-            outln!(
-                "profile  {}",
-                profile_label_for(selected.signer.profile(), selected.signer.alg())
-            );
-            outln!("backend  {}", selected.signer.kind());
+            outln!("key      {}", hex::encode(selected.key_id.as_bytes()));
+            outln!("profile  {}", profile_label_for(profile, selected.alg));
+            outln!("backend  {}", selected.backend);
             outln!("source   {}", selected.source.describe());
             Ok(())
         }
@@ -545,13 +592,13 @@ pub fn key_with_mode(args: &KeyArgs, mode: OutputMode) -> Result<(), ToolError> 
                 KeySource::Pkcs11(uri) => ("pkcs11", Some(uri.clone()), false),
                 KeySource::CloudKms(uri) => ("cloud_kms", Some(uri.clone()), false),
             };
-            let key_id_hex = hex::encode(selected.signer.key_id().as_bytes());
-            let algorithm = escape(selected.signer.alg().id());
-            let backend = selected.signer.kind().as_str();
+            let key_id_hex = hex::encode(selected.key_id.as_bytes());
+            let algorithm = escape(selected.alg.id());
+            let backend = selected.backend.as_str();
             json::write_success_stream("key", |w| {
                 w.object(|obj| {
                     obj.field_str("key_id", &key_id_hex);
-                    obj.field_str("profile", profile_name(selected.signer.profile()));
+                    obj.field_str("profile", profile_name(profile));
                     obj.field_str("algorithm", &algorithm);
                     obj.field_str("backend", backend);
                     obj.field_str("source_kind", source_kind);
@@ -561,6 +608,79 @@ pub fn key_with_mode(args: &KeyArgs, mode: OutputMode) -> Result<(), ToolError> 
             })
         }
     }
+}
+
+fn select_key_metadata_for_args_with_env_and_mode(
+    args: &KeyArgs,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<SelectedKeyMetadata, ToolError> {
+    let requested_kind = args.signer_backend.map(SignerBackendKind::from);
+    let has_env_uri = env(SIGNING_KEY_URI_VAR).is_some_and(|v| !v.is_empty());
+    if args.key_uri.is_some()
+        || has_env_uri
+        || requested_kind.is_some_and(|want| want != SignerBackendKind::Software)
+    {
+        let selected = select_signer_with_env_and_mode(
+            args.signer_backend,
+            args.key_uri.as_deref(),
+            args.key_file.as_deref(),
+            args.ca_bundle.as_deref(),
+            args.profile.map(Profile::from),
+            env,
+            mode,
+        )?;
+        return Ok(SelectedKeyMetadata {
+            key_id: selected.signer.key_id(),
+            alg: selected.signer.alg(),
+            backend: selected.signer.kind(),
+            source: selected.source,
+        });
+    }
+    select_key_metadata_with_env_and_mode(
+        args.key_file.as_deref(),
+        args.profile.map(Profile::from),
+        env,
+        mode,
+    )
+}
+
+fn select_key_metadata_with_env_and_mode(
+    key_file: Option<&Path>,
+    profile: Option<Profile>,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<SelectedKeyMetadata, ToolError> {
+    let selected = if let Some(path) = key_file {
+        let (key_id, alg) = load_key_file_metadata(path, mode)?;
+        SelectedKeyMetadata {
+            key_id,
+            alg,
+            backend: SignerBackendKind::Software,
+            source: KeySource::KeyFile(path.to_path_buf()),
+        }
+    } else if let Some(text) = key_from_environment(&env)? {
+        let (key_id, alg) = SecretKey::metadata_from_text(&text).inspect_err(|_| {
+            if !mode.is_json() {
+                errln!("pqvcs-sign: the key in {SIGNING_KEY_VAR} can't be used");
+            }
+        })?;
+        SelectedKeyMetadata {
+            key_id,
+            alg,
+            backend: SignerBackendKind::Software,
+            source: KeySource::Environment,
+        }
+    } else {
+        laptop_key_metadata(
+            profile.unwrap_or(Profile::Default),
+            ci_is_set(&env),
+            &env,
+            mode,
+        )?
+    };
+    check_profile(selected.alg.profile(), profile)?;
+    Ok(selected)
 }
 
 /// Whether `CI` is set and non-empty.
@@ -605,8 +725,9 @@ fn load_key_file(path: &Path, mode: OutputMode) -> Result<KeyPair, ToolError> {
     load_key_file_with(path, mode, load_text)
 }
 
-/// Loads `(KeyId, SigAlgorithm)` metadata from `--key-file` without keypair
-/// expansion. Enforces the same file checks as [`load_key_file`].
+/// Loads only `(KeyId, SigAlgorithm)` metadata from `--key-file`, enforcing
+/// the exact same file-permission, ownership, `O_NOFOLLOW`, size, UTF-8,
+/// framing, and `ContextUnavailable` checks as [`load_key_file`].
 fn load_key_file_metadata(
     path: &Path,
     mode: OutputMode,
@@ -664,15 +785,10 @@ fn laptop_key(
 ) -> Result<SelectedKey, ToolError> {
     let store = locate_store(env, mode)?;
     let path = store.path(KEY_FILE_NAME);
-    let (pair, created) = match store
-        .load_key_pair(KEY_FILE_NAME)
+    let (pair, created) = match load_confirmed_laptop_key(&store, KEY_FILE_NAME)
         .map_err(|e| store_error(e, &path, mode))?
     {
-        Some(pair) => {
-            confirm_key_durability(&store, KEY_FILE_NAME, pair.key_id())
-                .map_err(|e| store_error(e, &path, mode))?;
-            (pair, Created::Existing)
-        }
+        Some(pair) => (pair, Created::Existing),
         None if ci => return Err(ToolError::CiNeedsKey),
         None => store
             .load_or_create_key_pair(KEY_FILE_NAME, profile)
@@ -694,6 +810,58 @@ fn laptop_key(
     }
     Ok(SelectedKey {
         pair,
+        source: KeySource::LaptopKey { path, created },
+    })
+}
+
+/// Loads the Laptop_Key's metadata and confirms its durability using a single
+/// verified directory handle on Unix, or creates a new key with `profile` if
+/// none exists and `ci` is false.
+fn laptop_key_metadata(
+    profile: Profile,
+    ci: bool,
+    env: impl Fn(&str) -> Option<OsString>,
+    mode: OutputMode,
+) -> Result<SelectedKeyMetadata, ToolError> {
+    let store = locate_store(env, mode)?;
+    let path = store.path(KEY_FILE_NAME);
+    if let Some((key_id, alg)) = load_existing_laptop_key_metadata(&store, KEY_FILE_NAME)
+        .map_err(|e| store_error(e, &path, mode))?
+    {
+        return Ok(SelectedKeyMetadata {
+            key_id,
+            alg,
+            backend: SignerBackendKind::Software,
+            source: KeySource::LaptopKey {
+                path,
+                created: false,
+            },
+        });
+    }
+    if ci {
+        return Err(ToolError::CiNeedsKey);
+    }
+    let (pair, created) = store
+        .load_or_create_key_pair(KEY_FILE_NAME, profile)
+        .map_err(|e| store_error(e, &path, mode))?;
+    let created = created == Created::New;
+    if created && !mode.is_json() {
+        errln!(
+            "Created a laptop signing key {} ({})\n  in {}\n\
+             Publish this Key_ID, for example in your README, so others can verify \
+             your files.",
+            hex::encode(pair.key_id().as_bytes()),
+            profile_label(&pair),
+            path.display()
+        );
+        if let Some(note) = interim_key_note(pair.alg()) {
+            errln!("{note}");
+        }
+    }
+    Ok(SelectedKeyMetadata {
+        key_id: pair.key_id(),
+        alg: pair.alg(),
+        backend: SignerBackendKind::Software,
         source: KeySource::LaptopKey { path, created },
     })
 }
@@ -747,20 +915,44 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
 }
 
 #[cfg(not(all(test, unix)))]
-fn confirm_key_durability(
+fn load_existing_laptop_key_metadata(
     store: &KeyStore,
     entry: &str,
-    key_id: KeyId,
-) -> Result<(), KeyStoreError> {
-    store.confirm_durability_for(entry, key_id)
+) -> Result<Option<(KeyId, SigAlgorithm)>, KeyStoreError> {
+    store.load_metadata_confirmed(entry)
 }
 
 #[cfg(all(test, unix))]
-fn confirm_key_durability(
+fn load_existing_laptop_key_metadata(
     store: &KeyStore,
     entry: &str,
-    key_id: KeyId,
-) -> Result<(), KeyStoreError> {
+) -> Result<Option<(KeyId, SigAlgorithm)>, KeyStoreError> {
+    if tests::take_confirm_durability_fault(store.dir()) {
+        if store.load_metadata(entry)?.is_some() {
+            return Err(KeyStoreError::PublicationUncertain {
+                entry: entry.to_owned(),
+                dir: store.dir().to_path_buf(),
+                source: io::Error::other("injected directory flush failure"),
+            });
+        }
+        return Ok(None);
+    }
+    store.load_metadata_confirmed(entry)
+}
+
+#[cfg(not(all(test, unix)))]
+fn load_confirmed_laptop_key(
+    store: &KeyStore,
+    entry: &str,
+) -> Result<Option<KeyPair>, KeyStoreError> {
+    store.load_confirmed_key_pair(entry)
+}
+
+#[cfg(all(test, unix))]
+fn load_confirmed_laptop_key(
+    store: &KeyStore,
+    entry: &str,
+) -> Result<Option<KeyPair>, KeyStoreError> {
     if tests::take_confirm_durability_fault(store.dir()) {
         return Err(KeyStoreError::PublicationUncertain {
             entry: entry.to_owned(),
@@ -768,131 +960,8 @@ fn confirm_key_durability(
             source: io::Error::other("injected directory flush failure"),
         });
     }
-    store.confirm_durability_for(entry, key_id)
+    store.load_confirmed_key_pair(entry)
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::fs;
-
-    thread_local! {
-        static CONFIRM_FAULTS: RefCell<VecDeque<PathBuf>> = const { RefCell::new(VecDeque::new()) };
-    }
-
-    fn fail_next_confirm_durability(dir: impl Into<PathBuf>) {
-        CONFIRM_FAULTS.with(|faults| faults.borrow_mut().push_back(dir.into()));
-    }
-
-    pub(super) fn take_confirm_durability_fault(dir: &Path) -> bool {
-        CONFIRM_FAULTS.with(|faults| {
-            let mut faults = faults.borrow_mut();
-            let Some(index) = faults.iter().position(|target| target == dir) else {
-                return false;
-            };
-            faults.remove(index);
-            true
-        })
-    }
-
-    /// Loading an unconfirmed existing Laptop_Key for signing repeats the
-    /// durability barrier: a key left visible by an uncertain publication must
-    /// not be used as if it were already durable. Once confirmed, the
-    /// durability marker is written so subsequent loads skip repeated directory
-    /// flushes.
-    #[test]
-    fn an_existing_laptop_key_is_confirmed_before_use() {
-        let dir =
-            std::env::temp_dir().join(format!("pqvcs-sign-key-confirm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        // Remove the confirmation marker to simulate an unconfirmed key left
-        // visible by an uncertain publication.
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        fs::remove_file(&marker_path).unwrap();
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        fail_next_confirm_durability(&dir);
-
-        let err = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap_err();
-        assert!(
-            matches!(err, ToolError::PublicationUncertain { ref path, .. } if path == &store.path(KEY_FILE_NAME)),
-            "{err:?}"
-        );
-        assert!(!marker_path.exists());
-
-        let selected = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap();
-        assert_eq!(selected.pair.key_id(), created.key_id());
-        assert!(marker_path.is_file());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn an_existing_laptop_key_with_stale_marker_reconfirms_with_loaded_key_id() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "pqvcs-sign-key-confirm-stale-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        let stale = "pqvcs-keystore-durable-v1\n\
-            0000000000000000000000000000000000000000000000000000000000000000\n";
-        fs::write(&marker_path, stale).unwrap();
-        fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600)).unwrap();
-
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        let selected = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap();
-        assert_eq!(selected.pair.key_id(), created.key_id());
-        let updated = fs::read_to_string(&marker_path).unwrap();
-        assert!(
-            updated.contains(&hex::encode(created.key_id().as_bytes())),
-            "expected updated marker for loaded KeyId, got: {updated:?}"
-        );
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn metadata_selection_skips_durability_and_never_creates_laptop_key() {
-        let dir = std::env::temp_dir().join(format!(
-            "pqvcs-sign-key-meta-readonly-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        let err =
-            select_existing_key_metadata_with_env_and_mode(None, None, env, OutputMode::Quiet)
-                .unwrap_err();
-        assert!(matches!(err, ToolError::KeyStore { .. }), "{err:?}");
-        assert!(!dir.exists());
-
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        fs::remove_file(&marker_path).unwrap();
-        fail_next_confirm_durability(&dir);
-        let (key_id, alg) = select_existing_key_metadata_with_env_and_mode(
-            None,
-            Some(Profile::Strict),
-            env,
-            OutputMode::Quiet,
-        )
-        .unwrap();
-        assert_eq!(key_id, created.key_id());
-        assert_eq!(alg.profile(), Profile::Strict);
-        assert!(!marker_path.exists());
-        assert!(take_confirm_durability_fault(&dir));
-        fs::remove_dir_all(&dir).unwrap();
-    }
-}
+mod tests;

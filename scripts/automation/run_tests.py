@@ -126,6 +126,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_worker",
         "test_githooks_zero_diff",
         "test_naming_guard",
+        "test_worker_overlap",
     ),
     "scripts/ci-scope.sh": (
         *CI_SCOPE_MODULES,
@@ -142,6 +143,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "Dockerfile": ("test_ci_runner",),
     "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks_launcher_env"),
     "scripts/check.sh": (
+        "test_check_archive_bin_allowlist",
         "test_check_debuginfo",
         "test_check_static_workers",
         "test_ci_scope_push_doctest",
@@ -149,8 +151,10 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_gha_sccache_and_scoped_caches",
         "test_githooks_worker",
         "test_sparse_registry_config",
+        "test_worker_overlap",
     ),
     "scripts/check.ps1": (
+        "test_check_archive_bin_allowlist",
         "test_check_debuginfo",
         "test_check_ps1",
         "test_check_static_workers",
@@ -161,10 +165,16 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/generate-firewall-graph.py": ("test_generate_firewall_graph",),
     ".config/linux-shard-weights.json": ("test_ci_scope",),
     ".config/windows-shard-weights.json": ("test_check_ps1", "test_windows_shard_weights"),
+    ".config/nextest-archive-bins.txt": (
+        "test_check_archive_bin_allowlist",
+        "test_check_debuginfo",
+        "test_check_static_workers",
+    ),
     "scripts/update-windows-shard-weights.py": ("test_windows_shard_weights",),
     "scripts/check-action-pins.py": ("test_check_action_pins", "test_githooks_guards"),
     "scripts/check-cli-docs-coverage.py": ("test_cli_docs_coverage",),
     "scripts/check-cli-mldsa-cfg.py": ("test_check_cli_mldsa_cfg",),
+    "scripts/check-archive-bin-allowlist.py": ("test_check_archive_bin_allowlist",),
     "scripts/check-file-size-ratchet.py": ("test_file_size_ratchet",),
     "scripts/file-size-ratchet-baseline.json": ("test_file_size_ratchet",),
     "scripts/check-visibility-ratchet.py": ("test_visibility_ratchet",),
@@ -230,13 +240,21 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_pre_commit",
         "test_githooks_pre_push",
     ),
-    "scripts/automation/githooks_parallel_test.py": ("test_githooks_pre_commit",),
+    "scripts/automation/githooks_parallel_test.py": (
+        "test_githooks_pre_commit",
+        "test_githooks_pre_push",
+    ),
     "scripts/automation/githooks_rustfmt_test.py": ("test_githooks_pre_commit",),
     "scripts/automation/githooks_test_support.py": (
         *GITHOOKS_MODULES,
         "test_githooks_zero_diff",
         "test_docs_static_scope",
         "test_run_tests",
+        "test_worker_overlap",
+    ),
+    "scripts/automation/workflow_cache_keys_support.py": (
+        "test_ci_scope_workflow_contracts",
+        "test_workflow_cache_keys",
     ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
@@ -251,6 +269,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_privacy_guard",
         "test_prune_gha_target_caches",
         "test_required_checks",
+        "test_worker_overlap",
         "test_workflow_concurrency",
     ),
 }
