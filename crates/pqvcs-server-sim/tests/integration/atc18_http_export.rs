@@ -1,4 +1,4 @@
-use crate::common::{b, list};
+use pqvcs_server_sim_test_support::{b, list};
 // Feature: m4-server-core, Property AT-C18: a free HTTP proof export is authorized and scoped before existence probing, while the free offline export remains host-independent.
 
 use pqvcs_server_error::error::StorageFailure;
@@ -94,7 +94,9 @@ fn request_for(body: &[u8], ctx: Ctx) -> HttpRequest {
     }
 }
 
-use crate::common::operations::{http_export_ctx as ctx, http_export_scope as scope};
+use pqvcs_server_sim_test_support::operations::{
+    http_export_ctx as ctx, http_export_scope as scope,
+};
 
 fn bundle_input<'a>(
     manifest: &'a [u8],
@@ -535,7 +537,10 @@ impl OfflineBundleExportSpool for MemorySpool {
     }
 
     fn publish_no_replace(&mut self) -> Result<PublishReceipt, StorageFailure> {
-        crate::common::storage::publish_no_replace_mem(&self.staged, &mut self.published)
+        pqvcs_server_sim_test_support::storage::publish_no_replace_mem(
+            &self.staged,
+            &mut self.published,
+        )
     }
 
     fn sync_parent(&mut self) -> Result<(), StorageFailure> {
