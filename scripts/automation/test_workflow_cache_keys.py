@@ -14,12 +14,18 @@ CANONICAL_RUST_CACHE_SHARED_KEY = (
     "cargo-registry-${{ runner.os }}-${{ runner.arch }}-"
     "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}"
 )
+CANONICAL_PACKED_REGISTRY_CACHE_KEY = (
+    "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+    "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}"
+)
+CANONICAL_PACKED_REGISTRY_RESTORE_KEYS = (
+    "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+    "${{ hashFiles('rust-toolchain.toml') }}-\n"
+    "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+)
 CARGO_REGISTRY_CACHE_ACTION = "./actions/cargo-registry-cache"
 CARGO_REGISTRY_CACHE_ACTION_FILE = "actions/cargo-registry-cache/action.yml"
-ALLOWED_DIRECT_RUST_CACHE_FILES = (
-    CARGO_REGISTRY_CACHE_ACTION_FILE,
-    ".github/workflows/codeql.yml",
-)
+ALLOWED_DIRECT_RUST_CACHE_FILES: tuple[str, ...] = ()
 EXPECTED_ACTIONS_CACHE_SHA = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 EXPECTED_ACTIONS_CACHE_VERSION = "v6.1.0"
 
@@ -293,7 +299,7 @@ def validate_cache_steps(rel_path: str, text: str) -> list[str]:
 
 
 def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
-    """Verify actions/cargo-registry-cache/action.yml and all 10 consumer call sites."""
+    """Verify actions/cargo-registry-cache/action.yml and all consumer call sites."""
     action_path = ROOT / "actions" / "cargo-registry-cache" / "action.yml"
     action_text = action_path.read_text(encoding="utf-8")
 
@@ -302,12 +308,35 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
         action_text,
         r"(?ms)^inputs:\n\s+save:\n(?:.*\n)*?\s+required:\s*false\n\s+default:\s*[\"']false[\"']",
     )
-    test_case.assertIn("if: runner.environment == 'github-hosted'", action_text)
-    test_case.assertRegex(action_text, r"uses:\s*Swatinem/rust-cache@[0-9a-f]{40}\b")
-    test_case.assertIn("cache-targets: false", action_text)
-    test_case.assertIn("add-rust-environment-hash-key: false", action_text)
-    test_case.assertIn(f"shared-key: {CANONICAL_RUST_CACHE_SHARED_KEY}", action_text)
-    test_case.assertIn("save-if: ${{ inputs.save }}", action_text)
+    test_case.assertNotIn("Swatinem/rust-cache", action_text)
+    test_case.assertIn(
+        "if: runner.environment == 'github-hosted' && inputs.save == 'true'",
+        action_text,
+    )
+    test_case.assertIn(
+        "if: runner.environment == 'github-hosted' && inputs.save != 'true'",
+        action_text,
+    )
+
+    action_steps = extract_steps(action_text)
+    test_case.assertEqual(len(action_steps), 2, "expected save and restore steps in cargo-registry-cache action")
+    expected_uses = {
+        f"actions/cache@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}",
+        f"actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}",
+    }
+    test_case.assertEqual({step.uses_raw for step in action_steps}, expected_uses)
+    for step in action_steps:
+        cache_path = step.with_inputs.get("path", "")
+        test_case.assertIn("~/.cargo/registry/cache", cache_path)
+        test_case.assertIn("~/.cargo/registry/index", cache_path)
+        test_case.assertIn("~/.cargo/git/db", cache_path)
+        test_case.assertNotIn("~/.cargo/registry/src", cache_path)
+        test_case.assertNotIn("~/.cargo/bin", cache_path)
+        test_case.assertEqual(step.with_inputs.get("key"), CANONICAL_PACKED_REGISTRY_CACHE_KEY)
+        test_case.assertEqual(
+            step.with_inputs.get("restore-keys"),
+            CANONICAL_PACKED_REGISTRY_RESTORE_KEYS,
+        )
 
     allowed_direct = set(ALLOWED_DIRECT_RUST_CACHE_FILES)
     shared_action_counts: dict[str, int] = {}
@@ -330,6 +359,7 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
         shared_action_counts,
         {
             ".github/workflows/check.yml": 7,
+            ".github/workflows/codeql.yml": 1,
             ".github/workflows/preview-release.yml": 3,
             ".github/workflows/repro.yml": 1,
             ".github/workflows/nightly.yml": 2,
@@ -420,7 +450,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     actions_cache_steps += 1
             all_violations.extend(validate_cache_steps(rel_path, text))
 
-        self.assertGreaterEqual(rust_cache_steps, 2, "expected Swatinem/rust-cache steps across repo")
+        self.assertEqual(rust_cache_steps, 0, "expected no Swatinem/rust-cache steps across repo")
         self.assertGreaterEqual(
             cargo_registry_cache_steps,
             8,

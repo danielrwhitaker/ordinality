@@ -1,5 +1,5 @@
 name: Cache Cargo registry
-description: Restore and optionally save the canonical Cargo registry and tools cache on GitHub-hosted runners.
+description: Restore and optionally save the canonical packed Cargo registry cache on GitHub-hosted runners.
 
 inputs:
   save:
@@ -10,11 +10,27 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Cache Cargo registry and tools
-      if: runner.environment == 'github-hosted'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - name: Cache packed Cargo registry
+      if: runner.environment == 'github-hosted' && inputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        cache-targets: false
-        add-rust-environment-hash-key: false
-        shared-key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-        save-if: ${{ inputs.save }}
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+          ~/.cargo/git/db
+        key: cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: |
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-
+    - name: Restore packed Cargo registry
+      if: runner.environment == 'github-hosted' && inputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+          ~/.cargo/git/db
+        key: cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: |
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-
