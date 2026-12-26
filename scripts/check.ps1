@@ -2886,14 +2886,10 @@ try {
                     Remove-Item -LiteralPath $evidenceDir -Recurse -Force -ErrorAction SilentlyContinue
                 }
             }
-            if (Test-StepEnabled "DocTests") {
-                Step "cargo test --doc" { Invoke-DocTests }
-            }
+            if (Test-StepEnabled "DocTests") { Step "cargo test --doc" { Invoke-DocTests } }
             Step-TestRun "cargo nextest run (pqvcs-build-firewall provenance)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)' }
         }
-        if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) {
-            Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS }
-        }
+        if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) { Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS } }
     } else {
         Write-Host "==> cargo-nextest not found; falling back to cargo test" -ForegroundColor Yellow
         Step-TestRun "cargo test" { cargo test @cargoWrapperArgs --locked --workspace @featureArgs }
@@ -2905,9 +2901,7 @@ try {
             Step-TestRun "cargo test (pqvcs-build-firewall provenance)" { cargo test @cargoWrapperArgs --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads }
         }
     }
-    if (-not $isCiMode -and (Test-StepEnabled "ConformanceBinary")) {
-        Invoke-BinaryConformanceSuites
-    }
+    if (-not $isCiMode -and (Test-StepEnabled "ConformanceBinary")) { Invoke-BinaryConformanceSuites }
 
     if ($CiBuild) {
         Write-Host "Windows CI build checks passed." -ForegroundColor Green

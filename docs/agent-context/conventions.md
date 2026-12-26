@@ -36,7 +36,7 @@ python3 scripts/check-action-pins.py
 python3 scripts/naming-guard.py --strict-baseline
 python3 scripts/check-no-path-attrs.py
 python3 scripts/check-wildcard-reexports.py
-python3 scripts/check-file-size-ratchet.py --check-slack --slack-tolerance 100
+python3 scripts/check-file-size-ratchet.py --check-slack
 python3 scripts/check-cli-docs-coverage.py
 python3 -m unittest discover -s scripts/automation
 python3 -m unittest scripts/automation/test_ci_runner.py
