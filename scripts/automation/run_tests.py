@@ -124,6 +124,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "Dockerfile": ("test_ci_runner",),
     "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks"),
     "scripts/check.sh": (
+        "test_check_archive_bin_allowlist",
         "test_check_debuginfo",
         "test_check_static_workers",
         "test_ci_scope_push_doctest",
@@ -133,6 +134,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_sparse_registry_config",
     ),
     "scripts/check.ps1": (
+        "test_check_archive_bin_allowlist",
         "test_check_debuginfo",
         "test_check_ps1",
         "test_check_static_workers",
@@ -143,10 +145,16 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/generate-firewall-graph.py": ("test_generate_firewall_graph",),
     ".config/linux-shard-weights.json": ("test_ci_scope",),
     ".config/windows-shard-weights.json": ("test_check_ps1", "test_windows_shard_weights"),
+    ".config/nextest-archive-bins.txt": (
+        "test_check_archive_bin_allowlist",
+        "test_check_debuginfo",
+        "test_check_static_workers",
+    ),
     "scripts/update-windows-shard-weights.py": ("test_windows_shard_weights",),
     "scripts/check-action-pins.py": ("test_check_action_pins", "test_githooks"),
     "scripts/check-cli-docs-coverage.py": ("test_cli_docs_coverage",),
     "scripts/check-cli-mldsa-cfg.py": ("test_check_cli_mldsa_cfg",),
+    "scripts/check-archive-bin-allowlist.py": ("test_check_archive_bin_allowlist",),
     "scripts/check-file-size-ratchet.py": ("test_file_size_ratchet",),
     "scripts/file-size-ratchet-baseline.json": ("test_file_size_ratchet",),
     "scripts/check-visibility-ratchet.py": ("test_visibility_ratchet",),

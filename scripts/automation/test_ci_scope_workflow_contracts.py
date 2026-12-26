@@ -67,7 +67,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_build",
+            "windows_fault_build",
+            "windows_no_default_build",
             "macos",
         ):
             with self.subTest(compile_job=job_name):
@@ -123,7 +124,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                 expected_save_if = (
                     "if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'"
                 )
-                if job_name == "windows_build":
+                if job_name in ("linux_build", "windows_build", "windows_fault_build", "windows_no_default_build"):
                     expected_save_if += " && steps.prune_target_cache.outputs.should_save == 'true'"
                 self.assertEqual(save_if, expected_save_if)
 
@@ -721,7 +722,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_static",
             "windows_e5",
             "windows_pr_core",
-            "windows_secondary_build",
+            "windows_fault_build",
+            "windows_no_default_build",
             "windows_sentry_sidecar",
             "macos",
         )

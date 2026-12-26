@@ -351,7 +351,8 @@ class AwsLcPrefixTest(unittest.TestCase):
             "windows_static",
             "windows_e5",
             "windows_pr_core",
-            "windows_secondary_build",
+            "windows_fault_build",
+            "windows_no_default_build",
         )
         save_jobs = {"linux_build", "windows_static"}
         for job_name in restore_jobs:

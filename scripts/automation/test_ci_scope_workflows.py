@@ -35,8 +35,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         named = [line.strip() for line in invocations if "-ActiveUnitsFile" in line]
         self.assertEqual(
             len(named),
-            5,
-            f"expected five Windows check.ps1 invocations across four compile jobs to pass -ActiveUnitsFile (including doctests in windows_static and E5 in windows_e5), got: {invocations}",
+            6,
+            f"expected six Windows check.ps1 invocations across five compile jobs to pass -ActiveUnitsFile (including doctests in windows_static, E5 in windows_e5, and split FaultTests/NoDefaultTests builds), got: {invocations}",
         )
         for line in named:
             self.assertIn(
@@ -49,7 +49,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_build",
+            "windows_fault_build",
+            "windows_no_default_build",
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
@@ -186,8 +187,10 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_build",
-            "windows_secondary_shard",
+            "windows_fault_build",
+            "windows_fault_shard",
+            "windows_no_default_build",
+            "windows_no_default_shard",
             "windows_shard",
         ):
             with self.subTest(windows_job=job_name):
@@ -349,7 +352,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
 
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows")
         self.assertIn(
-            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_secondary_build, windows_secondary_shard, windows_shard, windows_sentry_sidecar]",
+            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_fault_build, windows_fault_shard, windows_no_default_build, windows_no_default_shard, windows_shard, windows_sentry_sidecar]",
             windows_body,
         )
 

@@ -762,17 +762,15 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         repo = root / "repo"
         bin_dir = root / "bin"
         target_dir = root / "target"
-        (repo / "scripts").mkdir(parents=True)
-        bin_dir.mkdir(parents=True)
-        (target_dir / "debug").mkdir(parents=True)
+        for d in (repo / "scripts", repo / ".config", bin_dir, target_dir / "debug", repo / "scripts" / "experiment-2", repo / "docs" / "m8"):
+            d.mkdir(parents=True, exist_ok=True)
         shutil.copy2(CHECK_SH, repo / "scripts" / "check.sh")
+        shutil.copy2(ROOT / ".config" / "nextest-archive-bins.txt", repo / ".config" / "nextest-archive-bins.txt")
         (repo / "scripts" / "cargo-env.sh").write_text("# stub\n", encoding="utf-8")
         (repo / "scripts" / "onramp-action-test.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         (repo / "scripts" / "onramp-action-test.sh").chmod(0o755)
-        (repo / "scripts" / "experiment-2").mkdir(parents=True)
         (repo / "scripts" / "experiment-2" / "selftest.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         (repo / "scripts" / "experiment-2" / "selftest.sh").chmod(0o755)
-        (repo / "docs" / "m8").mkdir(parents=True)
         (repo / "docs" / "m8" / "test_stub.py").write_text("", encoding="utf-8")
         (target_dir / "debug" / "pqvcs-build-firewall").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
         (target_dir / "debug" / "pqvcs-build-firewall").chmod(0o755)

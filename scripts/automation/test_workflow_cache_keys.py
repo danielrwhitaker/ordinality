@@ -433,7 +433,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"):
+        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_fault_build", "windows_no_default_build"):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -501,15 +501,13 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             windows_build,
         )
         self.assertIn("${{ runner.temp }}/windows-nextest-list.json", windows_build)
-        self.assertIn("id: prune_target_cache", windows_build)
-        self.assertIn(
-            "hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')",
-            windows_build,
-        )
-        self.assertIn(
-            "steps.prune_target_cache.outputs.should_save == 'true'",
-            windows_build,
-        )
+        for guarded_job in ("linux_build", "windows_build", "windows_fault_build", "windows_no_default_build"):
+            body = job_body(guarded_job)
+            self.assertIn("id: prune_target_cache", body)
+            self.assertIn(
+                "steps.prune_target_cache.outputs.should_save == 'true'",
+                body,
+            )
 
         windows_shard = job_body("windows_shard")
         self.assertIn(
@@ -714,7 +712,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"}
+    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_fault_build", "windows_no_default_build"}
     target_cache_jobs = (
         "linux_build",
         "linux_static",
@@ -723,7 +721,8 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_static",
         "windows_e5",
         "windows_pr_core",
-        "windows_secondary_build",
+        "windows_fault_build",
+        "windows_no_default_build",
         "macos",
     )
     for job_name in target_cache_jobs:
@@ -792,7 +791,7 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
         "      - name: Check preinstalled cargo-nextest\n"
     )
-    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_build"):
+    for job_name in ("linux_secondary", "windows_e5", "windows_fault_build", "windows_no_default_build"):
         with test_case.subTest(nextest_restore_job=job_name):
             match = re.search(
                 rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
