@@ -216,19 +216,19 @@ impl OpIndex {
             )
             .into());
         }
-        repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Write)?;
         let path = repo.dir().join("oplog");
+        let (file, _) = repo.open_oplog_verified(true)?;
         let mut index = IndexData::default();
         let alg = repo.config().hash;
         let (log, report, replay_err) =
-            OpLogFile::open_and_stream(&path, |position, payload, op| {
+            OpLogFile::open_from_file_and_stream(&path, file, |position, payload, op| {
                 crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
             return Err(err);
         }
-        let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let log_file_len = report.discarded_tail_offset;
         Ok((
             Self {
                 log,
@@ -244,13 +244,13 @@ impl OpIndex {
     /// Operations [`open`](Self::open) would give, but a torn tail is left in place and reported,
     /// a missing log is [`CliError::Io`], and [`record`] on the result fails without writing.
     pub fn open_read_only(repo: &Repo) -> Result<(Self, ReadReport), CliError> {
-        repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Read)?;
         let path = repo.dir().join("oplog");
+        let (file, metadata) = repo.open_oplog_verified(false)?;
         let mut index = IndexData::default();
         let alg = repo.config().hash;
         let (log, report, replay_err) =
-            OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
+            OpLogFile::open_read_only_from_file_and_stream(&path, file, |position, payload, op| {
                 crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
             })
             .map_err(|e| match e {
@@ -263,7 +263,7 @@ impl OpIndex {
         if let Some(err) = replay_err {
             return Err(err);
         }
-        let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let log_file_len = metadata.len();
         Ok((
             Self {
                 log,

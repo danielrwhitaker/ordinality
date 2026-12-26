@@ -616,9 +616,20 @@ fn save_tail(file: &File, log_path: &Path, offset: u64, len: u64) -> Result<Path
 pub fn open<T>(
     path: &Path,
     rule: TailRule,
-    mut decode: impl FnMut(&[u8]) -> Option<T>,
+    decode: impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<Opened<T>, KernelError> {
     let file = regular_file::open(path, true)?;
+    open_with_file(path, file, rule, decode)
+}
+
+/// Same as [`open`], using an already-opened writable regular [`File`] handle
+/// (for example after the caller has verified ownership on that handle).
+pub(crate) fn open_with_file<T>(
+    path: &Path,
+    file: File,
+    rule: TailRule,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<Opened<T>, KernelError> {
     let (
         Scan {
             frames,
@@ -667,7 +678,18 @@ pub fn read<T>(
     rule: TailRule,
     decode: impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<ReadOnly<T>, KernelError> {
-    let (file, scan, file_len) = scan_file(path, rule, decode)?;
+    let file = regular_file::open(path, false)?;
+    read_with_file(file, rule, decode)
+}
+
+/// Same as [`read`], using an already-opened read-only regular [`File`] handle
+/// (for example after the caller has verified ownership on that handle).
+pub(crate) fn read_with_file<T>(
+    file: File,
+    rule: TailRule,
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Result<ReadOnly<T>, KernelError> {
+    let (scan, file_len) = scan_checked(&file, rule, &mut decode)?;
     if let Some(index) = scan.corruption {
         return Err(KernelError::Corrupt { index });
     }

@@ -250,7 +250,7 @@ classify_paths() {
                     windows_rust=true
                     path_rust=true
                     ;;
-                scripts/check.ps1|scripts/sccache-probe.ps1|.config/windows-shard-weights.json|actions/configure-windows-lld-link/action.yml)
+                scripts/check.ps1|scripts/sccache-probe.ps1|scripts/check-windows-pe-imports.py|scripts/test_check_windows_pe_imports.py|.config/windows-shard-weights.json|actions/configure-windows-lld-link/action.yml)
                     windows_rust=true
                     path_rust=true
                     ;;

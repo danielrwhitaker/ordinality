@@ -371,9 +371,9 @@ impl<'a> Verify<'a> {
         Ok((opened.ops, opened.report, opened.corruption.is_some()))
     }
 
-    /// Step 1 variant that also returns `(corrupt_index, valid_prefix_bytes)`
-    /// when a mid-file oplog corruption boundary was encountered.
+    /// Step 1 variant returning `(corrupt_index, valid_prefix_bytes)` on mid-file corruption.
     fn open_log_with_prefix(&mut self) -> Result<OpenedLog, CliError> {
+        self.repo.verify_oplog_owner()?;
         let path = self.repo.dir().join("oplog");
         match fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() => {}

@@ -92,6 +92,7 @@ pub(crate) fn classify_failure(
 }
 
 fn diagnose_repo(repo: &Repo, local_trust_only: bool) -> Result<RepairDiagnosis, CliError> {
+    repo.verify_oplog_owner()?;
     let oplog_path = repo.dir().join("oplog");
     let oplog_len = match fs::symlink_metadata(&oplog_path) {
         Ok(m) if m.is_file() => m.len(),

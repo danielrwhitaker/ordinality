@@ -118,7 +118,7 @@ fn export(args: &KeyExportArgs, ctx: &RunContext) -> Result<(), CliError> {
     let public_key = match &args.key_id {
         Some(raw_id) => {
             let id = parse_key_id(raw_id)?;
-            let repo = ctx.open_repo(LockMode::Read)?;
+            let repo = ctx.open_repo_without_oplog_check(LockMode::Read)?;
             read_signer(&repo, &id)?.ok_or_else(|| {
                 CliError::Key(format!(
                     "signer key {} not found in repository signers",
@@ -140,7 +140,7 @@ fn export(args: &KeyExportArgs, ctx: &RunContext) -> Result<(), CliError> {
 }
 
 fn load_active_device_public_key(ctx: &RunContext) -> Result<PublicKey, CliError> {
-    let profile = match ctx.open_repo(LockMode::Read) {
+    let profile = match ctx.open_repo_without_oplog_check(LockMode::Read) {
         Ok(repo) => repo.config().profile,
         Err(CliError::NoRepository) => Profile::Default,
         Err(err) => return Err(err),
@@ -163,7 +163,7 @@ struct ListedKey {
 }
 
 fn list(_args: &KeyListArgs, ctx: &RunContext) -> Result<(), CliError> {
-    let repo = match ctx.open_repo(LockMode::Read) {
+    let repo = match ctx.open_repo_without_oplog_check(LockMode::Read) {
         Ok(repo) => Some(repo),
         Err(CliError::NoRepository) => None,
         Err(err) => return Err(err),
@@ -289,7 +289,7 @@ fn label(args: &KeyLabelArgs, ctx: &RunContext) -> Result<(), CliError> {
     let id = parse_key_id(&args.key_id)?;
     validate_label(&args.label)?;
     let scope_name = if args.local {
-        let repo = ctx.open_repo(LockMode::Write)?;
+        let repo = ctx.open_repo_without_oplog_check(LockMode::Write)?;
         let path = local_store_path(&repo);
         let mut store = ScopeStore::load(&path)?;
         store.set_label(id, args.label.clone())?;
@@ -323,9 +323,9 @@ fn trust(args: &KeyTrustArgs, ctx: &RunContext) -> Result<(), CliError> {
     // When given a public key file inside a repository, install it into
     // `.ord/signers/` via `ensure_signer_file`.
     let repo_for_write = if args.local {
-        Some(ctx.open_repo(LockMode::Write)?)
+        Some(ctx.open_repo_without_oplog_check(LockMode::Write)?)
     } else if public_key.is_some() {
-        match ctx.open_repo(LockMode::Write) {
+        match ctx.open_repo_without_oplog_check(LockMode::Write) {
             Ok(repo) => Some(repo),
             Err(CliError::NoRepository) => None,
             Err(err) => return Err(err),
@@ -412,7 +412,7 @@ fn resolve_trust_target(
 fn untrust(args: &KeyUntrustArgs, ctx: &RunContext) -> Result<(), CliError> {
     let id = parse_key_id(&args.key_id)?;
     let scope_name = if args.local {
-        let repo = ctx.open_repo(LockMode::Write)?;
+        let repo = ctx.open_repo_without_oplog_check(LockMode::Write)?;
         let path = local_store_path(&repo);
         let mut store = ScopeStore::load(&path)?;
         store.clear_trust(id, true);

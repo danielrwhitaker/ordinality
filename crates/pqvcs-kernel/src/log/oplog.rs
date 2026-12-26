@@ -215,12 +215,24 @@ impl OpLogFile {
     /// recovery complete without frame-level corruption.
     pub fn open_and_stream<E>(
         path: impl AsRef<Path>,
+        visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<(Self, OpenReport, Option<E>), KernelError> {
+        let path = path.as_ref();
+        let file = regular_file::open(path, true)?;
+        Self::open_from_file_and_stream(path, file, visit)
+    }
+
+    /// Same as [`open_and_stream`](Self::open_and_stream), using an
+    /// already-opened writable regular [`File`] handle for `path`.
+    pub fn open_from_file_and_stream<E>(
+        path: impl AsRef<Path>,
+        file: File,
         mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
     ) -> Result<(Self, OpenReport, Option<E>), KernelError> {
         let path = path.as_ref().to_path_buf();
         let mut position: usize = 0;
         let mut first_err: Option<E> = None;
-        let opened = frames::open(&path, STRICT_TAIL_RULE, |body| {
+        let opened = frames::open_with_file(&path, file, STRICT_TAIL_RULE, |body| {
             let (payload, decoded) =
                 StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body).ok()?;
             if first_err.is_none()
@@ -289,12 +301,24 @@ impl OpLogFile {
     /// or truncated.
     pub fn open_read_only_and_stream<E>(
         path: impl AsRef<Path>,
+        visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<(Self, ReadReport, Option<E>), KernelError> {
+        let path = path.as_ref();
+        let file = regular_file::open(path, false)?;
+        Self::open_read_only_from_file_and_stream(path, file, visit)
+    }
+
+    /// Same as [`open_read_only_and_stream`](Self::open_read_only_and_stream),
+    /// using an already-opened read-only regular [`File`] handle for `path`.
+    pub fn open_read_only_from_file_and_stream<E>(
+        path: impl AsRef<Path>,
+        file: File,
         mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
     ) -> Result<(Self, ReadReport, Option<E>), KernelError> {
         let path = path.as_ref().to_path_buf();
         let mut position: usize = 0;
         let mut first_err: Option<E> = None;
-        let read = frames::read(&path, STRICT_TAIL_RULE, |body| {
+        let read = frames::read_with_file(file, STRICT_TAIL_RULE, |body| {
             let (payload, decoded) =
                 StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body).ok()?;
             if first_err.is_none()

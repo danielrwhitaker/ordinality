@@ -2419,6 +2419,12 @@ jobs:
       - name: Build Windows nextest archive
         shell: pwsh
         run: ./scripts/check.ps1 -CiBuild -ArchiveFile "$env:RUNNER_TEMP\windows-nextest-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\windows-nextest-list.json" -FirewallGraphJson "$env:RUNNER_TEMP\windows-firewall-graph.json" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"
+      - name: Verify Windows PE delay-load imports
+        shell: pwsh
+        run: |
+          cargo build --locked -p pqvcs-cli --bin ord -p pqvcs-sign --bin pqvcs-sign
+          python scripts/check-windows-pe-imports.py --binary target\debug\ord.exe --forbid-eager advapi32.dll --forbid-eager bcrypt.dll --forbid-eager bcryptprimitives.dll --forbid-eager ws2_32.dll --require-delayload bcrypt.dll --require-delayload bcryptprimitives.dll
+          python scripts/check-windows-pe-imports.py --binary target\debug\pqvcs-sign.exe --forbid-eager bcrypt.dll --forbid-eager bcryptprimitives.dll --forbid-eager ws2_32.dll --require-delayload bcrypt.dll --require-delayload bcryptprimitives.dll --require-delayload ws2_32.dll
       - name: Upload Windows nextest archive
         if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -3510,6 +3516,13 @@ jobs:
       - name: Run scripts/check.ps1 (-CiPrCore shard ${{ matrix.shard }}/3)
         shell: pwsh
         run: ./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3
+      - name: Verify Windows PE delay-load imports
+        if: matrix.shard == 1
+        shell: pwsh
+        run: |
+          cargo build --locked -p pqvcs-cli --bin ord -p pqvcs-sign --bin pqvcs-sign
+          python scripts/check-windows-pe-imports.py --binary target\debug\ord.exe --forbid-eager advapi32.dll --forbid-eager bcrypt.dll --forbid-eager bcryptprimitives.dll --forbid-eager ws2_32.dll --require-delayload bcrypt.dll --require-delayload bcryptprimitives.dll
+          python scripts/check-windows-pe-imports.py --binary target\debug\pqvcs-sign.exe --forbid-eager bcrypt.dll --forbid-eager bcryptprimitives.dll --forbid-eager ws2_32.dll --require-delayload bcrypt.dll --require-delayload bcryptprimitives.dll --require-delayload ws2_32.dll
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
