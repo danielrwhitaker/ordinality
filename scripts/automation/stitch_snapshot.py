@@ -6,13 +6,15 @@ Both `ordinality.stitch.snapshot.v1` and `ordinality.cli.v1` are draft preview
 schemas and are not frozen wire formats.
 
 Subcommands:
-    check       Run offline repository invariant, doc-drift, and schema checks
-                (safe for CI; performs no network calls).
-    build       Assemble a snapshot payload from the local checkout, `ord` CLI
-                JSON output, and a supplied SpannerCG status JSON document.
-                Fails fast if the working tree is dirty or `spannercg` data is
-                missing unless explicitly relaxed for local debugging.
-    validate    Validate an existing snapshot JSON file.
+    check          Run offline repository invariant, doc-drift, and schema checks
+                   (safe for CI; performs no network calls).
+    workspace-map  Emit workspace member names, crate paths, and local path
+                   dependencies as JSON offline without invoking cargo/rustup.
+    build          Assemble a snapshot payload from the local checkout, `ord` CLI
+                   JSON output, and a supplied SpannerCG status JSON document.
+                   Fails fast if the working tree is dirty or `spannercg` data is
+                   missing unless explicitly relaxed for local debugging.
+    validate       Validate an existing snapshot JSON file.
 
 Credentials and API tokens are never read from the repository, stored in
 snapshots, or logged by this script.
@@ -37,6 +39,13 @@ try:
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
     tomllib = None  # type: ignore[assignment]
+
+try:
+    from scripts.automation import stitch_workspace_map
+except ModuleNotFoundError:
+    import stitch_workspace_map
+
+WORKSPACE_MAP_SCHEMA = stitch_workspace_map.WORKSPACE_MAP_SCHEMA
 
 SNAPSHOT_SCHEMA = "ordinality.stitch.snapshot.v1"
 CLI_SCHEMA = "ordinality.cli.v1"
@@ -886,14 +895,21 @@ def run_offline_check(repo_root: Path) -> list[str]:
     return errors
 
 
+def build_workspace_map(repo_root: Path) -> dict[str, Any]:
+    """Emit workspace member names, crate paths, and local path dependencies offline."""
+    return stitch_workspace_map.build_workspace_map(repo_root, parse_crates_fn=parse_workspace_crates)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Build and validate Ordinality Stitch context snapshots and check doc drift."
-    )
+    parser = argparse.ArgumentParser(description="Build and validate Ordinality Stitch context snapshots and check doc drift.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     check_cmd = subparsers.add_parser("check", help="Run offline context-doc drift and snapshot contract checks.")
     check_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+
+    ws_map_cmd = subparsers.add_parser("workspace-map", help="Emit workspace member names, crate paths, and local path dependencies as JSON offline.")
+    ws_map_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+    ws_map_cmd.add_argument("--compact", action="store_true", help="Emit compact single-line JSON with no extra whitespace.")
 
     build_cmd = subparsers.add_parser("build", help="Build and validate an ordinality.stitch.snapshot.v1 JSON payload.")
     build_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
@@ -926,6 +942,20 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: {err}", file=sys.stderr)
             return 1
         print("OK: workspace crates, context docs, and snapshot schema checks passed.")
+        return 0
+
+    if args.command == "workspace-map":
+        try:
+            payload = build_workspace_map(args.repo_root.resolve())
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        rendered = (
+            json.dumps(payload, separators=(",", ":"))
+            if args.compact
+            else json.dumps(payload, indent=2)
+        ) + "\n"
+        sys.stdout.write(rendered)
         return 0
 
     if args.command == "build":

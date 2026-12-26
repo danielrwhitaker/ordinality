@@ -6,13 +6,62 @@ and `scripts/check.ps1` run identically without `rg` or third-party dependencies
 
 from __future__ import annotations
 
-import fnmatch
 import json
-import re
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Sequence
+
+try:
+    from scripts.automation.agent_navigation_hygiene_support import (
+        CLAUDE_EDIT_MATCHER_TOKENS,
+        DATA_PAYLOAD_EXTENSIONS,
+        HOOK_COMMAND_KEYS,
+        HYGIENE_SCAN_DIRS,
+        MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
+        MAX_CLAUDE_EDIT_HOOK_TIMEOUT,
+        MAX_CLAUDE_SESSION_START_TIMEOUT,
+        MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
+        MAX_UNIGNORED_DOCS_BYTES,
+        REQUIRED_CLAUDE_LIFECYCLE_HOOKS,
+        SPANNERCG_IGNORE_FILE_RE,
+        TOOL_HOOK_EVENTS,
+        UNSCOPED_MATCHERS,
+        WINDOWS_ONLY_SHELL_TOKENS,
+        find_claude_hook_hygiene_violations,
+        find_large_unignored_data_files,
+        find_missing_spannercg_patterns,
+        find_unscoped_tool_hooks,
+        find_windows_only_hook_commands,
+        is_ignored_by_patterns,
+        parse_esc_spannercg_ignore_file,
+        parse_ignore_patterns,
+    )
+except ModuleNotFoundError:
+    from agent_navigation_hygiene_support import (
+        CLAUDE_EDIT_MATCHER_TOKENS,
+        DATA_PAYLOAD_EXTENSIONS,
+        HOOK_COMMAND_KEYS,
+        HYGIENE_SCAN_DIRS,
+        MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
+        MAX_CLAUDE_EDIT_HOOK_TIMEOUT,
+        MAX_CLAUDE_SESSION_START_TIMEOUT,
+        MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
+        MAX_UNIGNORED_DOCS_BYTES,
+        REQUIRED_CLAUDE_LIFECYCLE_HOOKS,
+        SPANNERCG_IGNORE_FILE_RE,
+        TOOL_HOOK_EVENTS,
+        UNSCOPED_MATCHERS,
+        WINDOWS_ONLY_SHELL_TOKENS,
+        find_claude_hook_hygiene_violations,
+        find_large_unignored_data_files,
+        find_missing_spannercg_patterns,
+        find_unscoped_tool_hooks,
+        find_windows_only_hook_commands,
+        is_ignored_by_patterns,
+        parse_esc_spannercg_ignore_file,
+        parse_ignore_patterns,
+    )
 
 ROOT = Path(__file__).resolve().parents[2]
 COPILOT_HOOKS_PATH = ROOT / ".github" / "hooks" / "entire.json"
@@ -24,9 +73,6 @@ IGNORE_PATH = ROOT / ".ignore"
 SPANNERCG_IGNORE_PATH = ROOT / ".spannercgignore"
 PULUMI_ESC_DEV_PATH = ROOT / "infra" / "pulumi" / "esc" / "ordinality-dev.yaml"
 DOCS_DIR = ROOT / "docs"
-HYGIENE_SCAN_DIRS: tuple[str, ...] = ("docs", "artifacts", "supply-chain")
-DATA_PAYLOAD_EXTENSIONS = frozenset({".json", ".toml"})
-SPANNERCG_IGNORE_FILE_RE = re.compile(r"^\s*SPANNERCG_IGNORE_FILE\s*:\s*(.*?)\s*$")
 AGENTS_MD_PATH = ROOT / "AGENTS.md"
 CLAUDE_MD_PATH = ROOT / "CLAUDE.md"
 ENTIRE_STREAM_GUIDE_PATH = ROOT / ".entire" / "stream-guide.md"
@@ -40,13 +86,6 @@ TRACKED_HOOK_FILES: tuple[tuple[str, Path], ...] = (
     (".cursor/hooks.json", CURSOR_HOOKS_PATH),
 )
 
-TOOL_HOOK_EVENTS = frozenset({"pretooluse", "posttooluse", "preinvocation"})
-UNSCOPED_MATCHERS = frozenset({"", "*", ".*"})
-WINDOWS_ONLY_SHELL_TOKENS = ("cmd.exe", "where.exe", "%systemroot%")
-HOOK_COMMAND_KEYS = ("command", "bash")
-MAX_UNIGNORED_DOCS_BYTES = 200 * 1024
-MAX_UNIGNORED_DATA_PAYLOAD_BYTES = 16 * 1024
-
 REQUIRED_COPILOT_LIFECYCLE_HOOKS = (
     "agentStop",
     "errorOccurred",
@@ -56,17 +95,6 @@ REQUIRED_COPILOT_LIFECYCLE_HOOKS = (
     "subagentStop",
     "userPromptSubmitted",
 )
-
-REQUIRED_CLAUDE_LIFECYCLE_HOOKS = (
-    "SessionStart",
-    "SessionEnd",
-    "Stop",
-    "PostToolUse",
-)
-CLAUDE_EDIT_MATCHER_TOKENS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
-MAX_CLAUDE_EDIT_HOOK_TIMEOUT = 10
-MAX_CLAUDE_SESSION_START_TIMEOUT = 10
-MAX_CLAUDE_COMMAND_HOOK_TIMEOUT = 120
 
 ENTIRE_STREAM_GUIDE_FILES: tuple[tuple[str, Path], ...] = (
     ("AGENTS.md", AGENTS_MD_PATH),
@@ -110,294 +138,52 @@ REQUIRED_IGNORE_ENTRIES = (
 )
 
 
-def _iter_hook_maps(payload: Any) -> list[dict[str, Any]]:
-    maps: list[dict[str, Any]] = []
-    if not isinstance(payload, dict):
-        return maps
-    for key in ("hooks", "entire"):
-        candidate = payload.get(key)
-        if isinstance(candidate, dict):
-            maps.append(candidate)
-    if not maps:
-        maps.append(payload)
-    return maps
+def _extract_markdown_section(text: str, heading: str) -> str:
+    """Return the body lines under an exact `## ...` Markdown heading."""
+    in_section = False
+    collected: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            if in_section:
+                break
+            in_section = stripped == heading
+            continue
+        if in_section:
+            collected.append(line)
+    return "\n".join(collected)
 
 
-def find_unscoped_tool_hooks(payload: dict[str, Any], source: str) -> list[str]:
-    """Return violation messages for any unscoped preToolUse/postToolUse/preInvocation entries."""
+def find_zero_download_orientation_violations(agents_text: str) -> list[str]:
+    """Validate AGENTS.md retains the zero-download orientation rule under `## Hard rules`."""
+    hard_rules = _extract_markdown_section(agents_text, "## Hard rules")
+    if not hard_rules.strip():
+        return ["AGENTS.md: missing '## Hard rules' section"]
+
+    normalized = " ".join(hard_rules.lower().split())
     violations: list[str] = []
-    for hook_map in _iter_hook_maps(payload):
-        for event_name, entries in hook_map.items():
-            if not isinstance(event_name, str) or event_name.lower() not in TOOL_HOOK_EVENTS:
-                continue
-            if not isinstance(entries, list):
-                violations.append(
-                    f"{source}: {event_name!r} must be a list of hook entries, got {type(entries).__name__}"
-                )
-                continue
-            for idx, entry in enumerate(entries):
-                if not isinstance(entry, dict):
-                    violations.append(
-                        f"{source}: {event_name}[{idx}] must be an object with an explicit matcher"
-                    )
-                    continue
-                matcher = entry.get("matcher")
-                if not isinstance(matcher, str) or matcher.strip() in UNSCOPED_MATCHERS:
-                    violations.append(
-                        f"{source}: {event_name}[{idx}] defines an unscoped tool hook "
-                        f"(matcher={matcher!r})"
-                    )
-    return violations
-
-
-def _iter_hook_commands(payload: dict[str, Any]) -> list[tuple[str, str]]:
-    """Return (location, command_text) pairs for all hook commands in payload."""
-    commands: list[tuple[str, str]] = []
-    for hook_map in _iter_hook_maps(payload):
-        for event_name, entries in hook_map.items():
-            if not isinstance(event_name, str) or not isinstance(entries, list):
-                continue
-            for idx, entry in enumerate(entries):
-                if not isinstance(entry, dict):
-                    continue
-                for key in HOOK_COMMAND_KEYS:
-                    value = entry.get(key)
-                    if isinstance(value, str):
-                        commands.append((f"{event_name}[{idx}].{key}", value))
-                nested = entry.get("hooks")
-                if isinstance(nested, list):
-                    for nested_idx, nested_entry in enumerate(nested):
-                        if not isinstance(nested_entry, dict):
-                            continue
-                        for key in HOOK_COMMAND_KEYS:
-                            value = nested_entry.get(key)
-                            if isinstance(value, str):
-                                commands.append(
-                                    (f"{event_name}[{idx}].hooks[{nested_idx}].{key}", value)
-                                )
-    return commands
-
-
-def find_windows_only_hook_commands(payload: dict[str, Any], source: str) -> list[str]:
-    """Return violation messages for any hook commands using Windows-only shell tokens."""
-    violations: list[str] = []
-    for location, command in _iter_hook_commands(payload):
-        lowered = command.lower()
-        matched_tokens = [token for token in WINDOWS_ONLY_SHELL_TOKENS if token in lowered]
-        if matched_tokens:
-            tokens_str = ", ".join(matched_tokens)
-            violations.append(
-                f"{source}: {location} uses Windows-only shell token(s) ({tokens_str}): {command!r}"
-            )
-    return violations
-
-
-def parse_ignore_patterns(text: str) -> list[str]:
-    """Parse non-empty, non-comment patterns from a .ignore file."""
-    patterns: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        patterns.append(line)
-    return patterns
-
-
-def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    """Translate a gitignore/ripgrep glob pattern to an anchored regex."""
-    parts: list[str] = ["^"]
-    idx = 0
-    length = len(pattern)
-    while idx < length:
-        if pattern.startswith("**/", idx):
-            parts.append("(?:.*/)?")
-            idx += 3
-        elif pattern.startswith("**", idx):
-            parts.append(".*")
-            idx += 2
-        elif pattern[idx] == "*":
-            parts.append("[^/]*")
-            idx += 1
-        elif pattern[idx] == "?":
-            parts.append("[^/]")
-            idx += 1
-        else:
-            parts.append(re.escape(pattern[idx]))
-            idx += 1
-    parts.append("$")
-    return re.compile("".join(parts))
-
-
-def _match_single_pattern(rel_path: str, pattern: str) -> bool:
-    normalized_path = rel_path.replace("\\", "/").lstrip("/")
-    pat = pattern.strip().lstrip("/")
-    if not pat:
-        return False
-
-    if pat.endswith("/**"):
-        prefix = pat[:-3].rstrip("/")
-        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
-
-    if pat.endswith("/"):
-        prefix = pat.rstrip("/")
-        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
-
-    if "/" not in pat:
-        basename = normalized_path.rsplit("/", 1)[-1]
-        return fnmatch.fnmatchcase(normalized_path, pat) or fnmatch.fnmatchcase(basename, pat)
-
-    return _glob_to_regex(pat).match(normalized_path) is not None
-
-
-def is_ignored_by_patterns(rel_path: str, patterns: Sequence[str]) -> bool:
-    """Evaluate .ignore patterns in order (gitignore/ripgrep last-match-wins semantics)."""
-    ignored = False
-    for raw_pattern in patterns:
-        negated = raw_pattern.startswith("!")
-        pattern = raw_pattern[1:] if negated else raw_pattern
-        if _match_single_pattern(rel_path, pattern):
-            ignored = not negated
-    return ignored
-
-
-def find_missing_spannercg_patterns(
-    ignore_patterns: Sequence[str],
-    spannercg_patterns: Sequence[str],
-) -> list[str]:
-    """Return patterns from .ignore that are absent from the SpannerCG exclusion file."""
-    spannercg_set = set(spannercg_patterns)
-    return [pattern for pattern in ignore_patterns if pattern not in spannercg_set]
-
-
-def parse_esc_spannercg_ignore_file(esc_text: str) -> str | None:
-    """Extract SPANNERCG_IGNORE_FILE from Pulumi ESC YAML without external dependencies."""
-    for raw_line in esc_text.splitlines():
-        stripped = raw_line.lstrip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        match = SPANNERCG_IGNORE_FILE_RE.match(raw_line)
-        if match:
-            value = match.group(1).strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-                value = value[1:-1].strip()
-            else:
-                value = value.split("#", 1)[0].strip()
-            return value
-    return None
-
-
-def find_large_unignored_data_files(
-    repo_root: Path,
-    patterns: Sequence[str],
-    *,
-    scan_dirs: Sequence[str] = HYGIENE_SCAN_DIRS,
-    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
-    max_data_bytes: int = MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
-) -> list[tuple[str, int]]:
-    """Return sorted (rel_path, size_bytes) for unignored files exceeding size thresholds.
-
-    Files under scan_dirs with .json or .toml extensions are checked against
-    max_data_bytes; all other files are checked against max_bytes.
-    """
-    offenders: list[tuple[str, int]] = []
-    for scan_dir in scan_dirs:
-        root_dir = repo_root / scan_dir
-        if not root_dir.is_dir():
-            continue
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file():
-                continue
-            rel_path = path.relative_to(repo_root).as_posix()
-            if is_ignored_by_patterns(rel_path, patterns):
-                continue
-            size = path.stat().st_size
-            limit = max_data_bytes if path.suffix.lower() in DATA_PAYLOAD_EXTENSIONS else max_bytes
-            if size > limit:
-                offenders.append((rel_path, size))
-    return sorted(offenders)
-
-
-def _is_valid_bounded_timeout(value: Any, max_seconds: int) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and 0 < value <= max_seconds
+    required_snippets = (
+        ("bare `cargo`", "warning against bare `cargo` commands during read-only orientation"),
+        ("rust-toolchain.toml", "reference to pinned toolchain in rust-toolchain.toml"),
+        ("cargo.toml", "zero-download primary path via Cargo.toml"),
+        (
+            "docs/agent-context/architecture.md",
+            "zero-download primary path via docs/agent-context/architecture.md",
+        ),
+        (
+            "scripts/automation/stitch_snapshot.py workspace-map",
+            "offline workspace-map fast path",
+        ),
+        (
+            "rustup_toolchain=stable cargo metadata --no-deps --format-version 1",
+            "optional RUSTUP_TOOLCHAIN=stable cargo metadata fallback",
+        ),
     )
-
-
-def find_claude_hook_hygiene_violations(payload: dict[str, Any], source: str) -> list[str]:
-    """Validate .claude/settings.json edit hooks are async and every command hook is bounded."""
-    violations: list[str] = []
-    hooks_map = payload.get("hooks")
-    if not isinstance(hooks_map, dict):
-        return [f"{source}: top-level 'hooks' must be an object"]
-
-    for event in REQUIRED_CLAUDE_LIFECYCLE_HOOKS:
-        entries = hooks_map.get(event)
-        if not isinstance(entries, list) or not entries:
-            violations.append(f"{source}: missing required lifecycle hook event {event!r}")
-
-    saw_edit_pretool_hook = False
-    for event_name, entries in hooks_map.items():
-        if not isinstance(event_name, str) or not isinstance(entries, list):
-            continue
-        for idx, entry in enumerate(entries):
-            if not isinstance(entry, dict):
-                continue
-            matcher = entry.get("matcher")
-            matcher_tokens = (
-                {tok.strip() for tok in matcher.split("|") if tok.strip()}
-                if isinstance(matcher, str)
-                else set()
+    for snippet, description in required_snippets:
+        if snippet not in normalized:
+            violations.append(
+                f"AGENTS.md (## Hard rules): missing {description} (expected {snippet!r})"
             )
-            is_edit_pretool = event_name == "PreToolUse" and bool(
-                matcher_tokens & CLAUDE_EDIT_MATCHER_TOKENS
-            )
-            nested = entry.get("hooks")
-            hook_items: list[tuple[str, dict[str, Any]]] = []
-            if isinstance(nested, list):
-                for n_idx, nested_entry in enumerate(nested):
-                    if isinstance(nested_entry, dict):
-                        hook_items.append((f"{event_name}[{idx}].hooks[{n_idx}]", nested_entry))
-            elif entry.get("type") == "command" or any(k in entry for k in HOOK_COMMAND_KEYS):
-                hook_items.append((f"{event_name}[{idx}]", entry))
-
-            for loc, hook in hook_items:
-                is_command = hook.get("type") == "command" or any(
-                    isinstance(hook.get(k), str) for k in HOOK_COMMAND_KEYS
-                )
-                if not is_command:
-                    continue
-                timeout = hook.get("timeout")
-                if not _is_valid_bounded_timeout(timeout, MAX_CLAUDE_COMMAND_HOOK_TIMEOUT):
-                    violations.append(
-                        f"{source}: {loc} must set a bounded positive numeric 'timeout' "
-                        f"<= {MAX_CLAUDE_COMMAND_HOOK_TIMEOUT}s (got {timeout!r})"
-                    )
-                if event_name == "SessionStart" and not _is_valid_bounded_timeout(
-                    timeout, MAX_CLAUDE_SESSION_START_TIMEOUT
-                ):
-                    violations.append(
-                        f"{source}: {loc} SessionStart timeout must be <= "
-                        f"{MAX_CLAUDE_SESSION_START_TIMEOUT}s (got {timeout!r})"
-                    )
-                if is_edit_pretool:
-                    saw_edit_pretool_hook = True
-                    if hook.get("async") is not True:
-                        violations.append(
-                            f"{source}: {loc} edit PreToolUse hook must set 'async': true "
-                            f"(got {hook.get('async')!r})"
-                        )
-                    if not _is_valid_bounded_timeout(timeout, MAX_CLAUDE_EDIT_HOOK_TIMEOUT):
-                        violations.append(
-                            f"{source}: {loc} edit PreToolUse timeout must be <= "
-                            f"{MAX_CLAUDE_EDIT_HOOK_TIMEOUT}s (got {timeout!r})"
-                        )
-
-    if not saw_edit_pretool_hook:
-        violations.append(
-            f"{source}: expected a PreToolUse hook matching Edit|Write|MultiEdit|NotebookEdit"
-        )
     return violations
 
 
@@ -991,6 +777,55 @@ class AgentNavigationHygieneTest(unittest.TestCase):
             ),
             [],
         )
+
+    def test_agents_md_retains_zero_download_orientation_rule(self) -> None:
+        violations = find_zero_download_orientation_violations(
+            AGENTS_MD_PATH.read_text(encoding="utf-8")
+        )
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_zero_download_orientation_detector_catches_regressions(self) -> None:
+        valid_agents = (
+            "## Hard rules\n\n"
+            "- **Zero-download orientation:** avoid bare `cargo` during read-only orientation "
+            "because `rust-toolchain.toml` pins a toolchain. Read `Cargo.toml` and "
+            "`docs/agent-context/architecture.md`, run "
+            "`python3 scripts/automation/stitch_snapshot.py workspace-map`, or run "
+            "`RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1`.\n\n"
+            "## Checks & hooks\n"
+        )
+        self.assertEqual(find_zero_download_orientation_violations(valid_agents), [])
+
+        regressions = (
+            ("missing Hard rules heading", "# Agents\nNo hard rules section.\n"),
+            (
+                "missing bare cargo warning",
+                valid_agents.replace("bare `cargo`", "slow commands"),
+            ),
+            (
+                "missing workspace-map fast path",
+                valid_agents.replace("scripts/automation/stitch_snapshot.py workspace-map", "ls crates"),
+            ),
+            (
+                "missing architecture.md reference",
+                valid_agents.replace("docs/agent-context/architecture.md", "README.md"),
+            ),
+            (
+                "missing RUSTUP_TOOLCHAIN=stable fallback",
+                valid_agents.replace(
+                    "RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1",
+                    "cargo metadata",
+                ),
+            ),
+            (
+                "rule moved outside Hard rules",
+                "## Hard rules\n\n- Local hygiene.\n\n## Notes\n\n" + valid_agents.split("\n\n", 1)[1],
+            ),
+        )
+        for label, synthetic_text in regressions:
+            with self.subTest(regression=label):
+                violations = find_zero_download_orientation_violations(synthetic_text)
+                self.assertTrue(violations, f"expected violation for {label}")
 
 
 if __name__ == "__main__":
