@@ -429,6 +429,15 @@ except ImportError:
     tomllib = None
 
 RUSTFMT_CONFIGS = {"rustfmt.toml", ".rustfmt.toml"}
+SUPPORTED_EDITIONS = {"2015", "2018", "2021", "2024"}
+TARGET_TABLES = ("lib", "bin", "example", "test", "bench")
+RISKY_RUSTFMT_KEYS = {
+    "ignore",
+    "skip_children",
+    "disable_all_formatting",
+    "unstable_features",
+    "edition",
+}
 DEFAULT_MAX_CMD_CHARS = 24_000
 
 
@@ -531,40 +540,79 @@ def resolve_worker_count():
     return os.cpu_count() or 1
 
 
-def check_manifest_bytes(raw, is_root, root_ws_edition_2021):
+def validate_rustfmt_config_bytes(raw):
+    if tomllib is None:
+        return False
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    for key, value in data.items():
+        if key in RISKY_RUSTFMT_KEYS:
+            return False
+        if not isinstance(value, (str, int, float, bool)):
+            return False
+    return True
+
+
+def check_manifest_bytes(raw, is_root):
     if tomllib is not None:
         try:
             data = tomllib.loads(raw.decode("utf-8"))
         except Exception:
-            return False, False, root_ws_edition_2021
-        ws_pkg = data.get("workspace", {}).get("package", {})
+            return False, set(), False, None
+        lib = data.get("lib")
+        if isinstance(lib, dict) and "edition" in lib:
+            return False, set(), False, None
+        for target_key in ("bin", "example", "test", "bench"):
+            targets = data.get(target_key)
+            if isinstance(targets, list):
+                for target in targets:
+                    if isinstance(target, dict) and "edition" in target:
+                        return False, set(), False, None
+            elif isinstance(targets, dict) and "edition" in targets:
+                return False, set(), False, None
+
+        editions = set()
+        ws_edition = None
+        ws = data.get("workspace")
+        ws_pkg = ws.get("package") if isinstance(ws, dict) else None
         if isinstance(ws_pkg, dict) and "edition" in ws_pkg:
-            if ws_pkg["edition"] != "2021":
-                return False, False, root_ws_edition_2021
+            ed = ws_pkg["edition"]
+            if not isinstance(ed, str) or ed not in SUPPORTED_EDITIONS:
+                return False, set(), False, None
+            editions.add(ed)
             if is_root:
-                root_ws_edition_2021 = True
+                ws_edition = ed
+
+        inherits_ws = False
         pkg = data.get("package")
         if isinstance(pkg, dict):
             if "edition" not in pkg:
-                return False, False, root_ws_edition_2021
+                return False, set(), False, None
             ed = pkg["edition"]
             if isinstance(ed, str):
-                if ed != "2021":
-                    return False, False, root_ws_edition_2021
+                if ed not in SUPPORTED_EDITIONS:
+                    return False, set(), False, None
+                editions.add(ed)
             elif isinstance(ed, dict) and ed == {"workspace": True}:
-                return True, True, root_ws_edition_2021
+                inherits_ws = True
             else:
-                return False, False, root_ws_edition_2021
-        return True, False, root_ws_edition_2021
+                return False, set(), False, None
+        return True, editions, inherits_ws, ws_edition
 
     try:
         text = raw.decode("utf-8")
     except Exception:
-        return False, False, root_ws_edition_2021
+        return False, set(), False, None
     section = ""
     has_package = False
     pkg_edition_seen = False
     inherits_ws = False
+    editions = set()
+    ws_edition = None
     for raw_line in text.splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if not line:
@@ -574,24 +622,29 @@ def check_manifest_bytes(raw, is_root, root_ws_edition_2021):
             if section == "package":
                 has_package = True
             continue
+        if section in TARGET_TABLES and re.match(r"^edition(\.workspace)?\s*=", line):
+            return False, set(), False, None
         if section == "workspace.package" and re.match(r"^edition\s*=", line):
-            if not re.match(r'^edition\s*=\s*["\']2021["\']$', line):
-                return False, False, root_ws_edition_2021
+            match = re.match(r'^edition\s*=\s*["\'](\d{4})["\']$', line)
+            if not match or match.group(1) not in SUPPORTED_EDITIONS:
+                return False, set(), False, None
+            editions.add(match.group(1))
             if is_root:
-                root_ws_edition_2021 = True
+                ws_edition = match.group(1)
         elif section == "package" and re.match(r"^edition(\.workspace)?\s*=", line):
             pkg_edition_seen = True
-            if re.match(r'^edition\s*=\s*["\']2021["\']$', line):
-                pass
+            match = re.match(r'^edition\s*=\s*["\'](\d{4})["\']$', line)
+            if match and match.group(1) in SUPPORTED_EDITIONS:
+                editions.add(match.group(1))
             elif re.match(r"^edition\.workspace\s*=\s*true$", line) or re.match(
                 r"^edition\s*=\s*\{\s*workspace\s*=\s*true\s*\}$", line
             ):
                 inherits_ws = True
             else:
-                return False, False, root_ws_edition_2021
+                return False, set(), False, None
     if has_package and not pkg_edition_seen:
-        return False, False, root_ws_edition_2021
-    return True, inherits_ws, root_ws_edition_2021
+        return False, set(), False, None
+    return True, editions, inherits_ws, ws_edition
 
 
 def main():
@@ -603,7 +656,7 @@ def main():
             "--raw",
             "-z",
             "--no-renames",
-            "--diff-filter=ACMR",
+            "--diff-filter=ACMRD",
         ],
         capture_output=True,
     )
@@ -624,16 +677,25 @@ def main():
             rel_path = parts[idx + 1].decode("utf-8")
         except UnicodeDecodeError:
             return 2
+        fields = meta.lstrip(":").split()
+        if len(fields) < 5:
+            return 2
+        status = fields[4][:1]
         base = os.path.basename(rel_path)
         if base in RUSTFMT_CONFIGS:
             return 2
+        if status == "D":
+            continue
         if base == "Cargo.toml":
             staged_manifests.add(rel_path)
         if rel_path.endswith(".rs"):
-            fields = meta.lstrip(":").split()
-            if len(fields) < 2 or fields[1] not in ("100644", "100755"):
+            if fields[1] not in ("100644", "100755"):
                 return 2
             staged_rs.append(rel_path)
+
+    if not staged_rs:
+        print("==> [pre-commit] no staged .rs files; skipping rustfmt", flush=True)
+        return 0
 
     ls_res = subprocess.run(
         [
@@ -661,6 +723,7 @@ def main():
         ls_parts.pop()
 
     worktree_manifests = set()
+    root_rustfmt_configs = set()
     for raw_path in ls_parts:
         try:
             rel = raw_path.decode("utf-8")
@@ -671,22 +734,61 @@ def main():
             rel = rel[2:]
         base = os.path.basename(rel)
         if base in RUSTFMT_CONFIGS:
-            return 2
-        if base == "Cargo.toml":
+            if rel != base:
+                return 2
+            root_rustfmt_configs.add(rel)
+        elif base == "Cargo.toml":
             worktree_manifests.add(rel)
 
-    root_ws_edition_2021 = False
+    if len(root_rustfmt_configs) > 1:
+        return 2
+
+    root_rustfmt_cfg = None
+    root_rustfmt_blob = None
+    if len(root_rustfmt_configs) == 1:
+        root_rustfmt_cfg = next(iter(root_rustfmt_configs))
+        stage_res = subprocess.run(
+            ["git", "ls-files", "--stage", "-z", "--", root_rustfmt_cfg],
+            capture_output=True,
+        )
+        if stage_res.returncode != 0:
+            return 2
+        stage_entries = [entry for entry in stage_res.stdout.split(b"\0") if entry]
+        if len(stage_entries) != 1:
+            return 2
+        stage_meta = stage_entries[0].split(b"\t", 1)[0].split()
+        if (
+            len(stage_meta) != 3
+            or stage_meta[0] not in (b"100644", b"100755")
+            or stage_meta[2] != b"0"
+        ):
+            return 2
+        show_cfg = subprocess.run(
+            ["git", "show", f":{root_rustfmt_cfg}"],
+            capture_output=True,
+        )
+        if show_cfg.returncode != 0 or not validate_rustfmt_config_bytes(show_cfg.stdout):
+            return 2
+        root_rustfmt_blob = show_cfg.stdout
+
+    observed_editions = set()
     any_inherits_ws = False
+    root_checked = 0
+    root_ws_editions_present = 0
 
     def inspect_manifest(rel_path, raw):
-        nonlocal root_ws_edition_2021, any_inherits_ws
-        ok, inherits_ws, root_ws_edition_2021 = check_manifest_bytes(
-            raw, rel_path == "Cargo.toml", root_ws_edition_2021
-        )
+        nonlocal any_inherits_ws, root_checked, root_ws_editions_present
+        is_root = rel_path == "Cargo.toml"
+        ok, editions, inherits_ws, ws_edition = check_manifest_bytes(raw, is_root)
         if not ok:
             return False
+        observed_editions.update(editions)
         if inherits_ws:
             any_inherits_ws = True
+        if is_root:
+            root_checked += 1
+            if ws_edition is not None:
+                root_ws_editions_present += 1
         return True
 
     # Check root Cargo.toml first (worktree and staged) so workspace edition is known.
@@ -719,12 +821,15 @@ def main():
         if show_res.returncode != 0 or not inspect_manifest(rel_path, show_res.stdout):
             return 2
 
-    if any_inherits_ws and not root_ws_edition_2021:
+    if any_inherits_ws and (root_checked == 0 or root_ws_editions_present != root_checked):
         return 2
 
-    if not staged_rs:
-        print("==> [pre-commit] no staged .rs files; skipping rustfmt", flush=True)
-        return 0
+    if not worktree_manifests and not staged_manifests:
+        resolved_edition = "2021"
+    elif len(observed_editions) == 1:
+        resolved_edition = next(iter(observed_editions))
+    else:
+        return 2
 
     for rel_path in staged_rs:
         if "\n" in rel_path or "\r" in rel_path:
@@ -771,15 +876,23 @@ def main():
     base_cmd = [
         rustfmt_bin,
         "--edition",
-        "2021",
+        resolved_edition,
         "--check",
         "--config",
         "skip_children=true",
     ]
+    if root_rustfmt_cfg is not None:
+        base_cmd.extend(["--config-path", root_rustfmt_cfg])
     workers = resolve_worker_count()
 
     print("==> [pre-commit] rustfmt --check (staged .rs)", flush=True)
     with tempfile.TemporaryDirectory(prefix="ord-pre-commit-fmt-") as tmp_dir:
+        if root_rustfmt_cfg is not None and root_rustfmt_blob is not None:
+            try:
+                with open(os.path.join(tmp_dir, root_rustfmt_cfg), "wb") as handle:
+                    handle.write(root_rustfmt_blob)
+            except OSError:
+                return 2
         files_with_sizes = []
         for rel_path, blob in extracted:
             dest = os.path.join(tmp_dir, *rel_path.split("/"))
