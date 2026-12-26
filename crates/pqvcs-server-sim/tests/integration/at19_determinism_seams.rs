@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use crate::common::checkpoint;
 use pqvcs_server_foundation::id::SignRequestId;
 use pqvcs_server_foundation::seams::{
     ensure_adapter_profile, AdapterPolicyError, AdapterProfile, Clock, ClockError, Entropy,
@@ -11,6 +10,7 @@ use pqvcs_server_foundation::time::TimeIntervalMs;
 use pqvcs_server_identity::sign::{LogSigner, SignPurpose, VerifiedPackage};
 use pqvcs_server_ops::scheduler::{ScheduledTask, ScheduledTaskKind, Scheduler};
 use pqvcs_server_sim::{SimClock, SimFsFileState, SimSeams, SimTransportRecord};
+use pqvcs_server_sim_test_support::checkpoint;
 
 #[derive(Debug, PartialEq, Eq)]
 struct ScriptOutput {

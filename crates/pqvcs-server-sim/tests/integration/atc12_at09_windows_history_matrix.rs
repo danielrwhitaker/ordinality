@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use pqvcs_server_admission::history_checker::{
@@ -26,35 +26,10 @@ use pqvcs_server_sim::real_process_matrix::{
 };
 use pqvcs_server_sim::{RealFs, SimFs, SimStorageOperation};
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+use pqvcs_server_sim_test_support::RealOsTestDir;
 
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(label: &str) -> Self {
-        let base = env::temp_dir();
-        for _ in 0..100 {
-            let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = base.join(format!(
-                "pqvcs-history-matrix-{label}-{}-{count}",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self { path },
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("create temporary directory: {error}"),
-            }
-        }
-        panic!("unable to allocate temporary directory")
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
+fn history_matrix_dir(label: &str) -> RealOsTestDir {
+    RealOsTestDir::new("pqvcs-history-matrix", label)
 }
 
 fn helper_binary() -> PathBuf {
@@ -120,8 +95,8 @@ fn assert_clean_seed_scan(root: &Path) {
 }
 
 fn preseed_restart_fault_prefix(target_root: &Path) {
-    let seed = TestDir::new("restart-seed");
-    let mut storage = RealFs::new(seed.path.clone());
+    let seed = history_matrix_dir("restart-seed");
+    let mut storage = RealFs::new(seed.path().to_path_buf());
     let mut recorder = RealProcessRecorder::create(
         &mut storage,
         matrix_paths(),
@@ -131,16 +106,16 @@ fn preseed_restart_fault_prefix(target_root: &Path) {
     .expect("create restart seed recorder");
     capture_restart_fault_writer_prefix(&mut recorder, &mut storage)
         .expect("capture restart seed prefix");
-    assert_clean_seed_scan(&seed.path);
+    assert_clean_seed_scan(seed.path());
 
-    let seed_file = seed.path.join("matrix").join("history");
+    let seed_file = seed.path().join("matrix").join("history");
     let dest_dir = target_root.join("matrix");
     fs::create_dir_all(&dest_dir).expect("create seeded matrix directory");
     fs::copy(&seed_file, dest_dir.join("history")).expect("copy seeded matrix history");
     assert_clean_seed_scan(target_root);
 }
 
-use crate::common::storage::read_all;
+use pqvcs_server_sim_test_support::storage::read_all;
 
 fn host_platform() -> MatrixHostPlatform {
     match std::env::consts::OS {
@@ -159,27 +134,27 @@ fn assert_success(output: &Output, label: &str) {
 }
 
 fn execute_case(case: WindowsHistoryMatrixCase) -> WindowsHistoryCaseEvidence {
-    let temp = TestDir::new(case.as_str());
+    let temp = history_matrix_dir(case.as_str());
     let mut processes = 1u64;
     if case == WindowsHistoryMatrixCase::RestartFault {
-        preseed_restart_fault_prefix(&temp.path);
+        preseed_restart_fault_prefix(temp.path());
         let writer = run_helper(
-            &temp.path,
+            temp.path(),
             case,
             "writer",
             Some((3, RealOsWriteStage::OperationReturned)),
             Some(2),
         );
         assert_success(&writer, "restart writer");
-        let recovery = run_helper(&temp.path, case, "recovery", None, None);
+        let recovery = run_helper(temp.path(), case, "recovery", None, None);
         assert_success(&recovery, "restart recovery");
         processes = 2;
     } else {
-        let output = run_helper(&temp.path, case, "complete", None, None);
+        let output = run_helper(temp.path(), case, "complete", None, None);
         assert_success(&output, "complete case");
     }
 
-    let mut storage = RealFs::new(temp.path.clone());
+    let mut storage = RealFs::new(temp.path().to_path_buf());
     let canonical_history =
         read_all(&mut storage, &matrix_paths().history).expect("read canonical matrix history");
     let recorder = RealProcessRecorder::open(&mut storage, matrix_paths())
@@ -206,7 +181,9 @@ fn execute_rows() -> Vec<WindowsHistoryCaseEvidence> {
     let next = AtomicUsize::new(0);
     let results: Vec<Mutex<Option<WindowsHistoryCaseEvidence>>> =
         (0..cases.len()).map(|_| Mutex::new(None)).collect();
-    let worker_count = crate::common::workers().min(cases.len()).max(1);
+    let worker_count = pqvcs_server_sim_test_support::workers()
+        .min(cases.len())
+        .max(1);
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
             scope.spawn(|| loop {

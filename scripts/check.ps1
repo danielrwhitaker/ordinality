@@ -1913,6 +1913,7 @@ try {
 
     $localPreClippyOrderedSteps = [System.Collections.Generic.List[object]]::new()
     $localStaticMetadataPath = $null
+    $localStaticFmtReceiptPath = $null
     if ($hasLocalPreClippyBgSteps) {
         $localWorkspaceRoot = (Get-Location).Path
         $localPreClippyTmpBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
@@ -1932,8 +1933,9 @@ try {
         $localPreClippyExecSpecs = [System.Collections.Generic.List[object]]::new()
         if (Test-StepEnabled "Format") {
             $prefix = Join-Path $localPreClippyTmpDir "fmt"
+            $localStaticFmtReceiptPath = Join-Path $localPreClippyTmpDir "fmt-parity.json"
             $localPreClippyOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix })
-            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 8; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check_fmt.py", "--metadata-path", $localStaticMetadataPath) })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 8; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check_fmt.py", "--metadata-path", $localStaticMetadataPath, "--verify-parity", "--parity-receipt", $localStaticFmtReceiptPath) })
         }
         if ($runLegacyNames) {
             $prefix = Join-Path $localPreClippyTmpDir "legacy_names"
@@ -2104,10 +2106,6 @@ try {
                 $localPreClippyBgExit = $stepExit
             }
         }
-        if ($localPreClippyTmpDir) {
-            Remove-Item -LiteralPath $localPreClippyTmpDir -Recurse -Force -ErrorAction SilentlyContinue
-            $localPreClippyTmpDir = $null
-        }
         if ($localClippyExit -ne 0) {
             exit $localClippyExit
         }
@@ -2200,7 +2198,7 @@ try {
     }
     if (Test-StepEnabled "ArtifactSchemas") {
         if (-not $localStaticPythonPurpose) { $localStaticPythonPurpose = "the artifact JSON Schema validation tests" }
-        $localStaticSteps.Add(@{ Name = "artifact JSON Schema validation"; Key = "artifact_schemas"; Weight = 6; Args = @("-m", "unittest", "scripts/test_artifact_schemas.py") })
+        $localStaticSteps.Add(@{ Name = "artifact JSON Schema validation"; Key = "artifact_schemas"; Weight = 6; Args = @("-m", "unittest", "scripts/test_artifact_schemas.py", "scripts/test_artifact_schemas_batch.py") })
     }
     if (Test-StepEnabled "CheckFmtTests") {
         if (-not $localStaticPythonPurpose) { $localStaticPythonPurpose = "the parallel rustfmt helper unit tests" }
@@ -2236,6 +2234,13 @@ try {
                 }
             )
             $scheduledSpecs = @($orderedSpecs | Sort-Object -Property @{ Expression = { $_.Weight }; Descending = $true })
+            if ($localStaticMetadataPath -and (Test-Path -LiteralPath $localStaticMetadataPath -PathType Leaf)) {
+                $env:ORD_CARGO_METADATA_PATH = $localStaticMetadataPath
+            }
+            if ($localStaticFmtReceiptPath -and (Test-Path -LiteralPath $localStaticFmtReceiptPath -PathType Leaf)) {
+                $env:ORD_FMT_PARITY_RECEIPT = $localStaticFmtReceiptPath
+                Remove-Item Env:ORD_FMT_PARITY_RC_PATH -ErrorAction SilentlyContinue
+            }
             Invoke-ParallelBgSteps (Get-Location).Path $scheduledSpecs (Get-BoundedBgJobLimit)
             $localStaticExit = 0
             foreach ($spec in $orderedSpecs) {

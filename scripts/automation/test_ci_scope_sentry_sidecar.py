@@ -350,6 +350,7 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
             "FULL_CI": "false",
             "WINDOWS_BUILD_RESULT": "skipped",
             "WINDOWS_STATIC_RESULT": "skipped",
+            "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_RESULT": "skipped",
             "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
             "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",

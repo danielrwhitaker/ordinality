@@ -25,17 +25,17 @@ use pqvcs_kernel::git::{GitCommitRecord, GitSyncRecord};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::record::{op_type, LocalOperationRecord, Payload};
 
-use crate::git_common::{git_executable, init_git};
-use crate::reference::undo_run_model::{
-    Conflict as ModelConflict, FileState, OpKind, ResultTree, Side, UndoRunModel,
-};
 use pqvcs_cli_test_support::fixture::{
     copy_dir_linking_objects, disk_files as read_disk_files, tree_in_view as read_tree_in_view,
     DiskSkip,
 };
+use pqvcs_cli_test_support::git::{git_executable, init_git};
 use pqvcs_cli_test_support::git::{
     git_ok, init_default_in_process, ord_command, run_agent_in_process, save_message_in_process,
     undo_run_in_process,
+};
+use pqvcs_cli_test_support::reference::undo_run_model::{
+    Conflict as ModelConflict, FileState, OpKind, ResultTree, Side, UndoRunModel,
 };
 use pqvcs_cli_test_support::{
     binary, checked, inspect_read_only_clean, load, run_ok, OrdHarness, Rng,
