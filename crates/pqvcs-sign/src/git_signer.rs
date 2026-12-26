@@ -21,7 +21,10 @@ use pqvcs_kernel::hash::HashAlgorithm;
 use crate::base64::{decode_standard_whitespace, encode_standard_wrapped};
 use crate::display::{escape, utc_time};
 use crate::error::ToolError;
-use crate::keys::{profile_name, select_signer_with_env_and_mode, ProfileArg, SignerBackendArg};
+use crate::keys::{
+    profile_name, select_existing_signer_key_id_with_env_and_mode, select_signer_with_env_and_mode,
+    ProfileArg, SignerBackendArg,
+};
 use crate::output::OutputMode;
 use crate::revocation::{load_revocation_manifest, RevocationManifest};
 use crate::verify::{load_key_file_public, parse_key_id};
@@ -365,7 +368,7 @@ fn resolve_verify_pins(args: &GitSignerArgs) -> Result<Vec<KeyId>, ToolError> {
     }
     if pins.is_empty() {
         let profile = resolve_profile(args.profile)?;
-        let selected = select_signer_with_env_and_mode(
+        let key_id = select_existing_signer_key_id_with_env_and_mode(
             args.signer_backend,
             args.key_uri.as_deref(),
             args.key_file.as_deref(),
@@ -374,7 +377,7 @@ fn resolve_verify_pins(args: &GitSignerArgs) -> Result<Vec<KeyId>, ToolError> {
             |name| std::env::var_os(name),
             OutputMode::Quiet,
         )?;
-        pins.push(selected.signer.key_id());
+        pins.push(key_id);
     }
     Ok(pins)
 }
