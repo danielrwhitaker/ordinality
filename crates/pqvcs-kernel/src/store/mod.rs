@@ -12,11 +12,14 @@ pub mod memory;
 pub mod pack;
 #[doc(hidden)]
 pub mod pack_cache;
+mod pool;
 
-pub use fs::{CleanupStats, FsStore, FsStoreBatch};
+pub use fs::{CleanupStats, FsStore, FsStoreBatch, PackConsolidationSummary};
 pub use memory::MemoryStore;
-pub use pack::PackSummary;
+pub use pack::{PackFileInfo, PackSummary};
 pub use pack_cache::PackIndexSnapshot;
+#[doc(hidden)]
+pub use pool::BatchWorkerPool;
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,7 +29,7 @@ use crate::hash::{HashAlgorithm, ObjectId};
 use crate::object::check_object;
 
 /// Upper bound on worker threads used by parallel batch operations.
-const MAX_PARALLEL_WORKERS: usize = 16;
+pub(crate) const MAX_PARALLEL_WORKERS: usize = 16;
 
 /// A validated, canonically encoded object paired with its precomputed [`ObjectId`].
 ///
@@ -167,7 +170,7 @@ fn parallel_workers(item_count: usize) -> usize {
 
 /// Minimum number of items before `try_map_parallel` spawns scoped worker
 /// threads instead of running inline on the calling thread.
-const PARALLEL_INLINE_THRESHOLD: usize = 8;
+pub(crate) const PARALLEL_INLINE_THRESHOLD: usize = 8;
 
 /// Applies `f` to every item in `items` across bounded scoped worker threads.
 ///

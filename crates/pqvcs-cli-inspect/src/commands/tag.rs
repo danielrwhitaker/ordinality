@@ -160,8 +160,7 @@ fn set(args: &TagSetArgs, ctx: &RunContext) -> Result<(), CliError> {
     let key_store = crate::keys::device_key_store()?;
     let signer =
         LazySigner::new(&repo, &key_store, SystemClock.now())?.with_notice(ctx.stderr_writer());
-    let (report, mut bridge) =
-        super::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
 
     let view_id = idx
@@ -238,8 +237,7 @@ fn delete(args: &TagDeleteArgs, ctx: &RunContext) -> Result<(), CliError> {
     let key_store = crate::keys::device_key_store()?;
     let signer =
         LazySigner::new(&repo, &key_store, SystemClock.now())?.with_notice(ctx.stderr_writer());
-    let (report, mut bridge) =
-        super::prepare_for_recovery(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare_for_recovery(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
 
     let view_id = idx

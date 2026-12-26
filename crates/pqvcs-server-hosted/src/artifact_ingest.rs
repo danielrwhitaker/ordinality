@@ -7,7 +7,7 @@
 //! and the no-Flog outcome are deterministic sans-I/O decisions here.
 
 use crate::enrollment_pins::EnrollmentRoster;
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::config::{Profile, ProfileSet};
 use pqvcs_server_foundation::rec_codec::{
     check_record_size, put_b, put_u64, Ctx, HashAlg, Reader, RecordError, RecordErrorKind,
@@ -95,19 +95,25 @@ impl IngestErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A hard ingest refusal with exact byte or logical position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct IngestError {
-        /// What failed.
-        pub kind: IngestErrorKind,
-        /// Byte offset in the statement when byte-backed, otherwise zero.
-        pub offset: usize,
-        /// Stable field or predicate name; never input bytes.
-        pub field: &'static str,
-    }
-    format: "{} in {} at byte {}",
+/// A hard ingest refusal with exact byte or logical position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IngestError {
+    /// What failed.
+    pub kind: IngestErrorKind,
+    /// Byte offset in the statement when byte-backed, otherwise zero.
+    pub offset: usize,
+    /// Stable field or predicate name; never input bytes.
+    pub field: &'static str,
 }
+
+impl IngestError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+}
+
+impl_positioned_error!(IngestError, offset, "{} in {} at byte {}");
 
 /// A decoded unchanged `artifactsig/v1` payload.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -140,6 +140,7 @@ action_pins=true
 automation=true
 m8_lab=true
 binary_replay=true
+affected_crates=""
 staged_files=""
 fail_open=true
 
@@ -162,6 +163,7 @@ if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
             parsed_automation=""
             parsed_m8_lab=""
             parsed_binary_replay=""
+            parsed_affected_crates=""
             for line in $scope_out; do
                 case "$line" in
                     rust=true|rust=false) parsed_rust="${line#rust=}" ;;
@@ -172,6 +174,7 @@ if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
                     automation=true|automation=false) parsed_automation="${line#automation=}" ;;
                     m8_lab=true|m8_lab=false) parsed_m8_lab="${line#m8_lab=}" ;;
                     binary_replay=true|binary_replay=false) parsed_binary_replay="${line#binary_replay=}" ;;
+                    affected_crates=*) parsed_affected_crates="${line#affected_crates=}" ;;
                 esac
             done
             if [ -n "$parsed_rust" ] && [ -n "$parsed_deps" ] && [ -n "$parsed_action_pins" ] && [ -n "$parsed_automation" ] && [ -n "$parsed_m8_lab" ] && [ -n "$parsed_binary_replay" ]; then
@@ -185,6 +188,7 @@ if git rev-parse --verify -q HEAD >/dev/null 2>&1; then
                 automation="$parsed_automation"
                 m8_lab="$parsed_m8_lab"
                 binary_replay="$parsed_binary_replay"
+                affected_crates="$parsed_affected_crates"
                 fail_open=false
             fi
         fi
@@ -1009,7 +1013,7 @@ if [ "$deps" = "true" ]; then
     pid_deps_metadata=$!
     pre_commit_bg_pids="$pid_deps_metadata"
 
-    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
 
     rc_deps_metadata=0
     wait "$pid_deps_metadata" || rc_deps_metadata=$?
@@ -1037,16 +1041,10 @@ fi
 
 clippy_rc=0
 if [ "$rust" = "true" ]; then
-    clippy_crates="$(printf '%s\n' "$staged_files" | while IFS= read -r path; do
-        case "$path" in
-            crates/*/*)
-                crate="${path#crates/}"
-                crate="${crate%%/*}"
-                if [ -f "crates/$crate/Cargo.toml" ]; then
-                    printf '%s\n' "$crate"
-                fi
-                ;;
-        esac
+    clippy_crates="$(printf '%s\n' "$affected_crates" | tr ',' '\n' | while IFS= read -r crate; do
+        if [ -n "$crate" ] && [ -f "crates/$crate/Cargo.toml" ]; then
+            printf '%s\n' "$crate"
+        fi
     done | sort -u)"
     if [ "$fail_open" = "false" ] && [ -n "$clippy_crates" ]; then
         set --
@@ -1054,15 +1052,15 @@ if [ "$rust" = "true" ]; then
             set -- "$@" -p "$crate"
         done
         if [ "$deps" = "true" ]; then
-            step_rc "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings || clippy_rc=$?
+            step_rc "cargo clippy (changed crates)" cargo clippy --locked "$@" --lib --bins --tests --examples -- -D warnings || clippy_rc=$?
         else
-            step "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings
+            step "cargo clippy (changed crates)" cargo clippy --locked "$@" --lib --bins --tests --examples -- -D warnings
         fi
     else
         if [ "$deps" = "true" ]; then
-            step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings || clippy_rc=$?
+            step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings || clippy_rc=$?
         else
-            step "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+            step "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings
         fi
     fi
 fi

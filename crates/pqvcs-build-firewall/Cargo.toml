@@ -15,8 +15,11 @@ path = "src/main.rs"
 test = false
 
 [features]
-default = ["provenance"]
+default = []
 provenance = ["dep:aws-lc-rs"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -705,3 +705,68 @@ fn bisect_start_and_reset_refuse_ignored_parent_symlink_traversal() {
         objects_before
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn bisect_run_resolves_work_dir_relative_script_and_aborts_on_128_to_255() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ord = OrdHarness::new("bisect-rel-script");
+    let _ = key_store(&ord);
+    assert_eq!(ord.run(["init", "--no-git"]).status.code(), Some(0));
+
+    let script_dir = ord.work().join("scripts");
+    fs::create_dir_all(&script_dir).unwrap();
+    let script_path = script_dir.join("check.sh");
+    fs::write(
+        &script_path,
+        "#!/bin/sh\nif grep -q BROKEN app.txt; then\n  exit 1\nfi\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut saved_revs = Vec::new();
+    for i in 1..=4 {
+        let body = if i >= 3 {
+            format!("step {i}: BROKEN\n")
+        } else {
+            format!("step {i}: ok\n")
+        };
+        fs::write(ord.work().join("app.txt"), body).unwrap();
+        let save = ord.run(["save", "-m", &format!("commit {i}")]);
+        assert_eq!(save.status.code(), Some(0), "{}", stderr(&save));
+        saved_revs.push(last_saved_rev(&ord));
+    }
+
+    // Run in `--isolated` mode with a relative script path (`scripts/check.sh`)
+    // that must be resolved against `work_dir` (the materialized isolated tree).
+    let start = ord.run([
+        "bisect",
+        "start",
+        "--no-checkout",
+        "--bad",
+        "@",
+        "--good",
+        &saved_revs[0],
+    ]);
+    assert_eq!(start.status.code(), Some(0), "{}", stderr(&start));
+
+    let run = ord.run(["bisect", "run", "--isolated", "--", "scripts/check.sh"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    let out = stdout(&run);
+    assert!(
+        out.contains(&saved_revs[2]),
+        "expected culprit {} in output:\n{out}",
+        saved_revs[2]
+    );
+    assert_eq!(ord.run(["bisect", "reset"]).status.code(), Some(0));
+
+    // Exit code 139 (within 128..=255) must still abort with an accurate message.
+    let start2 = ord.run(["bisect", "start", "--bad", "@", "--good", &saved_revs[0]]);
+    assert_eq!(start2.status.code(), Some(0), "{}", stderr(&start2));
+    let abort = ord.run(["bisect", "run", "--", "/bin/sh", "-c", "exit 139"]);
+    assert_ne!(abort.status.code(), Some(0));
+    let err = stderr(&abort);
+    assert!(err.contains("abort code 139 (128..=255)"), "{err}");
+    assert_eq!(ord.run(["bisect", "reset"]).status.code(), Some(0));
+}
