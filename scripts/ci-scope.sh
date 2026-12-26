@@ -182,7 +182,7 @@ classify_paths() {
                 ;;
         esac
         case "$path" in
-            *.md|docs/*|sidecars/*|crates/pqvcs-cli/src/cli.rs|scripts/test_doc_honesty.py|scripts/check-cli-docs-coverage.py|docs/prototypes/prototype_audit.py)
+            *.md|docs/*|sidecars/*|.github/ISSUE_TEMPLATE/*|crates/pqvcs-cli/src/cli.rs|scripts/test_doc_honesty.py|scripts/check-cli-docs-coverage.py|docs/prototypes/prototype_audit.py)
                 docs_static=true
                 ;;
         esac
@@ -238,13 +238,13 @@ classify_paths() {
                     linux_rust=true
                     path_rust=true
                     ;;
-                scripts/check.sh|scripts/cargo-env.sh|scripts/onramp-action-test.sh)
+                scripts/onramp-action-test.sh)
                     linux_rust=true
                     macos_rust=true
                     macos_specific=true
                     path_rust=true
                     ;;
-                scripts/sccache-probe.sh|.config/linux-shard-weights.json)
+                scripts/check.sh|scripts/cargo-env.sh|scripts/sccache-probe.sh|.config/linux-shard-weights.json)
                     linux_rust=true
                     path_rust=true
                     ;;
@@ -275,6 +275,7 @@ classify_paths() {
             esac
         fi
         case "$path" in
+            sidecars/sentry-telemetry/Cargo.toml|sidecars/sentry-telemetry/Cargo.lock) ;;
             Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|deny.toml|supply-chain/*|crates/pqvcs-build-firewall/*|rust-toolchain.toml|.cargo/*|.github/workflows/check.yml)
                 deps=true
                 path_deps=true
@@ -745,6 +746,62 @@ resolve_main_push_base() {
     return 0
 }
 
+treeless_diff_ready() {
+    local base_sha="$1"
+    local head_sha="$2"
+    local event_name="$3"
+    if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null || ! git cat-file -e "${head_sha}^{commit}" 2>/dev/null; then
+        return 1
+    fi
+    if [[ "$event_name" == "pull_request" ]]; then
+        git merge-base "$base_sha" "$head_sha" >/dev/null 2>&1
+    else
+        git merge-base --is-ancestor "$base_sha" "$head_sha" 2>/dev/null
+    fi
+}
+
+fetch_treeless_diff() {
+    local base_sha="$1"
+    local head_sha="$2"
+    local event_name="$3"
+
+    if ! is_valid_oid "$base_sha" || ! is_valid_oid "$head_sha"; then
+        return 1
+    fi
+    if ! git remote get-url origin >/dev/null 2>&1; then
+        return 1
+    fi
+
+    if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags --filter=blob:none --depth=1 origin "$base_sha" "$head_sha" 2>/dev/null; then
+        return 1
+    fi
+
+    if ! treeless_diff_ready "$base_sha" "$head_sha" "$event_name"; then
+        local deepen
+        for deepen in 64 256 1024; do
+            if [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || true)" != "true" ]]; then
+                break
+            fi
+            if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags --filter=blob:none --deepen="$deepen" origin "$base_sha" "$head_sha" 2>/dev/null; then
+                return 1
+            fi
+            if treeless_diff_ready "$base_sha" "$head_sha" "$event_name"; then
+                break
+            fi
+        done
+    fi
+
+    if ! treeless_diff_ready "$base_sha" "$head_sha" "$event_name"; then
+        return 1
+    fi
+
+    if [[ "$event_name" == "pull_request" ]]; then
+        git diff --name-only --no-renames "${base_sha}...${head_sha}" 2>/dev/null
+    else
+        git diff --name-only --no-renames "${base_sha}..${head_sha}" 2>/dev/null
+    fi
+}
+
 build_json_array() {
     local first=true
     local item
@@ -835,7 +892,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
             if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null && git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
                 if git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" 2>/dev/null; then
                     changed="$(git diff --name-only --no-renames "$BASE_SHA..$HEAD_SHA" 2>/dev/null || true)"
-                else
+                elif [[ "$(git rev-parse --is-shallow-repository 2>/dev/null || true)" != "true" ]]; then
                     can_diff=false
                 fi
             fi
@@ -844,6 +901,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
         # Secondary fallback when local git history cannot resolve BASE_SHA:
         # Ask GitHub for the comparison between the event's exact base and head commits;
         # unlike the pull-request files endpoint, this cannot drift to a newer head on rerun.
+        compare_truncated=false
         if [[ "$can_diff" == true && -z "$changed" ]]; then
             if [[ -n "$repo" ]] && command -v gh >/dev/null 2>&1; then
                 if [[ "${EVENT_NAME:-}" == "push" ]]; then
@@ -853,13 +911,19 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
                 fi
                 if api_rows="$(gh api "repos/${repo}/compare/${BASE_SHA}...${HEAD_SHA}" --jq "$compare_jq" 2>/dev/null)" && [[ -n "$api_rows" ]]; then
                     file_count="$(printf '%s\n' "$api_rows" | grep -c . || true)"
-                    # The compare endpoint truncates its file list at 300 entries. Treat the
-                    # ceiling as unknown rather than risk classifying a partial list.
+                    # The compare endpoint truncates its file list at 300 entries.
+                    # Fall back to an on-demand treeless git fetch when the ceiling is reached.
                     if [[ "$file_count" -gt 0 && "$file_count" -lt 300 ]]; then
                         changed="$(printf '%s\n' "$api_rows" | tr '\t' '\n')"
+                    elif [[ "$file_count" -ge 300 ]]; then
+                        compare_truncated=true
                     fi
                 fi
             fi
+        fi
+
+        if [[ "$can_diff" == true && -z "$changed" && "$compare_truncated" == true ]]; then
+            changed="$(fetch_treeless_diff "$BASE_SHA" "$HEAD_SHA" "${EVENT_NAME:-}" || true)"
         fi
     fi
 
@@ -986,6 +1050,11 @@ if [[ "$mode" == "check" ]]; then
     [[ "$fault" == "true" ]] && linux_lanes+=("FaultInjection")
     linux_secondary_lanes="$(build_json_array "${linux_lanes[@]}")"
 
+    macos_lanes=()
+    [[ "$no_default" == "true" ]] && macos_lanes+=("NoDefaultBackend")
+    [[ "$fault" == "true" ]] && macos_lanes+=("FaultInjection")
+    macos_secondary_lanes="$(build_json_array "${macos_lanes[@]}")"
+
     windows_lanes=()
     [[ "$no_default" == "true" ]] && windows_lanes+=("NoDefaultTests")
     [[ "$fault" == "true" ]] && windows_lanes+=("FaultTests")
@@ -1006,7 +1075,7 @@ if [[ "$mode" == "check" ]]; then
     windows_secondary_build_lanes="$(build_json_array "${windows_build_lanes[@]}")"
     windows_secondary_shards="$(build_json_raw_array "${windows_shard_entries[@]}")"
 
-    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes windows_secondary_build_lanes=$windows_secondary_build_lanes"
+    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes macos_secondary_lanes=$macos_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes windows_secondary_build_lanes=$windows_secondary_build_lanes"
     echo "rust=$gha_rust" >> "$GITHUB_OUTPUT"
     echo "linux_rust=$gha_linux_rust" >> "$GITHUB_OUTPUT"
     echo "windows_rust=$gha_windows_rust" >> "$GITHUB_OUTPUT"
@@ -1031,6 +1100,7 @@ if [[ "$mode" == "check" ]]; then
     echo "e5=$e5" >> "$GITHUB_OUTPUT"
     echo "doctest=$doctest" >> "$GITHUB_OUTPUT"
     echo "linux_secondary_lanes=$linux_secondary_lanes" >> "$GITHUB_OUTPUT"
+    echo "macos_secondary_lanes=$macos_secondary_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_lanes=$windows_secondary_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_build_lanes=$windows_secondary_build_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_shards=$windows_secondary_shards" >> "$GITHUB_OUTPUT"

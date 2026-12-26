@@ -184,7 +184,11 @@ runs:
             | awk '{print $1}'
         )"
         target="$RUNNER_TEMP/ord-verify-proof-target"
-        bin="$target/release-dist/ord"
+        bin_name="ord"
+        if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
+          bin_name="ord.exe"
+        fi
+        bin="$target/release-dist/$bin_name"
         stamp_file="$target/release-dist/ord.cache-stamp"
         build_stamp="${toolchain_hash}:${cargo_lock_hash}:${source_hash}"
         local_bin_hit="false"
@@ -192,6 +196,7 @@ runs:
           local_bin_hit="true"
         fi
         {
+          echo "bin-name=$bin_name"
           echo "toolchain-dir=$toolchain_dir"
           echo "toolchain-installed=$toolchain_installed"
           echo "toolchain-hash=$toolchain_hash"
@@ -206,7 +211,7 @@ runs:
       if: inputs.cache == 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true' && steps.cache_keys.outputs.local-bin-hit != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ runner.temp }}/ord-verify-proof-target/release-dist/ord
+        path: ${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}
         key: ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-${{ steps.cache_keys.outputs.source-hash }}
 
     - name: Restore pinned Rust toolchain cache
@@ -298,7 +303,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       continue-on-error: true
       with:
-        path: ${{ runner.temp }}/ord-verify-proof-target/release-dist/ord
+        path: ${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}
         key: ${{ steps.build_cache.outputs.cache-primary-key }}
 
     - name: Verify proof bundles offline

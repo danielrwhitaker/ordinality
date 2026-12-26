@@ -15,6 +15,13 @@ from pathlib import Path
 from typing import Any, Sequence
 
 try:
+    from scripts.automation.agent_hook_hygiene_test import (
+        AgentHookHygieneMixin,
+        MAX_NON_CLAUDE_HOOK_TIMEOUT,
+        MAX_TOOL_HOOK_TIMEOUT,
+        MISSING_CLI_WARNING_MARKERS,
+        find_hook_hygiene_violations,
+    )
     from scripts.automation.agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
         FORBIDDEN_AGENT_GUIDE_PHRASES,
@@ -34,6 +41,13 @@ try:
         find_windows_only_hook_commands,
     )
 except ModuleNotFoundError:
+    from agent_hook_hygiene_test import (
+        AgentHookHygieneMixin,
+        MAX_NON_CLAUDE_HOOK_TIMEOUT,
+        MAX_TOOL_HOOK_TIMEOUT,
+        MISSING_CLI_WARNING_MARKERS,
+        find_hook_hygiene_violations,
+    )
     from agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
         FORBIDDEN_AGENT_GUIDE_PHRASES,
@@ -288,7 +302,7 @@ def find_large_unignored_docs_dirs(
     )
 
 
-class AgentNavigationHygieneTest(unittest.TestCase):
+class AgentNavigationHygieneTest(AgentHookHygieneMixin, unittest.TestCase):
     def test_tracked_hook_configs_have_no_unscoped_tool_hooks(self) -> None:
         for rel_path, full_path in TRACKED_HOOK_FILES:
             with self.subTest(hook_config=rel_path):

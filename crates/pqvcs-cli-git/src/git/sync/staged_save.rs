@@ -80,9 +80,9 @@ pub(super) fn export_once(
         .and_then(BridgeContextGitExt::take_git_state);
     let initial_state = if interrupted_export { None } else { observed };
     let export_batch = repo.store().batch();
-    let (report, writer) = if let Some(view_id) = idx.current_view() {
+    let (report, writer, reader) = if let Some(view_id) = idx.current_view() {
         let view: View = load(repo, view_id)?;
-        let (report, writer) = super::super::export::stage_export_with_batch(
+        let (report, writer, reader) = super::super::export::stage_export_with_batch(
             repo,
             idx,
             signer,
@@ -94,7 +94,7 @@ pub(super) fn export_once(
             &export_batch,
             &view,
         )?;
-        (report, Some(writer))
+        (report, Some(writer), reader)
     } else {
         let observed = match initial_state {
             Some(state) => state,
@@ -109,6 +109,7 @@ pub(super) fn export_once(
                 commits: Vec::new(),
                 warnings: Vec::new(),
             },
+            None,
             None,
         )
     };
@@ -312,6 +313,7 @@ pub(super) fn export_once(
         &mut marker,
         Some(&marks),
         defer_barrier,
+        reader,
     )?;
     let actual_state =
         if apply_outcome == ApplyRefsOutcome::Atomic && !pending && !interrupted_export {
@@ -368,6 +370,7 @@ pub struct StagedSaveExport {
     mapping: Mapping,
     report: ExportReport,
     writer: Option<LooseWriter>,
+    reader: Option<super::super::objects::CatFile>,
     updates: Vec<RefUpdate>,
     head: Option<HeadState>,
     marks: MarkPlan,
@@ -475,6 +478,7 @@ impl StagedSaveExport {
             &mut self.marker,
             Some(&self.marks),
             self.defer_barrier,
+            self.reader.take(),
         )?;
         let actual_state = if apply_outcome == ApplyRefsOutcome::Atomic && !pending {
             let derived =
@@ -582,7 +586,7 @@ pub fn try_stage_save_export(
     };
     let observed = bridge.take_git_state();
     let desired_head = bridge.take_desired_head();
-    let (report, writer) = super::super::export::stage_export_with_batch(
+    let (report, writer, reader) = super::super::export::stage_export_with_batch(
         repo,
         idx,
         signer,
@@ -693,6 +697,7 @@ pub fn try_stage_save_export(
             mapping,
             report,
             writer: Some(writer),
+            reader,
             updates,
             head,
             marks,
