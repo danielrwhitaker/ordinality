@@ -38,23 +38,23 @@ mod close;
 mod metadata;
 mod policy;
 pub use args::AgentArgs;
+pub(crate) use close::close_dead_runs_verified;
 #[cfg(test)]
 use close::end_run;
 use close::{
     agent_close, delegation_expired, end_unlaunched_run, finalize_after_child_exit,
     resolve_child_exit_after_end,
 };
-pub(crate) use close::{close_dead_runs_verified, AgentCloseArgs};
 use metadata::{
     exit_code_for_metadata, format_list_summary, format_run_status_label, read_run_metadata,
     write_metadata_json, write_metadata_lines, write_run_metadata, RunMetadata,
 };
-pub(crate) use policy::AgentPolicyArgs;
 use policy::{agent_policy, check_args, resolve_agent_policy};
 pub(crate) use pqvcs_cli_engine::commands::agent_scope as scope;
 use scope::{
     build_delegation_patterns, delegation_scope_patterns, write_scope_json, write_scope_lines,
 };
+pub use {close::AgentCloseArgs, policy::AgentPolicyArgs};
 
 use super::file_diff::DEFAULT_CONTEXT_LINES;
 use super::save::paths_for_repo;
@@ -1124,7 +1124,7 @@ fn agent_show(args: &AgentShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         && !diffs.is_empty()
     {
         out.push('\n');
-        render_patches_styled(&mut out, diffs, style);
+        render_patches_styled(&mut out, diffs, style, PatchRenderMode::from_context(ctx));
     }
     let _ = writeln!(
         out,
@@ -1173,7 +1173,7 @@ mod diff;
 pub(crate) use diff::filter_changed_paths;
 use diff::{
     agent_diff, compute_run_diffs, render_patches_styled, render_stat_entries_styled,
-    render_stat_summary_styled, write_diff_files, write_diff_summary,
+    render_stat_summary_styled, write_diff_files, write_diff_summary, PatchRenderMode,
 };
 
 fn style_file_action(action: FileAction, style: crate::term::Style) -> String {
