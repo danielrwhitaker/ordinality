@@ -757,8 +757,13 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         if let Some(diff_filter) = query.diff_filter
             && !selected.is_empty()
         {
-            selected =
-                diff_filter.filter_revisions(self.store, &selected, &mut changes, query.paths)?;
+            selected = diff_filter.filter_revisions(
+                self.store,
+                &selected,
+                &mut changes,
+                query.paths,
+                self.repo.config().case_insensitive,
+            )?;
         }
 
         if selected.is_empty() {
@@ -891,6 +896,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                     &mut changes,
                     &mut tree_cache,
                     query.paths,
+                    self.repo.config().case_insensitive,
                 )?;
             }
             if keep {

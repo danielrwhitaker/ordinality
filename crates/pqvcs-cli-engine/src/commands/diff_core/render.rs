@@ -2,11 +2,10 @@
 //! unified patches with bounded intraline token highlights, word-diff, JSON,
 //! and path filters).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use pqvcs_kernel::history::EntryKind;
-use pqvcs_kernel::KernelError;
 
 use super::{entry_kind_str, DiffChangeKind, FileDiff};
 use crate::commands::log_helpers::format_stat_bar;
@@ -14,8 +13,8 @@ use crate::display::{escape, escape_cow};
 use crate::error::CliError;
 use crate::json::{JsonArray, JsonObject, JsonSink};
 use crate::term::Style;
+use crate::tree_path;
 use crate::wc::myers::collect_matches;
-use crate::wc::portable::fold_key;
 
 /// Maximum column width used to align paths in `--stat` output.
 const MAX_STAT_PATH_WIDTH: usize = 60;
@@ -628,24 +627,7 @@ fn path_matches_prefix(path: &[u8], prefix: &[u8]) -> bool {
     if prefix.is_empty() {
         return true;
     }
-    path == prefix
-        || (path.len() > prefix.len()
-            && path.starts_with(prefix)
-            && path.get(prefix.len()) == Some(&b'/'))
-}
-
-enum PathComponentMatcher {
-    Exact(Vec<u8>),
-    Folded(Vec<u8>),
-}
-
-impl PathComponentMatcher {
-    fn matches(&self, comp: &[u8]) -> bool {
-        match self {
-            Self::Exact(exact) => comp == exact.as_slice(),
-            Self::Folded(key) => fold_key(comp) == *key,
-        }
-    }
+    tree_path::path_matches_prefix(path, prefix, false)
 }
 
 /// Resolves a user-supplied filter path against `changed`, preferring exact
@@ -656,111 +638,7 @@ pub fn resolve_changed_filter(
     filter: &[u8],
     case_insensitive: bool,
 ) -> Result<Option<Vec<u8>>, CliError> {
-    if filter.is_empty() {
-        return Ok(Some(Vec::new()));
-    }
-    if changed.iter().any(|path| path_matches_prefix(path, filter)) {
-        return Ok(Some(filter.to_vec()));
-    }
-    if !case_insensitive {
-        return Ok(None);
-    }
-
-    let wanted = build_changed_matchers(changed, filter);
-    let mut spellings = BTreeSet::new();
-    for path in changed {
-        if let Some(spelling) = folded_changed_prefix(path, &wanted) {
-            spellings.insert(spelling.to_vec());
-        }
-    }
-    match spellings.len() {
-        0 => Ok(None),
-        1 => Ok(spellings.into_iter().next()),
-        _ => Err(CliError::Kernel(KernelError::InvalidParams(
-            "ambiguous path differing only in case; pass the exact spelling",
-        ))),
-    }
-}
-
-fn build_changed_matchers(changed: &BTreeSet<Vec<u8>>, filter: &[u8]) -> Vec<PathComponentMatcher> {
-    let mut out = Vec::new();
-    for comp in filter.split(|&b| b == b'/') {
-        let key = fold_key(comp);
-        let pinned = has_changed_sibling_case_variant(changed, &out, comp, &key);
-        out.push(if pinned {
-            PathComponentMatcher::Exact(comp.to_vec())
-        } else {
-            PathComponentMatcher::Folded(key)
-        });
-    }
-    out
-}
-
-fn has_changed_sibling_case_variant(
-    changed: &BTreeSet<Vec<u8>>,
-    parents: &[PathComponentMatcher],
-    comp: &[u8],
-    key: &[u8],
-) -> bool {
-    let mut seen: BTreeMap<&[u8], (bool, bool)> = BTreeMap::new();
-    for path in changed {
-        let Some((prefix, found)) = changed_component_after(path, parents) else {
-            continue;
-        };
-        let is_exact = found == comp;
-        if !is_exact && fold_key(found).as_slice() != key {
-            continue;
-        }
-        let flags = seen.entry(prefix).or_insert((false, false));
-        if is_exact {
-            flags.0 = true;
-        } else {
-            flags.1 = true;
-        }
-        if flags.0 && flags.1 {
-            return true;
-        }
-    }
-    false
-}
-
-fn changed_component_after<'a>(
-    path: &'a [u8],
-    parents: &[PathComponentMatcher],
-) -> Option<(&'a [u8], &'a [u8])> {
-    let mut start = 0usize;
-    for parent in parents {
-        let rest = path.get(start..)?;
-        let sep = rest.iter().position(|&b| b == b'/')?;
-        let end = start.saturating_add(sep);
-        if !parent.matches(path.get(start..end)?) {
-            return None;
-        }
-        start = end.saturating_add(1);
-    }
-    let rest = path.get(start..)?;
-    let len = rest.iter().position(|&b| b == b'/').unwrap_or(rest.len());
-    let prefix = path.get(..start.saturating_sub(1))?;
-    Some((prefix, rest.get(..len)?))
-}
-
-fn folded_changed_prefix<'a>(path: &'a [u8], wanted: &[PathComponentMatcher]) -> Option<&'a [u8]> {
-    let mut start = 0usize;
-    for (i, want) in wanted.iter().enumerate() {
-        let rest = path.get(start..)?;
-        let sep = rest.iter().position(|&b| b == b'/');
-        let end = start.saturating_add(sep.unwrap_or(rest.len()));
-        let comp = path.get(start..end)?;
-        if !want.matches(comp) {
-            return None;
-        }
-        if i.saturating_add(1) == wanted.len() {
-            return path.get(..end);
-        }
-        sep?;
-        start = end.saturating_add(1);
-    }
-    None
+    tree_path::resolve_path_filter(changed.iter().map(Vec::as_slice), filter, case_insensitive)
 }
 
 #[cfg(test)]
