@@ -92,8 +92,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                 self.assertIn(pr_clause, prep_match.group(1))
                 self.assertIn("--prepare", prep_match.group(1))
                 self.assertIn("CARGO_ACTIVE_UNITS_FILE=", prep_match.group(1))
-                if not job_name.startswith("windows_"):
-                    self.assertIn("--skip-atime-rewind", prep_match.group(1))
+                self.assertIn("--skip-atime-rewind", prep_match.group(1))
                 if job_name.startswith("linux_"):
                     self.assertIn('--active-units-file "${CARGO_ACTIVE_UNITS_FILE:-}"', body)
                 if job_name.startswith("macos_"):
@@ -139,6 +138,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         pr_core_build_prune_body = self._extract_check_workflow_job_body(workflow_text, "windows_pr_core_build")
         for needle in (
             "- name: Prepare target cache pruning",
+            "--prepare --skip-atime-rewind",
             "- name: Prune stale target artifacts",
             "needs.scope.outputs.cache_pruning == 'true'",
             "--dry-run",

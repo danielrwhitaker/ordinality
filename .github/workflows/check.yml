@@ -1733,7 +1733,7 @@ jobs:
             rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
             rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Restore source mtimes from target cache
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
       - name: Prepare bootstrap placeholder for source-build
         id: bootstrap
@@ -2864,7 +2864,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         id: nextest_cache
@@ -3146,7 +3146,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run Windows static checks
         shell: pwsh
@@ -3363,7 +3363,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
@@ -3572,7 +3572,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
@@ -3923,7 +3923,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
@@ -4448,7 +4448,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
