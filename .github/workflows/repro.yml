@@ -36,7 +36,6 @@ on:
       - 'scripts/repro-record.ps1'
       - 'scripts/diff-pe-summary.py'
       - 'actions/setup-rust-toolchain/**'
-      - 'actions/cargo-registry-cache/**'
       - 'actions/compare-repro-records/**'
       - '.github/workflows/repro.yml'
       - 'crates/pqvcs-build-firewall/src/repro.rs'
@@ -76,7 +75,6 @@ on:
       - 'scripts/repro-record.ps1'
       - 'scripts/diff-pe-summary.py'
       - 'actions/setup-rust-toolchain/**'
-      - 'actions/cargo-registry-cache/**'
       - 'actions/compare-repro-records/**'
       - '.github/workflows/repro.yml'
       - 'crates/pqvcs-build-firewall/src/repro.rs'
@@ -141,8 +139,20 @@ jobs:
           fetch-depth: 1
       - name: Setup pinned Rust toolchain
         uses: ./actions/setup-rust-toolchain
-      - name: Restore Cargo registry cache
-        uses: ./actions/cargo-registry-cache
+      - name: Restore packed Cargo registry cache
+        id: cargo_registry_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Cache only packed Cargo registry/index/git directories; windows_static populates on main.
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+          key: cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+            cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-
       - name: Record build
         shell: pwsh
         run: |
