@@ -22,7 +22,7 @@ use crate::real_process_recorder::{
     RealProcessEventKind, RealProcessHistory, RealProcessRequestId, RealProcessWitness,
     ResponseOutcomeClass,
 };
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_governance::request_index::RequestToken;
 use pqvcs_server_identity::encoding::{push_len_prefixed_saturating, push_u64};
@@ -392,21 +392,25 @@ impl WindowsHistoryMatrixErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// Exact matrix refusal with stable field and row position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct WindowsHistoryMatrixError {
-        /// Failure family.
-        pub kind: WindowsHistoryMatrixErrorKind,
-        /// Responsible field.
-        pub field: &'static str,
-        /// Row position or case ordinal, depending on `field`.
-        pub position: usize,
-    }
-    format: "{} at {} position {}",
+/// Exact matrix refusal with stable field and row position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowsHistoryMatrixError {
+    /// Failure family.
+    pub kind: WindowsHistoryMatrixErrorKind,
+    /// Responsible field.
+    pub field: &'static str,
+    /// Row position or case ordinal, depending on `field`.
+    pub position: usize,
 }
 
+impl_positioned_error!(WindowsHistoryMatrixError, position, "{} at {} position {}");
+
 impl WindowsHistoryMatrixError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(
         kind: WindowsHistoryMatrixErrorKind,
         field: &'static str,

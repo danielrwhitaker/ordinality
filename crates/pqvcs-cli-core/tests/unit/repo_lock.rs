@@ -8,8 +8,8 @@ use pqvcs_kernel::hash::HashAlgorithm;
 
 use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::repo::lock::{
-    next_backoff_sleep, read_lock_info, resolve_lock_wait, LockHolderInfo, LOCK_BACKOFF_INITIAL_MS,
-    LOCK_INFO_FILE, LOCK_WAIT,
+    next_backoff_sleep, read_lock_info, resolve_lock_wait, write_lock_info, LockHolderInfo,
+    LOCK_BACKOFF_INITIAL_MS, LOCK_INFO_FILE, LOCK_WAIT,
 };
 use pqvcs_cli_core::repo::{LockMode, Repo, LOCK_WAIT_ENV};
 
@@ -175,7 +175,8 @@ fn open_with_options_records_command_label_and_uses_config_lock_timeout_ms() {
 fn write_lock_records_and_cleans_lock_info_while_readers_leave_it_absent() {
     let dir = TempDir::new();
     let writer = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
-    let lock_info_path = dir.0.join(".ord").join(LOCK_INFO_FILE);
+    let ord_dir = dir.0.join(".ord");
+    let lock_info_path = ord_dir.join(LOCK_INFO_FILE);
     assert!(
         lock_info_path.is_file(),
         "write lock should create .ord/lock.info"
@@ -200,9 +201,45 @@ fn write_lock_records_and_cleans_lock_info_while_readers_leave_it_absent() {
     }
     drop(writer);
     assert!(
-        !lock_info_path.exists(),
-        "dropping write Repo should remove .ord/lock.info"
+        lock_info_path.is_file(),
+        "dropping write Repo should keep .ord/lock.info for in-place reuse"
     );
+    assert_eq!(
+        fs::metadata(&lock_info_path).unwrap().len(),
+        0,
+        "dropping write Repo should truncate .ord/lock.info to zero bytes"
+    );
+    assert_eq!(
+        read_lock_info(&lock_info_path),
+        LockHolderInfo::default(),
+        "truncated .ord/lock.info should yield empty LockHolderInfo"
+    );
+    let temp_files: Vec<_> = fs::read_dir(&ord_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("lock.info.tmp-"))
+        .collect();
+    assert!(
+        temp_files.is_empty(),
+        "in-place lock.info writes must not leave lock.info.tmp-* files: {temp_files:?}"
+    );
+
+    // Overwriting a longer pre-existing file trims trailing bytes in place.
+    fs::write(
+        &lock_info_path,
+        b"pid = 999999\ncommand = a-very-long-stale-command-name\ntimestamp = 1700000000\n",
+    )
+    .unwrap();
+    let short_writer =
+        Repo::open_with_options(&dir.0, LockMode::Write, Some(wait), Some("s")).unwrap();
+    assert_eq!(
+        read_lock_info(&lock_info_path).command.as_deref(),
+        Some("s"),
+        "overwriting lock.info in place should trim stale trailing bytes"
+    );
+    drop(short_writer);
+    assert_eq!(fs::metadata(&lock_info_path).unwrap().len(), 0);
 
     let r1 = Repo::open_with(&dir.0, LockMode::Read, wait).unwrap();
     let err = Repo::open_with(&dir.0, LockMode::Write, wait).unwrap_err();
@@ -220,6 +257,19 @@ fn write_lock_records_and_cleans_lock_info_while_readers_leave_it_absent() {
         other => panic!("expected CliError::Locked without holder metadata, got {other:?}"),
     }
     drop(r1);
+}
+
+#[cfg(unix)]
+#[test]
+fn write_lock_info_refuses_symlink_without_modifying_target() {
+    let dir = TempDir::new();
+    let target = dir.0.join("target.txt");
+    fs::write(&target, b"do-not-overwrite").unwrap();
+    let info_path = dir.0.join(LOCK_INFO_FILE);
+    std::os::unix::fs::symlink(&target, &info_path).unwrap();
+
+    assert!(write_lock_info(&info_path, Some("status")).is_none());
+    assert_eq!(fs::read(&target).unwrap(), b"do-not-overwrite");
 }
 
 #[test]
@@ -249,4 +299,136 @@ fn config_lock_timeout_ms_round_trips_and_validates() {
         pqvcs_cli_core::repo::Config::parse(dup_val.as_bytes()),
         Err(CliError::Config { ref key, .. }) if key == "lock_timeout_ms"
     ));
+}
+
+#[test]
+fn missing_lock_recovers_on_open_and_stays_read_only_on_nonblocking_probe() {
+    let dir = TempDir::new();
+    let repo = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
+    let primary_ord = repo.dir().to_path_buf();
+    let dummy_rev = pqvcs_kernel::hash::ObjectId::of_encoded(HashAlgorithm::Sha384, b"rev");
+    drop(repo);
+
+    // Secondary workspace pointing at primary `.ord`.
+    let ws2 = TempDir::new();
+    let ws2_repo = Repo::init_secondary_workspace(&ws2.0, "ws2", &primary_ord, &dummy_rev).unwrap();
+    drop(ws2_repo);
+
+    for root in [&dir.0, &ws2.0] {
+        let lock_path = root.join(".ord/lock");
+        fs::remove_file(&lock_path).unwrap();
+        assert!(!lock_path.exists());
+
+        // Discovery succeeds when `.ord/lock` is missing.
+        assert_eq!(
+            Repo::discover_dir(root).unwrap().as_deref(),
+            Some(primary_ord.as_path())
+        );
+
+        // Non-blocking read-only probe reports Missing and does NOT create `.ord/lock`.
+        let (_probe_repo, status) = Repo::open_read_only_nonblocking(root).unwrap();
+        assert_eq!(status, pqvcs_cli_core::repo::LockProbeStatus::Missing);
+        assert!(
+            !lock_path.exists(),
+            "open_read_only_nonblocking must not create {}",
+            lock_path.display()
+        );
+
+        // Normal read open recreates `.ord/lock` safely.
+        let opened_read = Repo::open(root, LockMode::Read).unwrap();
+        assert!(lock_path.is_file(), "read open should recreate .ord/lock");
+        drop(opened_read);
+
+        // Delete again and verify normal write open recreates `.ord/lock` safely.
+        fs::remove_file(&lock_path).unwrap();
+        let opened_write = Repo::open(root, LockMode::Write).unwrap();
+        assert!(lock_path.is_file(), "write open should recreate .ord/lock");
+        let holder = opened_write.read_lock_info();
+        assert_eq!(holder.pid, Some(std::process::id()));
+        drop(opened_write);
+    }
+
+    // Verify `Repo::open_dir` also recreates missing `.ord/lock`.
+    let primary_lock = dir.0.join(".ord/lock");
+    fs::remove_file(&primary_lock).unwrap();
+    let opened_dir = Repo::open_dir(&dir.0, &primary_ord, LockMode::Read, None, None).unwrap();
+    assert!(primary_lock.is_file(), "open_dir should recreate .ord/lock");
+    drop(opened_dir);
+}
+
+#[test]
+fn symlink_or_foreign_owned_lock_file_is_still_refused() {
+    let dir = TempDir::new();
+    let repo = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
+    let primary_ord = repo.dir().to_path_buf();
+    let dummy_rev = pqvcs_kernel::hash::ObjectId::of_encoded(HashAlgorithm::Sha384, b"rev");
+    drop(repo);
+
+    let ws2 = TempDir::new();
+    let ws2_repo = Repo::init_secondary_workspace(&ws2.0, "ws2", &primary_ord, &dummy_rev).unwrap();
+    drop(ws2_repo);
+
+    // Foreign-owned `.ord/lock` must be refused by discovery (except primary
+    // workspace on Windows, where `discover_dir` intentionally checks only
+    // `.ord` as verified by `discover_dir_windows_checks_only_repo_dir_and_rejects_foreign_owner`)
+    // and always refused by `open`.
+    for (is_primary, root) in [(true, &dir.0), (false, &ws2.0)] {
+        let lock_path = root.join(".ord").join("lock");
+        let reject_lock = |path: &std::path::Path, _: &pqvcs_cli_core::repo::OwnerCheckSubject| {
+            if path == lock_path {
+                Err(CliError::io(
+                    path,
+                    std::io::Error::new(std::io::ErrorKind::PermissionDenied, "foreign-owned lock"),
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        if cfg!(not(windows)) || !is_primary {
+            assert!(
+                Repo::discover_dir_checked(root, reject_lock).is_err(),
+                "discover_dir must refuse foreign-owned lock at {}",
+                lock_path.display()
+            );
+        }
+        assert!(
+            Repo::open_checked(root, LockMode::Read, None, None, reject_lock).is_err(),
+            "open must refuse foreign-owned lock at {}",
+            lock_path.display()
+        );
+    }
+
+    // Symlinked `.ord/lock` (both live and dangling) must be refused on Unix.
+    #[cfg(unix)]
+    for root in [&dir.0, &ws2.0] {
+        let lock_path = root.join(".ord/lock");
+        let target = root.join("outside-target");
+        fs::write(&target, b"not-a-lock").unwrap();
+        fs::remove_file(&lock_path).unwrap();
+        std::os::unix::fs::symlink(&target, &lock_path).unwrap();
+
+        assert!(
+            Repo::discover_dir(root).is_err(),
+            "discover_dir must refuse symlink lock at {}",
+            lock_path.display()
+        );
+        assert!(
+            Repo::open(root, LockMode::Read).is_err(),
+            "open must refuse symlink lock at {}",
+            lock_path.display()
+        );
+
+        // Dangling symlink must also be refused (never treated as NotFound).
+        fs::remove_file(&target).unwrap();
+        assert!(
+            Repo::discover_dir(root).is_err(),
+            "discover_dir must refuse dangling symlink lock at {}",
+            lock_path.display()
+        );
+        assert!(
+            Repo::open(root, LockMode::Write).is_err(),
+            "open must refuse dangling symlink lock at {}",
+            lock_path.display()
+        );
+    }
 }

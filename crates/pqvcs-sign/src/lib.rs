@@ -25,7 +25,7 @@ pub mod output;
 #[doc(hidden)]
 pub mod base64;
 #[doc(hidden)]
-pub mod cli_dispatch;
+pub mod cli;
 pub mod display;
 pub mod error;
 pub mod git_signer;
@@ -50,8 +50,14 @@ pub mod sign;
 #[doc(hidden)]
 pub mod sign_plan;
 pub mod tlog;
+#[doc(hidden)]
 pub mod verify;
 pub(crate) mod verify_output;
-pub mod version;
+pub(crate) mod version;
 
 pub use error::ToolError;
+
+/// Runs the `pqvcs-sign` CLI binary using process arguments and returns its exit code.
+pub fn run_binary() -> std::process::ExitCode {
+    cli::run_binary()
+}

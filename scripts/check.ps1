@@ -599,6 +599,7 @@ try {
         WildcardReexports = "static"
         PythonImports = "static"
         CliMldsaCfg = "static"
+        ArchiveBinAllowlist = "static"
         FileSizeRatchet = "static"
         VisibilityRatchet = "static"
         WorkspaceManifests = "static"
@@ -630,7 +631,7 @@ try {
     $isCiMode = $CiBuild -or $CiStatic -or $CiDoctests -or $CiPrCore -or $CiLane -ne "" -or $CiShard -ne 0
     function Test-StepEnabled([string]$name) {
         if ($Worker) {
-            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "WorkspaceManifests", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
+            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "ArchiveBinAllowlist", "FileSizeRatchet", "VisibilityRatchet", "WorkspaceManifests", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
         }
         if (-not $isCiMode) {
             if ($Quick -and ($name -eq "WireTables" -or $name -eq "ConformanceStatic" -or $name -eq "ConformanceBinary" -or $name -eq "M8Lab" -or $name -eq "SnapshotTests" -or $name -eq "SnapshotDrift" -or $name -eq "ArtifactSchemas" -or $name -eq "CheckFmtTests")) {
@@ -1922,6 +1923,10 @@ try {
                 $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-cli-mldsa-cfg.py") + $existingArgs) })
 
+                $prefix = Join-Path $staticTmpDir "archive_bin_allowlist"
+                $workerOrderedSteps.Add(@{ Name = "archive binary allowlist"; Prefix = $prefix })
+                $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-archive-bin-allowlist.py") + $existingArgs) })
+
                 $prefix = Join-Path $staticTmpDir "file_size_ratchet"
                 $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 3; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-file-size-ratchet.py", "--check-slack") + $existingArgs) })
@@ -2071,13 +2076,14 @@ try {
     $runWildcardReexports = Test-StepEnabled "WildcardReexports"
     $runPythonImports = Test-StepEnabled "PythonImports"
     $runCliMldsaCfg = Test-StepEnabled "CliMldsaCfg"
+    $runArchiveBinAllowlist = Test-StepEnabled "ArchiveBinAllowlist"
     $runFileSizeRatchet = Test-StepEnabled "FileSizeRatchet"
     $runVisibilityRatchet = Test-StepEnabled "VisibilityRatchet"
     $runWorkspaceManifests = Test-StepEnabled "WorkspaceManifests"
     $runBuildFirewall = Test-StepEnabled "BuildFirewall"
     $runCargoDeny = Test-StepEnabled "CargoDeny"
     $needsLocalSharedMetadata = $runFormat -or $runBuildFirewall -or $runCargoDeny
-    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests -or $runBuildFirewall -or $runCargoDeny
+    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runArchiveBinAllowlist -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests -or $runBuildFirewall -or $runCargoDeny
 
     $localWorkspaceRoot = (Get-Location).Path
     $localPreClippyOrderedSteps = [System.Collections.Generic.List[object]]::new()
@@ -2158,7 +2164,7 @@ try {
         }
 
         $localPreClippyPython = $null
-        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests) {
+        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runArchiveBinAllowlist -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests) {
             $localPreClippyPython = Resolve-PythonCommand "the static Python guard and formatting checks"
         }
 
@@ -2193,6 +2199,11 @@ try {
             $prefix = Join-Path $localPreClippyTmpDir "cli_mldsa_cfg"
             $localPreClippyOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix })
             $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-cli-mldsa-cfg.py") })
+        }
+        if ($runArchiveBinAllowlist) {
+            $prefix = Join-Path $localPreClippyTmpDir "archive_bin_allowlist"
+            $localPreClippyOrderedSteps.Add(@{ Name = "archive binary allowlist"; Prefix = $prefix })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-archive-bin-allowlist.py") })
         }
         if ($runFileSizeRatchet) {
             $prefix = Join-Path $localPreClippyTmpDir "file_size_ratchet"
@@ -2503,11 +2514,25 @@ try {
                 Record-CargoJsonUnits "record active Cargo units (fault injection)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-cli --features fault-injection --test fault_integration }
             }
         } elseif ($CiLane -eq "NoDefaultTests") {
-            Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }
+            Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
                 Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test backend_integration }
             }
         } else {
+            $archiveBinAllowlistPath = ".config/nextest-archive-bins.txt"
+            if (-not (Test-Path -LiteralPath $archiveBinAllowlistPath -PathType Leaf)) {
+                throw "Missing archive binary allowlist: $archiveBinAllowlistPath"
+            }
+            $archiveTargetArgs = @("--lib", "--tests")
+            foreach ($rawBinLine in Get-Content -LiteralPath $archiveBinAllowlistPath) {
+                $binName = ($rawBinLine -replace '#.*$', '').Trim()
+                if ($binName -ne "") {
+                    $archiveTargetArgs += @("--bin", $binName)
+                }
+            }
+            if ($archiveTargetArgs.Count -le 2) {
+                throw "Archive binary allowlist is empty: $archiveBinAllowlistPath"
+            }
             $e5ExcludeArgs = @(
                 "--exclude", "pqvcs-server-admission",
                 "--exclude", "pqvcs-server-concealment",
@@ -2521,14 +2546,14 @@ try {
                 "--exclude", "pqvcs-e5-test-adapter",
                 "--exclude", "pqvcs-feature-qualification-adapter"
             )
-            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs }
+            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
             if ($TestListJson -ne "") {
                 $testListParent = Split-Path -Parent $TestListJson
                 if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
                     New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
                 }
                 Step "cargo nextest list (precomputed windows shard list)" {
-                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs --message-format json | Out-String)
+                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs --message-format json | Out-String)
                     if ($LASTEXITCODE -eq 0) {
                         [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
                     }
@@ -2543,7 +2568,7 @@ try {
                 Step "generate precomputed firewall graph" { & $pythonCommand @genArgs }
             }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @featureArgs }
+                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
             }
         }
     } elseif ($CiStatic) {

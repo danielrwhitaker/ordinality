@@ -147,12 +147,26 @@ pub fn in_progress(git_dir: &Path) -> Result<Option<&'static str>, CliError> {
 pub struct IndexSession {
     recovered: bool,
     in_progress_checked: bool,
+    replacements_may_apply: Option<bool>,
 }
 
 impl IndexSession {
     #[doc(hidden)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_replacements_may_apply(replacements_may_apply: Option<bool>) -> Self {
+        Self {
+            replacements_may_apply,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn replacements_may_apply(&mut self, git: &Git, cfg: &GitConfig) -> bool {
+        *self
+            .replacements_may_apply
+            .get_or_insert_with(|| replacement_refs_may_apply(git, cfg))
     }
 
     pub(crate) fn invalidate_in_progress(&mut self) {
@@ -316,12 +330,14 @@ pub fn reset_to_head_in_session(
     target_tree: Option<&GitId>,
     cat_file: &mut Option<CatFile>,
 ) -> Result<ResetOutcome, CliError> {
-    reset_to_head_in_session_with_barrier(
+    reset_with_session(
         session,
         git,
         cfg,
         target,
         expected,
+        ResetPlan::Fresh,
+        None,
         target_tree,
         false,
         cat_file,
@@ -334,7 +350,7 @@ pub(crate) fn reset_to_head_in_session_with_barrier(
     git: &Git,
     cfg: &GitConfig,
     target: &ResetTarget,
-    expected: &IndexSnapshot,
+    captured: &CapturedIndex,
     target_tree: Option<&GitId>,
     defer_barrier: bool,
     cat_file: &mut Option<CatFile>,
@@ -344,8 +360,9 @@ pub(crate) fn reset_to_head_in_session_with_barrier(
         git,
         cfg,
         target,
-        expected,
+        &captured.snapshot,
         ResetPlan::Fresh,
+        Some(&captured.staged),
         target_tree,
         defer_barrier,
         cat_file,
@@ -379,7 +396,7 @@ pub(crate) fn retry_pending_reset_in_session(
     git: &Git,
     cfg: &GitConfig,
     pending: &PendingReset,
-    expected: &IndexSnapshot,
+    captured: &CapturedIndex,
     target_tree: Option<&GitId>,
     cat_file: &mut Option<CatFile>,
 ) -> Result<ResetOutcome, CliError> {
@@ -388,8 +405,9 @@ pub(crate) fn retry_pending_reset_in_session(
         git,
         cfg,
         &pending.target,
-        expected,
+        &captured.snapshot,
         ResetPlan::Resume(&pending.sparse),
+        Some(&captured.staged),
         target_tree,
         false,
         cat_file,
@@ -623,6 +641,7 @@ pub fn reset_with(
         target,
         expected,
         plan,
+        None,
         target_tree,
         false,
         &mut cat_file,
@@ -637,6 +656,7 @@ fn reset_with_session(
     target: &ResetTarget,
     expected: &IndexSnapshot,
     plan: ResetPlan<'_>,
+    prior_tree: Option<&GitId>,
     target_tree: Option<&GitId>,
     defer_barrier: bool,
     cat_file: &mut Option<CatFile>,
@@ -649,7 +669,7 @@ fn reset_with_session(
         (ResetPlan::Fresh, ResetTarget::Commit(_)) => sparse_paths(git, cfg)?,
         (ResetPlan::Resume(sparse), ResetTarget::Commit(_)) => sparse.to_vec(),
     };
-    let replacements_may_apply = replacement_refs_may_apply(git, cfg);
+    let replacements_may_apply = session.replacements_may_apply(git, cfg);
     let temp = TempIndex::new(git.git_dir());
     let in_process = if sparse.is_empty() && !replacements_may_apply {
         dirc::build_replacement_index(
@@ -657,6 +677,7 @@ fn reset_with_session(
             cfg.object_format,
             target,
             expected,
+            prior_tree,
             target_tree,
             cat_file,
         )
@@ -966,5 +987,8 @@ use state::last_index_state_path;
 pub use state::{cached_index_tree, read_marked, state_path, write_last_index_state, write_marked};
 #[cfg(debug_assertions)]
 #[doc(hidden)]
-pub use state::{read_marked_count, reset_read_marked_count};
+pub use state::{
+    read_marked_count, replacement_ref_probe_count, reset_read_marked_count,
+    reset_replacement_ref_probe_count,
+};
 pub(crate) use state::{replacement_refs_may_apply, replacement_refs_may_apply_without_config};

@@ -843,12 +843,35 @@ ci_archive_exclude_args=(
     --exclude pqvcs-e5-test-adapter
     --exclude pqvcs-feature-qualification-adapter
 )
+ci_archive_bin_allowlist_file=".config/nextest-archive-bins.txt"
+ci_archive_target_args=(--lib --tests)
+
+load_ci_archive_target_args() {
+    ci_archive_target_args=(--lib --tests)
+    if [[ ! -f "$ci_archive_bin_allowlist_file" ]]; then
+        echo "Missing archive binary allowlist: $ci_archive_bin_allowlist_file" >&2
+        exit 1
+    fi
+    local raw_bin_line bin_name
+    while IFS= read -r raw_bin_line || [[ -n "$raw_bin_line" ]]; do
+        bin_name="${raw_bin_line%%#*}"
+        bin_name="${bin_name#"${bin_name%%[![:space:]]*}"}"
+        bin_name="${bin_name%"${bin_name##*[![:space:]]}"}"
+        if [[ -n "$bin_name" ]]; then
+            ci_archive_target_args+=(--bin "$bin_name")
+        fi
+    done < "$ci_archive_bin_allowlist_file"
+    if [[ "${#ci_archive_target_args[@]}" -le 2 ]]; then
+        echo "Archive binary allowlist is empty: $ci_archive_bin_allowlist_file" >&2
+        exit 1
+    fi
+}
 
 generate_precomputed_test_list() {
     local out_path="$1"
     local tmp_path="${out_path}.tmp.$$"
     mkdir -p "$(dirname "$out_path")"
-    if cargo nextest list --locked --workspace "${ci_archive_exclude_args[@]}" ${feature_args[@]+"${feature_args[@]}"} --run-ignored all -E 'default()' --message-format json > "$tmp_path"; then
+    if cargo nextest list --locked --workspace "${ci_archive_exclude_args[@]}" "${ci_archive_target_args[@]}" ${feature_args[@]+"${feature_args[@]}"} --run-ignored all -E 'default()' --message-format json > "$tmp_path"; then
         mv "$tmp_path" "$out_path"
     else
         rm -f "$tmp_path"
@@ -866,12 +889,13 @@ if [[ -n "$ci_build" ]]; then
         exit 1
     fi
     mkdir -p "$(dirname "$archive_file")"
-    step "cargo nextest archive" cargo nextest archive --archive-file "$archive_file" --zstd-level 1 --locked --workspace "${ci_archive_exclude_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
+    load_ci_archive_target_args
+    step "cargo nextest archive" cargo nextest archive --archive-file "$archive_file" --zstd-level 1 --locked --workspace "${ci_archive_exclude_args[@]}" "${ci_archive_target_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
     if [[ -n "$test_list_json" ]]; then
         step "cargo nextest list (precomputed default-workspace)" generate_precomputed_test_list "$test_list_json"
     fi
     if [[ -n "$active_units_file" ]]; then
-        record_cargo_json_units "record active Cargo units (workspace)" cargo test --locked --no-run --message-format=json-render-diagnostics --workspace "${ci_archive_exclude_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
+        record_cargo_json_units "record active Cargo units (workspace)" cargo test --locked --no-run --message-format=json-render-diagnostics --workspace "${ci_archive_exclude_args[@]}" "${ci_archive_target_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
     fi
     if [[ -n "$active_units_file" ]]; then
         record_cargo_json_units "cargo build (pqvcs-feature-qualification-adapter, pqvcs-e5-test-adapter)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-feature-qualification-adapter -p pqvcs-e5-test-adapter
@@ -968,6 +992,7 @@ if [[ -n "$ci_static" ]]; then
         bg_pool_launch "$worker_b_jobs" "$static_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/archive_bin_allowlist" "$python" scripts/check-archive-bin-allowlist.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/firewall" "$firewall_bin" --metadata-path "$static_metadata_json" .
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wire_m4" "$python" docs/m4/gen_wire_table.py --check
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wire_m7" "$python" docs/m7/gen_wire_table.py --check
@@ -1058,6 +1083,7 @@ if [[ -n "$ci_static" ]]; then
     flush_bg_step "wildcard re-export check" "$static_tmp/wildcard_reexports" || bg_rc=$?
     flush_bg_step "python import hygiene check" "$static_tmp/python_imports" || bg_rc=$?
     flush_bg_step "CLI mldsa-context cfg guard" "$static_tmp/cli_mldsa_cfg" || bg_rc=$?
+    flush_bg_step "archive binary allowlist" "$static_tmp/archive_bin_allowlist" || bg_rc=$?
     flush_bg_step "file-size ratchet" "$static_tmp/file_size_ratchet" || bg_rc=$?
     flush_bg_step "visibility ratchet" "$static_tmp/visibility_ratchet" || bg_rc=$?
     flush_bg_step "workspace manifest guard" "$static_tmp/workspace_manifests" || bg_rc=$?
@@ -1373,6 +1399,7 @@ if (( ${#worker_tests[@]} )); then
                 bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py ${worker_static_args[@]+"${worker_static_args[@]}"}
                 bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py ${worker_static_args[@]+"${worker_static_args[@]}"}
                 bg_pool_launch "$worker_bg_jobs" "$worker_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/archive_bin_allowlist" "$python" scripts/check-archive-bin-allowlist.py ${worker_static_args[@]+"${worker_static_args[@]}"}
             fi
             [[ "$worker_run_firewall" -eq 1 ]] && bg_pool_launch "$worker_bg_jobs" "$worker_tmp/firewall" "$worker_firewall_bin" --metadata-path "$worker_metadata_json" .
             bg_pool_wait_all
@@ -1417,6 +1444,7 @@ if (( ${#worker_tests[@]} )); then
             fi
             flush_bg_step "no #[path] attributes" "$worker_tmp/no_path_attrs" || worker_bg_rc=$?
             flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_bg_rc=$?
+            flush_bg_step "archive binary allowlist" "$worker_tmp/archive_bin_allowlist" || worker_bg_rc=$?
             flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_bg_rc=$?
             flush_bg_step "visibility ratchet" "$worker_tmp/visibility_ratchet" || worker_bg_rc=$?
             flush_bg_step "workspace manifest guard" "$worker_tmp/workspace_manifests" || worker_bg_rc=$?
@@ -1513,6 +1541,7 @@ local_static_jobs="$(bg_job_limit)"
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
     fi
     bg_pool_launch "$local_static_jobs" "$local_static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
+    bg_pool_launch "$local_static_jobs" "$local_static_tmp/archive_bin_allowlist" "$python" scripts/check-archive-bin-allowlist.py
     if [[ -z "$compile_only" ]]; then
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
@@ -1557,6 +1586,7 @@ fi
 flush_bg_step "wildcard re-export check" "$local_static_tmp/wildcard_reexports" || local_static_bg_rc=$?
 flush_bg_step "python import hygiene check" "$local_static_tmp/python_imports" || local_static_bg_rc=$?
 flush_bg_step "CLI mldsa-context cfg guard" "$local_static_tmp/cli_mldsa_cfg" || local_static_bg_rc=$?
+flush_bg_step "archive binary allowlist" "$local_static_tmp/archive_bin_allowlist" || local_static_bg_rc=$?
 flush_bg_step "locked dependency qualification and build firewall" "$local_static_tmp/firewall" || local_static_bg_rc=$?
 if [[ -z "$compile_only" ]]; then
     flush_bg_step "cargo deny check" "$local_static_tmp/deny" || local_static_bg_rc=$?

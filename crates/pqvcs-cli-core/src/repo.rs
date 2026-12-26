@@ -50,6 +50,7 @@ pub const LOCK_WAIT_ENV: &str = "ORD_TEST_LOCK_WAIT_MS";
 
 #[doc(hidden)]
 pub mod lock;
+pub use self::lock::LockHolderInfo;
 pub(crate) use self::lock::{lock_open_file, resolve_lock_wait, write_lock_info, LOCK_INFO_FILE};
 #[doc(hidden)]
 pub mod nonblocking;
@@ -58,9 +59,9 @@ pub use nonblocking::{LockMode, LockProbeStatus};
 #[cfg(windows)]
 #[doc(hidden)]
 pub use crate::repo_workspace::open_dir_handle;
+pub(crate) use crate::repo_workspace::OpenedRepoFiles;
 #[doc(hidden)]
-pub use crate::repo_workspace::FileAccess;
-pub(crate) use crate::repo_workspace::{OpenedRepoFiles, OwnerCheckSubject};
+pub use crate::repo_workspace::{FileAccess, OwnerCheckSubject};
 
 /// An opened repository: its workspace root, shared store directory, local
 /// workspace directory, config, object store and per-workspace lock.
@@ -73,8 +74,9 @@ pub struct Repo {
     pub(crate) config: Config,
     pub(crate) store: FsStore,
     pub(crate) mode: LockMode,
-    /// Holds the per-workspace working-copy lock until `Repo` is dropped
-    /// (`None` only for non-blocking read probes).
+    /// Open `.ord/lock.info` handle, truncated and closed before `_lock` drops.
+    pub(crate) lock_info: Option<File>,
+    /// Per-workspace lock (`None` only for non-blocking read probes).
     pub(crate) _lock: Option<File>,
     /// Whether `.ord/oplog` has already passed reparse-point and owner checks.
     pub(crate) oplog_owner_checked: AtomicBool,
@@ -92,10 +94,9 @@ pub(crate) enum OplogCheck {
 
 impl Drop for Repo {
     fn drop(&mut self) {
-        if self.mode == LockMode::Write {
-            // Remove sidecar holder metadata while `_lock` is still held so
-            // clean exits do not leave stale metadata behind.
-            let _ = fs::remove_file(self.workspace_dir.join(LOCK_INFO_FILE));
+        // Truncate and close sidecar metadata while `_lock` is still held.
+        if let Some(lock_info) = self.lock_info.take() {
+            let _ = lock_info.set_len(0);
         }
     }
 }
@@ -220,7 +221,7 @@ impl Repo {
                 };
                 check_owner(&dir, &dir_subject)?;
                 check_owner(&config_path, &config_subject)?;
-                check_entry_owner(&dir.join("lock"), false, &mut check_owner)?;
+                check_entry_owner(&dir.join("lock"), true, &mut check_owner)?;
                 return Ok(Some(dir));
             }
         }
@@ -366,9 +367,9 @@ impl Repo {
             check_file_owner(&config_path, &config_file, &config_meta, &mut check_owner)?;
 
             let lock_path = dir.join("lock");
-            let (lock_file, lock_meta) = open_file_nofollow(&lock_path, lock_access)
-                .map_err(|e| CliError::io(lock_path.as_path(), e))?;
-            check_file_owner(&lock_path, &lock_file, &lock_meta, &mut check_owner)?;
+            // Self-heal a missing `.ord/lock` safely while preserving ownership and symlink checks.
+            let lock_file =
+                lock::open_or_create_lock_file(&dir, &lock_path, lock_access, &mut check_owner)?;
 
             if oplog_check == OplogCheck::Verify {
                 check_oplog_owner(&dir.join("oplog"), &mut check_owner)?;
@@ -394,7 +395,8 @@ impl Repo {
         Err(CliError::NoRepository)
     }
 
-    fn open_dir(
+    #[doc(hidden)]
+    pub fn open_dir(
         root: &Path,
         dir: &Path,
         mode: LockMode,
@@ -409,8 +411,7 @@ impl Repo {
             LockMode::Write => FileAccess::ReadWrite,
             LockMode::Read => FileAccess::Read,
         };
-        let (lock_file, _) = open_file_nofollow(&lock_path, lock_access)
-            .map_err(|e| CliError::io(lock_path.as_path(), e))?;
+        let lock_file = lock::open_or_create_lock_file_current_owner(dir, &lock_path, lock_access)?;
         Self::finish_open(
             root,
             dir,

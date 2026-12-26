@@ -233,8 +233,7 @@ fn colocate(_args: &ColocateArgs, ctx: &RunContext) -> Result<(), CliError> {
         return super::save::write_stdout(ctx, "already colocated with Git; nothing to do\n");
     }
     crate::git::colocate::colocate(&repo)?;
-    let (report, mut bridge) =
-        super::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     super::save::print_snapshot_warnings(ctx, &report);
     let git_dir = bridge.git().map(|g| g.git_dir().to_path_buf());
     let git_config = bridge.config().cloned();
@@ -262,9 +261,8 @@ fn sync(args: &SyncArgs, ctx: &RunContext) -> Result<(), CliError> {
     } else {
         GitUnavailablePolicy::Fail
     };
-    let verified = signer.verified_key_store();
     let (report, import_summary, mut bridge) =
-        super::prepare_sync(&repo, &mut idx, &signer, verified, policy)?;
+        super::prepare_sync(&repo, &mut idx, &signer, &signer, policy)?;
     super::save::print_snapshot_warnings(ctx, &report);
     let export_summary = if args.allow_unavailable && import_summary.unavailable {
         ExportSummary {
@@ -319,7 +317,7 @@ fn fetch(args: &FetchArgs, ctx: &RunContext) -> Result<(), CliError> {
     if !crate::git::colocate::is_colocated(&repo) {
         return Err(CliError::NotColocated);
     }
-    super::prepare_before_snapshot(&repo, &mut idx, &signer, signer.verified_key_store())?;
+    super::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
     let git = find_checked_git(&repo, "fetch")?;
 
     let mut git_args: Vec<&OsStr> = vec![OsStr::new("fetch")];
@@ -460,7 +458,7 @@ fn push(args: &PushArgs, ctx: &RunContext) -> Result<(), CliError> {
         &repo,
         &mut idx,
         &signer,
-        signer.verified_key_store(),
+        &signer,
         GitUnavailablePolicy::Fail,
     )?;
     super::save::print_snapshot_warnings(ctx, &report);
@@ -629,7 +627,7 @@ fn run_delegated_git_subcommand(
             &repo,
             &mut idx,
             &signer,
-            signer.verified_key_store(),
+            &signer,
             GitUnavailablePolicy::Fail,
         )?;
         super::save::print_snapshot_warnings(ctx, &report);

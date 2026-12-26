@@ -23,7 +23,7 @@ use crate::real_os_fault_runner::{
     RealOsFaultObservation, RealOsFenceEvidence, RealOsReadOnlyEvidence, RealOsRecoveredObject,
     RealOsRecoveryView, RealOsWriteStage, MAX_REAL_OS_CANONICAL_VERSIONS,
 };
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 
 /// Stable schema identifier for verified real-crash matrix reports.
 pub const REAL_CRASH_MATRIX_SCHEMA: &str = "pqvcs/real-crash-matrix/v1";
@@ -499,24 +499,32 @@ impl RealCrashMatrixErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// Exact matrix refusal with stable field and position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct RealCrashMatrixError {
-        /// Failure family.
-        pub kind: RealCrashMatrixErrorKind,
-        /// Responsible evidence field.
-        pub field: &'static str,
-        /// Input row position or canonical requirement ordinal, depending on `field`.
-        pub position: usize,
-        /// Exact task-6.3 oracle refusal when `kind` is [`RealCrashMatrixErrorKind::CrashOracleFailure`].
-        pub oracle: Option<RealOsFaultError>,
-    }
-    format: "{} at {} position {}",
-    optional_suffix: oracle,
+/// Exact matrix refusal with stable field and position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealCrashMatrixError {
+    /// Failure family.
+    pub kind: RealCrashMatrixErrorKind,
+    /// Responsible evidence field.
+    pub field: &'static str,
+    /// Input row position or canonical requirement ordinal, depending on `field`.
+    pub position: usize,
+    /// Exact task-6.3 oracle refusal when `kind` is [`RealCrashMatrixErrorKind::CrashOracleFailure`].
+    pub oracle: Option<RealOsFaultError>,
 }
 
+impl_positioned_error!(
+    RealCrashMatrixError,
+    position,
+    "{} at {} position {}",
+    optional_suffix: oracle,
+);
+
 impl RealCrashMatrixError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(kind: RealCrashMatrixErrorKind, field: &'static str, position: usize) -> Self {
         Self {
             kind,

@@ -57,8 +57,7 @@ pub fn undo_selective(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError>
     let signer =
         LazySigner::new(&repo, &key_store, SystemClock.now())?.with_notice(ctx.stderr_writer());
 
-    let (report, _) =
-        crate::commands::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, _) = crate::commands::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
     let snapshot_op = report.op.clone();
 

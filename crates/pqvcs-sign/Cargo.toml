@@ -33,7 +33,7 @@ path = "tests/smoke.rs"
 [features]
 # Default_Build: composite keys and signatures use the RFC 10073 algorithm ID.
 # --no-default-features gives the Interim_Build (interim algorithm ID).
-default = ["mldsa-context"]
+default = ["mldsa-context", "pqvcs-kernel/default", "pqvcs-keystore/default"]
 mldsa-context = ["pqvcs-kernel/mldsa-context", "pqvcs-keystore/mldsa-context"]
 
 [dependencies]

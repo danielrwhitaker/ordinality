@@ -13,7 +13,12 @@ doctest = false
 bench = false
 
 [features]
-default = ["mldsa-context"]
+default = [
+    "mldsa-context",
+    "pqvcs-kernel/default",
+    "pqvcs-proof-verifier/default",
+    "pqvcs-hosted-store/default",
+]
 mldsa-context = ["pqvcs-kernel/mldsa-context", "pqvcs-proof-verifier/mldsa-context"]
 postgres = ["pqvcs-hosted-store/postgres"]
 

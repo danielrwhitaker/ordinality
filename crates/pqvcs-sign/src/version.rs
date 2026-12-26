@@ -39,13 +39,8 @@ pub(crate) fn interim_key_note(alg: SigAlgorithm) -> Option<String> {
     })
 }
 
-/// `pqvcs-sign --version`.
-pub fn version() -> Result<(), ToolError> {
-    version_with_mode(OutputMode::Human)
-}
-
-/// Like [`version`], formatting output according to `mode`.
-pub(crate) fn version_with_mode(mode: OutputMode) -> Result<(), ToolError> {
+/// `pqvcs-sign --version`, formatting output according to `mode`.
+pub fn version_with_mode(mode: OutputMode) -> Result<(), ToolError> {
     match mode {
         OutputMode::Human => {
             outln!(

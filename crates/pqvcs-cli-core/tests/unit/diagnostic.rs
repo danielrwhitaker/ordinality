@@ -896,6 +896,53 @@ fn path_conflicted_diagnostic_shell_quotes_escaped_path_in_hint() {
 }
 
 #[test]
+fn locked_diagnostic_explains_automatic_os_lock_release_and_never_suggests_stale_lock() {
+    let with_holder = CliError::Locked {
+        waited: Duration::from_millis(250),
+        holder_pid: Some(4242),
+        holder_command: Some("save".to_owned()),
+        holder_timestamp: Some(1_735_030_000),
+    }
+    .diagnostic();
+    let hint = with_holder.hint.as_deref().expect("locked hint");
+    assert!(
+        hint.contains("OS file locks release automatically"),
+        "{hint}"
+    );
+    assert!(hint.contains("do not delete '.ord/lock'"), "{hint}");
+    assert!(hint.contains("pid 4242"), "{hint}");
+    assert!(hint.contains("--lock-timeout"), "{hint}");
+    assert!(!hint.to_ascii_lowercase().contains("stale"), "{hint}");
+    assert!(!hint.to_ascii_lowercase().contains("remove"), "{hint}");
+
+    let without_holder = CliError::Locked {
+        waited: Duration::from_millis(250),
+        holder_pid: None,
+        holder_command: None,
+        holder_timestamp: None,
+    }
+    .diagnostic();
+    let bare_hint = without_holder.hint.as_deref().expect("locked hint");
+    assert!(
+        bare_hint.contains("OS file locks release automatically"),
+        "{bare_hint}"
+    );
+    assert!(
+        bare_hint.contains("do not delete '.ord/lock'"),
+        "{bare_hint}"
+    );
+    assert!(bare_hint.contains("--lock-timeout"), "{bare_hint}");
+    assert!(
+        !bare_hint.to_ascii_lowercase().contains("stale"),
+        "{bare_hint}"
+    );
+    assert!(
+        !bare_hint.to_ascii_lowercase().contains("remove"),
+        "{bare_hint}"
+    );
+}
+
+#[test]
 fn config_error_diagnostic_does_not_recommend_config_list() {
     let diag = CliError::Config {
         key: "profile".to_owned(),

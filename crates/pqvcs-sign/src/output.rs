@@ -71,13 +71,6 @@ pub(crate) fn write_err(args: fmt::Arguments<'_>) {
     let _ = err.write_fmt(args).and_then(|()| err.write_all(b"\n"));
 }
 
-/// Writes pre-formatted text to standard error without appending a newline;
-/// errors are ignored.
-pub fn write_raw_err(text: &str) {
-    let mut err = io::stderr().lock();
-    let _ = err.write_all(text.as_bytes());
-}
-
 /// Standard output for a command that works through a batch, such as `sign`.
 /// After the first failed write it prints nothing more and keeps the error,
 /// so a closed pipe never stops the work half-way; [`BatchOut::finish`]

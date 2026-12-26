@@ -79,6 +79,7 @@ pub(crate) fn write_success_stream(
 
 /// One runtime-error envelope, terminated by a newline, streamed directly into
 /// a pre-sized buffer without building [`Json::Object`] wrappers.
+#[cfg(debug_assertions)]
 fn error_stream(
     command: &str,
     kind: &str,
@@ -91,6 +92,8 @@ fn error_stream(
 
 /// One runtime-error envelope, terminated by a newline. `message` is a human
 /// diagnostic; `error.kind` is the stable machine-readable field.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
 pub fn error(command: &str, error: &ToolError) -> String {
     let kind = error.stable_kind();
     let message = error.to_string();

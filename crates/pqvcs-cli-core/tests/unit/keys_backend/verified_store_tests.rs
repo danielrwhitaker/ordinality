@@ -1,4 +1,5 @@
 use super::*;
+use pqvcs_cli_core::keys::KeyStoreProvider;
 
 #[test]
 fn ensure_key_store_outside_repo_avoids_current_dir_when_paths_are_absolute() {
@@ -98,7 +99,11 @@ fn lazy_signer_resolve_and_verified_helpers_validate_key_store_once() {
 
     reset_key_store_check_count();
     let lazy = LazySigner::from_env(&repo, &store, NOW, no_env).unwrap();
-    assert_eq!(key_store_check_count(), 1);
+    assert_eq!(
+        key_store_check_count(),
+        0,
+        "LazySigner construction must defer ensure_key_store_outside_repo"
+    );
 
     let mut notice = Vec::new();
     let id1 = lazy
@@ -109,10 +114,10 @@ fn lazy_signer_resolve_and_verified_helpers_validate_key_store_once() {
     assert_eq!(
         key_store_check_count(),
         1,
-        "LazySigner::resolve must not re-run ensure_key_store_outside_repo"
+        "LazySigner::resolve must run ensure_key_store_outside_repo once"
     );
 
-    let verified = lazy.verified_key_store().clone();
+    let verified = lazy.ensure_verified_key_store().unwrap().clone();
     let id2 = device_signer_verified(&repo, &verified, &mut Vec::new())
         .unwrap()
         .key()
@@ -156,6 +161,9 @@ fn verified_key_store_for_one_repo_cannot_bypass_another_repo() {
     let err = LazySigner::from_verified_env(&repo_b, verified_a.clone(), NOW, no_env).unwrap_err();
     assert!(matches!(err, CliError::KeyStoreInWorkingCopy { .. }));
 
+    let err = verified_a.verify_for_repo(repo_b.root()).unwrap_err();
+    assert!(matches!(err, CliError::KeyStoreInWorkingCopy { .. }));
+
     let err = device_signer_verified(&repo_b, &verified_a, &mut Vec::new()).unwrap_err();
     assert!(matches!(err, CliError::KeyStoreInWorkingCopy { .. }));
 
@@ -165,5 +173,41 @@ fn verified_key_store_for_one_repo_cannot_bypass_another_repo() {
     assert!(
         !inside_b.exists(),
         "mismatched VerifiedKeyStore must not create key directory inside repo_b"
+    );
+}
+
+#[test]
+fn lazy_signer_verified_key_store_witness_matches_only_verified_pair() {
+    let dir = TestDir::new();
+    let root_a = dir.0.join("wc-a");
+    let root_b = dir.0.join("wc-b");
+    fs::create_dir(&root_a).unwrap();
+    fs::create_dir(&root_b).unwrap();
+    let repo_a = Repo::init(&root_a, HashAlgorithm::Sha384, Profile::Default).unwrap();
+    let repo_b = Repo::init(&root_b, HashAlgorithm::Sha384, Profile::Default).unwrap();
+    let store_a = KeyStore::file(dir.0.join("keys-a"));
+    let store_b = KeyStore::file(dir.0.join("keys-b"));
+
+    let lazy = LazySigner::from_env(&repo_a, &store_a, NOW, no_env).unwrap();
+    assert!(
+        SignerProvider::verified_key_store(&lazy).is_none(),
+        "LazySigner must not hold a VerifiedKeyStore witness before first verification"
+    );
+    let witness = lazy
+        .ensure_verified_key_store()
+        .expect("ensure_verified_key_store must verify outside keystore");
+    assert!(witness.matches(repo_a.root(), &store_a));
+    assert!(!witness.matches(repo_b.root(), &store_a));
+    assert!(!witness.matches(repo_a.root(), &store_b));
+    assert!(!witness.matches(repo_b.root(), &store_b));
+    assert!(SignerProvider::verified_key_store(&lazy)
+        .expect("LazySigner must expose cached VerifiedKeyStore after verification")
+        .matches(repo_a.root(), &store_a));
+
+    let mut notice = Vec::new();
+    let signer = lazy.resolve_with_notice(&mut notice).unwrap();
+    assert!(
+        SignerProvider::verified_key_store(signer).is_none(),
+        "raw Signer must not attest keystore location"
     );
 }
