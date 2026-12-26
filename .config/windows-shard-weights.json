@@ -1,5 +1,6 @@
 {
   "default_weight_secs": 0.25,
+  "m7_probe_overhead_secs": 8.0,
   "module_weights_secs": {
     "pqvcs-cli::backend_prop_agent": 8.0,
     "pqvcs-cli::backend_prop_git_crash": 40.0,

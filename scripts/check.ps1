@@ -960,6 +960,11 @@ try {
         }
     }
 
+    function Test-RequiresM7OfflineProbe([string]$packageName, [string]$binaryId, [string]$testName) {
+        $isServerSim = ($packageName -eq "pqvcs-server-sim" -or $binaryId -eq "pqvcs-server-sim" -or $binaryId.StartsWith("pqvcs-server-sim::"))
+        return ($isServerSim -and ($testName -match '(^|::)(m6_export|m6_journey|m6_pilot)(::|_|$)'))
+    }
+
     function Get-ShardPreflightRequirements {
         param(
             [string]$listJson = "",
@@ -974,11 +979,10 @@ try {
                 $binaryId = if ($entry.BinaryId) { [string]$entry.BinaryId } else { "" }
                 $testName = if ($entry.TestName) { [string]$entry.TestName } else { "" }
                 $isBuildFirewall = ($packageName -eq "pqvcs-build-firewall" -or $binaryId -eq "pqvcs-build-firewall" -or $binaryId.StartsWith("pqvcs-build-firewall::"))
-                $isServerSim = ($packageName -eq "pqvcs-server-sim" -or $binaryId -eq "pqvcs-server-sim" -or $binaryId.StartsWith("pqvcs-server-sim::"))
                 if ($isBuildFirewall) {
                     $needsOfflineMetadata = $true
                 }
-                if ($isServerSim -and ($testName -match '(^|::)(m6_export|m6_journey|m6_pilot)(::|_|$)')) {
+                if (Test-RequiresM7OfflineProbe -packageName $packageName -binaryId $binaryId -testName $testName) {
                     $needsM7OfflineProbe = $true
                 }
             }
@@ -1160,6 +1164,7 @@ try {
         $moduleWeights = [System.Collections.Generic.Dictionary[string, long]]::new([System.StringComparer]::Ordinal)
         $shardOverhead = [System.Collections.Generic.Dictionary[int, long]]::new()
         $defaultWeightMs = [long]250
+        $m7ProbeOverheadMs = [long]8000
 
         if (-not (Test-Path -LiteralPath $weightsPath -PathType Leaf)) {
             Write-Warning "Windows shard weights manifest not found at '$weightsPath'; falling back to default weight (0.25s) and deterministic hash tie-breaking."
@@ -1168,12 +1173,16 @@ try {
                 TestWeights = $testWeights
                 ModuleWeights = $moduleWeights
                 ShardOverhead = $shardOverhead
+                M7ProbeOverheadMs = $m7ProbeOverheadMs
             }
         }
 
         $raw = [IO.File]::ReadAllText($weightsPath) | ConvertFrom-Json
         if ($null -ne $raw.default_weight_secs) {
             $defaultWeightMs = ConvertTo-WeightMs ([double]$raw.default_weight_secs) 1
+        }
+        if ($null -ne $raw.m7_probe_overhead_secs) {
+            $m7ProbeOverheadMs = ConvertTo-WeightMs ([double]$raw.m7_probe_overhead_secs) 0
         }
         if ($null -ne $raw.test_weights_secs) {
             foreach ($prop in $raw.test_weights_secs.PSObject.Properties) {
@@ -1199,6 +1208,7 @@ try {
             TestWeights = $testWeights
             ModuleWeights = $moduleWeights
             ShardOverhead = $shardOverhead
+            M7ProbeOverheadMs = $m7ProbeOverheadMs
         }
     }
 
@@ -1340,14 +1350,28 @@ try {
         return ""
     }
 
+    function Resolve-WindowsShardRunnerThreads {
+        foreach ($rawValue in @($env:ORD_WINDOWS_SHARD_RUNNER_THREADS, $env:NEXTEST_TEST_THREADS)) {
+            if (-not [string]::IsNullOrWhiteSpace($rawValue)) {
+                $parsed = 0
+                if ([int]::TryParse($rawValue.Trim(), [ref]$parsed) -and $parsed -ge 1) {
+                    return $parsed
+                }
+            }
+        }
+        return [Math]::Max(1, [Environment]::ProcessorCount)
+    }
+
     function Resolve-WindowsShardPartition([string]$listJson, [int]$shard, [int]$shardCount, [string]$workspaceRoot, [int]$runnerThreads = 4) {
         $weights = Get-WindowsShardWeights -workspaceRoot $workspaceRoot
         $groupConfig = Get-WindowsShardTestGroupConfig -workspaceRoot $workspaceRoot
         $listed = $listJson | ConvertFrom-Json
         $effectiveRunnerThreads = [Math]::Max(1, $runnerThreads)
         $groupNames = @($groupConfig.GroupLimits.Keys | Sort-Object)
+        $m7ProbeOverheadMs = if ($null -ne $weights.M7ProbeOverheadMs) { [long]$weights.M7ProbeOverheadMs } else { [long]0 }
 
         $shardOverheads = [long[]]::new($shardCount + 1)
+        $shardHasM7Probe = [bool[]]::new($shardCount + 1)
         $shardGlobalSlots = [object[]]::new($shardCount + 1)
         $shardGlobalMakespans = [long[]]::new($shardCount + 1)
         $shardGroupSlots = [object[]]::new($shardCount + 1)
@@ -1363,6 +1387,7 @@ try {
             } else {
                 $shardOverheads[$s] = [long]0
             }
+            $shardHasM7Probe[$s] = $false
             $shardGlobalSlots[$s] = [long[]]::new($effectiveRunnerThreads)
             $shardGlobalMakespans[$s] = [long]0
             $gSlots = [System.Collections.Generic.Dictionary[string, long[]]]::new([System.StringComparer]::Ordinal)
@@ -1403,6 +1428,7 @@ try {
                         $weightMs = Get-WindowsShardTestWeightMs -binaryId $binaryId -packageName $packageName -testName $testName -weights $weights
                         $testGroup = Resolve-WindowsShardTestGroup -packageName $packageName -binaryId $binaryId -testName $testName -groupConfig $groupConfig
                         $groupLimit = if (-not [string]::IsNullOrEmpty($testGroup)) { [int]$groupConfig.GroupLimits[$testGroup] } else { $effectiveRunnerThreads }
+                        $requiresM7Probe = Test-RequiresM7OfflineProbe -packageName $packageName -binaryId $binaryId -testName $testName
                         $hashInput = [System.Text.Encoding]::UTF8.GetBytes("${binaryId}::${testName}")
                         $hashBytes = $sha256.ComputeHash($hashInput)
                         $tieHex = ([System.BitConverter]::ToString($hashBytes, 0, 8)).Replace("-", "").ToLowerInvariant()
@@ -1415,6 +1441,7 @@ try {
                             WeightMs = $weightMs
                             TestGroup = $testGroup
                             GroupLimit = $groupLimit
+                            RequiresM7Probe = $requiresM7Probe
                             TieHex = $tieHex
                             PreferredShard = $preferredShard
                             Pinned = $false
@@ -1448,6 +1475,7 @@ try {
         foreach ($entry in $unpinned) {
             $w = [long]$entry.WeightMs
             $group = [string]$entry.TestGroup
+            $requiresM7Probe = [bool]$entry.RequiresM7Probe
             $bestShard = 1
             $bestPeak = [long]::MaxValue
             $bestGroupWork = [long]::MaxValue
@@ -1456,6 +1484,7 @@ try {
             $bestDist = [int]::MaxValue
             $bestGlobalIdx = 0
             $bestGroupIdx = 0
+            $bestFinishTime = [long]0
 
             for ($s = 1; $s -le $shardCount; $s++) {
                 $gSlotsArr = $shardGlobalSlots[$s]
@@ -1467,41 +1496,42 @@ try {
                         $minGlobalIdx = $i
                     }
                 }
-                $candGlobalMakespan = $minGlobalVal + $w
-                if ($shardGlobalMakespans[$s] -gt $candGlobalMakespan) {
-                    $candGlobalMakespan = $shardGlobalMakespans[$s]
+
+                $minGroupIdx = 0
+                $candGroupWork = [long]0
+                if (-not [string]::IsNullOrEmpty($group)) {
+                    $grpArr = $shardGroupSlots[$s][$group]
+                    $minGroupVal = $grpArr[0]
+                    for ($i = 1; $i -lt $grpArr.Length; $i++) {
+                        if ($grpArr[$i] -lt $minGroupVal) {
+                            $minGroupVal = $grpArr[$i]
+                            $minGroupIdx = $i
+                        }
+                    }
+                    $startTime = if ($minGlobalVal -gt $minGroupVal) { $minGlobalVal } else { $minGroupVal }
+                    $finishTime = $startTime + $w
+                    $candGroupWork = $shardGroupWork[$s][$group] + $w
+                } else {
+                    $finishTime = $minGlobalVal + $w
                 }
 
+                $candGlobalMakespan = if ($shardGlobalMakespans[$s] -gt $finishTime) { $shardGlobalMakespans[$s] } else { $finishTime }
                 $candWorkMakespan = $candGlobalMakespan
-                $candGroupWork = [long]0
-                $minGroupIdx = 0
                 $sGroupMakespans = $shardGroupMakespans[$s]
                 foreach ($gName in $groupNames) {
                     $gm = $sGroupMakespans[$gName]
                     if ($gName -eq $group) {
-                        $grpArr = $shardGroupSlots[$s][$gName]
-                        $minGroupIdx = 0
-                        $minGroupVal = $grpArr[0]
-                        for ($i = 1; $i -lt $grpArr.Length; $i++) {
-                            if ($grpArr[$i] -lt $minGroupVal) {
-                                $minGroupVal = $grpArr[$i]
-                                $minGroupIdx = $i
-                            }
-                        }
-                        $candGrpMakespan = $minGroupVal + $w
-                        if ($gm -gt $candGrpMakespan) {
-                            $candGrpMakespan = $gm
-                        }
+                        $candGrpMakespan = if ($gm -gt $finishTime) { $gm } else { $finishTime }
                         if ($candGrpMakespan -gt $candWorkMakespan) {
                             $candWorkMakespan = $candGrpMakespan
                         }
-                        $candGroupWork = $shardGroupWork[$s][$gName] + $w
                     } elseif ($gm -gt $candWorkMakespan) {
                         $candWorkMakespan = $gm
                     }
                 }
 
-                $candMakespan = $shardOverheads[$s] + $candWorkMakespan
+                $candM7Overhead = if ($shardHasM7Probe[$s] -or $requiresM7Probe) { $m7ProbeOverheadMs } else { [long]0 }
+                $candMakespan = $shardOverheads[$s] + $candM7Overhead + $candWorkMakespan
                 $candPeak = if ($candMakespan -gt $globalMaxMakespan) { $candMakespan } else { $globalMaxMakespan }
                 $candTotalWork = $shardTotalWork[$s] + $w
                 $candDist = ($s - $entry.PreferredShard + $shardCount) % $shardCount
@@ -1534,21 +1564,25 @@ try {
                     $bestDist = $candDist
                     $bestGlobalIdx = $minGlobalIdx
                     $bestGroupIdx = $minGroupIdx
+                    $bestFinishTime = $finishTime
                 }
             }
 
             $shardBuckets[$bestShard].Add($entry)
-            $shardGlobalSlots[$bestShard][$bestGlobalIdx] += $w
-            if ($shardGlobalSlots[$bestShard][$bestGlobalIdx] -gt $shardGlobalMakespans[$bestShard]) {
-                $shardGlobalMakespans[$bestShard] = $shardGlobalSlots[$bestShard][$bestGlobalIdx]
+            $shardGlobalSlots[$bestShard][$bestGlobalIdx] = $bestFinishTime
+            if ($bestFinishTime -gt $shardGlobalMakespans[$bestShard]) {
+                $shardGlobalMakespans[$bestShard] = $bestFinishTime
             }
             if (-not [string]::IsNullOrEmpty($group)) {
                 $grpArr = $shardGroupSlots[$bestShard][$group]
-                $grpArr[$bestGroupIdx] += $w
-                if ($grpArr[$bestGroupIdx] -gt $shardGroupMakespans[$bestShard][$group]) {
-                    $shardGroupMakespans[$bestShard][$group] = $grpArr[$bestGroupIdx]
+                $grpArr[$bestGroupIdx] = $bestFinishTime
+                if ($bestFinishTime -gt $shardGroupMakespans[$bestShard][$group]) {
+                    $shardGroupMakespans[$bestShard][$group] = $bestFinishTime
                 }
                 $shardGroupWork[$bestShard][$group] += $w
+            }
+            if ($requiresM7Probe) {
+                $shardHasM7Probe[$bestShard] = $true
             }
             $shardTotalWork[$bestShard] += $w
             $shardMakespans[$bestShard] = $bestMakespan
@@ -2537,7 +2571,8 @@ try {
                             exit $LASTEXITCODE
                         }
                     }
-                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+                    $shardRunnerThreads = Resolve-WindowsShardRunnerThreads
+                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot -runnerThreads $shardRunnerThreads
                     $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
                     $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
                     Write-Host "==> shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
@@ -2636,7 +2671,8 @@ try {
                             exit $LASTEXITCODE
                         }
                     }
-                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+                    $shardRunnerThreads = Resolve-WindowsShardRunnerThreads
+                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot -runnerThreads $shardRunnerThreads
                     $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
                     $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
                     Write-Host "==> shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan

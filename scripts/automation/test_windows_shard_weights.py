@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 UPDATE_SCRIPT = ROOT / "scripts" / "update-windows-shard-weights.py"
 WEIGHTS_MANIFEST = ROOT / ".config" / "windows-shard-weights.json"
+REFRESH_WORKFLOW = ROOT / ".github" / "workflows" / "refresh-windows-shard-weights.yml"
 
 
 def _load_update_module():
@@ -31,6 +32,10 @@ class WindowsShardWeightsManifestTest(unittest.TestCase):
         self.assertIsInstance(default_weight, (int, float))
         self.assertGreater(default_weight, 0.0)
 
+        m7_overhead = data.get("m7_probe_overhead_secs")
+        self.assertIsInstance(m7_overhead, (int, float))
+        self.assertTrue(math.isfinite(m7_overhead) and m7_overhead >= 0.0)
+
         overhead = data.get("shard_overhead_secs")
         self.assertIsInstance(overhead, dict)
         self.assertIn("1", overhead)
@@ -42,16 +47,20 @@ class WindowsShardWeightsManifestTest(unittest.TestCase):
 
         mod = _load_update_module()
         self.assertEqual(mod.DEFAULT_SHARD_OVERHEAD_SECS, {"1": 0.0})
+        self.assertEqual(mod.DEFAULT_M7_PROBE_OVERHEAD_SECS, 8.0)
 
         module_weights = data.get("module_weights_secs")
         self.assertIsInstance(module_weights, dict)
-        for key in (
-            "pqvcs-server-sim::m6_export",
-            "pqvcs-server-sim::m6_journey",
-            "pqvcs-server-sim::m6_pilot",
-        ):
-            self.assertIn(key, module_weights)
-            self.assertLess(module_weights[key], 25.0, f"{key} must not retain hardcoded 25.0s phantom weight")
+        for mod_name in ("m6_export", "m6_journey", "m6_pilot"):
+            matching = [
+                k
+                for k in module_weights
+                if k == f"pqvcs-server-sim::{mod_name}"
+                or (k.startswith("pqvcs-server-sim::") and k.endswith(f"::{mod_name}"))
+            ]
+            self.assertTrue(matching, f"expected module weight for pqvcs-server-sim {mod_name}")
+            for key in matching:
+                self.assertLess(module_weights[key], 25.0, f"{key} must not retain hardcoded 25.0s phantom weight")
 
         for section in ("module_weights_secs", "test_weights_secs"):
             entries = data.get(section)
@@ -201,6 +210,101 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
             records,
             [("pqvcs-cli::cli_core_integration", "cli_git_import::large_repo", 12.345)],
         )
+
+    def test_m7_probe_overhead_backward_compat_override_and_drift_threshold(self) -> None:
+        xml_path = self._write_junit(
+            "junit.xml",
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="pqvcs-cli::cli_core_integration" tests="2">
+              <testcase name="prop_git_export::shard_0" classname="pqvcs-cli::cli_core_integration" time="72.5" />
+              <testcase name="prop_git_index::shard_0" classname="pqvcs-cli::cli_core_integration" time="61.0" />
+            </testsuite>
+            """,
+        )
+        # Legacy schema_version=1 manifest without m7_probe_overhead_secs loads safely.
+        out_path = self.tmp_root / "legacy-weights.json"
+        out_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "default_weight_secs": 0.25,
+                    "shard_overhead_secs": {"1": 0.0},
+                    "module_weights_secs": {
+                        "pqvcs-cli::cli_core_integration::prop_git_export": 70.0,
+                        "pqvcs-cli::cli_core_integration::prop_git_index": 60.0,
+                    },
+                    "test_weights_secs": {
+                        "pqvcs-cli::cli_core_integration::prop_git_export::shard_0": 65.0,
+                        "pqvcs-cli::cli_core_integration::prop_git_index::shard_0": 60.0,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        drift_report = self.tmp_root / "drift.json"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(UPDATE_SCRIPT),
+                str(xml_path),
+                "--output",
+                str(out_path),
+                "--drift-threshold-secs",
+                "5.0",
+                "--drift-report",
+                str(drift_report),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema_version"], 1)
+        self.assertEqual(manifest["m7_probe_overhead_secs"], 8.0)
+
+        drift = json.loads(drift_report.read_text(encoding="utf-8"))
+        self.assertEqual(drift["max_abs_delta_secs"], 7.5)
+        self.assertTrue(drift["drift_exceeded"])
+
+        # Re-running with identical JUnit data produces 0.0s drift (below threshold).
+        proc2 = subprocess.run(
+            [
+                sys.executable,
+                str(UPDATE_SCRIPT),
+                str(xml_path),
+                "--output",
+                str(out_path),
+                "--m7-probe-overhead",
+                "9.5",
+                "--drift-threshold-secs",
+                "5.0",
+                "--drift-report",
+                str(drift_report),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+        manifest2 = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest2["m7_probe_overhead_secs"], 9.5)
+        drift2 = json.loads(drift_report.read_text(encoding="utf-8"))
+        self.assertEqual(drift2["max_abs_delta_secs"], 0.0)
+        self.assertFalse(drift2["drift_exceeded"])
+
+    def test_scheduled_refresh_workflow_contract(self) -> None:
+        self.assertTrue(REFRESH_WORKFLOW.is_file(), f"Missing {REFRESH_WORKFLOW}")
+        text = REFRESH_WORKFLOW.read_text(encoding="utf-8")
+        for needle in (
+            "schedule:",
+            "workflow_dispatch:",
+            "windows-shard-junit-*",
+            "scripts/update-windows-shard-weights.py",
+            "--drift-threshold-secs",
+            "steps.refresh.outputs.drift_exceeded == 'true'",
+            "gh pr create",
+        ):
+            self.assertIn(needle, text)
 
 
 if __name__ == "__main__":

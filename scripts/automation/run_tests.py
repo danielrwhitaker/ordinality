@@ -70,6 +70,12 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_workflow_concurrency",
     ),
     ".github/workflows/storefront-drift.yml": ("test_storefront_audit",),
+    ".github/workflows/refresh-windows-shard-weights.yml": (
+        "test_check_action_pins",
+        "test_windows_shard_weights",
+        "test_workflow_concurrency",
+        "test_workflow_permissions",
+    ),
     ".github/workflows/repro.yml": (
         "test_aws_lc_prefix",
         "test_repro_paths",
