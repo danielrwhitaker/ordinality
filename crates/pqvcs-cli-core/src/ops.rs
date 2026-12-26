@@ -323,6 +323,25 @@ impl OpIndex {
         }
     }
 
+    /// Created Revisions for the Operation at `position`, hydrating uncached
+    /// `GitSyncRecord` objects on demand only when `position` is a Git sync
+    /// operation with deferred revisions.
+    /// Non-Git-sync operations return their stored `created` slice directly.
+    pub fn created_revisions(&self, position: usize) -> &[ObjectId] {
+        let Some(op) = self.index.ops.get(position) else {
+            return &[];
+        };
+        if self.index.unhydrated_git_syncs.is_empty()
+            || !matches!(op.op_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT)
+        {
+            return op.created.as_slice();
+        }
+        self.get_or_hydrate()
+            .ops
+            .get(position)
+            .map_or(&[], |hydrated_op| hydrated_op.created.as_slice())
+    }
+
     /// Git_Sync_Record IDs named by git import and git export Operations.
     pub fn git_syncs(&self) -> &[ObjectId] {
         &self.index.git_syncs

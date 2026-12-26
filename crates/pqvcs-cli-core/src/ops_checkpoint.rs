@@ -20,7 +20,6 @@ use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::log::frames::{frame_size, Frame};
 use pqvcs_kernel::log::{OpLogFile, OpenReport, ReadReport};
-use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::regular_file::{read_bounded, BoundedFile};
 use pqvcs_kernel::store::ObjectStore;
 
@@ -671,24 +670,6 @@ impl OpIndex {
                 error: first_error,
             }
         })
-    }
-
-    /// Created Revisions for the Operation at `position`, hydrating uncached
-    /// `GitSyncRecord` objects on demand only when `position` is a Git sync
-    /// operation with deferred revisions.
-    pub fn created_revisions(&self, position: usize) -> &[ObjectId] {
-        let Some(op) = self.index.ops.get(position) else {
-            return &[];
-        };
-        if self.index.unhydrated_git_syncs.is_empty()
-            || !matches!(op.op_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT)
-        {
-            return op.created.as_slice();
-        }
-        self.get_or_hydrate()
-            .ops
-            .get(position)
-            .map_or(&[], |hydrated_op| hydrated_op.created.as_slice())
     }
 
     /// Hydrates any deferred `GitSyncRecord` objects and returns
