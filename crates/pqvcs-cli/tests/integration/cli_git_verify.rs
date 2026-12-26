@@ -12,7 +12,7 @@ mod tests {
     use pqvcs_kernel::record::LocalOperationRecord;
     use pqvcs_kernel::store::ObjectStore;
 
-    use crate::git_common::git;
+    use pqvcs_cli_test_support::git::git;
     use pqvcs_cli_test_support::git::{
         git_text as git_ok, init_git, init_git_on_branch, RepoTemplate,
     };
