@@ -439,8 +439,8 @@ class StitchSnapshotTest(unittest.TestCase):
                 run_git("commit", "-m", f"commit {idx}")
 
             # Clean state: verify <= 2 git subprocesses and exact field parity.
-            real_git = stitch_snapshot._git
-            with mock.patch.object(stitch_snapshot, "_git", wraps=real_git) as git_spy:
+            real_start_git = stitch_snapshot._start_git
+            with mock.patch.object(stitch_snapshot, "_start_git", wraps=real_start_git) as git_spy:
                 state = stitch_snapshot.collect_git_state(repo, recent_commits=5)
                 self.assertEqual(git_spy.call_count, 2)
 
@@ -453,7 +453,7 @@ class StitchSnapshotTest(unittest.TestCase):
             self.assertEqual(len(state["recent_commits"]), 5)
 
             # recent_commits=0 should spawn only 1 git subprocess.
-            with mock.patch.object(stitch_snapshot, "_git", wraps=real_git) as git_spy:
+            with mock.patch.object(stitch_snapshot, "_start_git", wraps=real_start_git) as git_spy:
                 state_no_log = stitch_snapshot.collect_git_state(repo, recent_commits=0)
                 self.assertEqual(git_spy.call_count, 1)
             self.assertEqual(state_no_log["recent_commits"], [])
@@ -680,6 +680,161 @@ class StitchSnapshotTest(unittest.TestCase):
             stitch_snapshot.validate_snapshot(payload, repo_root=ROOT, require_clean=False),
             [],
         )
+
+    def test_live_repo_compact_build_median_latency_under_80ms(self) -> None:
+        import os
+        import statistics
+        import time
+
+        if os.name == "nt":
+            self.skipTest("Windows process creation latency exceeds POSIX 80 ms target")
+        # Warmup once so OS filesystem/git caches are hot.
+        stitch_snapshot.build_snapshot(
+            ROOT, spannercg=_sample_spannercg(), require_clean=False, compact=True
+        )
+        samples_ms: list[float] = []
+        for _ in range(5):
+            t0 = time.perf_counter()
+            stitch_snapshot.build_snapshot(
+                ROOT, spannercg=_sample_spannercg(), require_clean=False, compact=True
+            )
+            samples_ms.append((time.perf_counter() - t0) * 1000.0)
+        median_ms = statistics.median(samples_ms)
+        self.assertLess(
+            median_ms,
+            80.0,
+            f"compact build_snapshot median {median_ms:.1f} ms exceeded 80 ms target (samples={samples_ms})",
+        )
+
+    def test_module_import_defers_heavy_stdlib_modules(self) -> None:
+        import subprocess
+
+        probe = (
+            "import sys; "
+            "import scripts.automation.stitch_snapshot; "
+            "loaded = [m for m in ('argparse', 'shutil', 'tomllib', 'typing', 'hashlib', 'json', 'datetime') if m in sys.modules]; "
+            "print(','.join(loaded))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=str(ROOT),
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "")
+
+    def test_collect_git_state_handles_unborn_head_without_failing(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(
+                ["git", "init", "-b", "main"],
+                cwd=str(repo),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            state = stitch_snapshot.collect_git_state(repo, recent_commits=5)
+            self.assertEqual(state["branch"], "main")
+            self.assertEqual(state["head"], "")
+            self.assertEqual(state["head_full"], "")
+            self.assertEqual(state["recent_commits"], [])
+
+    def test_fast_cli_parser_matches_argparse_and_falls_back_on_help_or_errors(self) -> None:
+        parsed_build = stitch_snapshot._fast_parse_args(
+            [
+                "build",
+                "--repo-root=/tmp/repo",
+                "--spannercg-json",
+                "/tmp/cg.json",
+                "--ord-bin",
+                "/tmp/ord",
+                "--allow-dirty",
+                "--allow-missing-spannercg",
+                "--compact",
+                "--recent-commits=3",
+                "--output",
+                "/tmp/out.json",
+            ]
+        )
+        self.assertIsNotNone(parsed_build)
+        assert parsed_build is not None
+        self.assertEqual(parsed_build.command, "build")
+        self.assertEqual(parsed_build.repo_root, Path("/tmp/repo"))
+        self.assertEqual(parsed_build.spannercg_json, Path("/tmp/cg.json"))
+        self.assertEqual(parsed_build.ord_bin, "/tmp/ord")
+        self.assertTrue(parsed_build.allow_dirty)
+        self.assertTrue(parsed_build.allow_missing_spannercg)
+        self.assertTrue(parsed_build.compact)
+        self.assertEqual(parsed_build.recent_commits, 3)
+        self.assertEqual(parsed_build.output, Path("/tmp/out.json"))
+
+        parsed_val = stitch_snapshot._fast_parse_args(
+            ["validate", "--allow-dirty", "/tmp/snap.json", "--repo-root", "/tmp/repo"]
+        )
+        self.assertIsNotNone(parsed_val)
+        assert parsed_val is not None
+        self.assertEqual(parsed_val.snapshot, Path("/tmp/snap.json"))
+        self.assertEqual(parsed_val.repo_root, Path("/tmp/repo"))
+        self.assertTrue(parsed_val.allow_dirty)
+
+        for fallback_argv in (
+            [],
+            ["--help"],
+            ["build", "-h"],
+            ["build", "--recent-commits", "not-an-int"],
+            ["build", "--unknown-flag"],
+            ["validate"],
+        ):
+            self.assertIsNone(stitch_snapshot._fast_parse_args(fallback_argv), fallback_argv)
+
+    def test_resolve_ord_binary_scans_path_and_collect_ord_cli_runs_concurrently(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = tmp_path / "repo"
+            repo.mkdir()
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            fake_ord = bin_dir / ("ord.cmd" if os.name == "nt" else "ord")
+            if os.name == "nt":
+                self.skipTest("POSIX executable script test")
+            fake_ord.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "version" ]; then\n'
+                '  printf \'{"schema":"ordinality.cli.v1","command":"version","ok":true,"data":{"version":"0.1.0"}}\\n\'\n'
+                "else\n"
+                '  printf \'{"schema":"ordinality.cli.v1","command":"status","ok":false,"error":{"kind":"no_repository","message":"no repo"}}\\n\' >&2\n'
+                "  exit 1\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+            fake_ord.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}):
+                self.assertEqual(stitch_snapshot.resolve_ord_binary(repo), str(fake_ord))
+                result = stitch_snapshot.collect_ord_cli(repo)
+            self.assertTrue(result["available"])
+            self.assertEqual(result["binary"], "ord")
+            self.assertTrue(result["version"]["ok"])
+            self.assertFalse(result["status"]["ok"])
+            self.assertEqual(result["status"]["error"]["kind"], "no_repository")
+
+    def test_parse_workspace_crates_falls_back_to_tomllib_for_single_quoted_members(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "Cargo.toml").write_text(
+                "[workspace]\nmembers = ['crates/pqvcs-kernel', 'crates/pqvcs-wire']\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                stitch_snapshot.parse_workspace_crates(repo),
+                ["pqvcs-kernel", "pqvcs-wire"],
+            )
 
     def test_validate_spannercg_rejects_retired_repo_slug(self) -> None:
         for retired_slug in ("danielrwhitaker/ordinality", "DanielRWhitaker/Ordinality"):
