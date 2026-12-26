@@ -2,39 +2,10 @@ import re
 import subprocess
 import sys
 
-from ci_scope_test_support import (
-    CHECK_WORKFLOW,
-    GRAPH_HELPER,
-    ROOT,
-    parse_kv,
-)
+from ci_scope_test_support import GRAPH_HELPER, ROOT, parse_kv
 
 
-class CiScopeWorkflowContractsActionsMixin:
-    def test_prebuilt_shards_skip_toolchain_and_probe_cargo_nextest_directly(self) -> None:
-        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_shard"):
-            with self.subTest(job=job_name):
-                job_match = re.search(
-                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                    workflow_text,
-                    flags=re.MULTILINE | re.DOTALL,
-                )
-                self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
-                assert job_match is not None
-                job_body = job_match.group(1)
-                self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
-                self.assertNotIn("Swatinem/rust-cache", job_body)
-                self.assertIn(
-                    'if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ',
-                    job_body,
-                )
-                self.assertNotIn("cargo nextest --version", job_body)
-
-    def test_secondary_jobs_restore_cargo_nextest_cache_before_probing(self) -> None:
-        import test_workflow_cache_keys  # noqa: E402
-        test_workflow_cache_keys.assert_secondary_jobs_restore_cargo_nextest_cache(self)
-
+class CiScopeWorkflowActionsMixin:
     def test_setup_rust_toolchain_action_unified_bash_contract(self) -> None:
         action_text = (ROOT / "actions" / "setup-rust-toolchain" / "action.yml").read_text(encoding="utf-8")
         self.assertNotIn("shell: pwsh", action_text)

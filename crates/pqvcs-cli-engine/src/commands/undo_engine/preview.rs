@@ -11,7 +11,7 @@ use pqvcs_kernel::store::ObjectStore;
 use super::{Action, Plan};
 use crate::commands::diff_core::{
     diff_path_entries, render_patches_styled, render_stat_entries_styled,
-    render_stat_summary_styled, DiffChangeKind, FileDiff,
+    render_stat_summary_styled, DiffChangeKind, FileDiff, PatchRenderMode,
 };
 use crate::commands::file_diff::{diff_text_lines, DEFAULT_CONTEXT_LINES};
 use crate::display::escape;
@@ -146,10 +146,11 @@ fn render_stat_block(diff_cache: &mut PlanDiffCache<'_>, style: Style) -> Result
 fn render_patch_block(
     diff_cache: &mut PlanDiffCache<'_>,
     style: Style,
+    patch_mode: PatchRenderMode,
 ) -> Result<String, CliError> {
     let diffs = diff_cache.patch_diffs()?;
     let mut out = String::new();
-    render_patches_styled(&mut out, diffs, style);
+    render_patches_styled(&mut out, diffs, style, patch_mode);
     Ok(out)
 }
 
@@ -159,6 +160,7 @@ pub fn render_preview_diffs(
     show_stat: bool,
     show_patch: bool,
     style: Style,
+    patch_mode: PatchRenderMode,
 ) -> Result<String, CliError> {
     let mut out = String::new();
     if show_patch {
@@ -169,7 +171,7 @@ pub fn render_preview_diffs(
         out.push_str(&render_stat_block(diff_cache, style)?);
     }
     if show_patch {
-        out.push_str(&render_patch_block(diff_cache, style)?);
+        out.push_str(&render_patch_block(diff_cache, style, patch_mode)?);
     }
     Ok(out)
 }
@@ -293,7 +295,8 @@ pub fn confirm_in(
                     })?;
             }
             "d" | "diff" => {
-                let text = render_patch_block(diff_cache, style)?;
+                let text =
+                    render_patch_block(diff_cache, style, PatchRenderMode::TerminalSanitized)?;
                 output
                     .write_all(text.as_bytes())
                     .and_then(|()| output.flush())
