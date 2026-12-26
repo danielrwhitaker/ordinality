@@ -47,16 +47,16 @@ pub(crate) struct LazyCreatorCache {
 impl OpIndex {
     /// Builds lazy `GIT_IMPORT` tracking tables from replayed `IndexData`.
     pub(crate) fn build_lazy_imports(
-        index: &mut IndexData,
+        index: &IndexData,
     ) -> (Vec<LazyGitImport>, HashMap<usize, usize>) {
-        let pending = std::mem::take(&mut index.pending_git_imports);
+        let pending = &index.pending_git_imports;
         let mut lazy_imports = Vec::with_capacity(pending.len());
         let mut positions = HashMap::with_capacity(pending.len());
-        for (slot, (position, sync_id)) in pending.into_iter().enumerate() {
-            positions.insert(position, slot);
+        for (slot, (position, sync_id)) in pending.iter().enumerate() {
+            positions.insert(*position, slot);
             lazy_imports.push(LazyGitImport {
-                position,
-                sync_id,
+                position: *position,
+                sync_id: sync_id.clone(),
                 revisions: OnceLock::new(),
             });
         }
@@ -64,13 +64,13 @@ impl OpIndex {
     }
 
     /// Builds an `OpIndex` from replayed `IndexData` and an open `OpLogFile`.
-    pub(super) fn from_replayed(
+    pub(crate) fn from_replayed(
         log: OpLogFile,
-        mut index: IndexData,
+        index: IndexData,
         store: FsStore,
         log_file_len: u64,
     ) -> Self {
-        let (lazy_git_imports, lazy_git_import_positions) = Self::build_lazy_imports(&mut index);
+        let (lazy_git_imports, lazy_git_import_positions) = Self::build_lazy_imports(&index);
         Self {
             log,
             index,
@@ -84,6 +84,18 @@ impl OpIndex {
             #[cfg(any(test, debug_assertions))]
             lazy_git_sync_reads: AtomicUsize::new(0),
         }
+    }
+
+    /// Rebuilds and resets all lazy `GIT_IMPORT` caches after `self.index` is refreshed.
+    pub(crate) fn reset_lazy_git_imports(&mut self, store: FsStore) {
+        let (lazy_git_imports, lazy_git_import_positions) = Self::build_lazy_imports(&self.index);
+        self.store = store;
+        self.lazy_git_imports = lazy_git_imports;
+        self.lazy_git_import_positions = lazy_git_import_positions;
+        self.lazy_revision_creator = Mutex::new(LazyCreatorCache::default());
+        self.all_revisions = OnceLock::new();
+        #[cfg(any(test, debug_assertions))]
+        self.lazy_git_sync_reads.store(0, Ordering::Relaxed);
     }
 
     /// Number of lazy `GitSyncRecord` object-store reads performed by this `OpIndex`

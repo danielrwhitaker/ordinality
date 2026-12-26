@@ -1,9 +1,6 @@
 //! View-delta rebasing for concurrent multi-workspace operation log appends.
 
 use std::collections::BTreeMap;
-#[cfg(any(test, debug_assertions))]
-use std::sync::atomic::Ordering;
-use std::sync::{Mutex, OnceLock};
 
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
@@ -14,9 +11,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
-use crate::ops::{
-    validate_git_sync_shape, GitSyncApply, IndexData, LazyCreatorCache, OpIndex, PendingOp,
-};
+use crate::ops::{validate_git_sync_shape, GitSyncApply, IndexData, OpIndex, PendingOp};
 use crate::repo::Repo;
 
 pub(crate) fn apply_streamed_op(
@@ -95,13 +90,59 @@ impl OpIndex {
     /// Refreshes this index from `.ord/oplog` if another workspace appended
     /// operations since it was opened. Caller must hold `repo.lock_oplog(LockMode::Write)`.
     pub(crate) fn refresh_under_lock(&mut self, repo: &Repo) -> Result<bool, CliError> {
-        let path = repo.dir().join("oplog");
-        let current_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let current_len = self.log.file_len()?;
         if current_len == self.log_file_len {
             return Ok(false);
         }
-        let mut index = IndexData::default();
         let alg = repo.config().hash;
+        let expected_last = self.index.ops.last().map(|op| op.op_id.clone());
+        let mut staged: Vec<(ObjectId, LocalOperationRecord, GitSyncApply)> = Vec::new();
+        if let Some((_report, replay_err)) = self.log.refresh_tail_and_stream(
+            |payload| {
+                expected_last
+                    .as_ref()
+                    .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
+            },
+            |position, payload, op| {
+                let corrupt = || KernelError::Corrupt {
+                    index: u64::try_from(position).unwrap_or(u64::MAX),
+                };
+                if op.outputs.is_empty() {
+                    return Err(CliError::from(corrupt()));
+                }
+                let id = ObjectId::of_encoded(alg, payload);
+                let sync_id = validate_git_sync_shape(&op)
+                    .map_err(|e| match e {
+                        KernelError::InvalidParams(_) => corrupt(),
+                        other => other,
+                    })?
+                    .cloned();
+                let sync_apply = match sync_id {
+                    Some(sync_id) if op.operation_type == op_type::GIT_EXPORT => {
+                        GitSyncApply::Export(sync_id)
+                    }
+                    Some(sync_id) => GitSyncApply::DeferredImport(sync_id),
+                    None => GitSyncApply::None,
+                };
+                staged.push((id, op, sync_apply));
+                Ok(())
+            },
+        )? {
+            if let Some(err) = replay_err {
+                return Err(err);
+            }
+            for (id, op, sync_apply) in staged {
+                self.index.apply(id, op, sync_apply);
+            }
+            self.reset_lazy_git_imports(repo.store().clone());
+            self.log_file_len = self.log.end_offset();
+            crate::ops_checkpoint::write_checkpoint(repo, &self.log, &self.index);
+            return Ok(true);
+        }
+
+        // File shrank or prefix boundary changed: fall back to full byte-0 replay.
+        let path = repo.dir().join("oplog");
+        let mut index = IndexData::default();
         let (log, _report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
                 apply_streamed_op(alg, &mut index, position, payload, op)
@@ -109,17 +150,11 @@ impl OpIndex {
         if let Some(err) = replay_err {
             return Err(err);
         }
-        let (lazy_git_imports, lazy_git_import_positions) = Self::build_lazy_imports(&mut index);
         self.log = log;
         self.index = index;
-        self.store = repo.store().clone();
-        self.lazy_git_imports = lazy_git_imports;
-        self.lazy_git_import_positions = lazy_git_import_positions;
-        self.lazy_revision_creator = Mutex::new(LazyCreatorCache::default());
-        self.all_revisions = OnceLock::new();
-        self.log_file_len = current_len;
-        #[cfg(any(test, debug_assertions))]
-        self.lazy_git_sync_reads.store(0, Ordering::Relaxed);
+        self.reset_lazy_git_imports(repo.store().clone());
+        self.log_file_len = self.log.end_offset();
+        crate::ops_checkpoint::write_checkpoint(repo, &self.log, &self.index);
         Ok(true)
     }
 }

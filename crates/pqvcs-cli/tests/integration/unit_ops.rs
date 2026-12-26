@@ -47,6 +47,8 @@ mod git_tests {
             None,
         )
         .unwrap();
+        // Remove both the object and the derived checkpoint to exercise cold lazy replay.
+        let _ = std::fs::remove_file(f.repo.dir().join("opindex.cache"));
         std::fs::remove_file(f.repo.store().object_path(&sync)).unwrap();
         let (replayed, _) = OpIndex::open_read_only(&f.repo).unwrap();
         assert_eq!(replayed.lazy_git_sync_reads(), 0);
@@ -66,6 +68,11 @@ mod git_tests {
             replayed.created_revisions(1),
             Err(KernelError::Corrupt { index: 1 })
         ));
+        let error = replayed.ensure_git_syncs_hydrated().unwrap_err();
+        assert!(
+            matches!(error, CliError::Kernel(KernelError::Corrupt { index: 1 })),
+            "{error}"
+        );
     }
 
     #[test]
@@ -85,6 +92,8 @@ mod git_tests {
             None,
         )
         .unwrap();
+        // Remove the derived checkpoint so cold lazy replay must read the object on hydration.
+        let _ = std::fs::remove_file(f.repo.dir().join("opindex.cache"));
         let path = f.repo.store().object_path(&sync);
         let mut bytes = std::fs::read(&path).unwrap();
         let last = bytes.len() - 1;
@@ -104,6 +113,11 @@ mod git_tests {
             replayed.created_revisions(1),
             Err(KernelError::Corrupt { index: 1 })
         ));
+        let error = replayed.ensure_git_syncs_hydrated().unwrap_err();
+        assert!(
+            matches!(error, CliError::Kernel(KernelError::Corrupt { index: 1 })),
+            "{error}"
+        );
     }
 
     #[test]
@@ -480,6 +494,8 @@ mod git_tests {
 
         let (native_op, native_rev) = snapshot(&mut f, ChangeId([200; 16]), b"native tip");
 
+        // Remove the derived checkpoint so cold replay exercises deferred GIT_IMPORT hydration.
+        let _ = std::fs::remove_file(f.repo.dir().join("opindex.cache"));
         // Remove all GIT_EXPORT sync objects from disk to prove OpIndex never reads them.
         for export_sync in &export_sync_ids {
             std::fs::remove_file(f.repo.store().object_path(export_sync)).unwrap();
@@ -544,8 +560,6 @@ mod git_tests {
         );
         assert_eq!(ro.lazy_git_sync_reads(), 2);
 
-        // Full revisions() on rw hydrates all 30 GIT_IMPORT records in exact log order and caches them.
-        // Restore the two deleted files first for rw? Instead, check rw on a fresh fixture below.
         drop(rw);
     }
 
@@ -594,6 +608,8 @@ mod git_tests {
         .unwrap();
         let (_, snap2) = snapshot(&mut f, ChangeId([213; 16]), b"snap2");
 
+        // Remove the derived checkpoint so cold replay exercises deferred GIT_IMPORT hydration.
+        let _ = std::fs::remove_file(f.repo.dir().join("opindex.cache"));
         let (ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
         assert_eq!(ro.lazy_git_sync_reads(), 0);
         assert_eq!(ro.revisions().unwrap(), &[wc, imp1, snap1, imp2, snap2]);
@@ -659,5 +675,200 @@ mod git_tests {
         };
         assert_eq!(stale.creator(&imp2).unwrap().unwrap().op_id, imp2_op);
         assert_eq!(stale.revisions().unwrap(), &[wc, imp1, imp2, snap_rev]);
+    }
+
+    #[test]
+    fn checkpoint_deletion_truncation_and_corruption_fall_back_transparently() {
+        let mut f = fixture();
+        let wc = init(&mut f);
+        let first = revision(&f.repo, ChangeId([21; 16]), None, b"import-1");
+        let imported_view = view(&wc, Some(&first));
+        let sync1 = sync_record(&f, vec![first.clone()]);
+        let import1 = record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &imported_view,
+            std::slice::from_ref(&sync1),
+            None,
+        )
+        .unwrap();
+        let (_snap_op, snap_rev) = snapshot(&mut f, ChangeId([22; 16]), b"snap");
+        let second = revision(&f.repo, ChangeId([23; 16]), Some(&first), b"import-2");
+        let view2 = view(&snap_rev, Some(&second));
+        let sync2 = sync_record(&f, vec![second.clone()]);
+        let import2 = record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &view2,
+            std::slice::from_ref(&sync2),
+            None,
+        )
+        .unwrap();
+
+        let ckpt_path = f.repo.dir().join("opindex.cache");
+        assert!(ckpt_path.is_file(), "writer must persist opindex.cache");
+        let valid_ckpt = std::fs::read(&ckpt_path).unwrap();
+
+        let assert_matches_live = |idx: &OpIndex| {
+            assert_eq!(idx.ops().len(), f.idx.ops().len());
+            assert_eq!(idx.current_view(), f.idx.current_view());
+            assert_eq!(idx.git_syncs(), f.idx.git_syncs());
+            assert_eq!(idx.git_sync_entries(), f.idx.git_sync_entries());
+            assert_eq!(idx.revisions().unwrap(), f.idx.revisions().unwrap());
+            assert_eq!(idx.creator(&first).unwrap().unwrap().op_id, import1);
+            assert_eq!(idx.creator(&second).unwrap().unwrap().op_id, import2);
+            assert_eq!(
+                idx.created_revisions(1).unwrap(),
+                std::slice::from_ref(&first)
+            );
+            assert_eq!(
+                idx.created_revisions(3).unwrap(),
+                std::slice::from_ref(&second)
+            );
+            assert_eq!(
+                idx.read_all_records().unwrap(),
+                f.idx.read_all_records().unwrap()
+            );
+        };
+
+        // 1. Warm checkpoint.
+        let (warm, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_matches_live(&warm);
+
+        // 2. Deleted checkpoint: read-only must not recreate it.
+        std::fs::remove_file(&ckpt_path).unwrap();
+        let (deleted_ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert!(
+            !ckpt_path.exists(),
+            "open_read_only must not create opindex.cache"
+        );
+        assert_matches_live(&deleted_ro);
+
+        // 3. Truncated checkpoint.
+        std::fs::write(&ckpt_path, &valid_ckpt[..valid_ckpt.len() / 2]).unwrap();
+        let (trunc_ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_matches_live(&trunc_ro);
+
+        // 4. Bit-flipped checkpoint body and header.
+        let mut flipped = valid_ckpt.clone();
+        flipped[10] ^= 0xff;
+        std::fs::write(&ckpt_path, &flipped).unwrap();
+        let (corrupt_ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_matches_live(&corrupt_ro);
+
+        // 5. Wrong schema version byte.
+        let mut wrong_ver = valid_ckpt.clone();
+        wrong_ver[7] = 99;
+        std::fs::write(&ckpt_path, &wrong_ver).unwrap();
+        let (ver_ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_matches_live(&ver_ro);
+
+        // 6. Writer open rebuilds a valid checkpoint.
+        let (rebuilt, _) = OpIndex::open(&f.repo).unwrap();
+        assert_matches_live(&rebuilt);
+        assert!(ckpt_path.is_file());
+    }
+
+    #[test]
+    fn warm_checkpoint_preserves_torn_tail_reporting_and_recovery() {
+        let mut f = fixture();
+        let wc = init(&mut f);
+        let imported_rev = revision(&f.repo, ChangeId([31; 16]), None, b"import");
+        let imported_view = view(&wc, Some(&imported_rev));
+        let sync = sync_record(&f, vec![imported_rev.clone()]);
+        record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &imported_view,
+            std::slice::from_ref(&sync),
+            None,
+        )
+        .unwrap();
+
+        let ckpt_path = f.repo.dir().join("opindex.cache");
+        assert!(ckpt_path.is_file());
+        let oplog_path = f.repo.dir().join("oplog");
+        let clean_bytes = std::fs::read(&oplog_path).unwrap();
+        let clean_len = clean_bytes.len() as u64;
+
+        // Append a torn incomplete frame after the checkpointed offset.
+        let mut torn_bytes = clean_bytes.clone();
+        torn_bytes.extend_from_slice(&clean_bytes[..32]);
+        std::fs::write(&oplog_path, &torn_bytes).unwrap();
+
+        // Read-only open must report the torn tail and leave .ord/oplog untouched.
+        let (ro, ro_report) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(ro_report.unrecovered_tail_bytes, 32);
+        assert_eq!(ro_report.unrecovered_tail_offset, clean_len);
+        assert_eq!(ro.revisions().unwrap(), &[wc.clone(), imported_rev.clone()]);
+        assert_eq!(std::fs::read(&oplog_path).unwrap(), torn_bytes);
+
+        // Write open must recover the torn tail into a sidecar and truncate .ord/oplog.
+        let (rw, rw_report) = OpIndex::open(&f.repo).unwrap();
+        assert_eq!(rw_report.discarded_tail_bytes, 32);
+        assert_eq!(rw_report.discarded_tail_offset, clean_len);
+        assert!(rw_report.sidecar.is_some());
+        assert_eq!(std::fs::read(&oplog_path).unwrap(), clean_bytes);
+        assert_eq!(rw.revisions().unwrap(), &[wc, imported_rev]);
+    }
+
+    #[test]
+    fn stale_checkpoint_streams_only_tail_and_hydrates_tail_git_sync_on_demand() {
+        let mut f = fixture();
+        let wc = init(&mut f);
+        let rev1 = revision(&f.repo, ChangeId([41; 16]), None, b"import-1");
+        let view1 = view(&wc, Some(&rev1));
+        let sync1 = sync_record(&f, vec![rev1.clone()]);
+        let op1 = record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &view1,
+            std::slice::from_ref(&sync1),
+            None,
+        )
+        .unwrap();
+
+        // Snapshot the checkpoint after op 1.
+        let ckpt_path = f.repo.dir().join("opindex.cache");
+        let ckpt_after_op1 = std::fs::read(&ckpt_path).unwrap();
+
+        // Append op 2 (a second GIT_IMPORT), then restore the older checkpoint so
+        // open_read_only must resume at op 1's offset and stream op 2 from the tail.
+        let rev2 = revision(&f.repo, ChangeId([42; 16]), Some(&rev1), b"import-2");
+        let view2 = view(&wc, Some(&rev2));
+        let sync2 = sync_record(&f, vec![rev2.clone()]);
+        let op2 = record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &view2,
+            std::slice::from_ref(&sync2),
+            None,
+        )
+        .unwrap();
+        std::fs::write(&ckpt_path, &ckpt_after_op1).unwrap();
+
+        // Delete sync1's object file: because op1 is already hydrated in the checkpoint,
+        // even querying revisions()/creator() must NOT re-read sync1 from .ord/objects!
+        std::fs::remove_file(f.repo.store().object_path(&sync1)).unwrap();
+
+        let (resumed, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(resumed.ops().len(), 3);
+        assert_eq!(
+            resumed.revisions().unwrap(),
+            &[wc, rev1.clone(), rev2.clone()]
+        );
+        assert_eq!(resumed.creator(&rev1).unwrap().unwrap().op_id, op1);
+        assert_eq!(resumed.creator(&rev2).unwrap().unwrap().op_id, op2);
+        assert_eq!(resumed.created_revisions(2).unwrap(), &[rev2]);
     }
 }

@@ -91,6 +91,8 @@ fn log_n1_on_reopened_colocated_repo_reads_zero_git_sync_records_and_n2_hydrates
 
     // Warm `.ord/git/mapping-cache`.
     let _ = crate::git::mapping::load(&f.repo, &f.idx).unwrap();
+    // Remove `.ord/opindex.cache` so cold oplog replay exercises deferred GIT_IMPORT hydration.
+    let _ = std::fs::remove_file(f.repo.dir().join("opindex.cache"));
 
     // Reopen OpIndex read-only: must perform zero GitSyncRecord reads.
     let (replayed, _) = crate::ops::OpIndex::open_read_only(&f.repo).unwrap();

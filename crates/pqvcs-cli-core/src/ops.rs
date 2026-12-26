@@ -26,7 +26,7 @@ use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::View;
-use pqvcs_kernel::log::{OpLogFile, OpenReport, ReadReport};
+use pqvcs_kernel::log::OpLogFile;
 use pqvcs_kernel::record::{op_id, op_type, LocalOperationRecord, SignedRecord, StoredRecord};
 use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
@@ -77,30 +77,28 @@ pub struct IndexedOp {
 /// their stored bytes is attached.
 #[derive(Debug, Default)]
 pub(crate) struct IndexData {
-    ops: Vec<IndexedOp>,
+    pub(crate) ops: Vec<IndexedOp>,
     /// Op_Log_Head_Hash per signer.
-    heads: HashMap<KeyId, Vec<u8>>,
+    pub(crate) heads: HashMap<KeyId, Vec<u8>>,
     /// Which Operation created each Revision (eagerly populated for non-deferred ops).
-    revision_creator: HashMap<ObjectId, usize>,
+    pub(crate) revision_creator: HashMap<ObjectId, usize>,
     /// Every created Revision for non-deferred ops, in the order created.
-    revisions: Vec<ObjectId>,
+    pub(crate) revisions: Vec<ObjectId>,
     /// Git_Sync_Record outputs, in log order (including undone imports).
-    git_syncs: Vec<ObjectId>,
+    pub(crate) git_syncs: Vec<ObjectId>,
     /// `(operation_type, Git_Sync_Record Object_ID)` pairs, in log order.
-    git_sync_entries: Vec<(u64, ObjectId)>,
+    pub(crate) git_sync_entries: Vec<(u64, ObjectId)>,
     /// Replayed `GIT_IMPORT` `(position, sync_id)` pairs deferred for lazy decoding.
-    pending_git_imports: Vec<(usize, ObjectId)>,
+    pub(crate) pending_git_imports: Vec<(usize, ObjectId)>,
     /// Position of each Op_ID.
-    positions: HashMap<ObjectId, usize>,
+    pub(crate) positions: HashMap<ObjectId, usize>,
     /// For each Operation, the undo Operations whose marks make it undone.
-    marked_by: Vec<Vec<usize>>,
+    pub(crate) marked_by: Vec<Vec<usize>>,
     /// For each undo Operation position, the Operation positions it marked.
-    marks_set_by: HashMap<usize, Vec<usize>>,
+    pub(crate) marks_set_by: HashMap<usize, Vec<usize>>,
 }
 
 /// The replayed Operation_Log, and the open log that [`record`] appends to.
-///
-/// shortcut: O(n) per command, add a cached index if logs grow past ~100k operations.
 #[derive(Debug)]
 pub struct OpIndex {
     pub(crate) log: OpLogFile,
@@ -119,7 +117,7 @@ pub struct OpIndex {
     pub(crate) log_file_len: u64,
     /// Process-local notice that export recovery just preserved Git-side
     /// interference. Never persisted; a crash or a new command clears it.
-    pub(super) git_recovery_interference: bool,
+    pub(crate) git_recovery_interference: bool,
     /// Count of lazy `GitSyncRecord` object-store reads performed by this `OpIndex`.
     #[cfg(any(test, debug_assertions))]
     pub(crate) lazy_git_sync_reads: AtomicUsize,
@@ -237,65 +235,6 @@ impl IndexData {
 }
 
 impl OpIndex {
-    /// Opens `.ord/oplog` (Requirement 4 recovery rules) and replays it in one streaming pass.
-    /// Records with undecodable payloads, no output View, or invalid Git sync shapes fail with
-    /// [`KernelError::Corrupt`]. `GIT_IMPORT` sync records are decoded lazily on demand.
-    pub fn open(repo: &Repo) -> Result<(Self, OpenReport), CliError> {
-        if repo.lock_mode() != LockMode::Write {
-            return Err(KernelError::InvalidParams(
-                "opening the operation log for writing requires LockMode::Write",
-            )
-            .into());
-        }
-        repo.verify_oplog_owner()?;
-        let _oplog_lock = repo.lock_oplog(LockMode::Write)?;
-        let path = repo.dir().join("oplog");
-        let mut index = IndexData::default();
-        let alg = repo.config().hash;
-        let (log, report, replay_err) =
-            OpLogFile::open_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
-            })?;
-        if let Some(err) = replay_err {
-            return Err(err);
-        }
-        let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Ok((
-            Self::from_replayed(log, index, repo.store().clone(), log_file_len),
-            report,
-        ))
-    }
-
-    /// Replays `.ord/oplog` without changing it, for readers holding the shared lock: the same
-    /// Operations [`open`](Self::open) would give, but a torn tail is left in place and reported,
-    /// a missing log is [`CliError::Io`], and [`record`] on the result fails without writing.
-    pub fn open_read_only(repo: &Repo) -> Result<(Self, ReadReport), CliError> {
-        repo.verify_oplog_owner()?;
-        let _oplog_lock = repo.lock_oplog(LockMode::Read)?;
-        let path = repo.dir().join("oplog");
-        let mut index = IndexData::default();
-        let alg = repo.config().hash;
-        let (log, report, replay_err) =
-            OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
-            })
-            .map_err(|e| match e {
-                KernelError::Io(source) => CliError::Io {
-                    path: path.clone(),
-                    source,
-                },
-                other => other.into(),
-            })?;
-        if let Some(err) = replay_err {
-            return Err(err);
-        }
-        let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Ok((
-            Self::from_replayed(log, index, repo.store().clone(), log_file_len),
-            report,
-        ))
-    }
-
     /// Notes that export recovery preserved Git-side interference in this
     /// process. The flag is transient command state, not log state.
     pub fn note_git_recovery_interference(&mut self) {
@@ -818,14 +757,13 @@ pub fn record_batch_coalesced(
         pre_sync,
         force_syncfs,
     )?;
-    idx.log_file_len = std::fs::metadata(repo.dir().join("oplog"))
-        .map(|m| m.len())
-        .unwrap_or(idx.log_file_len);
+    idx.log_file_len = idx.log.end_offset();
     let mut ids = Vec::with_capacity(prepared.len());
     for (id, op, git_sync) in prepared {
         idx.apply(id.clone(), op, git_sync);
         ids.push(id);
     }
+    crate::ops_checkpoint::write_checkpoint(repo, &idx.log, &idx.index);
     Ok(ids)
 }
 
