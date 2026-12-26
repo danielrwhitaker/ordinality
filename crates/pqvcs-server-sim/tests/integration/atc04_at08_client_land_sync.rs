@@ -17,7 +17,7 @@ use pqvcs_server_ops::land_receipt::TAG as LAND_RECEIPT_TAG;
 use pqvcs_server_proofs::external_pin::PinFile;
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
-use crate::common::b;
+use pqvcs_server_sim_test_support::b;
 fn u64be(value: u64) -> Vec<u8> {
     value.to_be_bytes().to_vec()
 }

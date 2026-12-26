@@ -16,8 +16,8 @@ use pqvcs_server_ops::release_manifest::ReleaseManifest;
 
 const ALG: &[u8] = b"ML-DSA-87";
 
-use crate::common::encoding::native_digest as native;
-use crate::common::release_closure::{
+use pqvcs_server_sim_test_support::encoding::native_digest as native;
+use pqvcs_server_sim_test_support::release_closure::{
     fixture, manifest_bytes, proof, ReleaseFixture as Fixture, ReleaseKey as Key,
     ReleaseProof as Proof, ReleaseVerifier as Verifier,
 };
