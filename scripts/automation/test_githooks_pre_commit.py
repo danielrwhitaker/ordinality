@@ -12,12 +12,14 @@ import unittest
 try:
     from scripts.automation.githooks_binary_replay_test import PreCommitBinaryReplayHooksMixin
     from scripts.automation.githooks_parallel_test import ParallelPreCommitHooksMixin
+    from scripts.automation.githooks_rustfmt_test import RustfmtPreCommitHooksMixin
     from scripts.automation.githooks_test_support import (
         GitHooksTestBase,
         NOREPLY_EMAIL,
         PINNED_SHA,
         ROOT,
         assert_shared_deps_metadata,
+        cargo_stub_script,
         git,
         link_tool,
         shell_path,
@@ -27,12 +29,14 @@ try:
 except ModuleNotFoundError:
     from githooks_binary_replay_test import PreCommitBinaryReplayHooksMixin
     from githooks_parallel_test import ParallelPreCommitHooksMixin
+    from githooks_rustfmt_test import RustfmtPreCommitHooksMixin
     from githooks_test_support import (
         GitHooksTestBase,
         NOREPLY_EMAIL,
         PINNED_SHA,
         ROOT,
         assert_shared_deps_metadata,
+        cargo_stub_script,
         git,
         link_tool,
         shell_path,
@@ -44,6 +48,7 @@ except ModuleNotFoundError:
 class PreCommitHooksTest(
     PreCommitBinaryReplayHooksMixin,
     ParallelPreCommitHooksMixin,
+    RustfmtPreCommitHooksMixin,
     GitHooksTestBase,
 ):
     def test_pre_commit_classifies_the_source_path_of_a_staged_rename(self):
@@ -361,7 +366,7 @@ class PreCommitHooksTest(
                 "rc=0\n"
                 "while [ \"$#\" -gt 0 ]; do\n"
                 "  case \"$1\" in\n"
-                "    --edition|--config)\n"
+                "    --edition|--config|--config-path)\n"
                 "      shift\n"
                 "      [ \"$#\" -gt 0 ] && shift\n"
                 "      ;;\n"
@@ -511,10 +516,7 @@ class PreCommitHooksTest(
             no_rustfmt_bin / "python3",
             f'#!/bin/sh\nexec "{shell_path(sys.executable)}" "$@"\n',
         )
-        write_executable(
-            no_rustfmt_bin / "cargo",
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
-        )
+        write_executable(no_rustfmt_bin / "cargo", cargo_stub_script())
         write_executable(no_rustfmt_bin / "cargo-deny", "#!/bin/sh\nexit 0\n")
         env_no_rustfmt = os.environ.copy()
         env_no_rustfmt["PATH"] = str(no_rustfmt_bin)
@@ -524,21 +526,21 @@ class PreCommitHooksTest(
         env_no_rustfmt["HOOK_TEST_RUSTFMT_LOG"] = shell_path(rustfmt_log)
         run_expect_fallback("missing rustfmt", custom_env=env_no_rustfmt)
 
-        # 5. rustfmt.toml and .rustfmt.toml trigger fallback.
+        # 5. Untracked root rustfmt.toml and .rustfmt.toml trigger fallback.
         for cfg_name in ("rustfmt.toml", ".rustfmt.toml"):
             cfg_path = self.repo / cfg_name
             write_text(cfg_path, "max_width = 100\n")
-            run_expect_fallback(cfg_name)
+            run_expect_fallback(f"untracked {cfg_name}")
             cfg_path.unlink()
 
-        # 6. Non-2021 edition in root Cargo.toml triggers fallback.
+        # 6. Unsupported edition in root Cargo.toml triggers fallback.
         write_text(
             self.repo / "Cargo.toml",
-            '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2024"\n',
+            '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2027"\n',
         )
-        run_expect_fallback("root Cargo.toml edition 2024")
+        run_expect_fallback("root Cargo.toml unsupported edition 2027")
 
-        # 7. Non-2021 edition in a crate manifest triggers fallback.
+        # 7. Mixed editions across manifests trigger fallback.
         write_text(
             self.repo / "Cargo.toml",
             '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2021"\n',
@@ -547,7 +549,7 @@ class PreCommitHooksTest(
             self.repo / "crates" / "a" / "Cargo.toml",
             '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2018"\n',
         )
-        run_expect_fallback("crate Cargo.toml edition 2018")
+        run_expect_fallback("mixed editions (2021 vs 2018)")
 
     def test_pre_commit_batches_multiple_staged_rs_files_and_remaps_temp_paths(self):
         self.init_hook_repo()
@@ -610,7 +612,7 @@ class PreCommitHooksTest(
                 "rc=0\n"
                 "while [ \"$#\" -gt 0 ]; do\n"
                 "  case \"$1\" in\n"
-                "    --edition|--config)\n"
+                "    --edition|--config|--config-path)\n"
                 "      shift\n"
                 "      [ \"$#\" -gt 0 ] && shift\n"
                 "      ;;\n"

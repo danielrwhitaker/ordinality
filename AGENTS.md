@@ -14,6 +14,7 @@ Read .entire/agent-guide.md for this repository's workflow, source inspection, a
 - **Do not bypass or weaken guardrails** (`deny.toml`, `pqvcs-build-firewall`, Gitleaks, action SHA pins, `privacy-guard.py`, tracked hooks).
 - **Never commit agent-injected `.githooks/` shims.**
 - **Local hygiene:** reuse one warm `CARGO_TARGET_DIR` + `sccache`; on Linux set `LC_ALL=C` and a short `TMPDIR` (e.g. `/tmp/ord`).
+- **Zero-download orientation:** do not run bare `cargo` commands (such as `cargo metadata`) during read-only orientation on fresh sandboxes — `rust-toolchain.toml` pins Rust `1.100.1` and triggers a ~20 s `rustup` toolchain download. For offline workspace orientation, read `Cargo.toml` and `docs/agent-context/architecture.md` or run `python3 scripts/automation/stitch_snapshot.py workspace-map` first; only use `RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1` when a preinstalled `stable` toolchain is already available (otherwise `rustup` still downloads `stable`). Keep using the pinned toolchain (bare `cargo`) for compilation, clippy, and tests.
 
 ## Checks & hooks
 

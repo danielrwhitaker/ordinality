@@ -21,6 +21,7 @@ try:
         ROOT,
         ZERO_OID,
         assert_shared_deps_metadata,
+        cargo_stub_script,
         git,
         link_tool,
         shell_path,
@@ -40,6 +41,7 @@ except ModuleNotFoundError:
         ROOT,
         ZERO_OID,
         assert_shared_deps_metadata,
+        cargo_stub_script,
         git,
         link_tool,
         shell_path,
@@ -443,16 +445,7 @@ class GitHooksGuardsTest(GitHooksTestBase):
     def test_policy_only_edits_run_firewall_and_deny_without_fmt_clippy_or_check_sh(self):
         base_sha = self.init_hook_repo()
         bin_dir = self.make_cargo_stubs()
-        write_executable(
-            bin_dir / "cargo",
-            "#!/bin/sh\n"
-            "if [ -n \"${GIT_DIR:-}\" ] || [ -n \"${GIT_WORK_TREE:-}\" ] || [ -n \"${GIT_INDEX_FILE:-}\" ]; then\n"
-            "  printf 'git environment leaked into cargo\\n' >&2\n"
-            "  exit 98\n"
-            "fi\n"
-            "printf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\n"
-            "exit 0\n",
-        )
+        write_executable(bin_dir / "cargo", cargo_stub_script(check_git_env=True))
         write_executable(
             bin_dir / "pwsh",
             "#!/bin/sh\nprintf 'ran\\n' >> \"$HOOK_TEST_CHECK_LOG\"\nexit 0\n",

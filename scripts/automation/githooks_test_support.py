@@ -194,16 +194,73 @@ def copy_hook_support_into(
         )
 
 
+def cargo_stub_script(
+    *,
+    log_env: str = "HOOK_TEST_CARGO_LOG",
+    check_git_env: bool = False,
+    real_cargo_metadata: str | None = None,
+    nextest_ok: bool = False,
+) -> str:
+    lines = ["#!/usr/bin/env bash" if real_cargo_metadata else "#!/bin/sh"]
+    if check_git_env:
+        lines.extend(
+            [
+                'if [ -n "${GIT_DIR:-}" ] || [ -n "${GIT_WORK_TREE:-}" ] || [ -n "${GIT_INDEX_FILE:-}" ]; then',
+                "  printf 'git environment leaked into cargo\\n' >&2",
+                "  exit 98",
+                "fi",
+            ]
+        )
+    if real_cargo_metadata:
+        lines.extend(
+            [
+                'if [ "${1:-}" = "metadata" ]; then',
+                f'  exec "{shell_path(real_cargo_metadata)}" "$@"',
+                "fi",
+            ]
+        )
+    lines.extend(
+        [
+            f'printf \'%s\\n\' "$*" >> "${log_env}"',
+            'if [ "${1:-}" = "build" ]; then',
+            '  case " $* " in',
+            "    *' pqvcs-build-firewall '*)",
+            '      _tdir="${CARGO_TARGET_DIR:-target}/debug"',
+            '      mkdir -p "$_tdir"',
+            f'      printf \'#!/bin/sh\\nprintf "firewall %%s\\\\n" "$*" >> "${log_env}"\\nexit 0\\n\' > "$_tdir/pqvcs-build-firewall"',
+            '      chmod 755 "$_tdir/pqvcs-build-firewall"',
+            '      cp "$_tdir/pqvcs-build-firewall" "$_tdir/pqvcs-build-firewall.exe" 2>/dev/null || true',
+            "      ;;",
+            "  esac",
+            "fi",
+        ]
+    )
+    if nextest_ok:
+        lines.extend(['if [ "${1:-}" = "nextest" ]; then', "  printf '1 passed\\n'", "fi"])
+    lines.append("exit 0")
+    return "\n".join(lines) + "\n"
+
+
 def assert_shared_deps_metadata(test_case, log_text: str, expected_prefix: str) -> None:
     lines = [line.strip() for line in log_text.splitlines() if line.strip()]
     metadata_lines = [line for line in lines if line.startswith("metadata ")]
     test_case.assertEqual(len(metadata_lines), 1, f"expected 1 cargo metadata call, got: {lines}")
     test_case.assertIn("--locked --format-version 1 --all-features", metadata_lines[0])
 
-    fw_lines = [line for line in lines if "run -q --locked -p pqvcs-build-firewall" in line]
-    test_case.assertEqual(len(fw_lines), 1, f"expected 1 firewall call, got: {lines}")
-    fw_tokens = fw_lines[0].split()
-    test_case.assertIn("--metadata-path", fw_tokens, fw_lines[0])
+    fw_run_lines = [line for line in lines if "run -q --locked -p pqvcs-build-firewall" in line]
+    fw_bin_lines = [line for line in lines if line.startswith("firewall ")]
+    if fw_bin_lines:
+        fw_build_lines = [
+            line for line in lines
+            if line.startswith("build ") and "pqvcs-build-firewall" in line
+        ]
+        test_case.assertEqual(len(fw_build_lines), 1, f"expected 1 firewall build call, got: {lines}")
+        test_case.assertEqual(len(fw_bin_lines), 1, f"expected 1 direct firewall call, got: {lines}")
+        fw_tokens = fw_bin_lines[0].split()
+    else:
+        test_case.assertEqual(len(fw_run_lines), 1, f"expected 1 firewall call, got: {lines}")
+        fw_tokens = fw_run_lines[0].split()
+    test_case.assertIn("--metadata-path", fw_tokens, fw_tokens)
     fw_meta = fw_tokens[fw_tokens.index("--metadata-path") + 1]
 
     deny_lines = [line for line in lines if line.startswith("deny ")]
@@ -272,10 +329,7 @@ class GitHooksTestBase(unittest.TestCase):
     def make_cargo_stubs(self, include_rustfmt=True):
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir(exist_ok=True)
-        write_executable(
-            bin_dir / "cargo",
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
-        )
+        write_executable(bin_dir / "cargo", cargo_stub_script())
         write_executable(bin_dir / "cargo-deny", "#!/bin/sh\nexit 0\n")
         if include_rustfmt:
             write_executable(
@@ -287,7 +341,7 @@ class GitHooksTestBase(unittest.TestCase):
                 "if [ -n \"${HOOK_TEST_RUSTFMT_FILES_LOG:-}\" ]; then\n"
                 "  while [ \"$#\" -gt 0 ]; do\n"
                 "    case \"$1\" in\n"
-                "      --edition|--config)\n"
+                "      --edition|--config|--config-path)\n"
                 "        shift\n"
                 "        [ \"$#\" -gt 0 ] && shift\n"
                 "        ;;\n"

@@ -16,6 +16,7 @@ try:
         ROOT,
         ZERO_OID,
         assert_shared_deps_metadata,
+        cargo_stub_script,
         git,
         link_tool,
         shell_path,
@@ -28,6 +29,7 @@ except ModuleNotFoundError:
         ROOT,
         ZERO_OID,
         assert_shared_deps_metadata,
+        cargo_stub_script,
         git,
         link_tool,
         shell_path,
@@ -184,15 +186,11 @@ class CheckShWorkerHooksTest(GitHooksTestBase):
         static_log_dir = self.tmp_root / "worker_static_logs"
         write_executable(
             bin_dir / "cargo",
-            f"#!/usr/bin/env bash\n"
-            f"if [ \"${{1:-}}\" = \"metadata\" ]; then\n"
-            f"  exec \"{shell_path(real_cargo)}\" \"$@\"\n"
-            f"fi\n"
-            f"printf '%s\\n' \"$*\" >> \"$WORKER_TEST_CARGO_LOG\"\n"
-            f"if [ \"${{1:-}}\" = \"nextest\" ]; then\n"
-            f"  printf '1 passed\\n'\n"
-            f"fi\n"
-            f"exit 0\n",
+            cargo_stub_script(
+                log_env="WORKER_TEST_CARGO_LOG",
+                real_cargo_metadata=real_cargo,
+                nextest_ok=True,
+            ),
         )
         write_executable(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
         write_executable(
@@ -223,6 +221,7 @@ class CheckShWorkerHooksTest(GitHooksTestBase):
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["WORKER_TEST_CARGO_LOG"] = str(cargo_log)
+            env["CARGO_TARGET_DIR"] = str(self.tmp_root / "worker_target")
             env.pop("WORKER_TEST_STATIC_LOG_DIR", None)
             if stub_static:
                 static_log_dir.mkdir(parents=True, exist_ok=True)
