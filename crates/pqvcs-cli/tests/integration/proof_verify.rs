@@ -11,6 +11,7 @@ use pqvcs_wire_proofs::offline_bundle::{
     read_change_proof_bundle, OfflineBundleBudget, SliceBundleBytes,
 };
 
+use pqvcs_cli_test_support::git as git_common;
 use pqvcs_cli_test_support::{binary, TestDir};
 
 #[cfg(unix)]
@@ -75,7 +76,7 @@ fn decode_publication(path: &Path) -> DecodedPublication {
 
 fn create_colocated_proof(ord: &pqvcs_cli_test_support::OrdHarness) -> String {
     let mut command = ord.command(["proof", "create", "--json"]);
-    crate::git_common::isolate_git(&mut command, ord);
+    git_common::isolate_git(&mut command, ord);
     let create = command.output().unwrap();
     assert!(
         create.status.success(),
@@ -196,9 +197,9 @@ fn human_proof_create_and_verify_work_in_a_standalone_repository() {
 #[test]
 fn human_proof_create_and_verify_work_in_a_colocated_repository() {
     let ord = pqvcs_cli_test_support::OrdHarness::shared("proof-human-colocated");
-    crate::git_common::init_git(&ord, "true");
+    git_common::init_git(&ord, "true");
     let mut init_command = ord.command(["init", "--git"]);
-    crate::git_common::isolate_git(&mut init_command, &ord);
+    git_common::isolate_git(&mut init_command, &ord);
     let init = init_command.output().unwrap();
     assert!(
         init.status.success(),
@@ -207,7 +208,7 @@ fn human_proof_create_and_verify_work_in_a_colocated_repository() {
     );
     fs::write(ord.work().join("human.txt"), b"human proof\n").unwrap();
     let mut create_command = ord.command(["proof", "create", "--json"]);
-    crate::git_common::isolate_git(&mut create_command, &ord);
+    git_common::isolate_git(&mut create_command, &ord);
     let create = create_command.output().unwrap();
     assert!(
         create.status.success(),
@@ -222,9 +223,9 @@ fn human_proof_create_and_verify_work_in_a_colocated_repository() {
 #[test]
 fn m7_git_publication_first_and_next_proofs_bind_actual_git_rereads() {
     let ord = pqvcs_cli_test_support::OrdHarness::shared("m7-git-publication-rereads");
-    crate::git_common::init_git(&ord, "true");
+    git_common::init_git(&ord, "true");
     let mut init_command = ord.command(["init", "--git"]);
-    crate::git_common::isolate_git(&mut init_command, &ord);
+    git_common::isolate_git(&mut init_command, &ord);
     let init = init_command.output().unwrap();
     assert!(
         init.status.success(),
@@ -250,13 +251,13 @@ fn m7_git_publication_first_and_next_proofs_bind_actual_git_rereads() {
     assert!(first.reread);
     assert_eq!(first.status, b"published");
 
-    let first_head = crate::git_common::git(&ord, ["rev-parse", "--verify", "refs/heads/main"]);
+    let first_head = git_common::git(&ord, ["rev-parse", "--verify", "refs/heads/main"]);
     assert!(first_head.status.success(), "{first_head:?}");
     assert_eq!(
         String::from_utf8(first_head.stdout).unwrap().trim(),
         hex::encode(&first.after_git_commit)
     );
-    let first_tree = crate::git_common::git(&ord, ["rev-parse", "refs/heads/main^{tree}"]);
+    let first_tree = git_common::git(&ord, ["rev-parse", "refs/heads/main^{tree}"]);
     assert!(first_tree.status.success(), "{first_tree:?}");
     assert_eq!(
         String::from_utf8(first_tree.stdout).unwrap().trim(),
@@ -290,13 +291,13 @@ fn m7_git_publication_first_and_next_proofs_bind_actual_git_rereads() {
     assert!(second.reread);
     assert_eq!(second.status, b"published");
 
-    let second_head = crate::git_common::git(&ord, ["rev-parse", "--verify", "refs/heads/main"]);
+    let second_head = git_common::git(&ord, ["rev-parse", "--verify", "refs/heads/main"]);
     assert!(second_head.status.success(), "{second_head:?}");
     assert_eq!(
         String::from_utf8(second_head.stdout).unwrap().trim(),
         hex::encode(&second.after_git_commit)
     );
-    let second_tree = crate::git_common::git(&ord, ["rev-parse", "refs/heads/main^{tree}"]);
+    let second_tree = git_common::git(&ord, ["rev-parse", "refs/heads/main^{tree}"]);
     assert!(second_tree.status.success(), "{second_tree:?}");
     assert_eq!(
         String::from_utf8(second_tree.stdout).unwrap().trim(),
@@ -330,9 +331,9 @@ fn m7_git_publication_proof_create_succeeds_with_unexported_ancestor() {
         String::from_utf8_lossy(&save.stderr)
     );
 
-    crate::git_common::init_git(&ord, "true");
+    git_common::init_git(&ord, "true");
     let mut colocate_cmd = ord.command(["git", "colocate"]);
-    crate::git_common::isolate_git(&mut colocate_cmd, &ord);
+    git_common::isolate_git(&mut colocate_cmd, &ord);
     let colocate = colocate_cmd.output().unwrap();
     assert!(
         colocate.status.success(),
@@ -350,7 +351,7 @@ fn m7_git_publication_proof_create_succeeds_with_unexported_ancestor() {
         "ord verify: {}",
         String::from_utf8_lossy(&verify.stderr)
     );
-    let count = crate::git_common::git(&ord, ["rev-list", "--count", "refs/heads/main"]);
+    let count = git_common::git(&ord, ["rev-list", "--count", "refs/heads/main"]);
     assert!(count.status.success(), "{count:?}");
     assert_eq!(String::from_utf8(count.stdout).unwrap().trim(), "2");
 }
@@ -465,16 +466,13 @@ fn proof_create_message_advances_colocated_non_main_branch() {
     use pqvcs_keystore::KeyStore;
 
     let ord = pqvcs_cli_test_support::OrdHarness::shared("proof-colocated-branch-msg");
-    crate::cli_git_colocate::ok(crate::cli_git_colocate::ord_command(&ord, &["init"]));
+    git_common::ok(git_common::ord_command(&ord, &["init"]));
     fs::write(ord.work().join("note.txt"), b"one\n").unwrap();
-    crate::cli_git_colocate::ok(crate::cli_git_colocate::ord_command(
-        &ord,
-        &["save", "-m", "one"],
-    ));
+    git_common::ok(git_common::ord_command(&ord, &["save", "-m", "one"]));
 
-    let first = crate::cli_git_colocate::git_ok(&ord, &["rev-parse", "HEAD"]);
-    crate::cli_git_colocate::git_ok(&ord, &["branch", "topic"]);
-    crate::cli_git_colocate::git_ok(&ord, &["symbolic-ref", "HEAD", "refs/heads/topic"]);
+    let first = git_common::git_ok(&ord, &["rev-parse", "HEAD"]);
+    git_common::git_ok(&ord, &["branch", "topic"]);
+    git_common::git_ok(&ord, &["symbolic-ref", "HEAD", "refs/heads/topic"]);
     {
         let first_bytes = hex::decode(String::from_utf8_lossy(&first).trim()).unwrap();
         let first_git = GitId::new(ObjectFormat::Sha1, &first_bytes).unwrap();
@@ -512,7 +510,7 @@ fn proof_create_message_advances_colocated_non_main_branch() {
     }
 
     fs::write(ord.work().join("note.txt"), b"two\n").unwrap();
-    let create = crate::cli_git_colocate::ord_command(
+    let create = git_common::ord_command(
         &ord,
         &["proof", "create", "-m", "proof branch note", "--json"],
     )
@@ -524,10 +522,10 @@ fn proof_create_message_advances_colocated_non_main_branch() {
         String::from_utf8_lossy(&create.stderr)
     );
 
-    let main_ref = crate::cli_git_colocate::git_ok(&ord, &["rev-parse", "refs/heads/main"]);
-    let topic_ref = crate::cli_git_colocate::git_ok(&ord, &["rev-parse", "refs/heads/topic"]);
-    let head_ref = crate::cli_git_colocate::git_ok(&ord, &["rev-parse", "HEAD"]);
-    let commit_msg = crate::cli_git_colocate::git_ok(&ord, &["log", "-1", "--format=%s"]);
+    let main_ref = git_common::git_ok(&ord, &["rev-parse", "refs/heads/main"]);
+    let topic_ref = git_common::git_ok(&ord, &["rev-parse", "refs/heads/topic"]);
+    let head_ref = git_common::git_ok(&ord, &["rev-parse", "HEAD"]);
+    let commit_msg = git_common::git_ok(&ord, &["log", "-1", "--format=%s"]);
     assert_eq!(main_ref, first, "main branch must not move");
     assert_ne!(topic_ref, first, "topic branch must advance");
     assert_eq!(head_ref, topic_ref);
