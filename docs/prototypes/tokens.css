@@ -74,7 +74,7 @@
 }
 
 html.has-sticky-header {
-  scroll-padding-top: var(--sticky-header-scroll-padding);
+  scroll-padding-top: var(--sticky-header-offset, var(--sticky-header-scroll-padding));
 }
 
 @media (max-height: 400px) {
