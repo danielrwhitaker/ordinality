@@ -42,6 +42,9 @@ pqvcs-keystore = { path = "../pqvcs-keystore", default-features = false }
 clap.workspace = true
 hex.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 
 [lints]

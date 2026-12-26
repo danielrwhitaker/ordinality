@@ -5,19 +5,19 @@
 //! writing to `.ord/oplog`, writing to `.ord/objects`, or touching `.ord/` or
 //! `.git/`.
 
-use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use pqvcs_kernel::chunk::read_file;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
-use pqvcs_kernel::history::{EntryKind, Tree};
+use pqvcs_kernel::history::{check_entry_name, EntryKind, Tree};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
+use crate::display::escape;
 use crate::error::CliError;
+use crate::wc::portable::{fold_key, is_hfs_repository_alias, windows_name_problem};
 use crate::wc::state::Entry;
 use crate::wc::tree::{flatten, EmptyDirs, TreeCache};
 
@@ -84,17 +84,29 @@ pub(crate) fn materialize_tree_diff(
 
     // Remove deleted paths deepest-first so empty directories prune cleanly.
     removals.sort_by(|a, b| path_depth(b).cmp(&path_depth(a)).then_with(|| b.cmp(a)));
-    for rel in &removals {
-        let abs = safe_join(root, rel)?;
-        remove_path_if_exists(&abs)?;
-        prune_empty_parents(root, &abs);
-    }
-
     // Write added/updated paths shallowest-first.
     writes.sort_by(|(a, _), (b, _)| path_depth(a).cmp(&path_depth(b)).then_with(|| a.cmp(b)));
-    for (rel, entry) in &writes {
-        let abs = safe_join(root, rel)?;
-        write_entry(store, &abs, entry)?;
+
+    // Validate every path before touching the filesystem so unsafe entries
+    // cannot cause partial mutations.
+    let validated_removals: Vec<ValidatedPath> = removals
+        .iter()
+        .map(|rel| safe_join(root, rel))
+        .collect::<Result<_, _>>()?;
+    let validated_writes: Vec<(ValidatedPath, &Entry)> = writes
+        .iter()
+        .map(|(rel, entry)| Ok((safe_join(root, rel)?, entry)))
+        .collect::<Result<_, CliError>>()?;
+    reject_case_colliding_symlink_ancestors(&validated_writes)?;
+    preflight_check_ancestors(root, &validated_removals, &validated_writes)?;
+
+    for target in &validated_removals {
+        remove_path_if_exists(root, target)?;
+        prune_empty_parents(root, target);
+    }
+
+    for (target, entry) in &validated_writes {
+        write_entry(store, root, target, entry)?;
     }
 
     Ok(())
@@ -113,9 +125,16 @@ pub(crate) fn materialize_tree_full(
 
     let mut entries: Vec<(Vec<u8>, Entry)> = flat.into_iter().collect();
     entries.sort_by(|(a, _), (b, _)| path_depth(a).cmp(&path_depth(b)).then_with(|| a.cmp(b)));
-    for (rel, entry) in &entries {
-        let abs = safe_join(target_dir, rel)?;
-        write_entry(store, &abs, entry)?;
+
+    let validated: Vec<(ValidatedPath, &Entry)> = entries
+        .iter()
+        .map(|(rel, entry)| Ok((safe_join(target_dir, rel)?, entry)))
+        .collect::<Result<_, CliError>>()?;
+    reject_case_colliding_symlink_ancestors(&validated)?;
+    preflight_check_ancestors(target_dir, &[], &validated)?;
+
+    for (target, entry) in &validated {
+        write_entry(store, target_dir, target, entry)?;
     }
     Ok(())
 }
@@ -124,9 +143,28 @@ fn path_depth(path: &[u8]) -> usize {
     path.split(|&b| b == b'/').count()
 }
 
-/// Joins a `/`-separated tree path onto `root`, refusing traversal or
-/// reserved `.ord`/`.git` repository metadata directories.
-fn safe_join(root: &Path, rel: &[u8]) -> Result<PathBuf, CliError> {
+/// A validated repository-relative path split into normal components alongside
+/// its joined path under the trusted root anchor.
+#[derive(Debug)]
+struct ValidatedPath {
+    parts: Vec<String>,
+    abs: PathBuf,
+}
+
+impl ValidatedPath {
+    fn parent_and_leaf(&self) -> Result<(&[String], &str), CliError> {
+        let Some((leaf, parents)) = self.parts.split_last() else {
+            return Err(CliError::Bisect("empty path in tree".to_owned()));
+        };
+        Ok((parents, leaf.as_str()))
+    }
+}
+
+/// Joins a `/`-separated tree path onto `root`, refusing traversal,
+/// repository metadata aliases (including HFS+ ignorable-codepoint and Windows
+/// 8.3/trailing-dot/space aliases), and unportable Windows names at every
+/// component depth.
+fn safe_join(root: &Path, rel: &[u8]) -> Result<ValidatedPath, CliError> {
     if rel.is_empty() {
         return Err(CliError::Bisect("empty path in tree".to_owned()));
     }
@@ -134,134 +172,125 @@ fn safe_join(root: &Path, rel: &[u8]) -> Result<PathBuf, CliError> {
         CliError::Bisect("non-UTF-8 path cannot be materialized by bisect".to_owned())
     })?;
     let mut out = root.to_path_buf();
-    let mut first = true;
+    let mut parts = Vec::new();
     for part in rel_str.split('/') {
+        let part_bytes = part.as_bytes();
         if part.is_empty() || part == "." || part == ".." {
             return Err(CliError::Bisect(format!(
-                "refusing unsafe tree path component '{part}'"
+                "refusing unsafe tree path component '{}'",
+                escape(part_bytes)
             )));
         }
-        if first && (part == ".ord" || part == ".git") {
+        check_entry_name(part_bytes).map_err(|_| {
+            CliError::Bisect(format!(
+                "refusing unsafe or reserved tree path component '{}'",
+                escape(part_bytes)
+            ))
+        })?;
+        if is_hfs_repository_alias(part_bytes) {
             return Err(CliError::Bisect(format!(
-                "refusing to overwrite reserved directory '{part}'"
+                "refusing repository metadata alias component '{}'",
+                escape(part_bytes)
             )));
         }
-        first = false;
+        if let Some(problem) = windows_name_problem(part_bytes) {
+            return Err(CliError::Bisect(format!(
+                "refusing unportable tree path component '{}' ({})",
+                escape(part_bytes),
+                problem.reason()
+            )));
+        }
         let comp = Path::new(part);
         if comp.components().count() != 1
             || !matches!(comp.components().next(), Some(Component::Normal(_)))
         {
             return Err(CliError::Bisect(format!(
-                "refusing non-normal tree path component '{part}'"
+                "refusing non-normal tree path component '{}'",
+                escape(part_bytes)
             )));
         }
         out.push(part);
+        parts.push(part.to_owned());
     }
-    Ok(out)
+    if parts.is_empty() {
+        return Err(CliError::Bisect("empty path in tree".to_owned()));
+    }
+    Ok(ValidatedPath { parts, abs: out })
 }
 
-fn remove_path_if_exists(path: &Path) -> Result<(), CliError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.is_dir() && !meta.file_type().is_symlink() {
-                fs::remove_dir_all(path).map_err(|source| CliError::Io {
-                    path: path.to_path_buf(),
-                    source,
-                })
-            } else {
-                fs::remove_file(path).map_err(|source| CliError::Io {
-                    path: path.to_path_buf(),
-                    source,
-                })
+/// Refuses a batch of writes if any symlink entry's case-folded path is a
+/// proper ancestor of another entry in the same batch (e.g. `Ext` symlink +
+/// `ext/canary.sh`).
+fn reject_case_colliding_symlink_ancestors(
+    entries: &[(ValidatedPath, &Entry)],
+) -> Result<(), CliError> {
+    let mut folded_symlinks: HashSet<Vec<Vec<u8>>> = HashSet::new();
+    for (path, entry) in entries {
+        if entry.kind == EntryKind::Symlink {
+            let folded: Vec<Vec<u8>> = path
+                .parts
+                .iter()
+                .map(|part| fold_key(part.as_bytes()))
+                .collect();
+            folded_symlinks.insert(folded);
+        }
+    }
+    if folded_symlinks.is_empty() {
+        return Ok(());
+    }
+    for (path, _) in entries {
+        let (parents, _) = path.parent_and_leaf()?;
+        if parents.is_empty() {
+            continue;
+        }
+        let mut prefix = Vec::with_capacity(parents.len());
+        for parent in parents {
+            prefix.push(fold_key(parent.as_bytes()));
+            if folded_symlinks.contains(&prefix) {
+                return Err(CliError::Bisect(format!(
+                    "refusing to materialize '{}' through case-colliding symlink ancestor",
+                    escape(path.abs.as_os_str().as_encoded_bytes())
+                )));
             }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(CliError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
-}
-
-fn prune_empty_parents(root: &Path, removed: &Path) {
-    let mut cur = removed.parent();
-    while let Some(dir) = cur {
-        if dir == root {
-            break;
-        }
-        if fs::remove_dir(dir).is_err() {
-            break;
-        }
-        cur = dir.parent();
-    }
-}
-
-fn write_entry(store: &dyn ObjectStore, abs: &Path, entry: &Entry) -> Result<(), CliError> {
-    if let Some(parent) = abs.parent() {
-        fs::create_dir_all(parent).map_err(|source| CliError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    match entry.kind {
-        EntryKind::File | EntryKind::Executable => {
-            let bytes = read_file(store, &entry.target)?;
-            remove_path_if_exists(abs)?;
-            let mut file = File::create(abs).map_err(|source| CliError::Io {
-                path: abs.to_path_buf(),
-                source,
-            })?;
-            file.write_all(&bytes).map_err(|source| CliError::Io {
-                path: abs.to_path_buf(),
-                source,
-            })?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = if entry.kind == EntryKind::Executable {
-                    0o755
-                } else {
-                    0o644
-                };
-                let perms = fs::Permissions::from_mode(mode);
-                fs::set_permissions(abs, perms).map_err(|source| CliError::Io {
-                    path: abs.to_path_buf(),
-                    source,
-                })?;
-            }
-        }
-        EntryKind::Symlink => {
-            let bytes = read_file(store, &entry.target)?;
-            remove_path_if_exists(abs)?;
-            create_symlink(abs, &bytes)?;
-        }
-        EntryKind::Conflict | EntryKind::Submodule | EntryKind::Directory => {
-            // Historical conflict/submodule/directory entries are not materialized
-            // as ordinary files during bisect; skip without failing the session.
         }
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn create_symlink(abs: &Path, target_bytes: &[u8]) -> Result<(), CliError> {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-    let target = OsStr::from_bytes(target_bytes);
-    std::os::unix::fs::symlink(target, abs).map_err(|source| CliError::Io {
-        path: abs.to_path_buf(),
-        source,
-    })
-}
+mod unix;
+#[cfg(unix)]
+use unix as platform;
 
 #[cfg(not(unix))]
-fn create_symlink(abs: &Path, target_bytes: &[u8]) -> Result<(), CliError> {
-    let mut file = File::create(abs).map_err(|source| CliError::Io {
-        path: abs.to_path_buf(),
-        source,
-    })?;
-    file.write_all(target_bytes).map_err(|source| CliError::Io {
-        path: abs.to_path_buf(),
-        source,
-    })
+mod fallback;
+#[cfg(not(unix))]
+use fallback as platform;
+
+fn preflight_check_ancestors(
+    root: &Path,
+    removals: &[ValidatedPath],
+    writes: &[(ValidatedPath, &Entry)],
+) -> Result<(), CliError> {
+    platform::preflight_check_ancestors(root, removals, writes)
 }
+
+fn remove_path_if_exists(root: &Path, target: &ValidatedPath) -> Result<(), CliError> {
+    platform::remove_path_if_exists(root, target)
+}
+
+fn prune_empty_parents(root: &Path, target: &ValidatedPath) {
+    platform::prune_empty_parents(root, target);
+}
+
+fn write_entry(
+    store: &dyn ObjectStore,
+    root: &Path,
+    target: &ValidatedPath,
+    entry: &Entry,
+) -> Result<(), CliError> {
+    platform::write_entry(store, root, target, entry)
+}
+
+#[cfg(test)]
+mod tests;

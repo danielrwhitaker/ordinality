@@ -953,6 +953,7 @@ dependencies = [
  "pqvcs-cli-wc",
  "pqvcs-kernel",
  "pqvcs-keystore",
+ "rustix",
 ]
 
 [[package]]
