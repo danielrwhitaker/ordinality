@@ -190,3 +190,53 @@ fn resolve_show_styled_and_bounded_multi_sided_parity() {
     assert!(plain_out.contains("\\x1b[31mraw\n"), "{plain_out}");
     assert!(plain_out.contains("\\x1b[31minj\n"), "{plain_out}");
 }
+
+#[test]
+fn resolve_invalid_tool_fails_fast_without_history_mutation_and_all_unconfigured_falls_back() {
+    let ord = OrdHarness::new("resolve-fast-fail-and-fallback");
+    create_two_text_conflicts(&ord);
+
+    // Create an unsaved working-copy file so a snapshot would mutate `.ord/oplog`.
+    std::fs::write(ord.work().join("unsaved.txt"), b"dirty\n").unwrap();
+    let oplog_before = std::fs::read(ord.work().join(".ord").join("oplog")).unwrap();
+
+    // Invalid explicit `--tool` must fail fast before snapshotting (zero history mutation).
+    let invalid_tool = ord
+        .command(["resolve", "--tool", "no_such_merge_tool", "--all"])
+        .env_remove("ORD_MERGETOOL")
+        .output()
+        .unwrap();
+    assert_eq!(
+        invalid_tool.status.code(),
+        Some(1),
+        "expected invalid tool to fail:\nstdout: {}\nstderr: {}",
+        text(&invalid_tool.stdout),
+        text(&invalid_tool.stderr),
+    );
+    let oplog_after = std::fs::read(ord.work().join(".ord").join("oplog")).unwrap();
+    assert_eq!(
+        oplog_before, oplog_after,
+        "invalid --tool must fail before snapshotting or mutating .ord/oplog"
+    );
+
+    // `ord resolve --all -r @` with no merge tool configured must drop the opened
+    // repository handle cleanly and fall through to render_conflict_list without deadlocking.
+    let fallback_rev = ord
+        .command(["resolve", "--all", "-r", "@"])
+        .env_remove("ORD_MERGETOOL")
+        .output()
+        .unwrap();
+    assert_eq!(
+        fallback_rev.status.code(),
+        Some(0),
+        "expected unconfigured --all -r @ to fall back cleanly:\nstdout: {}\nstderr: {}",
+        text(&fallback_rev.stdout),
+        text(&fallback_rev.stderr),
+    );
+    let fallback_out = text(&fallback_rev.stdout);
+    assert!(fallback_out.contains("a.txt [text]"), "{fallback_out}");
+    assert!(
+        fallback_out.contains("interactive resolve targets `@` only"),
+        "{fallback_out}"
+    );
+}

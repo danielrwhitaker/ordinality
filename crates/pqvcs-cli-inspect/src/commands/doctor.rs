@@ -124,70 +124,58 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
     let mut opened_repo: Option<Repo> = None;
     let mut orphan_report: Option<OrphanReport> = None;
 
-    match Repo::discover_dir(work_dir) {
-        Ok(None) => {
+    match Repo::open_read_only_nonblocking(work_dir) {
+        Err(CliError::NoRepository) => {
             checks.push(DoctorCheck {
                 name: "repository",
                 status: CheckStatus::Info,
                 message: "not inside an ord repository".to_owned(),
             });
         }
-        Ok(Some(repo_dir)) => {
+        Ok((repo, lock_status)) => {
             in_repository = true;
-            discovered_repo_dir = Some(repo_dir);
-            match Repo::open_read_only_nonblocking(work_dir) {
-                Ok((repo, lock_status)) => {
-                    let root_display = escape(repo.root().as_os_str().as_encoded_bytes());
-                    let key_outside = match &key_store {
-                        Some(store) => {
-                            ensure_key_store_outside_repo(repo.root(), store).map(|_| ())
-                        }
-                        None => Ok(()),
-                    };
-                    match (key_outside, super::open_index_read_only(&repo)) {
-                        (Err(err), _) => {
-                            checks.push(DoctorCheck {
-                                name: "repository",
-                                status: CheckStatus::Error,
-                                message: format!("repository at {root_display}: {err}"),
-                            });
-                        }
-                        (Ok(()), Err(err)) => {
-                            checks.push(DoctorCheck {
-                                name: "repository",
-                                status: CheckStatus::Error,
-                                message: format!("repository at {root_display}: {err}"),
-                            });
-                        }
-                        (Ok(()), Ok(idx)) => {
-                            let profile = match repo.config().profile {
-                                Profile::Default => "default",
-                                Profile::Strict => "strict",
-                            };
-                            let hash = repo.config().hash.name();
-                            let ops = idx.ops().len();
-                            checks.push(DoctorCheck {
-                                name: "repository",
-                                status: CheckStatus::Ok,
-                                message: format!(
-                                    "healthy at {root_display} (profile={profile}, hash={hash}, ops={ops})"
-                                ),
-                            });
-                            orphan_report = Some(orphan::scan_repo(&repo, &idx, lock_status)?);
-                        }
-                    }
-                    opened_repo = Some(repo);
-                }
-                Err(err) => {
+            discovered_repo_dir = Some(repo.dir().to_path_buf());
+            let root_display = escape(repo.root().as_os_str().as_encoded_bytes());
+            let key_outside = match &key_store {
+                Some(store) => ensure_key_store_outside_repo(repo.root(), store).map(|_| ()),
+                None => Ok(()),
+            };
+            match (key_outside, super::open_index_read_only(&repo)) {
+                (Err(err), _) => {
                     checks.push(DoctorCheck {
                         name: "repository",
                         status: CheckStatus::Error,
-                        message: err.to_string(),
+                        message: format!("repository at {root_display}: {err}"),
                     });
                 }
+                (Ok(()), Err(err)) => {
+                    checks.push(DoctorCheck {
+                        name: "repository",
+                        status: CheckStatus::Error,
+                        message: format!("repository at {root_display}: {err}"),
+                    });
+                }
+                (Ok(()), Ok(idx)) => {
+                    let profile = match repo.config().profile {
+                        Profile::Default => "default",
+                        Profile::Strict => "strict",
+                    };
+                    let hash = repo.config().hash.name();
+                    let ops = idx.ops().len();
+                    checks.push(DoctorCheck {
+                        name: "repository",
+                        status: CheckStatus::Ok,
+                        message: format!(
+                            "healthy at {root_display} (profile={profile}, hash={hash}, ops={ops})"
+                        ),
+                    });
+                    orphan_report = Some(orphan::scan_repo(&repo, &idx, lock_status)?);
+                }
             }
+            opened_repo = Some(repo);
         }
         Err(err) => {
+            in_repository = true;
             checks.push(DoctorCheck {
                 name: "repository",
                 status: CheckStatus::Error,
