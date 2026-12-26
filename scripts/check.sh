@@ -1290,10 +1290,7 @@ if (( ${#worker_tests[@]} )); then
         fi
     fi
 
-    worker_skip_naming_guard=0
-    if [[ "${ORD_WORKER_SKIP_NAMING_GUARD:-0}" == "1" ]]; then
-        worker_skip_naming_guard=1
-    fi
+    worker_skip_naming_guard=0; [[ "${ORD_WORKER_SKIP_NAMING_GUARD:-0}" == "1" ]] && worker_skip_naming_guard=1
 
     worker_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
     worker_tmp="$(mktemp -d "${worker_tmp_base%/}/ord-worker-static-XXXXXX")"
@@ -1302,9 +1299,7 @@ if (( ${#worker_tests[@]} )); then
     cleanup_worker_static() {
         local pid
         for pid in "${worker_bg_pid:-}" "${worker_metadata_pid:-}"; do
-            if [[ -n "$pid" ]]; then
-                kill_pid_tree "$pid"
-            fi
+            [[ -n "$pid" ]] && kill_pid_tree "$pid"
         done
         worker_bg_pid=""
         worker_metadata_pid=""
@@ -1356,29 +1351,19 @@ if (( ${#worker_tests[@]} )); then
             bg_pool_pids=()
             trap bg_pool_cleanup EXIT INT TERM
             if [[ "$worker_run_static" -eq 1 ]]; then
+                worker_static_args=()
+                worker_wildcard_args=()
                 if [[ "$worker_scoped" -eq 1 ]]; then
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}"
-                    if [[ "$worker_run_wildcard" -eq 1 ]]; then
-                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
-                    fi
-                    if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
-                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}"
-                    fi
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}"
-                else
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
-                    if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
-                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py
-                    fi
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+                    worker_static_args=("${worker_existing_files[@]}")
+                    worker_wildcard_args=("${worker_wildcard_files[@]}")
                 fi
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py ${worker_static_args[@]+"${worker_static_args[@]}"}
+                [[ "$worker_run_wildcard" -eq 1 ]] && bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py ${worker_wildcard_args[@]+"${worker_wildcard_args[@]}"}
+                [[ "$worker_skip_naming_guard" -eq 0 ]] && bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py ${worker_static_args[@]+"${worker_static_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack ${worker_static_args[@]+"${worker_static_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py ${worker_static_args[@]+"${worker_static_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py ${worker_static_args[@]+"${worker_static_args[@]}"}
             fi
             if [[ "$worker_run_firewall" -eq 1 ]]; then
                 bg_pool_launch "$worker_bg_jobs" "$worker_tmp/firewall" "$worker_firewall_bin" --metadata-path "$worker_metadata_json" .

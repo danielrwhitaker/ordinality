@@ -2045,9 +2045,7 @@ try {
             if ($bgExit -ne 0) {
                 exit $bgExit
             }
-            if ($workerPoolFailed) {
-                exit 1
-            }
+            if ($workerPoolFailed) { exit 1 }
         } elseif ($workerClippyExit -ne 0) {
             exit $workerClippyExit
         }
