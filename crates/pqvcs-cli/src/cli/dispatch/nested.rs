@@ -8,6 +8,9 @@ use crate::commands::bisect::{
     BisectCommand, BisectMarkArgs, BisectResetArgs, BisectRunArgs, BisectSkipArgs, BisectStartArgs,
     BisectStatusArgs,
 };
+use crate::commands::branch::{
+    BranchArgs, BranchCommand, BranchCreateArgs, BranchDeleteArgs, BranchListArgs, BranchSetArgs,
+};
 use crate::commands::config::{
     ConfigCommand, ConfigGetArgs, ConfigListArgs, ConfigPathArgs, ConfigSetArgs, ConfigUnsetArgs,
 };
@@ -42,10 +45,17 @@ use crate::commands::shelve::{
     ShelveApplyArgs, ShelveCommand, ShelveDropArgs, ShelveListArgs, ShelvePopArgs, ShelvePushArgs,
     ShelveShowArgs,
 };
+use crate::commands::stash::{
+    StashArgs, StashCommand, StashDropArgs, StashListArgs, StashPopArgs, StashPushArgs,
+};
 use crate::commands::tag::{TagCommand, TagDeleteArgs, TagListArgs, TagSetArgs};
 use crate::commands::workspace::{
     WorkspaceAddArgs, WorkspaceCommand, WorkspaceForgetArgs, WorkspaceListArgs,
     WorkspaceUpdateStaleArgs,
+};
+use pqvcs_cli_agent::commands::agent::{
+    AgentArgs, AgentCloseArgs, AgentCommand, AgentDiffArgs, AgentListArgs, AgentPolicyArgs,
+    AgentShowArgs,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +136,19 @@ pub(in crate::cli) enum NestedChild {
     BisectRun,
     BisectStatus,
     BisectReset,
+    AgentList,
+    AgentShow,
+    AgentDiff,
+    AgentPolicy,
+    AgentClose,
+    BranchList,
+    BranchCreate,
+    BranchSet,
+    BranchDelete,
+    StashPush,
+    StashPop,
+    StashList,
+    StashDrop,
 }
 
 impl NestedChild {
@@ -207,6 +230,19 @@ impl NestedChild {
             (TopCommand::Bisect, "run") => Some(Self::BisectRun),
             (TopCommand::Bisect, "status") => Some(Self::BisectStatus),
             (TopCommand::Bisect, "reset") => Some(Self::BisectReset),
+            (TopCommand::Agent, "list") => Some(Self::AgentList),
+            (TopCommand::Agent, "show") => Some(Self::AgentShow),
+            (TopCommand::Agent, "diff") => Some(Self::AgentDiff),
+            (TopCommand::Agent, "policy") => Some(Self::AgentPolicy),
+            (TopCommand::Agent, "close") => Some(Self::AgentClose),
+            (TopCommand::Branch, "list") => Some(Self::BranchList),
+            (TopCommand::Branch, "create") => Some(Self::BranchCreate),
+            (TopCommand::Branch, "set") => Some(Self::BranchSet),
+            (TopCommand::Branch, "delete") => Some(Self::BranchDelete),
+            (TopCommand::Stash, "push") => Some(Self::StashPush),
+            (TopCommand::Stash, "pop") => Some(Self::StashPop),
+            (TopCommand::Stash, "list") => Some(Self::StashList),
+            (TopCommand::Stash, "drop") => Some(Self::StashDrop),
             _ => None,
         }
     }
@@ -295,6 +331,19 @@ impl NestedChild {
             Self::BisectRun => BisectRunArgs::augment_args(ClapCommand::new("run")),
             Self::BisectStatus => BisectStatusArgs::augment_args(ClapCommand::new("status")),
             Self::BisectReset => BisectResetArgs::augment_args(ClapCommand::new("reset")),
+            Self::AgentList => AgentListArgs::augment_args(ClapCommand::new("list")),
+            Self::AgentShow => AgentShowArgs::augment_args(ClapCommand::new("show")),
+            Self::AgentDiff => AgentDiffArgs::augment_args(ClapCommand::new("diff")),
+            Self::AgentPolicy => AgentPolicyArgs::augment_args(ClapCommand::new("policy")),
+            Self::AgentClose => AgentCloseArgs::augment_args(ClapCommand::new("close")),
+            Self::BranchList => BranchListArgs::augment_args(ClapCommand::new("list")),
+            Self::BranchCreate => BranchCreateArgs::augment_args(ClapCommand::new("create")),
+            Self::BranchSet => BranchSetArgs::augment_args(ClapCommand::new("set")),
+            Self::BranchDelete => BranchDeleteArgs::augment_args(ClapCommand::new("delete")),
+            Self::StashPush => StashPushArgs::augment_args(ClapCommand::new("push")),
+            Self::StashPop => StashPopArgs::augment_args(ClapCommand::new("pop")),
+            Self::StashList => StashListArgs::augment_args(ClapCommand::new("list")),
+            Self::StashDrop => StashDropArgs::augment_args(ClapCommand::new("drop")),
         }
     }
 
@@ -496,6 +545,74 @@ impl NestedChild {
             Self::BisectReset => Command::Bisect(BisectCommand::Reset(
                 BisectResetArgs::from_arg_matches(matches)?,
             )),
+            Self::AgentList => agent_subcommand(AgentCommand::List(
+                AgentListArgs::from_arg_matches(matches)?,
+            )),
+            Self::AgentShow => agent_subcommand(AgentCommand::Show(
+                AgentShowArgs::from_arg_matches(matches)?,
+            )),
+            Self::AgentDiff => agent_subcommand(AgentCommand::Diff(
+                AgentDiffArgs::from_arg_matches(matches)?,
+            )),
+            Self::AgentPolicy => agent_subcommand(AgentCommand::Policy(
+                AgentPolicyArgs::from_arg_matches(matches)?,
+            )),
+            Self::AgentClose => agent_subcommand(AgentCommand::Close(
+                AgentCloseArgs::from_arg_matches(matches)?,
+            )),
+            Self::BranchList => Command::Branch(BranchArgs {
+                subcommand: Some(BranchCommand::List(BranchListArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
+            Self::BranchCreate => Command::Branch(BranchArgs {
+                subcommand: Some(BranchCommand::Create(BranchCreateArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
+            Self::BranchSet => Command::Branch(BranchArgs {
+                subcommand: Some(BranchCommand::Set(BranchSetArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
+            Self::BranchDelete => Command::Branch(BranchArgs {
+                subcommand: Some(BranchCommand::Delete(BranchDeleteArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
+            Self::StashPush => Command::Stash(StashArgs {
+                subcommand: Some(StashCommand::Push(StashPushArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
+            Self::StashPop => Command::Stash(StashArgs {
+                subcommand: Some(StashCommand::Pop(StashPopArgs::from_arg_matches(matches)?)),
+            }),
+            Self::StashList => Command::Stash(StashArgs {
+                subcommand: Some(StashCommand::List(StashListArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
+            Self::StashDrop => Command::Stash(StashArgs {
+                subcommand: Some(StashCommand::Drop(StashDropArgs::from_arg_matches(
+                    matches,
+                )?)),
+            }),
         })
     }
+}
+
+fn agent_subcommand(subcommand: AgentCommand) -> Command {
+    Command::Agent(AgentArgs {
+        subcommand: Some(subcommand),
+        profile: None,
+        name: None,
+        hours: None,
+        scope: Vec::new(),
+        deny_path: Vec::new(),
+        message: None,
+        no_default_deny: false,
+        allow_expired_exit: false,
+        command: Vec::new(),
+    })
 }

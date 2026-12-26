@@ -9,7 +9,7 @@
 
 use std::ffi::{OsStr, OsString};
 
-use clap::{Args, Command as ClapCommand, CommandFactory, FromArgMatches, Subcommand};
+use clap::{Args, Command as ClapCommand, FromArgMatches, Subcommand};
 
 mod nested;
 
@@ -126,8 +126,8 @@ impl TopCommand {
             "show" => Some(Self::Show),
             "range-diff" => Some(Self::RangeDiff),
             "save" => Some(Self::Save),
-            "branch" => Some(Self::Branch),
-            "switch" => Some(Self::Switch),
+            "branch" | "bookmark" => Some(Self::Branch),
+            "switch" | "checkout" => Some(Self::Switch),
             "stash" => Some(Self::Stash),
             "describe" => Some(Self::Describe),
             "squash" => Some(Self::Squash),
@@ -240,6 +240,14 @@ impl TopCommand {
                 | Self::Bisect
                 | Self::Workspace
         )
+    }
+
+    pub(super) fn is_hybrid_group(self) -> bool {
+        matches!(self, Self::Agent | Self::Branch | Self::Stash)
+    }
+
+    pub(super) fn has_subcommands(self) -> bool {
+        self.is_group() || self.is_hybrid_group()
     }
 
     fn apply_about(self, cmd: ClapCommand) -> ClapCommand {
@@ -398,6 +406,17 @@ pub(super) struct StageOneMatch {
     child: Option<NestedChild>,
 }
 
+#[cfg(test)]
+impl StageOneMatch {
+    pub(super) fn top(self) -> TopCommand {
+        self.top
+    }
+
+    pub(super) fn child(self) -> Option<NestedChild> {
+        self.child
+    }
+}
+
 fn is_hyphen_prefixed(arg: &OsStr) -> bool {
     arg.as_encoded_bytes().first() == Some(&b'-')
 }
@@ -470,7 +489,7 @@ pub(super) fn scan_stage_one(args: &[OsString]) -> Option<StageOneMatch> {
     let top_name = args.get(top_idx)?.to_str()?;
     let top = TopCommand::from_name(top_name)?;
 
-    if !top.is_group() {
+    if !top.has_subcommands() {
         return Some(StageOneMatch { top, child: None });
     }
 
@@ -479,8 +498,13 @@ pub(super) fn scan_stage_one(args: &[OsString]) -> Option<StageOneMatch> {
         return Some(StageOneMatch { top, child: None });
     }
 
-    let child = skip_global_flags(args, top_idx.saturating_add(1))
-        .and_then(|child_idx| args.get(child_idx))
+    let child_idx = if top == TopCommand::Agent {
+        Some(top_idx.saturating_add(1))
+    } else {
+        skip_global_flags(args, top_idx.saturating_add(1))
+    };
+    let child = child_idx
+        .and_then(|idx| args.get(idx))
         .and_then(|arg| arg.to_str())
         .and_then(|child_name| NestedChild::from_group_and_name(top, child_name));
 
@@ -580,12 +604,7 @@ pub(super) fn build_scoped_command(stage_one: StageOneMatch) -> ClapCommand {
         .version(version::CLAP_VERSION)
         .arg_required_else_help(true)
         .subcommand_required(true);
-    let can_disable_help_subcommand = stage_one.child.is_some()
-        || (!stage_one.top.is_group()
-            && !matches!(
-                stage_one.top,
-                TopCommand::Agent | TopCommand::Branch | TopCommand::Stash
-            ));
+    let can_disable_help_subcommand = stage_one.child.is_some() || !stage_one.top.has_subcommands();
     if can_disable_help_subcommand {
         root = root.disable_help_subcommand(true);
     }
@@ -686,6 +705,7 @@ pub(super) fn parse_cli_from(args: &[OsString]) -> Result<Cli, clap::Error> {
             return Ok(Cli { global, command });
         }
     }
-    let matches = apply_clap_color(Cli::command(), clap_color).try_get_matches_from(args)?;
+    let matches =
+        apply_clap_color(super::build_cli_command(), clap_color).try_get_matches_from(args)?;
     Cli::from_arg_matches(&matches)
 }

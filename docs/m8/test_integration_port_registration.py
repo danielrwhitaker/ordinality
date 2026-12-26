@@ -4,9 +4,14 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -32,7 +37,7 @@ class IntegrationPortRegistrationPositiveTests(unittest.TestCase):
         ipr.validate_manifest(self.manifest, REPO)
 
     def test_integrator_inventory_counts_and_boundary_are_explicit(self) -> None:
-        self.assertEqual(51, len(self.manifest["ownership"]["ownedFiles"]))
+        self.assertEqual(52, len(self.manifest["ownership"]["ownedFiles"]))
         self.assertEqual(6, len(self.manifest["integrationPorts"]))
         self.assertEqual(2, len(self.manifest["dependencyQualification"]["cryptoProviders"]))
         self.assertEqual(2, len(self.manifest["dependencyQualification"]["transport"]["directDependencies"]))
@@ -284,6 +289,84 @@ class IntegrationPortRegistrationNegativeTests(unittest.TestCase):
         manifest = self.mutated()
         manifest["verification"]["FIREWALL"] = ["cargo check"]
         self.assert_registration_error(manifest, "verification.FIREWALL")
+
+
+class CargoMetadataCachingTests(unittest.TestCase):
+    def _write_mini_workspace(self, root: Path, member_body: str = '[package]\nname = "a"\nversion = "0.1.0"\n') -> None:
+        (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/a"]\n', encoding="utf-8")
+        (root / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+        (root / "crates" / "a").mkdir(parents=True, exist_ok=True)
+        (root / "crates" / "a" / "Cargo.toml").write_text(member_body, encoding="utf-8")
+
+    def test_reuses_env_metadata_only_when_all_features_and_workspace_root_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            root.mkdir()
+            self._write_mini_workspace(root)
+            meta_file = Path(tmp) / "meta.json"
+            payload = {"workspace_root": str(root.resolve()), "packages": [], "resolve": {"nodes": []}}
+            meta_file.write_text(json.dumps(payload), encoding="utf-8")
+            with (
+                mock.patch.dict(ipr._CARGO_METADATA_CACHE, {}, clear=True),
+                mock.patch.dict(os.environ, {ipr.ENV_CARGO_METADATA_PATH: str(meta_file)}),
+                mock.patch.object(ipr.subprocess, "run") as run_mock,
+            ):
+                loaded = ipr._cargo_metadata(str(root), True)
+            self.assertEqual(loaded, payload)
+            run_mock.assert_not_called()
+
+    def test_falls_back_when_env_metadata_missing_or_wrong_workspace_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            other = Path(tmp) / "other"
+            root.mkdir()
+            other.mkdir()
+            self._write_mini_workspace(root)
+            meta_file = Path(tmp) / "meta.json"
+            meta_file.write_text(json.dumps({"workspace_root": str(other.resolve())}), encoding="utf-8")
+            fallback_payload = {"workspace_root": str(root.resolve()), "packages": []}
+            offline_fail = subprocess.CompletedProcess([], 1, "", "offline error")
+            online_ok = subprocess.CompletedProcess([], 0, json.dumps(fallback_payload), "")
+            with (
+                mock.patch.dict(ipr._CARGO_METADATA_CACHE, {}, clear=True),
+                mock.patch.dict(os.environ, {ipr.ENV_CARGO_METADATA_PATH: str(meta_file)}),
+                mock.patch.object(ipr.subprocess, "run", side_effect=[offline_fail, online_ok]) as run_mock,
+            ):
+                loaded = ipr._cargo_metadata(str(root), True)
+            self.assertEqual(loaded, fallback_payload)
+            self.assertEqual(run_mock.call_count, 2)
+            self.assertIn("--offline", run_mock.call_args_list[0].args[0])
+            self.assertNotIn("--offline", run_mock.call_args_list[1].args[0])
+
+    def test_manifest_fingerprint_reuses_unmodified_copy_and_misses_mutated_member(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws1 = Path(tmp) / "ws1"
+            ws2 = Path(tmp) / "ws2"
+            ws3 = Path(tmp) / "ws3"
+            for ws in (ws1, ws2, ws3):
+                ws.mkdir()
+            self._write_mini_workspace(ws1)
+            self._write_mini_workspace(ws2)
+            self._write_mini_workspace(ws3, '[package]\nname = "a"\nversion = "0.2.0"\n')
+            payload_1 = {"id": 1}
+            payload_3 = {"id": 3}
+            with (
+                mock.patch.dict(ipr._CARGO_METADATA_CACHE, {}, clear=True),
+                mock.patch.dict(os.environ, {}, clear=False),
+                mock.patch.object(
+                    ipr.subprocess,
+                    "run",
+                    side_effect=[
+                        subprocess.CompletedProcess([], 0, json.dumps(payload_1), ""),
+                        subprocess.CompletedProcess([], 0, json.dumps(payload_3), ""),
+                    ],
+                ) as run_mock,
+            ):
+                os.environ.pop(ipr.ENV_CARGO_METADATA_PATH, None)
+                self.assertEqual(ipr._cargo_metadata(str(ws1), False), payload_1)
+                self.assertEqual(ipr._cargo_metadata(str(ws2), False), payload_1)
+                self.assertEqual(ipr._cargo_metadata(str(ws3), False), payload_3)
+            self.assertEqual(run_mock.call_count, 2)
 
 
 if __name__ == "__main__":

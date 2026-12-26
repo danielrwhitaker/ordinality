@@ -568,3 +568,106 @@ fn apply_git_rename_copy_and_binary_patches_end_to_end() {
     let err = String::from_utf8_lossy(&bad.stderr);
     assert!(err.contains("--binary"), "{err}");
 }
+
+#[test]
+fn apply_roundtrips_ord_diff_and_json_patch_with_crlf_backslashes_and_no_trailing_newline() {
+    let ord = OrdHarness::shared("apply-diff-crlf-backslash-roundtrip");
+    init_repo(&ord);
+
+    let crlf_v1 = b"header\\root\r\n\tC:\\Users\\old\\path\r\nfooter\r\n";
+    let crlf_v2 = b"header\\root\r\n\tC:\\Users\\new\\path\r\nadded\\line\r\nfooter\r\n";
+    let no_nl_v1 = b"alpha\\one\r\ntail\\old";
+    let no_nl_v2 = b"alpha\\one\r\ntail\\new";
+
+    write(&ord, "win.txt", crlf_v1);
+    write(&ord, "nonl.txt", no_nl_v1);
+    ok(ord.run_in_process(["save", "-m", "base"]));
+
+    write(&ord, "win.txt", crlf_v2);
+    write(&ord, "nonl.txt", no_nl_v2);
+
+    // 1. `ord diff` redirected/piped emits verbatim CRLF + backslash patch that `ord apply` applies cleanly.
+    let diff_out = ok(ord.run_in_process(["diff"]));
+    let patch_text = stdout(&diff_out);
+    assert!(
+        patch_text.contains("-\tC:\\Users\\old\\path\r\n"),
+        "{patch_text:?}"
+    );
+    assert!(
+        patch_text.contains("+\tC:\\Users\\new\\path\r\n"),
+        "{patch_text:?}"
+    );
+    assert!(!patch_text.contains("\\x0d"), "{patch_text:?}");
+
+    let patch_path = ord.dir().join("fix.patch");
+    fs::write(&patch_path, &diff_out.stdout).unwrap();
+
+    // Restore base bytes, apply `fix.patch`, and verify exact byte-for-byte reproduction.
+    write(&ord, "win.txt", crlf_v1);
+    write(&ord, "nonl.txt", no_nl_v1);
+    ok(ord.run_in_process(["apply", patch_path.to_str().unwrap()]));
+    assert_eq!(read(&ord, "win.txt"), crlf_v2);
+    assert_eq!(read(&ord, "nonl.txt"), no_nl_v2);
+
+    // Reverse via stdin pipe restores exact base bytes.
+    ok(run_stdin(
+        &ord,
+        &["apply", "--reverse", "-"],
+        &diff_out.stdout,
+    ));
+    assert_eq!(read(&ord, "win.txt"), crlf_v1);
+    assert_eq!(read(&ord, "nonl.txt"), no_nl_v1);
+
+    // 2. `ord diff --json` emits raw unescaped `patch` fields that also apply cleanly.
+    write(&ord, "win.txt", crlf_v2);
+    write(&ord, "nonl.txt", no_nl_v2);
+    let json_out = ok(ord.run_in_process(["diff", "--json"]));
+    let json_body = stdout(&json_out);
+    let json_patch = extract_json_patch_fields(&json_body);
+    assert!(
+        json_patch.contains("+\tC:\\Users\\new\\path\r\n"),
+        "{json_patch:?}"
+    );
+    assert!(!json_patch.contains("\\x0d"), "{json_patch:?}");
+
+    write(&ord, "win.txt", crlf_v1);
+    write(&ord, "nonl.txt", no_nl_v1);
+    ok(run_stdin(&ord, &["apply"], json_patch.as_bytes()));
+    assert_eq!(read(&ord, "win.txt"), crlf_v2);
+    assert_eq!(read(&ord, "nonl.txt"), no_nl_v2);
+}
+
+fn extract_json_patch_fields(json: &str) -> String {
+    let mut out = String::new();
+    let mut rest = json;
+    while let Some(pos) = rest.find("\"patch\":\"") {
+        rest = &rest[pos + "\"patch\":\"".len()..];
+        let mut chars = rest.chars();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => {
+                    rest = chars.as_str();
+                    break;
+                }
+                '\\' => match chars.next().unwrap() {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    'u' => {
+                        let hex: String = chars.by_ref().take(4).collect();
+                        let code = u32::from_str_radix(&hex, 16).unwrap();
+                        out.push(char::from_u32(code).unwrap());
+                    }
+                    other => panic!("unexpected JSON escape: \\{other}"),
+                },
+                other => out.push(other),
+            }
+        }
+    }
+    out
+}

@@ -2,20 +2,20 @@
 //! unified patches with bounded intraline token highlights, word-diff, JSON,
 //! and path filters).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use pqvcs_kernel::history::EntryKind;
-use pqvcs_kernel::KernelError;
 
 use super::{entry_kind_str, DiffChangeKind, FileDiff};
 use crate::commands::log_helpers::format_stat_bar;
-use crate::display::{escape, escape_cow};
+use crate::commands::RunContext;
+use crate::display::{escape, escape_cow, escape_preserving_tabs};
 use crate::error::CliError;
 use crate::json::{JsonArray, JsonObject, JsonSink};
-use crate::term::Style;
+use crate::term::{Presentation, Style};
 use crate::wc::myers::collect_matches;
-use crate::wc::portable::fold_key;
+use pqvcs_cli_core::tree_path;
 
 /// Maximum column width used to align paths in `--stat` output.
 const MAX_STAT_PATH_WIDTH: usize = 60;
@@ -188,25 +188,88 @@ pub(crate) fn render_patches(out: &mut String, diffs: &[FileDiff]) {
     }
 }
 
+/// Controls whether unified patch rendering emits verbatim bytes for pipes and
+/// file redirections or sanitizes hunk body lines for interactive terminal and
+/// pager display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatchRenderMode {
+    /// Emit raw unified patch bytes verbatim without styling or escaping so
+    /// redirected and piped output applies cleanly with `ord apply` or `git apply`.
+    Raw,
+    /// Escape control bytes, ANSI escapes, and bidirectional overrides in hunk
+    /// body lines via [`escape_preserving_tabs`] before applying ANSI styling.
+    TerminalSanitized,
+}
+
+impl PatchRenderMode {
+    /// Resolves the patch rendering mode from whether stdout is an interactive
+    /// terminal and the resolved [`Presentation`] settings.
+    ///
+    /// Returns [`Self::TerminalSanitized`] whenever output targets an
+    /// interactive terminal, a pager, or forced ANSI color (`--color=always`);
+    /// returns [`Self::Raw`] for plain pipes and file redirections.
+    pub const fn from_presentation(stdout_is_terminal: bool, presentation: Presentation) -> Self {
+        if stdout_is_terminal || presentation.pager || presentation.color {
+            Self::TerminalSanitized
+        } else {
+            Self::Raw
+        }
+    }
+
+    /// Resolves the patch rendering mode for `ctx`.
+    pub fn from_context(ctx: &RunContext) -> Self {
+        Self::from_presentation(ctx.stdout_is_terminal(), ctx.presentation())
+    }
+}
+
+/// Iterates over `\n`-terminated lines in `text` without stripping `\r` before
+/// `\n` (unlike [`str::lines`], which silently drops `\r` in CRLF lines).
+fn split_lf_lines(text: &str) -> impl Iterator<Item = &str> {
+    let trimmed = text.strip_suffix('\n').unwrap_or(text);
+    if text.is_empty() {
+        None
+    } else {
+        Some(trimmed.split('\n'))
+    }
+    .into_iter()
+    .flatten()
+}
+
 struct BufferedDiffLine<'a> {
-    body: &'a str,
+    body: String,
     trailing_markers: Vec<&'a str>,
 }
 
-/// Renders unified patches for human-readable terminal output by applying
-/// semantic [`Style`] to already-escaped patch lines (hunk body lines are
-/// escaped by `push_diff_line`, and headers/symlinks by `escape`).
-pub fn render_patches_styled(out: &mut String, diffs: &[FileDiff], style: Style) {
-    render_patches_styled_with_options(out, diffs, style, false);
+/// Renders unified patches according to `mode`: [`PatchRenderMode::Raw`] writes
+/// verbatim patch bytes for pipes/files, while
+/// [`PatchRenderMode::TerminalSanitized`] escapes hunk body lines via
+/// [`escape_preserving_tabs`] before applying semantic [`Style`].
+pub fn render_patches_styled(
+    out: &mut String,
+    diffs: &[FileDiff],
+    style: Style,
+    mode: PatchRenderMode,
+) {
+    render_patches_styled_with_options(out, diffs, style, false, mode);
 }
 
-/// Renders unified or word-level patches for human-readable terminal output.
+/// Renders unified or word-level patches according to `mode` and `style`.
 pub fn render_patches_styled_with_options(
     out: &mut String,
     diffs: &[FileDiff],
     style: Style,
     word_diff: bool,
+    mode: PatchRenderMode,
 ) {
+    if mode == PatchRenderMode::Raw && !word_diff {
+        for entry in diffs {
+            if let Some(patch) = &entry.patch {
+                out.push_str(patch);
+            }
+        }
+        return;
+    }
+
     for entry in diffs {
         let Some(patch) = &entry.patch else {
             continue;
@@ -215,7 +278,7 @@ pub fn render_patches_styled_with_options(
         let mut deleted: Vec<BufferedDiffLine<'_>> = Vec::new();
         let mut added: Vec<BufferedDiffLine<'_>> = Vec::new();
 
-        for line in patch.lines() {
+        for line in split_lf_lines(patch) {
             if !in_hunk {
                 if line.starts_with("@@ ") {
                     in_hunk = true;
@@ -272,17 +335,17 @@ pub fn render_patches_styled_with_options(
                     flush_diff_run(out, &mut deleted, &mut added, style);
                 }
                 deleted.push(BufferedDiffLine {
-                    body: rest,
+                    body: escape_preserving_tabs(rest.as_bytes()),
                     trailing_markers: Vec::new(),
                 });
             } else if let Some(rest) = line.strip_prefix('+') {
                 added.push(BufferedDiffLine {
-                    body: rest,
+                    body: escape_preserving_tabs(rest.as_bytes()),
                     trailing_markers: Vec::new(),
                 });
-            } else if line.starts_with(' ') {
+            } else if let Some(rest) = line.strip_prefix(' ') {
                 flush_diff_run(out, &mut deleted, &mut added, style);
-                let _ = writeln!(out, "{line}");
+                let _ = writeln!(out, " {}", escape_preserving_tabs(rest.as_bytes()));
             } else {
                 flush_diff_run(out, &mut deleted, &mut added, style);
                 let _ = writeln!(out, "{}", escape(line.as_bytes()));
@@ -332,7 +395,7 @@ fn flush_diff_run(
         if old_item.body.len() <= MAX_INTRALINE_LINE_BYTES
             && new_item.body.len() <= MAX_INTRALINE_LINE_BYTES
         {
-            let (del_line, add_line) = render_intraline_pair(old_item.body, new_item.body, style);
+            let (del_line, add_line) = render_intraline_pair(&old_item.body, &new_item.body, style);
             paired_del.push(del_line);
             paired_add.push(add_line);
         } else {
@@ -628,24 +691,7 @@ fn path_matches_prefix(path: &[u8], prefix: &[u8]) -> bool {
     if prefix.is_empty() {
         return true;
     }
-    path == prefix
-        || (path.len() > prefix.len()
-            && path.starts_with(prefix)
-            && path.get(prefix.len()) == Some(&b'/'))
-}
-
-enum PathComponentMatcher {
-    Exact(Vec<u8>),
-    Folded(Vec<u8>),
-}
-
-impl PathComponentMatcher {
-    fn matches(&self, comp: &[u8]) -> bool {
-        match self {
-            Self::Exact(exact) => comp == exact.as_slice(),
-            Self::Folded(key) => fold_key(comp) == *key,
-        }
-    }
+    tree_path::path_matches_prefix(path, prefix, false)
 }
 
 /// Resolves a user-supplied filter path against `changed`, preferring exact
@@ -656,273 +702,8 @@ pub fn resolve_changed_filter(
     filter: &[u8],
     case_insensitive: bool,
 ) -> Result<Option<Vec<u8>>, CliError> {
-    if filter.is_empty() {
-        return Ok(Some(Vec::new()));
-    }
-    if changed.iter().any(|path| path_matches_prefix(path, filter)) {
-        return Ok(Some(filter.to_vec()));
-    }
-    if !case_insensitive {
-        return Ok(None);
-    }
-
-    let wanted = build_changed_matchers(changed, filter);
-    let mut spellings = BTreeSet::new();
-    for path in changed {
-        if let Some(spelling) = folded_changed_prefix(path, &wanted) {
-            spellings.insert(spelling.to_vec());
-        }
-    }
-    match spellings.len() {
-        0 => Ok(None),
-        1 => Ok(spellings.into_iter().next()),
-        _ => Err(CliError::Kernel(KernelError::InvalidParams(
-            "ambiguous path differing only in case; pass the exact spelling",
-        ))),
-    }
-}
-
-fn build_changed_matchers(changed: &BTreeSet<Vec<u8>>, filter: &[u8]) -> Vec<PathComponentMatcher> {
-    let mut out = Vec::new();
-    for comp in filter.split(|&b| b == b'/') {
-        let key = fold_key(comp);
-        let pinned = has_changed_sibling_case_variant(changed, &out, comp, &key);
-        out.push(if pinned {
-            PathComponentMatcher::Exact(comp.to_vec())
-        } else {
-            PathComponentMatcher::Folded(key)
-        });
-    }
-    out
-}
-
-fn has_changed_sibling_case_variant(
-    changed: &BTreeSet<Vec<u8>>,
-    parents: &[PathComponentMatcher],
-    comp: &[u8],
-    key: &[u8],
-) -> bool {
-    let mut seen: BTreeMap<&[u8], (bool, bool)> = BTreeMap::new();
-    for path in changed {
-        let Some((prefix, found)) = changed_component_after(path, parents) else {
-            continue;
-        };
-        let is_exact = found == comp;
-        if !is_exact && fold_key(found).as_slice() != key {
-            continue;
-        }
-        let flags = seen.entry(prefix).or_insert((false, false));
-        if is_exact {
-            flags.0 = true;
-        } else {
-            flags.1 = true;
-        }
-        if flags.0 && flags.1 {
-            return true;
-        }
-    }
-    false
-}
-
-fn changed_component_after<'a>(
-    path: &'a [u8],
-    parents: &[PathComponentMatcher],
-) -> Option<(&'a [u8], &'a [u8])> {
-    let mut start = 0usize;
-    for parent in parents {
-        let rest = path.get(start..)?;
-        let sep = rest.iter().position(|&b| b == b'/')?;
-        let end = start.saturating_add(sep);
-        if !parent.matches(path.get(start..end)?) {
-            return None;
-        }
-        start = end.saturating_add(1);
-    }
-    let rest = path.get(start..)?;
-    let len = rest.iter().position(|&b| b == b'/').unwrap_or(rest.len());
-    let prefix = path.get(..start.saturating_sub(1))?;
-    Some((prefix, rest.get(..len)?))
-}
-
-fn folded_changed_prefix<'a>(path: &'a [u8], wanted: &[PathComponentMatcher]) -> Option<&'a [u8]> {
-    let mut start = 0usize;
-    for (i, want) in wanted.iter().enumerate() {
-        let rest = path.get(start..)?;
-        let sep = rest.iter().position(|&b| b == b'/');
-        let end = start.saturating_add(sep.unwrap_or(rest.len()));
-        let comp = path.get(start..end)?;
-        if !want.matches(comp) {
-            return None;
-        }
-        if i.saturating_add(1) == wanted.len() {
-            return path.get(..end);
-        }
-        sep?;
-        start = end.saturating_add(1);
-    }
-    None
+    tree_path::resolve_path_filter(changed.iter().map(Vec::as_slice), filter, case_insensitive)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strip_ansi(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        let mut chars = s.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '\x1b' && chars.peek() == Some(&'[') {
-                chars.next();
-                for c in chars.by_ref() {
-                    if c == 'm' {
-                        break;
-                    }
-                }
-            } else {
-                out.push(ch);
-            }
-        }
-        out
-    }
-
-    fn text_file_diff(path: &[u8], patch: &str) -> FileDiff {
-        FileDiff {
-            path: path.to_vec(),
-            old_path: None,
-            similarity: None,
-            change: DiffChangeKind::Modified,
-            before_kind: Some(EntryKind::File),
-            after_kind: Some(EntryKind::File),
-            binary: false,
-            insertions: Some(1),
-            deletions: Some(1),
-            patch: Some(patch.to_owned()),
-        }
-    }
-
-    #[test]
-    fn intraline_highlights_changed_tokens_and_strips_to_plain() {
-        let patch = "\
-diff --ord a/lib.rs b/lib.rs
---- a/lib.rs
-+++ b/lib.rs
-@@ -1,3 +1,3 @@
- fn demo() {
--    let count = 10;
-+    let count = 42;
- }
-";
-        let diffs = [text_file_diff(b"lib.rs", patch)];
-        let mut plain = String::new();
-        let mut colored = String::new();
-        render_patches_styled(&mut plain, &diffs, Style::plain());
-        render_patches_styled(&mut colored, &diffs, Style::colored());
-
-        assert!(!plain.as_bytes().contains(&0x1b));
-        assert!(colored.contains("\x1b[1;7;31m10\x1b[0m"), "{colored}");
-        assert!(colored.contains("\x1b[1;7;32m42\x1b[0m"), "{colored}");
-        assert_eq!(strip_ansi(&colored), plain);
-    }
-
-    #[test]
-    fn intraline_preserves_no_newline_markers_and_escapes_ansi() {
-        let text_diff = crate::commands::file_diff::diff_text_lines(
-            b"hello \x1b[31mold\x1b[0m",
-            b"hello \x1b[31mnew\x1b[0m",
-            crate::commands::file_diff::DEFAULT_CONTEXT_LINES,
-        );
-        let patch = format!(
-            "diff --ord a/msg.txt b/msg.txt\n--- a/msg.txt\n+++ b/msg.txt\n{}",
-            text_diff.hunks
-        );
-        let diffs = [text_file_diff(b"msg.txt", &patch)];
-        let mut plain = String::new();
-        let mut colored = String::new();
-        render_patches_styled(&mut plain, &diffs, Style::plain());
-        render_patches_styled(&mut colored, &diffs, Style::colored());
-
-        assert!(!plain.as_bytes().contains(&0x1b));
-        assert!(plain.contains("-hello \\x1b[31mold\\x1b[0m\n"), "{plain}");
-        assert!(colored.contains("\x1b[1;7;31m31mold\x1b[0m"), "{colored}");
-        assert!(colored.contains("\x1b[1;7;32m31mnew\x1b[0m"), "{colored}");
-        assert_eq!(strip_ansi(&colored), plain);
-    }
-
-    #[test]
-    fn intraline_falls_back_on_long_lines_and_large_runs() {
-        let long_a = format!("{}a", "x".repeat(MAX_INTRALINE_LINE_BYTES + 10));
-        let long_b = format!("{}b", "x".repeat(MAX_INTRALINE_LINE_BYTES + 10));
-        let long_patch = format!(
-            "diff --ord a/long.txt b/long.txt\n--- a/long.txt\n+++ b/long.txt\n@@ -1,1 +1,1 @@\n-{long_a}\n+{long_b}\n"
-        );
-        let diffs = [text_file_diff(b"long.txt", &long_patch)];
-        let mut plain = String::new();
-        let mut colored = String::new();
-        render_patches_styled(&mut plain, &diffs, Style::plain());
-        render_patches_styled(&mut colored, &diffs, Style::colored());
-        assert!(!colored.contains("\x1b[1;7;31m"));
-        assert!(!colored.contains("\x1b[1;7;32m"));
-        assert_eq!(strip_ansi(&colored), plain);
-
-        // Large run (> 64 lines) also falls back cleanly.
-        let mut big_patch = String::from(
-            "diff --ord a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -1,65 +1,65 @@\n",
-        );
-        for i in 0..=MAX_INTRALINE_RUN_LINES {
-            let _ = writeln!(big_patch, "-old line {i}");
-        }
-        for i in 0..=MAX_INTRALINE_RUN_LINES {
-            let _ = writeln!(big_patch, "+new line {i}");
-        }
-        let big_diffs = [text_file_diff(b"big.txt", &big_patch)];
-        let mut big_plain = String::new();
-        let mut big_colored = String::new();
-        render_patches_styled(&mut big_plain, &big_diffs, Style::plain());
-        render_patches_styled(&mut big_colored, &big_diffs, Style::colored());
-        assert!(!big_colored.contains("\x1b[1;7;31m"));
-        assert!(!big_colored.contains("\x1b[1;7;32m"));
-        assert_eq!(strip_ansi(&big_colored), big_plain);
-    }
-
-    #[test]
-    fn stat_entries_align_paths_and_render_colored_bars() {
-        let diffs = vec![
-            FileDiff {
-                path: b"a.rs".to_vec(),
-                old_path: None,
-                similarity: None,
-                change: DiffChangeKind::Added,
-                before_kind: None,
-                after_kind: Some(EntryKind::File),
-                binary: false,
-                insertions: Some(2),
-                deletions: Some(0),
-                patch: None,
-            },
-            FileDiff {
-                path: b"longer/path.rs".to_vec(),
-                old_path: None,
-                similarity: None,
-                change: DiffChangeKind::Modified,
-                before_kind: Some(EntryKind::File),
-                after_kind: Some(EntryKind::File),
-                binary: false,
-                insertions: Some(30),
-                deletions: Some(10),
-                patch: None,
-            },
-        ];
-
-        let mut plain = String::new();
-        let mut colored = String::new();
-        render_stat_entries_styled(&mut plain, &diffs, "", Style::plain());
-        render_stat_entries_styled(&mut colored, &diffs, "", Style::colored());
-
-        assert_eq!(
-            plain,
-            "A a.rs            +2 -0 ++\nM longer/path.rs  +30 -10 +++++++++++++++-----\n"
-        );
-        assert!(colored.contains("\x1b[32m+++++++++++++++\x1b[0m\x1b[31m-----\x1b[0m"));
-        assert_eq!(strip_ansi(&colored), plain);
-    }
-}
+mod tests;

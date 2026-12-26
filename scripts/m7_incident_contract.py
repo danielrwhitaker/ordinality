@@ -334,8 +334,12 @@ def validate_all_incident_cases(repo: Path = REPO) -> dict[str, list[str]]:
     return {case_id: validate_incident_case(case_id, repo) for case_id in CASE_IDS}
 
 
-if __name__ == "__main__":
+def main() -> int:
     results = validate_all_incident_cases()
     failed = {case_id: errors for case_id, errors in results.items() if errors}
     print(json.dumps({"schema": "pqvcs/m7-incident-contract-result/v1", "status": "failed" if failed else "passed", "errors": failed}, sort_keys=True, separators=(",", ":")))
-    raise SystemExit(1 if failed else 0)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

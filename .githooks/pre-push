@@ -186,6 +186,7 @@ fail_open_all() {
     needs_m8_lab=true
     needs_docs_static=true
     needs_binary_replay=true
+    affected_crates=""
     rust_fail_open=true
 }
 
@@ -211,6 +212,7 @@ classify_diff() {
     parsed_m8_lab=""
     parsed_docs_static=""
     parsed_binary_replay=""
+    parsed_affected_crates=""
     for line in $scope_out; do
         case "$line" in
             rust=true|rust=false) parsed_rust="${line#rust=}" ;;
@@ -222,6 +224,7 @@ classify_diff() {
             m8_lab=true|m8_lab=false) parsed_m8_lab="${line#m8_lab=}" ;;
             docs_static=true|docs_static=false) parsed_docs_static="${line#docs_static=}" ;;
             binary_replay=true|binary_replay=false) parsed_binary_replay="${line#binary_replay=}" ;;
+            affected_crates=*) parsed_affected_crates="${line#affected_crates=}" ;;
         esac
     done
     if [ -z "$parsed_rust" ] || [ -z "$parsed_deps" ] || [ -z "$parsed_action_pins" ] || [ -z "$parsed_automation" ] || [ -z "$parsed_m8_lab" ] || [ -z "$parsed_docs_static" ] || [ -z "$parsed_binary_replay" ]; then
@@ -252,6 +255,9 @@ classify_diff() {
     fi
     if [ "$parsed_binary_replay" = "true" ]; then
         needs_binary_replay=true
+    fi
+    if [ -n "$parsed_affected_crates" ]; then
+        affected_crates="${affected_crates:+${affected_crates},}${parsed_affected_crates}"
     fi
     return 0
 }
@@ -305,6 +311,7 @@ privacy_fail_open=false
 privacy_ranges=""
 naming_full=false
 pushed_changed_files=""
+affected_crates=""
 rust_fail_open=false
 needs_rust=false
 needs_deps=false
@@ -463,6 +470,7 @@ run_naming_guard() {
     step "naming hygiene guard" without_hook_git_environment "$python_bin" scripts/naming-guard.py "$@"
 }
 
+unset ORD_WORKER_SKIP_NAMING_GUARD
 if [ "$has_new_commits" = "true" ] || [ "$privacy_fail_open" = "true" ]; then
     if ! python_bin="$(resolve_python)"; then
         printf 'FAILED [pre-push]: Python (python3 or python) is required for privacy, action-pin, automation, and isolated full checks but was not found on PATH.\n' >&2
@@ -470,6 +478,7 @@ if [ "$has_new_commits" = "true" ] || [ "$privacy_fail_open" = "true" ]; then
     fi
     run_privacy_guard
     run_naming_guard
+    export ORD_WORKER_SKIP_NAMING_GUARD=1
 elif [ "$has_non_delete_push" = "true" ]; then
     printf '==> [pre-push] no new commits or file changes in pushed refs; skipping checks\n'
     exit 0
@@ -549,7 +558,7 @@ if [ "$needs_rust" = "false" ]; then
         trap 'cleanup_deps_metadata; exit 143' TERM
 
         step "cargo metadata (shared dependency graph)" generate_deps_cargo_metadata "$deps_metadata_json"
-        step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- --metadata-path "$deps_metadata_json" .
+        step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall -- --metadata-path "$deps_metadata_json" .
 
         if ! command -v cargo-deny >/dev/null 2>&1; then
             printf 'FAILED [pre-push]: cargo-deny is required for dependency policy checks but was not found on PATH.\n' >&2
@@ -582,16 +591,10 @@ if [ "${ORD_FULL_PREPUSH:-0}" = "1" ]; then
     exit $?
 fi
 
-changed_crates="$(printf '%s\n' "$pushed_changed_files" | while IFS= read -r path; do
-    case "$path" in
-        crates/*/*)
-            crate="${path#crates/}"
-            crate="${crate%%/*}"
-            if [ -f "crates/$crate/Cargo.toml" ]; then
-                printf '%s\n' "$crate"
-            fi
-            ;;
-    esac
+changed_crates="$(printf '%s\n' "$affected_crates" | tr ',' '\n' | while IFS= read -r crate; do
+    if [ -n "$crate" ] && [ -f "crates/$crate/Cargo.toml" ]; then
+        printf '%s\n' "$crate"
+    fi
 done | sort -u)"
 
 set --

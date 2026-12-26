@@ -486,3 +486,75 @@ fn override_executable_is_thread_local_and_restores_on_drop() {
     drop(guard);
     assert_eq!(selected_executable(), baseline);
 }
+
+#[cfg(unix)]
+#[test]
+fn worktree_helpers_use_ord_git_scrub_env_and_disable_hooks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TestDir::new("git-worktree-helpers");
+    let root = dir.path().join("repo");
+    init_git(&root);
+
+    let git_exe = pqvcs_cli_git::git::binary::find_on_path()
+        .expect("real git binary must be on PATH for unit tests");
+
+    // Create an initial commit in `root`.
+    fs::write(root.join("hello.txt"), "hello\n").unwrap();
+    let add = real_git(&root, &["add", "hello.txt"]);
+    assert!(add.status.success(), "{add:?}");
+    let commit = real_git(
+        &root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+    assert!(commit.status.success(), "{commit:?}");
+
+    // Install a post-checkout hook that would create a marker if HOOKS_OVERRIDE were omitted.
+    let hook_marker = dir.path().join("hook-ran.marker");
+    let hook_path = root.join(".git").join("hooks").join("post-checkout");
+    fs::create_dir_all(hook_path.parent().unwrap()).unwrap();
+    fs::write(
+        &hook_path,
+        format!(
+            "#!/bin/sh\necho ran > {}\n",
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&hook_marker)
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hook_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Isolate PATH to /nonexistent, set ORD_GIT to the real git binary, and
+    // plant hostile GIT_DIR / ORD_AGENT_KEY env vars that must be scrubbed.
+    let mut env = EnvGuard::new();
+    env.set("ORD_GIT", &git_exe);
+    env.set("PATH", "/nonexistent");
+    env.set("GIT_DIR", "/nonexistent/git-dir");
+    env.set("ORD_AGENT_KEY", "secret-agent-key");
+
+    let git = Git::find(&root).expect("Git::find must honor ORD_GIT even with PATH=/nonexistent");
+    let head = git.rev_parse_head().expect("rev_parse_head should succeed");
+    assert_eq!(head.len(), 40, "expected 40-char SHA-1 hex, got {head}");
+
+    let wt = dir.path().join("wt1");
+    git.worktree_add(&wt, &head)
+        .expect("worktree_add should succeed");
+    assert!(wt.join("hello.txt").is_file());
+    assert!(wt.join(".git").is_file());
+    assert!(
+        !hook_marker.exists(),
+        "HOOKS_OVERRIDE must prevent post-checkout hook from running during worktree_add"
+    );
+
+    git.worktree_remove(&wt)
+        .expect("worktree_remove should succeed");
+    assert!(!wt.exists(), "worktree directory should be removed");
+}

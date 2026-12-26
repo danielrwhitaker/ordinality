@@ -12,7 +12,6 @@ use pqvcs_server_proofs::proof_composition::{
     ProofCompositionObservations, ProofCompositionRequirements, ProofSubjectPin,
     ValidatedProofSection,
 };
-use pqvcs_server_qualification::m5_handoff::M5BuildEvidenceInput;
 use std::collections::BTreeSet;
 
 use pqvcs_server_foundation::rec_codec::{put_b, put_id, put_n, put_u64, HashAlg, TypedId};
@@ -926,36 +925,8 @@ fn positive_evaluation<'a>(
     }
 }
 
-fn handoff_build_evidence(median_land_ms: u64) -> M5BuildEvidenceInput {
-    let pass_bar = pqvcs_server_qualification::m4_experiment2::evaluate_pass_bar(
-        pqvcs_server_qualification::m4_experiment2::PassBarMeasurement {
-            median_land_ms_1000_writers: median_land_ms,
-            bytes_per_signed_action_cap: None,
-            signing_time_published: true,
-            verification_time_published: true,
-            tier1_additional_fetch_basis_points: 999,
-            tier2_audit_entries: 30_000,
-            tier2_audit_elapsed_ms: 59_999,
-        },
-    );
-    let hot_main_qualification = if pass_bar.all_passed {
-        pqvcs_server_qualification::m5_handoff::HotMainQualification::Qualified
-    } else {
-        pqvcs_server_qualification::m5_handoff::HotMainQualification::NotQualified
-    };
-    M5BuildEvidenceInput {
-        report: pqvcs_server_qualification::m5_handoff::M5HandoffReport {
-            schema: pqvcs_server_qualification::m5_handoff::M5_HANDOFF_PACKET_SCHEMA,
-            df07_rows: 2,
-            experiment1_rows: 48,
-            pass_bar,
-            hot_main_qualification,
-            review_topics: 3,
-        },
-        freeze_commit: "a".repeat(40),
-        freeze_tree: "b".repeat(40),
-        evidence_manifest_sha256: "c".repeat(64),
-    }
+fn handoff_producer_build_id() -> String {
+    format!("m5-handoff-evidence/sha256/{}", "c".repeat(64))
 }
 
 mod part_1;
