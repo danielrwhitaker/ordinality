@@ -6,6 +6,7 @@ import sys
 import unittest
 
 from ci_scope_test_support import (
+    BASH,
     CHECK_WORKFLOW,
     CiScopeTestBase,
     GRAPH_HELPER,
@@ -58,7 +59,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scope must expose cache_pruning output",
         )
 
-        # All seven compile jobs plus macos must run Prepare & Prune with active-units,
+        # All compile jobs must run Prepare & Prune with active-units,
         # while keeping Save target cache strictly main-push-only.
         for job_name in (
             "linux_build",
@@ -68,7 +69,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_static",
             "windows_e5",
             "windows_secondary_build",
-            "macos",
+            "macos_build",
+            "macos_clippy",
+            "macos_secondary",
         ):
             with self.subTest(compile_job=job_name):
                 body = self._extract_check_workflow_job_body(workflow_text, job_name)
@@ -91,7 +94,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                     self.assertIn("--skip-atime-rewind", prep_match.group(1))
                 if job_name.startswith("linux_"):
                     self.assertIn('--active-units-file "${CARGO_ACTIVE_UNITS_FILE:-}"', body)
-                if job_name == "macos":
+                if job_name.startswith("macos_"):
                     self.assertIn("--message-format=json-render-diagnostics", body)
 
                 prune_match = re.search(
@@ -638,36 +641,53 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             include_metadata=True,
         )
         self.assertEqual(gha_out["macos_rust"], "true")
+        self.assertEqual(
+            gha_out["macos_secondary_lanes"],
+            '["NoDefaultBackend","FaultInjection"]',
+        )
 
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        scope_match = re.search(
-            r"^  scope:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-            workflow_text,
-            flags=re.MULTILINE | re.DOTALL,
-        )
-        self.assertIsNotNone(scope_match)
-        assert scope_match is not None
+        scope_body = self._extract_check_workflow_job_body(workflow_text, "scope")
         self.assertIn(
             "macos_rust: ${{ steps.scope.outputs.macos_rust }}",
-            scope_match.group(1),
+            scope_body,
+        )
+        self.assertIn(
+            "macos_secondary_lanes: ${{ steps.scope.outputs.macos_secondary_lanes }}",
+            scope_body,
         )
 
-        macos_match = re.search(
-            r"^  macos:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-            workflow_text,
-            flags=re.MULTILINE | re.DOTALL,
+        macos_build_body = self._extract_check_workflow_job_body(
+            workflow_text, "macos_build"
         )
-        self.assertIsNotNone(macos_match, "missing macos job in check.yml")
-        assert macos_match is not None
-        macos_body = macos_match.group(1)
-        self.assertIn("runs-on: macos-15", macos_body)
+        macos_clippy_body = self._extract_check_workflow_job_body(
+            workflow_text, "macos_clippy"
+        )
+        macos_secondary_body = self._extract_check_workflow_job_body(
+            workflow_text, "macos_secondary"
+        )
+        macos_shard_body = self._extract_check_workflow_job_body(
+            workflow_text, "macos_shard"
+        )
+        macos_body = self._extract_check_workflow_job_body(workflow_text, "macos")
+
+        for macos_runner_body in (
+            macos_build_body,
+            macos_clippy_body,
+            macos_secondary_body,
+            macos_shard_body,
+        ):
+            self.assertIn("runs-on: macos-15", macos_runner_body)
+            self.assertNotIn("mold", macos_runner_body)
+
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true'",
-            macos_body,
+            macos_build_body,
         )
-        self.assertNotIn("mold", macos_body)
-        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_body)
-        self.assertIn("-- -D warnings", macos_body)
+        self.assertIn("cargo build --locked --workspace --all-targets", macos_build_body)
+        self.assertIn("cargo nextest archive", macos_build_body)
+        self.assertIn("compression-level: 0", macos_build_body)
+        self.assertIn("rust-target-macosbuild-", macos_build_body)
         for crate in (
             "pqvcs-kernel",
             "pqvcs-keystore",
@@ -681,12 +701,92 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "pqvcs-proof-verifier",
             "pqvcs-hosted-client",
         ):
-            self.assertIn(f"-p {crate}", macos_body)
-        self.assertIn("./actions/verify-proof/run.sh", macos_body)
-        self.assertIn("pqvcs/proof-verify-result/v1", macos_body)
-        self.assertIn("pqvcs/proof-refusal/v1", macos_body)
-        self.assertIn("--no-default-features", macos_body)
-        self.assertIn("--features fault-injection", macos_body)
+            self.assertIn(f"-p {crate}", macos_build_body)
+        self.assertIn("./actions/verify-proof/run.sh", macos_build_body)
+        self.assertIn("pqvcs/proof-verify-result/v1", macos_build_body)
+        self.assertIn("pqvcs/proof-refusal/v1", macos_build_body)
+        self.assertIn("Extract AWS-LC static prefix", macos_build_body)
+        self.assertIn("Save AWS-LC static prefix cache", macos_build_body)
+        self.assertIn("Save target cache", macos_build_body)
+
+        self.assertIn("needs: [scope]", macos_clippy_body)
+        self.assertIn("rust-target-macosclippy-", macos_clippy_body)
+        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_clippy_body)
+        self.assertIn("-- -D warnings", macos_clippy_body)
+
+        self.assertIn("needs: [scope]", macos_secondary_body)
+        self.assertIn(
+            "lane: ${{ fromJSON(needs.scope.outputs.macos_secondary_lanes || '[]') }}",
+            macos_secondary_body,
+        )
+        self.assertIn("rust-target-macos${{ matrix.lane }}-", macos_secondary_body)
+        self.assertIn("--no-default-features", macos_secondary_body)
+        self.assertIn("--features fault-injection", macos_secondary_body)
+
+        self.assertIn("needs: [scope, macos_build]", macos_shard_body)
+        self.assertIn("shard: [1, 2, 3, 4]", macos_shard_body)
+        self.assertIn("fail-fast: false", macos_shard_body)
+        self.assertIn("--archive-file", macos_shard_body)
+        self.assertIn("--profile ci", macos_shard_body)
+        self.assertIn('--partition "hash:${{ matrix.shard }}/4"', macos_shard_body)
+        self.assertNotIn("rust-target-", macos_shard_body)
+        self.assertNotIn("./actions/setup-rust-toolchain", macos_shard_body)
+
+        self.assertIn("name: check (macos apple silicon)", macos_body)
+        self.assertIn("runs-on: ubuntu-latest", macos_body)
+        self.assertIn(
+            "needs: [scope, macos_build, macos_clippy, macos_shard, macos_secondary]",
+            macos_body,
+        )
+        self.assertIn("if: always()", macos_body)
+
+        prune_body = self._extract_check_workflow_job_body(
+            workflow_text, "prune_target_caches"
+        )
+        for dep in ("macos_build", "macos_clippy", "macos_secondary"):
+            self.assertIn(dep, prune_body)
+
+        gate_match = re.search(
+            r"^      - name: Require macOS checks to pass\n.*?^        run: \|\n(.*?)(?=^      - |\Z)",
+            macos_body,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(gate_match)
+        assert gate_match is not None
+        gate_script = "\n".join(
+            line[10:] if line.startswith(" " * 10) else line
+            for line in gate_match.group(1).splitlines()
+        )
+        base_macos_env = {
+            "SCOPE_RESULT": "success",
+            "SCOPE_SKIP": "false",
+            "SCOPE_MACOS_RUST": "true",
+            "SCOPE_FAULT": "true",
+            "SCOPE_NO_DEFAULT": "true",
+            "MACOS_SECONDARY_LANES": '["NoDefaultBackend","FaultInjection"]',
+            "MACOS_BUILD_RESULT": "success",
+            "MACOS_CLIPPY_RESULT": "success",
+            "MACOS_SHARD_RESULT": "success",
+            "MACOS_SECONDARY_RESULT": "success",
+        }
+        for case_name, overrides, expected_rc in (
+            ("all_pass", {}, 0),
+            ("secondary_disabled_and_skipped", {"SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false", "MACOS_SECONDARY_LANES": "[]", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
+            ("secondary_required_but_skipped_fails", {"MACOS_SECONDARY_RESULT": "skipped"}, 1),
+            ("shard_failed_fails", {"MACOS_SHARD_RESULT": "failure"}, 1),
+            ("clippy_failed_fails", {"MACOS_CLIPPY_RESULT": "failure"}, 1),
+            ("non_rust_skipped_passes", {"SCOPE_MACOS_RUST": "false", "MACOS_BUILD_RESULT": "skipped", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
+            ("draft_skip_passes", {"SCOPE_SKIP": "true", "MACOS_BUILD_RESULT": "skipped", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
+            ("missing_flags_fail_closed", {"SCOPE_FAULT": "", "SCOPE_NO_DEFAULT": ""}, 1),
+        ):
+            with self.subTest(macos_gate=case_name):
+                res = subprocess.run(
+                    [BASH, "-c", gate_script],
+                    env={**os.environ, **base_macos_env, **overrides},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
 
         pr_core_match = re.search(
             r"^  windows_pr_core:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -723,7 +823,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_pr_core",
             "windows_secondary_build",
             "windows_sentry_sidecar",
-            "macos",
+            "macos_build",
+            "macos_clippy",
+            "macos_secondary",
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
@@ -749,7 +851,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
 
     def test_prebuilt_shards_skip_toolchain_and_probe_cargo_nextest_directly(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        for job_name in ("linux_shard", "linux_refusals", "windows_shard"):
+        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_shard"):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
