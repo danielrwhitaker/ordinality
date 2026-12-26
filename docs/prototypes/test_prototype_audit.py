@@ -236,6 +236,20 @@ class PrototypeAuditTest(unittest.TestCase):
         self.assertAlmostEqual(contrast_ratio("#3B66E0", "#EEF2FF"), 4.51, places=2)
         self.assertAlmostEqual(contrast_ratio("#3B66E0", "#DCE1FF"), 3.91, places=2)
         self.assertAlmostEqual(contrast_ratio("#3B66E0", "#F8FAFC"), 4.82, places=2)
+        self.assertAlmostEqual(contrast_ratio("#475569", "#F2F4F6"), 6.87, places=2)
+        self.assertAlmostEqual(contrast_ratio("#DC2626", "#FEF2F2"), 4.41, places=2)
+        self.assertAlmostEqual(contrast_ratio("#DC2626", "#F8FAFC"), 4.62, places=2)
+        self.assertAlmostEqual(contrast_ratio("#991B1B", "#FEF2F2"), 7.60, places=2)
+        checked_pairs = {(pair["fg"], pair["bg"]) for pair in report["pairs"]}
+        for required_pair in (
+            ("--reverted-fg", "--reverted-bg"),
+            ("--reverted-num", "--reverted-bg"),
+            ("--reverted-label", "--canvas"),
+            ("--reverted-dot-stroke", "--reverted-dot-bg"),
+            ("--reverted-dot-stroke", "--canvas"),
+            ("--reverted-dot-mark", "--reverted-dot-bg"),
+        ):
+            self.assertIn(required_pair, checked_pairs)
 
     def test_rejects_low_contrast_accent_border_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -508,6 +522,45 @@ class PrototypeAuditTest(unittest.TestCase):
         self.assertIn("document.title", joined)
         self.assertIn("dynamic .section-label", joined)
         self.assertIn(".sr-only", joined)
+
+    def test_core_suite_structural_a11y_rejects_table_and_aria_state_regressions(self) -> None:
+        bad_html = """<!DOCTYPE html>
+        <html lang="en"><body>
+          <a class="skip-link" href="#main-content">Skip</a>
+          <main id="main-content" tabindex="-1">
+            <section class="view-panel" data-view-panel="demo">
+              <h1>Demo</h1>
+              <div id="agent-status-filters">
+                <button type="button" class="status-chip-btn is-active" data-run-status="all">All</button>
+              </div>
+              <button type="button" id="agent-mode-diff-btn">Unified Diff</button>
+              <button type="button" id="agent-mode-stat-btn" aria-pressed="maybe">File Stat</button>
+              <table class="blame-table">
+                <thead><tr><th>Ln</th><th>Rev</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </section>
+          </main>
+        </body></html>
+        """
+        bad_js = """
+        function switchView(name) {
+          document.title = name;
+        }
+        function renderRehearsalMatrix() {
+          var tableEl = document.getElementById('rehearsal-matrix-table');
+          tableEl.innerHTML = '<thead><tr><th>Pair</th></tr></thead>';
+        }
+        """
+        errors = audit_core_suite_structure(bad_html, bad_js)
+        joined = "\n".join(errors)
+        self.assertIn("must include a non-empty <caption>", joined)
+        self.assertIn("missing a valid scope attribute", joined)
+        self.assertIn("static filter/mode button(s) missing valid aria-pressed", joined)
+        self.assertIn("OrdAriaState.syncPressedGroup", joined)
+        self.assertIn("OrdAriaState.syncCurrentGroup", joined)
+        self.assertIn("#rehearsal-matrix-table markup must include a <caption>", joined)
+        self.assertIn('scope="col" and scope="row"', joined)
 
     def test_structural_parser_detects_nested_aside_and_div_in_button(self) -> None:
         bad_html = """<html><body>
