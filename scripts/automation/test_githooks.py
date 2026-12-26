@@ -11,6 +11,7 @@ from pathlib import Path
 try:
     from scripts.automation.githooks_binary_replay_test import BinaryReplayHooksMixin
     from scripts.automation.githooks_parallel_test import ParallelPreCommitHooksMixin
+    from scripts.automation.githooks_rustfmt_test import RustfmtPreCommitHooksMixin
     from scripts.automation.githooks_test_support import (
         assert_shared_deps_metadata,
         cargo_stub_script,
@@ -20,12 +21,12 @@ try:
         git,
         link_tool,
         shell_path,
-        write_executable,
-        write_text,
+        write_executable, write_text,
     )
 except ModuleNotFoundError:
     from githooks_binary_replay_test import BinaryReplayHooksMixin
     from githooks_parallel_test import ParallelPreCommitHooksMixin
+    from githooks_rustfmt_test import RustfmtPreCommitHooksMixin
     from githooks_test_support import (
         assert_shared_deps_metadata,
         cargo_stub_script,
@@ -35,8 +36,7 @@ except ModuleNotFoundError:
         git,
         link_tool,
         shell_path,
-        write_executable,
-        write_text,
+        write_executable, write_text,
     )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,7 +58,7 @@ def _get_template_fixture():
     shutil.which("git") and shutil.which("sh") and shutil.which("bash"),
     "hook regression tests need git, sh, and bash",
 )
-class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest.TestCase):
+class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, RustfmtPreCommitHooksMixin, unittest.TestCase):
     _copy_hook_support_into = staticmethod(copy_hook_support_into)
 
     @classmethod
@@ -116,7 +116,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 "if [ -n \"${HOOK_TEST_RUSTFMT_FILES_LOG:-}\" ]; then\n"
                 "  while [ \"$#\" -gt 0 ]; do\n"
                 "    case \"$1\" in\n"
-                "      --edition|--config)\n"
+                "      --edition|--config|--config-path)\n"
                 "        shift\n"
                 "        [ \"$#\" -gt 0 ] && shift\n"
                 "        ;;\n"
@@ -1269,7 +1269,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 "rc=0\n"
                 "while [ \"$#\" -gt 0 ]; do\n"
                 "  case \"$1\" in\n"
-                "    --edition|--config)\n"
+                "    --edition|--config|--config-path)\n"
                 "      shift\n"
                 "      [ \"$#\" -gt 0 ] && shift\n"
                 "      ;;\n"
@@ -1429,21 +1429,21 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         env_no_rustfmt["HOOK_TEST_RUSTFMT_LOG"] = shell_path(rustfmt_log)
         run_expect_fallback("missing rustfmt", custom_env=env_no_rustfmt)
 
-        # 5. rustfmt.toml and .rustfmt.toml trigger fallback.
+        # 5. Untracked root rustfmt.toml and .rustfmt.toml trigger fallback.
         for cfg_name in ("rustfmt.toml", ".rustfmt.toml"):
             cfg_path = self.repo / cfg_name
             write_text(cfg_path, "max_width = 100\n")
-            run_expect_fallback(cfg_name)
+            run_expect_fallback(f"untracked {cfg_name}")
             cfg_path.unlink()
 
-        # 6. Non-2021 edition in root Cargo.toml triggers fallback.
+        # 6. Unsupported edition in root Cargo.toml triggers fallback.
         write_text(
             self.repo / "Cargo.toml",
-            '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2024"\n',
+            '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2027"\n',
         )
-        run_expect_fallback("root Cargo.toml edition 2024")
+        run_expect_fallback("root Cargo.toml unsupported edition 2027")
 
-        # 7. Non-2021 edition in a crate manifest triggers fallback.
+        # 7. Mixed editions across manifests trigger fallback.
         write_text(
             self.repo / "Cargo.toml",
             '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2021"\n',
@@ -1452,7 +1452,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             self.repo / "crates" / "a" / "Cargo.toml",
             '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2018"\n',
         )
-        run_expect_fallback("crate Cargo.toml edition 2018")
+        run_expect_fallback("mixed editions (2021 vs 2018)")
 
     def test_pre_commit_batches_multiple_staged_rs_files_and_remaps_temp_paths(self):
         self.init_hook_repo()
@@ -1515,7 +1515,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 "rc=0\n"
                 "while [ \"$#\" -gt 0 ]; do\n"
                 "  case \"$1\" in\n"
-                "    --edition|--config)\n"
+                "    --edition|--config|--config-path)\n"
                 "      shift\n"
                 "      [ \"$#\" -gt 0 ] && shift\n"
                 "      ;;\n"
