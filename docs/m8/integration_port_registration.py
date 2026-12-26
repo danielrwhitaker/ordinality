@@ -665,6 +665,7 @@ def _validate_graph_proofs(root: Path, manifest: dict) -> None:
         [
             "mldsa-context",
             "pqvcs-cli-core/default",
+            "pqvcs-cli-bridge-api/default",
             "pqvcs-cli-wc/default",
             "pqvcs-cli-git/default",
             "pqvcs-cli-runtime/default",

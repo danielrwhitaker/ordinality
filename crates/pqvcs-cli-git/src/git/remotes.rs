@@ -1,17 +1,32 @@
 //! Shared Git remote and stack-branch discovery helpers used by `ord git`,
 //! `ord pr`, and multi-forge remote detection.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 
+use pqvcs_cli_core::error::CliError;
+use pqvcs_cli_core::ops::OpIndex;
+use pqvcs_cli_core::repo::Repo;
 use pqvcs_kernel::encoding::Canonical;
+use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, View};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
-use crate::error::CliError;
 use crate::git::binary::Git;
-use crate::ops::OpIndex;
-use crate::repo::Repo;
+
+fn ancestors_of_parents(repo: &Repo, roots: Vec<ObjectId>) -> Result<HashSet<ObjectId>, CliError> {
+    let mut visited = HashSet::new();
+    let mut work = roots;
+    while let Some(id) = work.pop() {
+        if !visited.insert(id.clone()) {
+            continue;
+        }
+        let change = Change::decode(&repo.store().get(&id)?).map_err(KernelError::from)?;
+        work.extend(change.parents);
+    }
+    Ok(visited)
+}
 
 /// Returns the currently attached local Git branch name (`refs/heads/<name>`), if any.
 pub fn current_attached_branch(git: &Git) -> Option<String> {
@@ -116,7 +131,7 @@ pub fn collect_stack_branches(
     };
     let view = View::decode(&repo.store().get(view_id)?).map_err(KernelError::from)?;
     let wc = Change::decode(&repo.store().get(&view.working_copy)?).map_err(KernelError::from)?;
-    let reachable = crate::revset::ancestors_of(repo, wc.parents)?;
+    let reachable = ancestors_of_parents(repo, wc.parents)?;
     let mapping = crate::git::mapping::load_read_only(repo, idx)?;
     let remote_trunk = (!include_trunk)
         .then(|| resolve_remote_trunk(git, remote))

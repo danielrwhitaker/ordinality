@@ -95,7 +95,7 @@ class CheckShClippyWrapperTest(unittest.TestCase):
         ]
         clippy_entries = [e for e in entries if e["args"][:1] == ["clippy"]]
         non_clippy_compile_entries = [e for e in entries if e["args"][:1] in (["build"], ["test"])]
-        self.assertEqual(len(clippy_entries), 4, entries)
+        self.assertEqual(len(clippy_entries), 5, entries)
         self.assertTrue(non_clippy_compile_entries, entries)
         for rec in clippy_entries:
             self.assertEqual(rec["rustc_wrapper"], "", rec)
@@ -128,7 +128,7 @@ class CheckPs1ClippyWrapperTest(unittest.TestCase):
         self.assertIn('$clippyWrapperArgs = @("--config", "build.rustc-wrapper=\'\'")', ci_static_block)
         self.assertEqual(
             ci_static_block.count("Invoke-WithoutRustcWrapper { cargo clippy @clippyWrapperArgs "),
-            3,
+            4,
             ci_static_block,
         )
         self.assertIn("Invoke-AdapterLibTests", ci_static_block)
@@ -201,7 +201,7 @@ class CheckPs1ClippyWrapperTest(unittest.TestCase):
         ]
         clippy_entries = [e for e in entries if e["args"][:1] == ["clippy"]]
         test_entries = [e for e in entries if e["args"][:1] == ["test"]]
-        self.assertEqual(len(clippy_entries), 3, entries)
+        self.assertEqual(len(clippy_entries), 4, entries)
         self.assertEqual(len(test_entries), 1, entries)
         for rec in clippy_entries:
             self.assertIn("--config", rec["args"])
