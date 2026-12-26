@@ -5,11 +5,11 @@ Usage:
     python3 scripts/check-wildcard-reexports.py [path ...]
 
 Defaults to scanning `crates/` relative to the Ordinality repository root.
-- Production source outside `#[cfg(test)]`: disallows wildcard `pub use ...::*`
-  re-exports (Clippy's `clippy::wildcard_imports` lint ignores `pub use` globs).
-- Test targets (`tests/`, `tests.rs`, `*_tests.rs`, and `#[cfg(test)]` items):
-  disallows all wildcard `use` / `pub use` imports except `use super::*;` and
-  `use proptest::prelude::*;`.
+- Production source outside `#[cfg(test)]` / `#![cfg(test)]`: disallows all
+  wildcard `use ...::*` and `pub use ...::*` imports.
+- Test targets (`tests/`, `tests.rs`, `*_tests.rs`, and `#[cfg(test)]` /
+  `#![cfg(test)]` items): disallows all wildcard `use` / `pub use` imports
+  except `use super::*;` and `use proptest::prelude::*;`.
 """
 
 from __future__ import annotations
@@ -82,9 +82,9 @@ def has_wildcard_candidate(source: str, *, in_test: bool) -> bool:
         return False
     if has_wildcard_reexport_candidate(source):
         return True
-    if not in_test and "test" not in source:
-        return False
     for match in GLOB_CANDIDATE_RE.finditer(source):
+        if not in_test:
+            return True
         matched = match.group(0)
         if matched.endswith("/*") or "\n" in matched:
             return True
@@ -140,10 +140,11 @@ _FAST_TOKEN_RE = re.compile(
     r'|(?P<rawstr>[bc]?r(?P<hashes>#*)"[\s\S]*?"(?P=hashes))'
     r'|(?P<str>[bc]?"(?:\\[\s\S]|[^"\\])*")'
     r"|(?P<char>b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^\\\n'])')"
+    r"|(?P<inner_attr>#!\[[^\[\]]*\])"
     r"|(?P<attr>#\[[^\[\]]*\])"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
     r"|(?P<dcolon>::)"
-    r"|(?P<fallback>#\[)"
+    r"|(?P<fallback>#!?\[)"
     r"|(?P<punct>.)"
 )
 
@@ -246,6 +247,29 @@ def _tokenize_rust_fallback(source: str) -> list[tuple[str, str, int]]:
                     i = start + 2
                     continue
 
+        # Inner attribute `#![...]`
+        if ch == "#" and i + 2 < n and source[i + 1] == "!" and source[i + 2] == "[":
+            attr_line = line
+            i += 3
+            depth = 1
+            buf = []
+            while i < n and depth > 0:
+                c = source[i]
+                if c == "\n":
+                    line += 1
+                if c == "[":
+                    depth += 1
+                    buf.append(c)
+                elif c == "]":
+                    depth -= 1
+                    if depth > 0:
+                        buf.append(c)
+                else:
+                    buf.append(c)
+                i += 1
+            tokens.append(("INNER_ATTR", "".join(buf).strip(), attr_line))
+            continue
+
         # Outer attribute `#[...]`
         if ch == "#" and i + 1 < n and source[i + 1] == "[":
             attr_line = line
@@ -295,7 +319,8 @@ def tokenize_rust(source: str) -> list[tuple[str, str, int]]:
     """Tokenize Rust source while skipping comments and string/char literals.
 
     Returns a list of `(kind, value, lineno)` tuples where `kind` is one of:
-    `IDENT`, `PUNCT`, or `ATTR` (for outer `#[...]` attributes).
+    `IDENT`, `PUNCT`, `ATTR` (for outer `#[...]` attributes), or `INNER_ATTR`
+    (for inner `#![...]` attributes).
     """
     tokens: list[tuple[str, str, int]] = []
     append = tokens.append
@@ -310,6 +335,11 @@ def tokenize_rust(source: str) -> list[tuple[str, str, int]]:
             append(("PUNCT", "::", line))
         elif kind == "ws":
             text = match.group(0)
+            if "\n" in text:
+                line += text.count("\n")
+        elif kind == "inner_attr":
+            text = match.group(0)
+            append(("INNER_ATTR", text[3:-1].strip(), line))
             if "\n" in text:
                 line += text.count("\n")
         elif kind == "attr":
@@ -380,8 +410,41 @@ def _scan_tokens(
     errors: list[str] = []
     i = 0
     n = len(tokens)
+    brace_depth = 0
     while i < n:
         kind, val, lineno = tokens[i]
+
+        # Inner `#![cfg(test)]` at top level of the current scope switches the
+        # remainder of that scope to test rules.
+        if not in_test and kind == "INNER_ATTR" and TEST_CFG_RE.match(val):
+            if brace_depth == 0:
+                in_test = True
+            i += 1
+            continue
+
+        # Inspect `{ #![cfg(test)] ... }` module blocks in test context.
+        if not in_test and kind == "PUNCT" and val == "{":
+            j = i + 1
+            has_inner_test_cfg = False
+            while j < n and tokens[j][0] == "INNER_ATTR":
+                if TEST_CFG_RE.match(tokens[j][1]):
+                    has_inner_test_cfg = True
+                j += 1
+            if has_inner_test_cfg:
+                block_end = skip_balanced(tokens, i, "{", "}")
+                errors.extend(
+                    _scan_tokens(tokens[i + 1 : block_end - 1], rel, in_test=True)
+                )
+                i = block_end
+                continue
+            brace_depth += 1
+            i += 1
+            continue
+
+        if kind == "PUNCT" and val == "}" and brace_depth > 0:
+            brace_depth -= 1
+            i += 1
+            continue
 
         # Inspect `#[cfg(test)]` items in test context instead of skipping them.
         if not in_test and kind == "ATTR" and TEST_CFG_RE.match(val):
@@ -403,7 +466,7 @@ def _scan_tokens(
             if j < n and tokens[j][0] == "IDENT" and tokens[j][1] == "use":
                 is_pub = True
                 use_idx = j
-        elif in_test and kind == "IDENT" and val == "use":
+        elif kind == "IDENT" and val == "use":
             # Avoid false positives on `::use` (not valid Rust, defensive check).
             if i == 0 or not (tokens[i - 1][0] == "PUNCT" and tokens[i - 1][1] == "::"):
                 use_idx = i
@@ -426,11 +489,17 @@ def _scan_tokens(
             if has_wildcard:
                 snippet = " ".join(stmt_parts).replace(" :: ", "::")
                 if not in_test:
-                    errors.append(
-                        f"{rel}:{use_line}: wildcard re-export `pub use {snippet};` is "
-                        "disallowed in production code (use explicit named re-exports "
-                        "or a direct module alias)"
-                    )
+                    if is_pub:
+                        errors.append(
+                            f"{rel}:{use_line}: wildcard re-export `pub use {snippet};` is "
+                            "disallowed in production code (use explicit named re-exports "
+                            "or a direct module alias)"
+                        )
+                    else:
+                        errors.append(
+                            f"{rel}:{use_line}: wildcard import `use {snippet};` is "
+                            "disallowed in production code (use explicit named imports)"
+                        )
                 elif is_pub or snippet not in TEST_ALLOWED_WILDCARDS:
                     prefix = "pub " if is_pub else ""
                     errors.append(
