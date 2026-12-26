@@ -81,30 +81,46 @@ promote_tier() {
     fi
 }
 
-classify_paths() {
-    local changed="$1"
-    rust=true
+set_scope_flags() {
+    local val="$1"
+    rust="$val"
+    linux_rust="$val"
+    windows_rust="$val"
+    macos_rust="$val"
+    macos_specific="$val"
+    static_scripts="$val"
+    conformance_static="$val"
+    docs_static="$val"
+    prototype_browser="$val"
+    binary_replay="$val"
+    deps="$val"
+    actions="$val"
+    action_pins="$val"
+    automation="$val"
+    m8_lab="$val"
+    cache_pruning="$val"
+    sign_action="$val"
+    verify_proof_action="$val"
+    sentry_sidecar="$val"
+    pulumi="$val"
+    if [[ "$val" == true ]]; then
+        tier=high-risk-core
+    else
+        tier=docs
+    fi
+    affected_crates=""
+}
+
+mark_all_rust() {
     linux_rust=true
     windows_rust=true
     macos_rust=true
-    macos_specific=true
-    static_scripts=true
-    conformance_static=true
-    docs_static=true
-    prototype_browser=true
-    binary_replay=true
-    deps=true
-    actions=true
-    action_pins=true
-    automation=true
-    m8_lab=true
-    cache_pruning=true
-    sign_action=true
-    verify_proof_action=true
-    sentry_sidecar=true
-    pulumi=true
-    tier=high-risk-core
-    affected_crates=""
+    path_rust=true
+}
+
+classify_paths() {
+    local changed="$1"
+    set_scope_flags true
 
     if [[ -z "$changed" ]]; then
         return 0
@@ -114,27 +130,7 @@ classify_paths() {
     local crates_list=""
     local first_crate=""
     local multi_crates=false
-    rust=false
-    linux_rust=false
-    windows_rust=false
-    macos_rust=false
-    macos_specific=false
-    static_scripts=false
-    conformance_static=false
-    docs_static=false
-    prototype_browser=false
-    binary_replay=false
-    deps=false
-    actions=false
-    action_pins=false
-    automation=false
-    m8_lab=false
-    cache_pruning=false
-    sign_action=false
-    verify_proof_action=false
-    sentry_sidecar=false
-    pulumi=false
-    tier=docs
+    set_scope_flags false
     while IFS= read -r path; do
         path="${path%$'\r'}"
         [[ -z "${path//[[:space:]]/}" ]] && continue
@@ -194,42 +190,27 @@ classify_paths() {
         if [[ "$mode" == "codeql" ]]; then
             case "$path" in
                 .github/workflows/codeql.yml)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
+                    mark_all_rust
                     actions=true
                     ;;
                 .github/codeql/*)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
+                    mark_all_rust
                     ;;
                 scripts/*.rs|scripts/Cargo.toml|scripts/*/Cargo.toml|scripts/Cargo.lock|scripts/*/Cargo.lock)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
+                    mark_all_rust
                     ;;
                 .github/workflows/*|.github/actions/*|.github/ISSUE_TEMPLATE/*|.github/badges/*|actions/*|docs/*|examples/ci/*|*.md|.kiro/*|.agents/*|.claude/*|.codex/*|.cursor/*|.factory/*|.opencode/*|.pi/*|.entire/*|infra/pulumi/*|deploy/appliance/*|packaging/homebrew/*|pyproject.toml|Dockerfile|.dockerignore|.devcontainer/*|scripts/*|LICENSE*|NOTICE|.gitignore|.ignore|.spannercgignore|.mergify.yml) ;;
                 crates/pqvcs-server-sim/*|crates/pqvcs-bench/*|crates/pqvcs-e5-test-adapter/*|crates/pqvcs-feature-qualification-adapter/*|crates/pqvcs-nextest-adapter-common/*|crates/pqvcs-evidence-gate-adapter/*) ;;
                 *)
                     if [[ ! "$path" =~ ^crates/[^/]+/tests/ ]]; then
-                        linux_rust=true
-                        windows_rust=true
-                        macos_rust=true
-                        path_rust=true
+                        mark_all_rust
                     fi
                     ;;
             esac
         else
             case "$path" in
                 .github/workflows/check.yml)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
+                    mark_all_rust
                     ;;
                 docs/m8/test_qualification_cases.py|docs/m7/protected_journey_evidence.py|scripts/m8-check.py|scripts/m8_replay.py)
                     binary_replay=true
@@ -239,10 +220,7 @@ classify_paths() {
                     path_rust=true
                     ;;
                 artifacts/*/*.schema.json)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
+                    mark_all_rust
                     ;;
                 scripts/onramp-action-test.sh)
                     linux_rust=true
@@ -273,10 +251,7 @@ classify_paths() {
                 scripts/experiment-2*|scripts/evidence-gate.*|scripts/final-unresolved-items-register.*|scripts/independent-acceptance.*|scripts/public-release-gate.*|scripts/repro-record.ps1|scripts/update-third-party-notice.py|scripts/verifier-admission-checkpoint.*|\
                 examples/ci/*|actions/compare-repro-records/*|actions/fetch-preview-binary.sh|actions/sign/*|actions/verify-proof/*|deny.toml|supply-chain/*) ;;
                 *)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
+                    mark_all_rust
                     ;;
             esac
         fi
@@ -363,28 +338,7 @@ classify_paths() {
     fi
 
     if [[ "$saw_path" != true ]]; then
-        rust=true
-        linux_rust=true
-        windows_rust=true
-        macos_rust=true
-        macos_specific=true
-        static_scripts=true
-        conformance_static=true
-        docs_static=true
-        prototype_browser=true
-        binary_replay=true
-        deps=true
-        actions=true
-        action_pins=true
-        automation=true
-        m8_lab=true
-        cache_pruning=true
-        sign_action=true
-        verify_proof_action=true
-        sentry_sidecar=true
-        pulumi=true
-        tier=high-risk-core
-        affected_crates=""
+        set_scope_flags true
     fi
 }
 
@@ -436,28 +390,7 @@ if [[ "$classify_stdin" == true ]]; then
     if input="$(cat)"; then
         classify_paths "$input"
     else
-        rust=true
-        linux_rust=true
-        windows_rust=true
-        macos_rust=true
-        macos_specific=true
-        static_scripts=true
-        conformance_static=true
-        docs_static=true
-        prototype_browser=true
-        binary_replay=true
-        deps=true
-        actions=true
-        action_pins=true
-        automation=true
-        m8_lab=true
-        cache_pruning=true
-        sign_action=true
-        verify_proof_action=true
-        sentry_sidecar=true
-        pulumi=true
-        tier=high-risk-core
-        affected_crates=""
+        set_scope_flags true
     fi
     printf 'rust=%s\nlinux_rust=%s\nwindows_rust=%s\nmacos_rust=%s\nmacos_specific=%s\nstatic_scripts=%s\nconformance_static=%s\ndocs_static=%s\nprototype_browser=%s\nbinary_replay=%s\ndeps=%s\nactions=%s\naction_pins=%s\nautomation=%s\nm8_lab=%s\ncache_pruning=%s\nsign_action=%s\nverify_proof_action=%s\nsentry_sidecar=%s\npulumi=%s\ntier=%s\naffected_crates=%s\n' \
         "$rust" "$linux_rust" "$windows_rust" "$macos_rust" "$macos_specific" "$static_scripts" "$conformance_static" "$docs_static" "$prototype_browser" "$binary_replay" "$deps" "$actions" "$action_pins" "$automation" "$m8_lab" "$cache_pruning" "$sign_action" "$verify_proof_action" "$sentry_sidecar" "$pulumi" "$tier" "$affected_crates"
@@ -835,42 +768,7 @@ build_json_array() {
     printf ']'
 }
 
-build_json_raw_array() {
-    local first=true
-    local item
-    printf '['
-    for item in "$@"; do
-        if [[ "$first" == true ]]; then
-            first=false
-        else
-            printf ','
-        fi
-        printf '%s' "$item"
-    done
-    printf ']'
-}
-
-rust=true
-linux_rust=true
-windows_rust=true
-macos_rust=true
-macos_specific=true
-static_scripts=true
-conformance_static=true
-docs_static=true
-prototype_browser=true
-binary_replay=true
-deps=true
-actions=true
-automation=true
-m8_lab=true
-cache_pruning=true
-sign_action=true
-verify_proof_action=true
-sentry_sidecar=true
-pulumi=true
-tier=high-risk-core
-affected_crates=""
+set_scope_flags true
 changed=""
 can_scope_secondary=false
 resolved_base=""
@@ -946,27 +844,7 @@ if [[ "${EVENT_NAME:-}" == "pull_request" || "${EVENT_NAME:-}" == "push" ]]; the
     fi
 
     if [[ -z "$changed" ]]; then
-        rust=true
-        linux_rust=true
-        windows_rust=true
-        macos_rust=true
-        macos_specific=true
-        static_scripts=true
-        conformance_static=true
-        docs_static=true
-        prototype_browser=true
-        binary_replay=true
-        deps=true
-        actions=true
-        automation=true
-        m8_lab=true
-        cache_pruning=true
-        sign_action=true
-        verify_proof_action=true
-        sentry_sidecar=true
-        pulumi=true
-        tier=high-risk-core
-        affected_crates=""
+        set_scope_flags true
     else
         classify_paths "$changed"
         [[ "$force_rust" == true ]] && rust=true
@@ -1009,6 +887,31 @@ if [[ "$mode" == "check" && "$binary_replay" == "true" ]]; then
     gha_linux_rust=true
     gha_windows_rust=true
 fi
+
+common_summary="rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates"
+write_common_github_outputs() {
+    cat <<EOF >> "$GITHUB_OUTPUT"
+rust=$gha_rust
+linux_rust=$gha_linux_rust
+windows_rust=$gha_windows_rust
+macos_rust=$gha_macos_rust
+macos_specific=$macos_specific
+static_scripts=$static_scripts
+conformance_static=$conformance_static
+docs_static=$docs_static
+prototype_browser=$prototype_browser
+actions=$actions
+automation=$automation
+m8_lab=$m8_lab
+cache_pruning=$cache_pruning
+sign_action=$sign_action
+verify_proof_action=$verify_proof_action
+sentry_sidecar=$sentry_sidecar
+pulumi=$pulumi
+tier=$tier
+affected_crates=$affected_crates
+EOF
+}
 
 if [[ "$mode" == "check" ]]; then
     if [[ "$gha_rust" != "true" ]]; then
@@ -1078,52 +981,18 @@ if [[ "$mode" == "check" ]]; then
     [[ "$fault" == "true" ]] && windows_lanes+=("FaultTests")
     windows_secondary_lanes="$(build_json_array "${windows_lanes[@]}")"
 
-    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes macos_secondary_lanes=$macos_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes"
-    echo "rust=$gha_rust" >> "$GITHUB_OUTPUT"
-    echo "linux_rust=$gha_linux_rust" >> "$GITHUB_OUTPUT"
-    echo "windows_rust=$gha_windows_rust" >> "$GITHUB_OUTPUT"
-    echo "macos_rust=$gha_macos_rust" >> "$GITHUB_OUTPUT"
-    echo "macos_specific=$macos_specific" >> "$GITHUB_OUTPUT"
-    echo "static_scripts=$static_scripts" >> "$GITHUB_OUTPUT"
-    echo "conformance_static=$conformance_static" >> "$GITHUB_OUTPUT"
-    echo "docs_static=$docs_static" >> "$GITHUB_OUTPUT"
-    echo "prototype_browser=$prototype_browser" >> "$GITHUB_OUTPUT"
-    echo "actions=$actions" >> "$GITHUB_OUTPUT"
-    echo "automation=$automation" >> "$GITHUB_OUTPUT"
-    echo "m8_lab=$m8_lab" >> "$GITHUB_OUTPUT"
-    echo "cache_pruning=$cache_pruning" >> "$GITHUB_OUTPUT"
-    echo "sign_action=$sign_action" >> "$GITHUB_OUTPUT"
-    echo "verify_proof_action=$verify_proof_action" >> "$GITHUB_OUTPUT"
-    echo "sentry_sidecar=$sentry_sidecar" >> "$GITHUB_OUTPUT"
-    echo "pulumi=$pulumi" >> "$GITHUB_OUTPUT"
-    echo "tier=$tier" >> "$GITHUB_OUTPUT"
-    echo "affected_crates=$affected_crates" >> "$GITHUB_OUTPUT"
-    echo "fault=$fault" >> "$GITHUB_OUTPUT"
-    echo "no_default=$no_default" >> "$GITHUB_OUTPUT"
-    echo "e5=$e5" >> "$GITHUB_OUTPUT"
-    echo "doctest=$doctest" >> "$GITHUB_OUTPUT"
-    echo "linux_secondary_lanes=$linux_secondary_lanes" >> "$GITHUB_OUTPUT"
-    echo "macos_secondary_lanes=$macos_secondary_lanes" >> "$GITHUB_OUTPUT"
-    echo "windows_secondary_lanes=$windows_secondary_lanes" >> "$GITHUB_OUTPUT"
+    echo "Changed scope (mode=$mode): $common_summary fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes macos_secondary_lanes=$macos_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes"
+    write_common_github_outputs
+    cat <<EOF >> "$GITHUB_OUTPUT"
+fault=$fault
+no_default=$no_default
+e5=$e5
+doctest=$doctest
+linux_secondary_lanes=$linux_secondary_lanes
+macos_secondary_lanes=$macos_secondary_lanes
+windows_secondary_lanes=$windows_secondary_lanes
+EOF
 else
-    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates"
-    echo "rust=$gha_rust" >> "$GITHUB_OUTPUT"
-    echo "linux_rust=$gha_linux_rust" >> "$GITHUB_OUTPUT"
-    echo "windows_rust=$gha_windows_rust" >> "$GITHUB_OUTPUT"
-    echo "macos_rust=$gha_macos_rust" >> "$GITHUB_OUTPUT"
-    echo "macos_specific=$macos_specific" >> "$GITHUB_OUTPUT"
-    echo "static_scripts=$static_scripts" >> "$GITHUB_OUTPUT"
-    echo "conformance_static=$conformance_static" >> "$GITHUB_OUTPUT"
-    echo "docs_static=$docs_static" >> "$GITHUB_OUTPUT"
-    echo "prototype_browser=$prototype_browser" >> "$GITHUB_OUTPUT"
-    echo "actions=$actions" >> "$GITHUB_OUTPUT"
-    echo "automation=$automation" >> "$GITHUB_OUTPUT"
-    echo "m8_lab=$m8_lab" >> "$GITHUB_OUTPUT"
-    echo "cache_pruning=$cache_pruning" >> "$GITHUB_OUTPUT"
-    echo "sign_action=$sign_action" >> "$GITHUB_OUTPUT"
-    echo "verify_proof_action=$verify_proof_action" >> "$GITHUB_OUTPUT"
-    echo "sentry_sidecar=$sentry_sidecar" >> "$GITHUB_OUTPUT"
-    echo "pulumi=$pulumi" >> "$GITHUB_OUTPUT"
-    echo "tier=$tier" >> "$GITHUB_OUTPUT"
-    echo "affected_crates=$affected_crates" >> "$GITHUB_OUTPUT"
+    echo "Changed scope (mode=$mode): $common_summary"
+    write_common_github_outputs
 fi
