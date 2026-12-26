@@ -886,10 +886,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 

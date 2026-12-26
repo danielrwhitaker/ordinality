@@ -285,12 +285,23 @@ class RequiredChecksContractTest(unittest.TestCase):
         check_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         check_pr_types = extract_trigger_types(extract_pull_request_trigger_block(check_text))
         self.assertIn("labeled", check_pr_types)
+        check_labeled_guard = (
+            "github.event_name != 'pull_request' || "
+            "github.event.action != 'labeled' || "
+            "(github.event.pull_request.draft == false && github.event.label.name == 'full-ci')"
+        )
+        scope_block = extract_workflow_job_block(check_text, "scope")
+        self.assertEqual(
+            extract_job_property(scope_block, "if"),
+            check_labeled_guard,
+            "check.yml job 'scope' must guard labeled events on 'full-ci' and non-draft PRs while remaining unconditional on non-labeled events",
+        )
         for job_id in ("linux", "windows"):
             job_block = extract_workflow_job_block(check_text, job_id)
             self.assertEqual(
                 extract_job_property(job_block, "if"),
-                "always()",
-                f"check.yml job {job_id!r} must remain unconditional on labeled events",
+                f"always() && ({check_labeled_guard})",
+                f"check.yml job {job_id!r} must guard labeled events on 'full-ci' and non-draft PRs while preserving always() on non-labeled events",
             )
 
         opt_in_workflows = (
