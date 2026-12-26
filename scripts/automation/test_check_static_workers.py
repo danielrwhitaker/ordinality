@@ -238,22 +238,10 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
 
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text(
-            "#!/usr/bin/env bash\necho 'experiment2 ok'\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "onramp-action-test.sh").write_text(
-            "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n",
-            encoding="utf-8",
-        )
-        (repo / "docs" / "m8" / "test_stub.py").write_text(
-            "# stub static m8 suite\n",
-            encoding="utf-8",
-        )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
+        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text("#!/usr/bin/env bash\necho 'experiment2 ok'\n", encoding="utf-8")
+        (repo / "scripts" / "onramp-action-test.sh").write_text('#!/usr/bin/env bash\necho "onramp $1 ok"\n', encoding="utf-8")
+        (repo / "docs" / "m8" / "test_stub.py").write_text("# stub static m8 suite\n", encoding="utf-8")
 
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir()
