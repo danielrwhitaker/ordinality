@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use pqvcs_kernel::encoding::DomainTag;
 use pqvcs_kernel::history::ConflictOrigin;
 
-use crate::vector_file::{parse, Case};
+use pqvcs_kernel_test_support::vector_file::{parse, Case};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

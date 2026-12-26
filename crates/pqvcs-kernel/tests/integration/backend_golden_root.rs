@@ -3,7 +3,7 @@
 //! The expected bytes and digests were computed outside the kernel. If this
 //! test fails, the certificate encoding or the root digest changed, and every
 //! certificate a root has signed stops verifying.
-use crate::vector_file;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::crypto::{KeyId, Profile, PublicKey, SigAlgorithm};
 use pqvcs_kernel::encoding::Canonical;

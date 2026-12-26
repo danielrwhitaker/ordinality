@@ -8,7 +8,7 @@
 //! In a build without `mldsa-context` the RFC algorithm can't be verified;
 //! the vector must then be rejected (fail closed), never accepted.
 
-use crate::vector_file;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::crypto::{
     composite_message, verify_signature, PublicKey, SigAlgorithm, Signature,

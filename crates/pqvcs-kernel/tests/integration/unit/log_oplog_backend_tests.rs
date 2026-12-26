@@ -8,10 +8,10 @@ use std::fs;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
-use crate::unit::test_dir::TestDir;
 use pqvcs_kernel::crypto::{KeyId, Profile, SigAlgorithm, Signature, MLDSA87_SIGNATURE_LEN};
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::record::{op_type, Payload, SignedHeader};
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 /// A Stored_Record of a strict-profile operation with fixed signature
 /// bytes; nothing here checks signatures.

@@ -42,9 +42,22 @@ rustix.workspace = true
 syn.workspace = true
 
 [dev-dependencies]
+pqvcs-kernel-test-support.workspace = true
 proptest.workspace = true
 rand.workspace = true
 
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
+
+[[test]]
+name = "integration_prop"
+path = "tests/integration/prop.rs"
+
+[[test]]
+name = "integration_unit_backend"
+path = "tests/integration/unit/backend.rs"
+
+[[test]]
+name = "integration_unit_core"
+path = "tests/integration/unit/core.rs"

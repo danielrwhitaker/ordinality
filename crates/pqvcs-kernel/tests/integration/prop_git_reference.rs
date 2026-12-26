@@ -11,12 +11,12 @@ use pqvcs_kernel::history::EntryKind;
 use pqvcs_kernel::record::op_type;
 use proptest::prelude::*;
 
-use crate::reference::encoding::{object_id, Field};
-use crate::reference::git as spec;
-use crate::reference::history as spec_history;
-use crate::spec_git::{spec_format, spec_head, spec_origin};
-use crate::spec_records::{alg_name, tag_prefix};
-use crate::strategies::{git_record, GitRecord};
+use pqvcs_kernel_test_support::reference::encoding::{object_id, Field};
+use pqvcs_kernel_test_support::reference::git as spec;
+use pqvcs_kernel_test_support::reference::history as spec_history;
+use pqvcs_kernel_test_support::spec_git::{spec_format, spec_head, spec_origin};
+use pqvcs_kernel_test_support::spec_records::{alg_name, tag_prefix};
+use pqvcs_kernel_test_support::strategies::{git_record, GitRecord};
 
 fn object_id_fields(id: &ObjectId) -> Vec<Field> {
     object_id(alg_name(id.alg()), id.digest())

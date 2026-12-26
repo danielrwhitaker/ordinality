@@ -1,9 +1,9 @@
 //! Property tests for the object stores (design.md Properties 6 and 7).
 
-use crate::reference;
-use crate::spec_records::alg_name;
-use crate::strategies;
-use crate::test_dir;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records::alg_name;
+use pqvcs_kernel_test_support::strategies;
+use pqvcs_kernel_test_support::test_dir;
 
 use pqvcs_kernel::store::{FsStore, MemoryStore, ObjectStore};
 use pqvcs_kernel::KernelError;
@@ -41,7 +41,7 @@ fn put_all(store: &dyn ObjectStore, seq: &[Vec<u8>]) -> Vec<String> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(100)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100)))]
 
     // Feature: m1-trust-kernel, Property 6: Store round trip and idempotence on both backends
     #[test]

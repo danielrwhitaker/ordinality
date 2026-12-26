@@ -7,10 +7,10 @@
 //! generated record has a distinct client time, so every payload, and so every
 //! Entry_ID, is distinct unless a property repeats one on purpose.
 
-use crate::fixtures::{action, reference_checkpoint, with_keys};
-use crate::reference;
-use crate::spec_records::alg_name;
-use crate::test_dir;
+use pqvcs_kernel_test_support::fixtures::{action, reference_checkpoint, with_keys};
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records::alg_name;
+use pqvcs_kernel_test_support::test_dir;
 
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ use reference::merkle;
 use test_dir::TestDir;
 
 fn signing() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(100))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100))
 }
 
 /// The first server time; generated times stay within a second of it.

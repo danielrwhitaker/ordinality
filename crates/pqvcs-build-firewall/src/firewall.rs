@@ -20,14 +20,10 @@ use crate::toml_input::{
 use crate::{FirewallError, QualificationReport};
 
 use self::feature_graph::FeatureGraph;
-use self::support_crates::{check_dev_only_support_crates, check_server_sim};
+use self::support_crates::{
+    check_dev_only_support_crates, check_server_sim, DEV_ONLY_SUPPORT_CRATES,
+};
 const TRUST_CRATES: [&str; 3] = ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign"];
-const DEV_ONLY_SUPPORT_CRATES: [&str; 4] = [
-    "pqvcs-wire-test-support",
-    "pqvcs-cli-test-support",
-    "pqvcs-sign-test-support",
-    "pqvcs-server-sim-test-support",
-];
 const TEST_DOUBLE_FEATURES: [&str; 6] = [
     "test-utils",
     "test-hooks",
@@ -992,7 +988,9 @@ fn check_crypto_provider(
             let allowed_crypto =
                 is_scoped_postgres_crypto(metadata, production_reachable, id, name)
                     || is_inert_webpki_ring(metadata, production_reachable, id, name)
-                    || (name == "chacha20" && root.name == "pqvcs-cli-test-support");
+                    || (name == "chacha20"
+                        && (root.name == "pqvcs-cli-test-support"
+                            || root.name == "pqvcs-kernel-test-support"));
             if controlled_crypto && !allowed_crypto {
                 out.push(Violation::SecondaryCrypto {
                     dependent: root.name.clone(),

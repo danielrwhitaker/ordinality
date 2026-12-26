@@ -9,10 +9,10 @@
 //! asking the kernel: [`Timeline`] holds the Identity_Log indexes the test
 //! itself chose, and [`EnvelopeLayout`] the envelope byte layout of
 //! design.md "Data Models".
-use crate::fixtures::{action, with_keys};
-use crate::reference;
-use crate::spec_records::alg_name;
-use crate::strategies;
+use pqvcs_kernel_test_support::fixtures::{action, with_keys};
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records::alg_name;
+use pqvcs_kernel_test_support::strategies;
 
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ use proptest::sample::Index;
 use reference::hash::digest_by_name;
 
 fn signing() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(100))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100))
 }
 
 const T0: u64 = 1_000_000;

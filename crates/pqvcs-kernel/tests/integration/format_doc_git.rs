@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::vector_file::{self, Case};
+use pqvcs_kernel_test_support::vector_file::{self, Case};
 
 const OBJECT_IDS_FILE: &str = "object-ids.txt";
 const KNOWN_ANSWER_HEADER: &str = "| Case (`tcId`) | `format` | `type` | `body` | `id` |";

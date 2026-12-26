@@ -14,11 +14,11 @@ use pqvcs_kernel::record::SignedRecord;
 use std::io;
 use std::sync::{mpsc, Arc};
 
-use crate::unit::test_dir::TestDir;
 use pqvcs_kernel::record::{
     ActionRecord, ActionScope, ActionType, ApproverRole, DelegationRecord, DelegationScope,
     IdentityChange, IdentityRecord, Signable,
 };
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 const P: Profile = Profile::Default;
 
@@ -44,7 +44,7 @@ fn key() -> KeyPair {
     KeyPair::generate(P).unwrap()
 }
 
-use crate::unit::test_helpers::{approval, identity_rec};
+use pqvcs_kernel_test_support::unit_test_helpers::{approval, identity_rec};
 
 fn signed<T: Signable>(rec: &T, k: &KeyPair) -> SignedRecord<T> {
     SignedRecord::sign(rec, k, P).unwrap()

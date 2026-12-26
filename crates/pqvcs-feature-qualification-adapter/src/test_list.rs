@@ -317,6 +317,8 @@ pub(crate) fn load_precomputed_test_list(
                 let lib_binary = package.replace('-', "_");
                 let target_ok = binary == lib_binary
                     || binary == "integration"
+                    || binary == "integration_prop"
+                    || binary == "integration_unit_backend"
                     || binary == "backend_integration";
                 if !allowed_packages.contains(&package)
                     || !target_ok

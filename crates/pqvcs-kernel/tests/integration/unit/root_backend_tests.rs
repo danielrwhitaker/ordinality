@@ -1,4 +1,3 @@
-use crate::test_root::TestRootSigner;
 use pqvcs_kernel::crypto::KeyPair;
 use pqvcs_kernel::crypto::{KeyId, Profile, PublicKey};
 use pqvcs_kernel::encoding::{Canonical, DomainTag, Encoder};
@@ -7,6 +6,7 @@ use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::root::{
     issue_log_key_certificate, log_key_certificate_digest, LogKeyCertificate, Remaining, RootSigner,
 };
+use pqvcs_kernel_test_support::test_root::TestRootSigner;
 
 use pqvcs_kernel::crypto::{default_composite_algorithm, verify_signature, SigAlgorithm};
 

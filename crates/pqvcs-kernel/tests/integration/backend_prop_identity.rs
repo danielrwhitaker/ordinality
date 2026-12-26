@@ -7,7 +7,7 @@
 //! Over 256 histories every record kind is both accepted and rejected many
 //! times (checked while writing the generator).
 
-use crate::reference;
+use pqvcs_kernel_test_support::reference;
 
 use pqvcs_kernel::clock::FixedClock;
 use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, PublicKey};
@@ -25,7 +25,7 @@ use proptest::prelude::*;
 use reference::identity as spec;
 
 fn cheap() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(256))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256))
 }
 
 /// Keys 0..8 are device keys; admins are drawn from 4..12 (see [`admin_key`]).

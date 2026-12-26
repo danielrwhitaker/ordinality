@@ -437,7 +437,7 @@ fn store_and_read_file_work_with_non_sync_store_and_fs_batch() {
     );
     assert_eq!(read_file(&mem, &id).unwrap(), data);
 
-    let dir = crate::unit::test_dir::TestDir::new("chunk-fs-batch");
+    let dir = pqvcs_kernel_test_support::unit_test_dir::TestDir::new("chunk-fs-batch");
     let fs_store = pqvcs_kernel::store::FsStore::new(dir.path(), HashAlgorithm::Sha384);
     let batch = fs_store.batch();
     assert_eq!(
@@ -450,7 +450,7 @@ fn store_and_read_file_work_with_non_sync_store_and_fs_batch() {
 
 #[test]
 fn read_file_reports_deterministic_integrity_and_not_found_in_parallel_batches() {
-    let dir = crate::unit::test_dir::TestDir::new("chunk-parallel-errors");
+    let dir = pqvcs_kernel_test_support::unit_test_dir::TestDir::new("chunk-parallel-errors");
     let store = pqvcs_kernel::store::FsStore::new(dir.path(), HashAlgorithm::Sha384);
     let data = filler(3 * MIB);
     let params = ChunkerParams::default();

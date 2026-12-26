@@ -2,12 +2,12 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use crate::unit::test_dir::TestDir;
 use pqvcs_kernel::atomic_rename::{
     atomic_publish_file, atomic_publish_file_with, is_busy_error, is_busy_error_parts,
     rename_with_retry, rename_with_retry_for_platform, rename_with_retry_using, sync_dir,
     AtomicPublishOptions, AtomicPublishStep, BUSY_BACKOFF_MS,
 };
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 fn remaining_entries(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir)

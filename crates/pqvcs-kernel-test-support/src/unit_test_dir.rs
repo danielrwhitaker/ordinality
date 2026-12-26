@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 /// A fresh directory under the system temp dir, removed on drop.
-pub(crate) struct TestDir(PathBuf);
+pub struct TestDir(PathBuf);
 
 impl TestDir {
-    pub(crate) fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         for _ in 0..1_000 {
             let mut r = [0u8; 8];
             aws_lc_rs::rand::fill(&mut r).unwrap();
@@ -20,7 +20,7 @@ impl TestDir {
         panic!("could not create a uniquely named temporary directory after 1,000 attempts")
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.0
     }
 }

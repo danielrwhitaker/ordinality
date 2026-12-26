@@ -1,6 +1,6 @@
 //! Property 5 of the signing on-ramp (design.md, "Correctness Properties").
 
-use crate::strategies;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::crypto::{verify_signature, SecretKey};
 use pqvcs_kernel::KernelError;
@@ -62,7 +62,7 @@ fn apply(text: &str, edit: &Edit) -> Option<String> {
 
 proptest! {
     // Each case generates and signs with a key.
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(100)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100)))]
 
     // Feature: signing-onramp, Property 5: Secret keys round trip exactly and reject any change
     #[test]

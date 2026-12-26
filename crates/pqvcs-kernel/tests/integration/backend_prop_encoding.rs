@@ -1,8 +1,8 @@
 //! Property tests for canonical encoding and Object_IDs (design.md Properties 1, 2, 3 and 5).
 
-use crate::reference;
-use crate::spec_records;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
@@ -18,7 +18,7 @@ use strategies::{
 
 /// Encoding properties are cheap, so they run 256 cases.
 fn cheap() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(256))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256))
 }
 
 fn spec_object_id(id: &ObjectId) -> Vec<Field> {

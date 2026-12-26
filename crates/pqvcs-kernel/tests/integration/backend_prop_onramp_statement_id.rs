@@ -5,9 +5,9 @@
 //! an identifier: the Statement_ID hashes the statement bytes only, and every
 //! valid re-signing or malleated signature keeps it.
 
-use crate::der;
-use crate::strategies;
-use crate::vector_file;
+use pqvcs_kernel_test_support::der;
+use pqvcs_kernel_test_support::strategies;
+use pqvcs_kernel_test_support::vector_file;
 
 use der::{ecdsa_half, high_s, parse_der, with_ecdsa};
 use pqvcs_kernel::artifact::{
@@ -49,7 +49,7 @@ fn verify(
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(100)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100)))]
 
     // Feature: signing-onramp, Property 10: Statement IDs ignore signature bytes
     #[test]

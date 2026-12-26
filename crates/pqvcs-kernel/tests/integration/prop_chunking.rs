@@ -1,6 +1,6 @@
 //! Property tests for the chunker (design.md Properties 8 and 9).
 
-use crate::strategies;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::chunk::{
     read_file, read_file_to_writer, store_file, store_file_reader, verify_chunk, CHUNKER_ID,
@@ -14,7 +14,7 @@ use proptest::prelude::*;
 use strategies::{hash_algorithm, large_file, valid_chunker_params};
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(256)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256)))]
 
     // Feature: m1-trust-kernel, Property 8: Chunk sizes stay within bounds
     #[test]
@@ -41,7 +41,7 @@ proptest! {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(100)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100)))]
 
     // Feature: m1-trust-kernel, Property 9: Chunked files round trip and verify chunk by chunk
     #[test]

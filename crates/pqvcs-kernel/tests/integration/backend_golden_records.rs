@@ -5,8 +5,8 @@
 //! byte. The expected bytes were produced outside the kernel. These files are
 //! part of the open format spec: if this test fails, the format changed.
 
-use crate::golden::header;
-use crate::vector_file;
+use pqvcs_kernel_test_support::golden::header;
+use pqvcs_kernel_test_support::vector_file;
 
 use std::collections::BTreeSet;
 use std::fs;

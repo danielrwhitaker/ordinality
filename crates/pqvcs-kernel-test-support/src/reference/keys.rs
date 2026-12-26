@@ -23,7 +23,7 @@ pub const ALG_STRICT: &str = "ML-DSA-87";
 /// Component algorithm names used in component Key_IDs.
 pub const COMPONENT_MLDSA: &str = "ML-DSA-87";
 /// Component algorithm names used in component Key_IDs.
-pub const COMPONENT_ECDSA: &str = "ECDSA-P384";
+pub(crate) const COMPONENT_ECDSA: &str = "ECDSA-P384";
 
 /// ML-DSA-87 public key and signature sizes (FIPS 204, Table 2).
 pub const MLDSA87_PK_LEN: usize = 2592;

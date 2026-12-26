@@ -1,10 +1,10 @@
 //! Tree targets and the object store's kinds (E11; M2 design.md,
 //! "Correctness Properties").
 
-use crate::reference;
-use crate::spec_records::alg_name;
-use crate::strategies;
-use crate::test_dir;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records::alg_name;
+use pqvcs_kernel_test_support::strategies;
+use pqvcs_kernel_test_support::test_dir;
 
 use pqvcs_kernel::encoding::{Canonical, DomainTag};
 use pqvcs_kernel::hash::ObjectId;
@@ -59,7 +59,7 @@ fn not_an_object() -> impl Strategy<Value = (Vec<u8>, Vec<u8>)> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(100)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100)))]
 
     // Feature: m2-local-daily-driver, Property 5: Trees accept any target and hash without it
     #[test]

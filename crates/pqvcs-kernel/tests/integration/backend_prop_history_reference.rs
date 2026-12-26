@@ -5,9 +5,9 @@
 //! every code, ID string and field order comes from the spec through
 //! `tests/reference/history.rs`.
 
-use crate::reference;
-use crate::spec_records::alg_name;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records::alg_name;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::crypto::{PublicKey, SigAlgorithm};
 use pqvcs_kernel::hash::ObjectId;
@@ -117,7 +117,7 @@ fn spec_tag(r: &HistoryRecord) -> &'static str {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(256)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256)))]
 
     // Feature: m2-local-daily-driver, Property 2: M2 encodings match the reference encoder
     #[test]

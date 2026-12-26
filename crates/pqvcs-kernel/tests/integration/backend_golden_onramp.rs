@@ -6,8 +6,8 @@
 //! ML-DSA context-string capability, so an Interim_Build must refuse it with
 //! `ContextUnavailable` instead of rebuilding it under another binding.
 
-use crate::reference;
-use crate::vector_file;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::artifact::{
     read_signature_file, verify_artifact, ArtifactDigest, ArtifactStatement, Claims, SignatureFile,

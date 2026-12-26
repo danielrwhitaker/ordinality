@@ -1,7 +1,7 @@
 //! Property 11 of the signing on-ramp (design.md, "Correctness Properties").
 
-use crate::reference;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::strategies;
 
 use std::io::{self, Read};
 
@@ -61,7 +61,7 @@ fn bytes(len: usize, seed: u64) -> Vec<u8> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(256)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256)))]
 
     // Feature: signing-onramp, Property 11: Streaming digests equal one-shot digests
     #[test]

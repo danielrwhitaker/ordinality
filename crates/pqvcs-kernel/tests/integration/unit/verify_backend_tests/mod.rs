@@ -68,7 +68,7 @@ fn open(kind: LogKind) -> (ActionLog<MemoryLogStorage>, Arc<FixedClock>) {
     )
 }
 
-use crate::unit::test_helpers::{approval, identity_rec};
+use pqvcs_kernel_test_support::unit_test_helpers::{approval, identity_rec};
 
 fn entries<S: LogStorage>(log: &ActionLog<S>) -> Vec<StoredEntry> {
     (0..log.len()).map(|i| log.get(i).unwrap()).collect()

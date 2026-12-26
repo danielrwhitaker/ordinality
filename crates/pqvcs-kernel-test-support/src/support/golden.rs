@@ -143,6 +143,9 @@ impl Out {
 
     pub fn write(self, subdir: &str, name: &str) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("crates/ directory")
+            .join("pqvcs-kernel")
             .join(subdir)
             .join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -39,13 +39,13 @@ pub const TAG_VIEW: &str = "pqvcs/view/v1";
 /// `pqvcs/conflict/v1`
 pub const TAG_CONFLICT: &str = "pqvcs/conflict/v1";
 /// `pqvcs/conflict/v2`
-pub const TAG_CONFLICT_V2: &str = "pqvcs/conflict/v2";
+pub(crate) const TAG_CONFLICT_V2: &str = "pqvcs/conflict/v2";
 /// `pqvcs/storedrecord/v1`
 pub const TAG_STORED_RECORD: &str = "pqvcs/storedrecord/v1";
 /// `pqvcs/publickey/v1`
 pub const TAG_PUBLIC_KEY: &str = "pqvcs/publickey/v1";
 /// `pqvcs/localop/v1` (M1)
-pub const TAG_LOCAL_OP: &str = "pqvcs/localop/v1";
+pub(crate) const TAG_LOCAL_OP: &str = "pqvcs/localop/v1";
 
 /// Entry_Kind numbers (M2 Requirement 2.3).
 pub const KIND_FILE: u64 = 1;

@@ -4,10 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::metadata::Metadata;
 
-use super::{
-    crate_source_files, workspace_package, workspace_packages, SourceLookup, Violation,
-    DEV_ONLY_SUPPORT_CRATES,
-};
+use super::{crate_source_files, workspace_package, workspace_packages, SourceLookup, Violation};
+
+pub(super) const DEV_ONLY_SUPPORT_CRATES: [&str; 5] = [
+    "pqvcs-kernel-test-support",
+    "pqvcs-wire-test-support",
+    "pqvcs-cli-test-support",
+    "pqvcs-sign-test-support",
+    "pqvcs-server-sim-test-support",
+];
 
 pub(super) fn check_server_sim(
     metadata: &Metadata,

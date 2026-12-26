@@ -1,5 +1,5 @@
 use super::*;
-use crate::unit::test_dir::TestDir;
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 fn encoded_blob(payload: &[u8]) -> Vec<u8> {
     use pqvcs_kernel::encoding::Canonical;

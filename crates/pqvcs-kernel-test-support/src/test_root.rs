@@ -9,7 +9,7 @@ use pqvcs_kernel::crypto::{KeyPair, Profile, PublicKey};
 use pqvcs_kernel::root::{Remaining, RootSignature, RootSigner, StateAttestation};
 use pqvcs_kernel::KernelError;
 
-pub(crate) struct TestRootSigner {
+pub struct TestRootSigner {
     key: KeyPair,
 }
 
@@ -22,7 +22,7 @@ impl fmt::Debug for TestRootSigner {
 }
 
 impl TestRootSigner {
-    pub(crate) fn new(production: bool) -> Result<Self, KernelError> {
+    pub fn new(production: bool) -> Result<Self, KernelError> {
         if production {
             return Err(KernelError::ProductionProfile);
         }

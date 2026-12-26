@@ -4,10 +4,10 @@ use pqvcs_kernel::error::DecodeError;
 use pqvcs_kernel::record::delegation::{DelegationRecord, DelegationScope};
 use pqvcs_kernel::record::{ActionType, SignedHeader};
 
-use crate::unit::test_helpers::strict_header;
 use pqvcs_kernel::crypto::{Profile, SigAlgorithm};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::Payload;
+use pqvcs_kernel_test_support::unit_test_helpers::strict_header;
 
 #[test]
 fn round_trips_with_several_scopes() {

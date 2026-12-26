@@ -16,9 +16,11 @@
 //! run the same checks. These files are part of the open format spec: if a
 //! test fails, the format changed.
 
-use crate::golden::{check_reference, header, ids, one_spec_id, spec_header, spec_ids, Out};
-use crate::reference;
-use crate::vector_file;
+use pqvcs_kernel_test_support::golden::{
+    check_reference, header, ids, one_spec_id, spec_header, spec_ids, Out,
+};
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::crypto::{KeyId, PublicKey, SigAlgorithm, Signature};
 use pqvcs_kernel::encoding::Canonical;

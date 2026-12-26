@@ -6,8 +6,8 @@
 //! If this test fails, the entry encoding, the envelope or checkpoint
 //! encoding or the log file format changed, and existing log files, roots and
 //! checkpoints can no longer be read.
-use crate::test_dir;
-use crate::vector_file;
+use pqvcs_kernel_test_support::test_dir;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::crypto::{KeyId, Profile, SigAlgorithm, Signature};
 use pqvcs_kernel::encoding::Canonical;

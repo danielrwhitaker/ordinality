@@ -4,7 +4,7 @@
 //! in the vector file, stored with the default parameters, and the resulting
 //! manifest's chunk offsets, lengths and Object_ID must match the file.
 
-use crate::vector_file;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::chunk::{
     read_file, read_file_to_writer, store_file, store_file_reader, ChunkerParams,

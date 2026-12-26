@@ -4,9 +4,9 @@
 
 use std::sync::LazyLock;
 
-use crate::reference;
-use crate::spec_records;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::crypto::{verify_signature, KeyPair, Profile, Signature};
 use pqvcs_kernel::KernelError;
@@ -16,7 +16,7 @@ use reference::keys as spec;
 use strategies::{any_signed_for, hash_algorithm, signed_case, AnySigned};
 
 fn signing() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(100))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100))
 }
 
 /// Two distinct key pairs per profile, generated once per test binary so the
