@@ -7,7 +7,7 @@ use pqvcs_server_ops::unpublished_work::{
 };
 use pqvcs_server_sim::{SimFs, SimFsFileState};
 
-use crate::common::charge;
+use pqvcs_server_sim_test_support::charge;
 fn input(id: u64, kind: ObligationKind, direct: WorkCharge) -> ObligationInput {
     ObligationInput {
         id: ObligationId::from_u64(id),

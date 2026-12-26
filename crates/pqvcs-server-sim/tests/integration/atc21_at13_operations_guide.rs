@@ -35,7 +35,7 @@ use crate::atc02_atc12_operations_automation::{
     certain_floor, restore_fixture, RealRestoreOperation,
 };
 
-use crate::common::storage::mutation_delta;
+use pqvcs_server_sim_test_support::storage::mutation_delta;
 
 fn automation() -> OperationsAutomation {
     OperationsAutomation::new(
@@ -113,7 +113,7 @@ fn execute_read_only_restore() -> OperationsGuideObservation {
     assert!(live_mutations > 0);
     assert!(scratch_mutations > 0);
     assert_eq!(outcome.backoff.attempts, 1);
-    let restore_head = crate::common::closure_backup::paths()
+    let restore_head = pqvcs_server_sim_test_support::closure_backup::paths()
         .restore_head()
         .clone();
     OperationsGuideObservation::ReadOnlyRestore {
@@ -352,7 +352,7 @@ impl ExportOperation for ArchiveExportOperation {
     }
 }
 
-use crate::common::operations::export_floor;
+use pqvcs_server_sim_test_support::operations::export_floor;
 
 fn seeded_export(
     answers: Vec<Result<FloorEvidence, OperationsProbeError>>,
