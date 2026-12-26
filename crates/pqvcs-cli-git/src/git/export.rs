@@ -70,7 +70,7 @@ pub(crate) fn stage_export_with_batch(
     desired_head: Option<&DesiredHead>,
     batch: &pqvcs_kernel::store::FsStoreBatch,
     view: &View,
-) -> Result<(ExportReport, LooseWriter), CliError> {
+) -> Result<(ExportReport, LooseWriter, Option<CatFile>), CliError> {
     let observed = match observed {
         Some(state) => state,
         None => refs::read_state_with_mapping(git.git_dir(), cfg, git, Some(mapping))?,
@@ -140,7 +140,8 @@ pub(crate) fn stage_export_with_batch(
         .extend(std::mem::take(&mut exporter.warnings));
     report.commits = std::mem::take(&mut exporter.commits);
     let writer = exporter.objects.writer;
-    Ok((report, writer))
+    let reader = exporter.objects.reader;
+    Ok((report, writer, reader))
 }
 
 fn load_from<T: Canonical>(store: &dyn ObjectStore, id: &ObjectId) -> Result<T, CliError> {
@@ -522,6 +523,19 @@ impl Objects<'_> {
         }
         if loose_object_exists(self.git, id) {
             return Ok(true);
+        }
+        let reader = match &mut self.reader {
+            Some(reader) => reader,
+            slot => slot.insert(CatFile::start_with_config(self.git, self.cfg)?),
+        };
+        if let Some(kind) = reader.check_in_process(id) {
+            return if kind == expected {
+                Ok(true)
+            } else {
+                Err(CliError::GitData(
+                    "unexpected Git object type during export",
+                ))
+            };
         }
         let checker = match &mut self.checker {
             Some(checker) => checker,

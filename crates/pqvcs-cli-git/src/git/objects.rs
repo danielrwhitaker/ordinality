@@ -3,11 +3,13 @@
 #[doc(hidden)]
 pub mod loose;
 #[doc(hidden)]
+pub mod pack;
+#[doc(hidden)]
 pub mod zlib;
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::time::Duration;
 
 use pqvcs_kernel::chunk::read_file;
@@ -23,6 +25,7 @@ use super::index::{replacement_refs_may_apply, replacement_refs_may_apply_withou
 use pqvcs_cli_core::CliError;
 
 pub use loose::LooseWriter;
+use pack::PackStore;
 pub(crate) use zlib::inflate_zlib_prefix;
 
 /// Reads the complete stored file (including all manifest chunks) for clean conversion.
@@ -79,52 +82,82 @@ pub fn take_cat_file_read_counts() -> (usize, usize) {
     (trees, blobs)
 }
 
-/// A reader that inflates loose Git objects in-process when allowed and lazily
-/// falls back to a single Git `cat-file --batch` child process.
+/// A reader that reads loose and packed Git objects in-process when allowed and
+/// lazily falls back to a single Git `cat-file --batch` child process.
 #[derive(Debug)]
 pub struct CatFile {
     git: Git,
     no_replace: bool,
-    allow_loose: bool,
+    allow_in_process: bool,
+    packs: Option<PackStore>,
+    packs_loaded: bool,
     batch: Option<Batch>,
 }
 
 impl CatFile {
-    /// Creates a replacement-aware reader backed by loose-object inflation
-    /// (when replacement refs cannot apply) and a lazily started Git child.
+    /// Creates a replacement-aware reader backed by in-process loose and packed
+    /// object reads (when replacement refs cannot apply) and a lazily started
+    /// Git child.
     pub fn start(git: &Git) -> Result<Self, CliError> {
-        let allow_loose = !replacement_refs_may_apply_without_config(git);
+        let allow_in_process = !replacement_refs_may_apply_without_config(git);
         Ok(Self {
             git: git.clone(),
             no_replace: false,
-            allow_loose,
+            allow_in_process,
+            packs: None,
+            packs_loaded: false,
             batch: None,
         })
     }
 
     /// Creates a replacement-aware reader using `cfg` to determine whether
-    /// replacement refs may apply before allowing loose-object reads.
+    /// replacement refs may apply before allowing in-process object reads.
     pub(crate) fn start_with_config(git: &Git, cfg: &GitConfig) -> Result<Self, CliError> {
-        let allow_loose = !replacement_refs_may_apply(git, cfg);
+        let allow_in_process = !replacement_refs_may_apply(git, cfg);
         Ok(Self {
             git: git.clone(),
             no_replace: false,
-            allow_loose,
+            allow_in_process,
+            packs: None,
+            packs_loaded: false,
             batch: None,
         })
     }
 
-    /// Creates a reader that ignores Git replacement refs, allowing loose
-    /// object reads unconditionally before lazily starting
+    /// Creates a reader that ignores Git replacement refs, allowing in-process
+    /// loose and packed object reads unconditionally before lazily starting
     /// `git --no-replace-objects cat-file --batch`.
     #[doc(hidden)]
     pub fn start_without_replacements(git: &Git) -> Result<Self, CliError> {
         Ok(Self {
             git: git.clone(),
             no_replace: true,
-            allow_loose: true,
+            allow_in_process: true,
+            packs: None,
+            packs_loaded: false,
             batch: None,
         })
+    }
+
+    fn ensure_packs(&mut self, format: ObjectFormat) -> Option<&mut PackStore> {
+        if !self.packs_loaded {
+            self.packs_loaded = true;
+            let objects_dir = self.git.common_dir().join("objects");
+            self.packs = PackStore::open(&objects_dir, format);
+        }
+        self.packs.as_mut().filter(|store| store.format() == format)
+    }
+
+    /// Checks whether `id` exists in a local packfile and returns its resolved
+    /// object type without spawning `git cat-file`.
+    ///
+    /// Returns `None` if replacement refs may apply, if `id` is not present in
+    /// local packs, or if the pack layout requires falling back to Git.
+    pub(crate) fn check_in_process(&mut self, id: &GitId) -> Option<GitObjectType> {
+        if !self.allow_in_process {
+            return None;
+        }
+        self.ensure_packs(id.format())?.object_type(id)
     }
 
     fn ensure_batch(&mut self) -> Result<&mut Batch, CliError> {
@@ -148,21 +181,7 @@ impl CatFile {
             .ok_or(CliError::GitData("cat-file batch unavailable"))
     }
 
-    /// Reads an object's type and body, or returns `None` if it is missing.
-    ///
-    /// Drop this reader after an error, since the batch stream may not be aligned.
-    pub fn read(&mut self, id: &GitId) -> Result<Option<(GitObjectType, Vec<u8>)>, CliError> {
-        let hex = hex::encode(id.bytes());
-        if self.allow_loose
-            && let Some((shard, name)) = hex.split_at_checked(2)
-        {
-            let path = self.git.common_dir().join("objects").join(shard).join(name);
-            if let Ok((kind, body)) = zlib::read_loose_zlib(&path) {
-                #[cfg(debug_assertions)]
-                record_cat_file_read(kind);
-                return Ok(Some((kind, body)));
-            }
-        }
+    fn read_via_batch(&mut self, hex: &str) -> Result<Option<(GitObjectType, Vec<u8>)>, CliError> {
         let batch = self.ensure_batch()?;
         writeln!(batch, "{hex}")
             .and_then(|()| batch.flush())
@@ -173,6 +192,40 @@ impl CatFile {
             record_cat_file_read(*kind);
         }
         Ok(response)
+    }
+
+    /// Reads an object's type and body, or returns `None` if it is missing.
+    ///
+    /// Drop this reader after an error, since the batch stream may not be aligned.
+    pub fn read(&mut self, id: &GitId) -> Result<Option<(GitObjectType, Vec<u8>)>, CliError> {
+        let hex = hex::encode(id.bytes());
+        if self.allow_in_process {
+            if let Some((shard, name)) = hex.split_at_checked(2) {
+                let path = self.git.common_dir().join("objects").join(shard).join(name);
+                match zlib::read_loose_zlib(&path) {
+                    Ok((kind, body)) => {
+                        #[cfg(debug_assertions)]
+                        record_cat_file_read(kind);
+                        return Ok(Some((kind, body)));
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => {
+                        // A loose file exists on disk but could not be inflated in-process
+                        // (e.g. corrupt or oversized); fall back to `git cat-file --batch`.
+                        return self.read_via_batch(&hex);
+                    }
+                }
+            }
+            if let Some((kind, body)) = self
+                .ensure_packs(id.format())
+                .and_then(|packs| packs.read_object(id))
+            {
+                #[cfg(debug_assertions)]
+                record_cat_file_read(kind);
+                return Ok(Some((kind, body)));
+            }
+        }
+        self.read_via_batch(&hex)
     }
 }
 
