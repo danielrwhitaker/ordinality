@@ -317,9 +317,12 @@ fn symlink_or_foreign_owned_lock_file_is_still_refused() {
     let ws2_repo = Repo::init_secondary_workspace(&ws2.0, "ws2", &primary_ord, &dummy_rev).unwrap();
     drop(ws2_repo);
 
-    // Foreign-owned `.ord/lock` must be refused by both discovery and open.
-    for root in [&dir.0, &ws2.0] {
-        let lock_path = root.join(".ord/lock");
+    // Foreign-owned `.ord/lock` must be refused by discovery (except primary
+    // workspace on Windows, where `discover_dir` intentionally checks only
+    // `.ord` as verified by `discover_dir_windows_checks_only_repo_dir_and_rejects_foreign_owner`)
+    // and always refused by `open`.
+    for (is_primary, root) in [(true, &dir.0), (false, &ws2.0)] {
+        let lock_path = root.join(".ord").join("lock");
         let reject_lock = |path: &std::path::Path, _: &crate::repo::OwnerCheckSubject| {
             if path == lock_path {
                 Err(CliError::io(
@@ -330,11 +333,13 @@ fn symlink_or_foreign_owned_lock_file_is_still_refused() {
                 Ok(())
             }
         };
-        assert!(
-            Repo::discover_dir_checked(root, reject_lock).is_err(),
-            "discover_dir must refuse foreign-owned lock at {}",
-            lock_path.display()
-        );
+        if cfg!(not(windows)) || !is_primary {
+            assert!(
+                Repo::discover_dir_checked(root, reject_lock).is_err(),
+                "discover_dir must refuse foreign-owned lock at {}",
+                lock_path.display()
+            );
+        }
         assert!(
             Repo::open_checked(root, LockMode::Read, None, None, reject_lock).is_err(),
             "open must refuse foreign-owned lock at {}",
