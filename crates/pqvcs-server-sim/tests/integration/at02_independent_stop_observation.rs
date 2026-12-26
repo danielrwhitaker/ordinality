@@ -2,10 +2,6 @@
 //! requirements 4.3 / 7.6: preimage-before-ticket persistence, exact retry,
 //! bounded retention without eviction, and restart recovery.
 
-use crate::common::stop_observation::{
-    bootstrap, input, native_digest, path, paths, CorruptRead, MonitorFixture, TestKeys, ACCOUNT,
-    DOMAIN,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::rec_codec::HashAlg;
 use pqvcs_server_hosted::stop_observation::{
@@ -15,6 +11,10 @@ use pqvcs_server_hosted::stop_observation::{
 use pqvcs_server_proofs::intake_fence::{verify_ticket, InclusionProof, MonitorPins, VerifyError};
 use pqvcs_server_sim::storage::SimStorageOperation;
 use pqvcs_server_sim::SimFs;
+use pqvcs_server_sim_test_support::stop_observation::{
+    bootstrap, input, native_digest, path, paths, CorruptRead, MonitorFixture, TestKeys, ACCOUNT,
+    DOMAIN,
+};
 
 fn account_hex() -> String {
     ACCOUNT.iter().map(|byte| format!("{byte:02x}")).collect()

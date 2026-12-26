@@ -14,6 +14,8 @@ class StructuralA11yParser(HTMLParser):
     """Inspects skip links, landmarks, headings, button phrasing, and div/span section-labels."""
 
     _HEADING_TAGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+    _VALID_TH_SCOPES = {"col", "row", "colgroup", "rowgroup"}
+    _STATIC_PRESSED_IDS = {"agent-mode-diff-btn", "agent-mode-stat-btn"}
     _VOID_TAGS = {
         "area", "base", "br", "col", "embed", "hr", "img", "input",
         "link", "meta", "param", "source", "track", "wbr",
@@ -27,6 +29,10 @@ class StructuralA11yParser(HTMLParser):
         self._button_depth = 0
         self._nav_stack: list[dict[str, object]] = []
         self._panel_stack: list[tuple[int, str, list[int]]] = []
+        self._table_stack: list[dict[str, object]] = []
+        self._in_caption = False
+        self._caption_parts: list[str] = []
+        self._agent_filters_depth: int | None = None
 
         self.first_focusable: dict[str, str] | None = None
         self.main_elements: list[dict[str, str]] = []
@@ -36,6 +42,8 @@ class StructuralA11yParser(HTMLParser):
         self.section_label_non_headings: list[str] = []
         self.all_headings: list[int] = []
         self.view_panel_headings: list[tuple[str, list[int]]] = []
+        self.tables: list[dict[str, object]] = []
+        self.static_pressed_controls_missing_aria: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_l = tag.lower()
@@ -76,6 +84,31 @@ class StructuralA11yParser(HTMLParser):
 
         if tag_l == "button":
             self._button_depth += 1
+            btn_id = attr_map.get("id", "")
+            in_agent_filters = self._agent_filters_depth is not None
+            if in_agent_filters or btn_id in self._STATIC_PRESSED_IDS:
+                aria_pressed = attr_map.get("aria-pressed", "").strip().lower()
+                if aria_pressed not in {"true", "false"}:
+                    btn_label = btn_id or attr_map.get("data-run-status", "") or "button"
+                    self.static_pressed_controls_missing_aria.append(btn_label)
+
+        if tag_l == "table":
+            table_label = attr_map.get("id") or attr_map.get("class") or "table"
+            self._table_stack.append(
+                {
+                    "label": table_label,
+                    "has_caption": False,
+                    "th_missing_scope": 0,
+                }
+            )
+        elif tag_l == "caption" and self._table_stack:
+            self._in_caption = True
+            self._caption_parts = []
+        elif tag_l == "th" and self._table_stack:
+            scope = attr_map.get("scope", "").strip().lower()
+            if scope not in self._VALID_TH_SCOPES:
+                current_table = self._table_stack[-1]
+                current_table["th_missing_scope"] = int(current_table["th_missing_scope"]) + 1
 
         if tag_l == "nav":
             self._nav_stack.append(
@@ -101,18 +134,33 @@ class StructuralA11yParser(HTMLParser):
 
         if tag_l not in self._VOID_TAGS:
             self._depth += 1
+            if attr_map.get("id") == "agent-status-filters" and self._agent_filters_depth is None:
+                self._agent_filters_depth = self._depth
             if "view-panel" in classes:
                 panel_name = attr_map.get("data-view-panel") or attr_map.get("id") or "view-panel"
                 self._panel_stack.append((self._depth, panel_name, []))
+
+    def handle_data(self, data: str) -> None:
+        if self._in_caption:
+            self._caption_parts.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         tag_l = tag.lower()
         if tag_l in self._VOID_TAGS:
             return
+        if self._agent_filters_depth is not None and self._depth == self._agent_filters_depth:
+            self._agent_filters_depth = None
         if self._panel_stack and self._panel_stack[-1][0] == self._depth:
             _, panel_name, headings = self._panel_stack.pop()
             self.view_panel_headings.append((panel_name, headings))
         self._depth = max(0, self._depth - 1)
+        if tag_l == "caption" and self._in_caption:
+            self._in_caption = False
+            if self._table_stack and "".join(self._caption_parts).strip():
+                self._table_stack[-1]["has_caption"] = True
+            self._caption_parts = []
+        elif tag_l == "table" and self._table_stack:
+            self.tables.append(self._table_stack.pop())
         if tag_l == "main" and self._main_depth > 0:
             self._main_depth -= 1
         elif tag_l == "button" and self._button_depth > 0:
@@ -163,6 +211,24 @@ def audit_core_suite_structure(
             ".section-label <div>/<span> elements (use semantic <h2>/<h3>)"
         )
 
+    for tbl in parser.tables:
+        if not tbl["has_caption"]:
+            errors.append(
+                f"index.html: <table> '{tbl['label']}' must include a non-empty <caption>"
+            )
+        missing_scope = int(tbl["th_missing_scope"])
+        if missing_scope > 0:
+            errors.append(
+                f"index.html: <table> '{tbl['label']}' has {missing_scope} <th> element(s) "
+                "missing a valid scope attribute"
+            )
+
+    if parser.static_pressed_controls_missing_aria:
+        errors.append(
+            "index.html: static filter/mode button(s) missing valid aria-pressed: "
+            + ", ".join(parser.static_pressed_controls_missing_aria)
+        )
+
     if not parser.view_panel_headings:
         errors.append("index.html: no .view-panel sections found for heading audit")
     for panel_name, headings in parser.view_panel_headings:
@@ -200,11 +266,127 @@ def audit_core_suite_structure(
     if not switch_view_body or "document.title" not in switch_view_body:
         errors.append("app.js: switchView() must update document.title for the active view")
 
+    if "OrdAriaState.syncPressedGroup" not in app_js_text:
+        errors.append("app.js: must use OrdAriaState.syncPressedGroup for toggle button groups")
+    if "OrdAriaState.syncCurrentGroup" not in app_js_text:
+        errors.append("app.js: must use OrdAriaState.syncCurrentGroup for current-item rail selectors")
+
+    if "rehearsal-matrix-table" in app_js_text:
+        if "<caption" not in app_js_text:
+            errors.append("app.js: #rehearsal-matrix-table markup must include a <caption>")
+        if 'scope="col"' not in app_js_text or 'scope="row"' not in app_js_text:
+            errors.append(
+                'app.js: #rehearsal-matrix-table markup must include scope="col" and scope="row" on <th> headers'
+            )
+
     if layout_css_text is not None:
         for css_token in (".sr-only", ".skip-link", ".skip-link:focus", ".skip-link:focus-visible"):
             if css_token not in layout_css_text:
                 errors.append(f"workbench-layout.css: missing required accessibility selector '{css_token}'")
 
+    errors.extend(audit_html_prohibited_generic_aria("index.html", html_text))
+    errors.extend(audit_js_prohibited_generic_aria("app.js", app_js_text))
+
+    return errors
+
+
+_GENERIC_ARIA_TAGS = frozenset({"div", "span", "pre", "p", "code"})
+_PROHIBITED_GENERIC_ROLES = frozenset({"", "generic", "none", "presentation"})
+_JS_GENERIC_TAG_RE = re.compile(
+    r"<(div|span|pre|p|code)(?=[\s/>])([^<>]*?)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_JS_ARIA_LABEL_ATTR_RE = re.compile(
+    r"\b(aria-labelledby|aria-label)\s*=",
+    re.IGNORECASE,
+)
+_JS_ROLE_ATTR_RE = re.compile(
+    r"\brole\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))",
+    re.IGNORECASE,
+)
+
+
+def _has_valid_non_generic_role(role_value: str) -> bool:
+    tokens = [token for token in role_value.strip().lower().split() if token]
+    return bool(tokens) and tokens[0] not in _PROHIBITED_GENERIC_ROLES
+
+
+def _check_generic_aria_label(
+    rel_name: str,
+    tag_lower: str,
+    attr_map: dict[str, str],
+    line_no: int,
+) -> str | None:
+    if tag_lower not in _GENERIC_ARIA_TAGS:
+        return None
+    label_attrs = [attr for attr in ("aria-label", "aria-labelledby") if attr in attr_map]
+    if not label_attrs:
+        return None
+    role_val = attr_map.get("role", "")
+    if _has_valid_non_generic_role(role_val):
+        return None
+    attrs_desc = "/".join(label_attrs)
+    role_desc = f'role="{role_val}"' if "role" in attr_map else "no explicit role"
+    return (
+        f"{rel_name}:{line_no}: generic <{tag_lower}> uses {attrs_desc} with {role_desc} "
+        "(use a semantic element, an explicit non-generic role, or .sr-only text)"
+    )
+
+
+class _GenericAriaLabelParser(HTMLParser):
+    """Detect aria-label or aria-labelledby on generic elements lacking an explicit non-generic role."""
+
+    def __init__(self, rel_name: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rel_name = rel_name
+        self.errors: list[str] = []
+
+    def _inspect_tag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_lower = tag.lower()
+        attr_map = {key.lower(): (value or "") for key, value in attrs}
+        err = _check_generic_aria_label(self.rel_name, tag_lower, attr_map, self.getpos()[0])
+        if err is not None:
+            self.errors.append(err)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._inspect_tag(tag, attrs)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._inspect_tag(tag, attrs)
+
+
+def audit_html_prohibited_generic_aria(rel_name: str, text: str) -> list[str]:
+    """Audit a single HTML document for prohibited aria-label/aria-labelledby on generic elements."""
+    parser = _GenericAriaLabelParser(rel_name)
+    parser.feed(text)
+    parser.close()
+    return parser.errors
+
+
+def audit_js_prohibited_generic_aria(rel_name: str, text: str) -> list[str]:
+    """Audit JavaScript HTML templates for prohibited aria-label/aria-labelledby on generic elements."""
+    errors: list[str] = []
+    for match in _JS_GENERIC_TAG_RE.finditer(text):
+        tag_lower = match.group(1).lower()
+        normalized_attrs = match.group(2).replace('\\"', '"').replace("\\'", "'")
+        label_attrs = sorted(
+            {m.group(1).lower() for m in _JS_ARIA_LABEL_ATTR_RE.finditer(normalized_attrs)}
+        )
+        if not label_attrs:
+            continue
+        role_match = _JS_ROLE_ATTR_RE.search(normalized_attrs)
+        role_val = ""
+        if role_match is not None:
+            role_val = next((group for group in role_match.groups() if group is not None), "")
+        if _has_valid_non_generic_role(role_val):
+            continue
+        line_no = text.count("\n", 0, match.start()) + 1
+        attrs_desc = "/".join(label_attrs)
+        role_desc = f'role="{role_val}"' if role_match is not None else "no explicit role"
+        errors.append(
+            f"{rel_name}:{line_no}: generic <{tag_lower}> uses {attrs_desc} with {role_desc} "
+            "(use a semantic element, an explicit non-generic role, or .sr-only text)"
+        )
     return errors
 
 
@@ -345,10 +527,15 @@ def audit_html_icon_and_wordmark_a11y(rel_name: str, text: str) -> list[str]:
 
 
 def audit_prototype_html_a11y(prototype_dir: Path = PROTOTYPE_DIR) -> list[str]:
-    """Audit all prototype HTML files for icon ligature and brand wordmark accessibility."""
+    """Audit all prototype HTML and JS files for icon, wordmark, and generic ARIA label accessibility."""
     errors: list[str] = []
     for html_path in sorted(prototype_dir.rglob("*.html")):
         rel_name = html_path.relative_to(prototype_dir).as_posix()
         text = html_path.read_text(encoding="utf-8")
         errors.extend(audit_html_icon_and_wordmark_a11y(rel_name, text))
+        errors.extend(audit_html_prohibited_generic_aria(rel_name, text))
+    for js_path in sorted(prototype_dir.rglob("*.js")):
+        rel_name = js_path.relative_to(prototype_dir).as_posix()
+        text = js_path.read_text(encoding="utf-8")
+        errors.extend(audit_js_prohibited_generic_aria(rel_name, text))
     return errors

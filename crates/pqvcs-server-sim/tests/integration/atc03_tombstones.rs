@@ -1,10 +1,5 @@
 //! AT-C03/V-RED-01-07 tombstone synchronization, crash and anti-resurrection evidence.
 
-use crate::common::closure_backup::{fixture, paths, verification_input, HASHER};
-use crate::common::tombstones::{
-    authorization, digest, pins, redaction_payload, row, rows, successor, successor_with_rows,
-    tombstone_path, COPY_ACK, TOMBSTONE_GENERATION,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::id::Digest48;
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
@@ -14,8 +9,13 @@ use pqvcs_server_hosted::tombstones::{
 };
 use pqvcs_server_ops::cas::{CasNonce, CasStore, ObjectHasher};
 use pqvcs_server_sim::{SimStorageFs, SimStorageOperation};
+use pqvcs_server_sim_test_support::closure_backup::{fixture, paths, verification_input, HASHER};
+use pqvcs_server_sim_test_support::tombstones::{
+    authorization, digest, pins, redaction_payload, row, rows, successor, successor_with_rows,
+    tombstone_path, COPY_ACK, TOMBSTONE_GENERATION,
+};
 
-use crate::common::{AcceptMarkers, FoldHasher};
+use pqvcs_server_sim_test_support::{AcceptMarkers, FoldHasher};
 /// TEST-ONLY non-cryptographic CAS hasher, matching existing simulation style.
 fn object_for_bytes(bytes: &[u8]) -> (Digest48, TypedId) {
     let digest = FoldHasher.digest(bytes);
@@ -384,7 +384,7 @@ fn v_red_06_superseded_generation_is_terminal_and_replacement_starts_new_chain()
     );
 }
 
-use crate::common::closure_backup::receipt_verifier;
+use pqvcs_server_sim_test_support::closure_backup::receipt_verifier;
 
 #[test]
 fn v_red_07_restore_verification_uses_replayed_tombstone_fence_and_never_resurrects_raw_bytes() {

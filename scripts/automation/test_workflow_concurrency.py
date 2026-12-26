@@ -21,6 +21,15 @@ PR_HEAVY_WORKFLOWS = (
     "privacy-guard.yml",
 )
 
+# Workflows whose job-level concurrency on `push` to `main` is explicitly
+# allowlisted to coalesce stale runs (`cancel-in-progress: true`) because the
+# job publishes idempotent latest-commit snapshots.
+MAIN_PUSH_COALESCING_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "stitch-loop-sync.yml",
+    }
+)
+
 EXPR_PATTERN = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 TOKEN_PATTERN = re.compile(
     r"""
@@ -325,9 +334,11 @@ def check_workflow_main_push_safety(workflow_name: str, text: str) -> list[str]:
         "github.event.label.name": None,
     }
 
+    allow_main_coalescing = workflow_name in MAIN_PUSH_COALESCING_ALLOWLIST
+
     for config in configs:
         cancels_main = eval_cancel_in_progress(config.cancel_in_progress, main_push_run_a)
-        if cancels_main:
+        if cancels_main and not (allow_main_coalescing and config.scope.startswith("job:")):
             violations.append(
                 f"{workflow_name} ({config.scope}): cancel-in-progress evaluates to true "
                 f"for push events on refs/heads/main ({config.cancel_in_progress!r})"
@@ -556,6 +567,28 @@ class WorkflowConcurrencyContractTest(unittest.TestCase):
         self.assertEqual(
             check_workflow_main_push_safety("shorthand.yml", safe_shorthand),
             [],
+        )
+
+        job_level_coalesce = (
+            "name: Coalesce\n"
+            "on:\n"
+            "  push:\n"
+            "    branches: [main]\n"
+            "jobs:\n"
+            "  sync:\n"
+            "    concurrency:\n"
+            "      group: stitch-loop-sync-${{ github.ref }}\n"
+            "      cancel-in-progress: true\n"
+        )
+        self.assertEqual(
+            check_workflow_main_push_safety("stitch-loop-sync.yml", job_level_coalesce),
+            [],
+        )
+        non_allowlisted_violations = check_workflow_main_push_safety(
+            "other-sync.yml", job_level_coalesce
+        )
+        self.assertTrue(
+            any("cancel-in-progress evaluates to true" in v for v in non_allowlisted_violations)
         )
 
 

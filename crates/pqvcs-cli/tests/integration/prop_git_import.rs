@@ -22,7 +22,7 @@ use pqvcs_kernel::history::{check_entry_name, Change, ChangeId, EntryKind, Tree,
 use pqvcs_kernel::record::{op_type, LocalOperationRecord};
 use proptest::prelude::*;
 
-use crate::git_common::{cat_file_batch_all, init_git, RepoTemplate};
+use pqvcs_cli_test_support::git::{cat_file_batch_all, init_git, RepoTemplate};
 use pqvcs_cli_test_support::git::{git_ok, git_stdin, init_default_in_process, GitProbe};
 use pqvcs_cli_test_support::{self as common, checked, load, OrdHarness, Rng};
 
