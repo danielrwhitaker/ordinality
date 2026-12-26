@@ -78,8 +78,7 @@ pub fn switch(args: &SwitchArgs, ctx: &RunContext) -> Result<(), CliError> {
     let mut idx = super::open_index_write(&repo)?;
     let key_store = ctx.key_store()?;
     let signer = ctx.lazy_signer(&repo, &key_store, SystemClock.now())?;
-    let (report, mut bridge) =
-        super::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
 
     let (plan, before_head, next_wc_id, next_view) = (|| -> Result<_, CliError> {

@@ -260,7 +260,7 @@ pub(super) fn pull(args: &PullArgs, ctx: &RunContext, json_cmd: &str) -> Result<
     if !crate::git::colocate::is_colocated(&repo) {
         return Err(CliError::NotColocated);
     }
-    super::super::prepare_before_snapshot(&repo, &mut idx, &signer, signer.verified_key_store())?;
+    super::super::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
     let git = find_checked_git(&repo, "pull")?;
     let current_branch = current_attached_branch(&git).ok_or_else(|| CliError::Git {
         command: "pull".to_owned(),

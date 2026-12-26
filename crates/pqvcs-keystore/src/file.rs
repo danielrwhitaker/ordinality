@@ -305,6 +305,36 @@ impl KeyStore {
         self.load_optional_with(entry, SecretKey::metadata_from_text)
     }
 
+    /// Loads only the `(KeyId, SigAlgorithm)` metadata of `entry` and confirms
+    /// its durability barrier, or returns `Ok(None)` if `entry` does not exist.
+    ///
+    /// On Unix, opens and validates the private key directory once, reads
+    /// `entry` via `openat`, and checks the `<entry>.durable` confirmation
+    /// marker through that same verified directory descriptor before falling
+    /// back to directory and ancestry flushes when unconfirmed. Enforces the
+    /// same symlink, permission, ownership, framing, and `ContextUnavailable`
+    /// checks as [`load_metadata`](Self::load_metadata) and
+    /// [`confirm_durability_for`](Self::confirm_durability_for).
+    pub fn load_metadata_confirmed(
+        &self,
+        entry: &str,
+    ) -> Result<Option<(KeyId, SigAlgorithm)>, KeyStoreError> {
+        #[cfg(unix)]
+        {
+            let Some((dir_file, (key_id, alg))) =
+                self.load_optional_with_dir(entry, SecretKey::metadata_from_text)?
+            else {
+                return Ok(None);
+            };
+            self.confirm_durability_for_in_dir(&dir_file, entry, key_id)?;
+            Ok(Some((key_id, alg)))
+        }
+        #[cfg(not(unix))]
+        {
+            self.load_metadata(entry)
+        }
+    }
+
     /// Loads `entry` and returns its validated [`KeyPair`], or `None` if it
     /// doesn't exist. Checks the directory's and the file's permissions first
     /// on Unix, and drops and zeroizes the decoded [`SecretKey`] before
@@ -901,6 +931,5 @@ fn check_private_unix(
     }
     Ok(())
 }
-
 #[cfg(all(test, unix))]
 mod tests;

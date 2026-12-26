@@ -2,7 +2,6 @@
 //! up unreachable objects and crash artifacts.
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,15 +14,22 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::log::OpLogFile;
 use pqvcs_kernel::object::{inspect_object, ChildExpect, ChildRef};
 use pqvcs_kernel::record::LocalOperationRecord;
-use pqvcs_kernel::store::{BatchWorkerPool, FsStore, PackIndexSnapshot, PreparedObject};
+use pqvcs_kernel::store::{
+    BatchWorkerPool, FsStore, PackConsolidationSummary, PackFileInfo, PackIndexSnapshot,
+    PreparedObject,
+};
 use pqvcs_kernel::{DecodeError, KernelError};
 
 mod guard;
+mod render;
+
+pub(crate) use render::write_summary_json;
+pub use render::{render, summary_json};
 
 use super::orphan::OrphanItem;
 use super::RunContext;
 use crate::error::CliError;
-use crate::json::{self, Json};
+use crate::json;
 use crate::repo::{LockMode, Repo};
 use crate::wc::state::WcState;
 
@@ -87,6 +93,10 @@ pub struct GcSummary {
     pub packed_uncompressed_bytes: u64,
     /// Compressed `.pack` + `.idx` bytes written (0 on `--dry-run` or when nothing was packed).
     pub pack_bytes_written: u64,
+    /// Number of existing `.pack` / `.idx` pairs consolidated (or to be consolidated under `--dry-run`).
+    pub packs_consolidated: u64,
+    /// Bytes of superseded `.pack` and `.idx` files removed (or to be replaced under `--dry-run`).
+    pub pack_bytes_reclaimed: u64,
     /// Redundant loose copies removed (or to be removed) after packing.
     pub loose_removed: u64,
     /// Bytes of redundant loose copies removed (or to be removed).
@@ -216,6 +226,29 @@ fn gc_repo_with_key_store(
         }
     }
 
+    let existing_packs: Vec<PackFileInfo> = store
+        .list_packs()?
+        .into_iter()
+        .filter(|info| info.alg == store.alg())
+        .collect();
+    let existing_pack_count = existing_packs.len();
+    let existing_pack_bytes: u64 = existing_packs
+        .iter()
+        .fold(0u64, |acc, info| acc.saturating_add(info.total_bytes()));
+    let has_v1_pack = existing_packs.iter().any(|info| info.format_version < 2);
+    let unreachable_packed = pack_snapshot.count_unreachable(&reachable)?;
+    let reachable_matching: Vec<ObjectId> = reachable
+        .iter()
+        .filter(|id| id.alg() == store.alg())
+        .cloned()
+        .collect();
+
+    let should_consolidate = !reachable_matching.is_empty()
+        && (existing_pack_count > 1
+            || unreachable_packed > 0
+            || has_v1_pack
+            || (existing_pack_count == 1 && !to_pack.is_empty()));
+
     let mut temp_files = store.list_temp_files()?;
     temp_files.extend(list_registered_repo_temp_files(repo.dir())?);
     let temp_file_bytes_planned: u64 = temp_files
@@ -235,12 +268,39 @@ fn gc_repo_with_key_store(
         .fold(0u64, |acc, (_, len)| acc.saturating_add(*len));
 
     if args.dry_run {
+        let (
+            planned_packed_objects,
+            planned_packed_uncompressed_bytes,
+            planned_packs_consolidated,
+            planned_pack_bytes_reclaimed,
+        ) = if should_consolidate {
+            let mut total_uncompressed = to_pack_bytes;
+            let to_pack_set: HashSet<&ObjectId> = to_pack.iter().collect();
+            for id in &reachable_matching {
+                if !to_pack_set.contains(id)
+                    && let Some(len) = pack_snapshot.lookup_uncompressed_len(id)?
+                {
+                    total_uncompressed = total_uncompressed.saturating_add(u64::from(len));
+                }
+            }
+            (
+                to_u64(reachable_matching.len()),
+                total_uncompressed,
+                to_u64(existing_pack_count),
+                existing_pack_bytes,
+            )
+        } else {
+            (to_u64(to_pack.len()), to_pack_bytes, 0, 0)
+        };
+
         return Ok(GcSummary {
             dry_run: true,
             reachable_objects: to_u64(reachable.len()),
-            packed_objects: to_u64(to_pack.len()),
-            packed_uncompressed_bytes: to_pack_bytes,
+            packed_objects: planned_packed_objects,
+            packed_uncompressed_bytes: planned_packed_uncompressed_bytes,
             pack_bytes_written: 0,
+            packs_consolidated: planned_packs_consolidated,
+            pack_bytes_reclaimed: planned_pack_bytes_reclaimed,
             loose_removed: to_u64(to_pack.len().saturating_add(redundant_loose.len())),
             loose_bytes_removed: to_pack_bytes.saturating_add(redundant_loose_bytes),
             unreachable_removed: to_u64(unreachable_loose.len()),
@@ -260,15 +320,34 @@ fn gc_repo_with_key_store(
         });
     }
 
-    // Phase 1: Pack all reachable unpacked loose objects atomically (fsynced .pack + .idx)
-    // BEFORE removing any superseded loose object file.
+    // Phase 1: Pack all reachable objects atomically (fsynced v2 .pack + .idx)
+    // BEFORE removing any superseded packfile or loose object file.
     let mut packed_objects: u64 = 0;
     let mut packed_uncompressed_bytes: u64 = 0;
     let mut pack_bytes_written: u64 = 0;
+    let mut packs_consolidated: u64 = 0;
+    let mut pack_bytes_reclaimed: u64 = 0;
     let mut loose_removed: u64 = 0;
     let mut loose_bytes_removed: u64 = 0;
 
-    if !to_pack.is_empty() {
+    if should_consolidate {
+        let consolidation: PackConsolidationSummary =
+            store.consolidate_packs(retained_loose, &reachable_matching)?;
+        packed_objects = consolidation.pack.object_count;
+        packed_uncompressed_bytes = consolidation.pack.uncompressed_bytes;
+        pack_bytes_written = consolidation
+            .pack
+            .pack_bytes
+            .saturating_add(consolidation.pack.idx_bytes);
+        packs_consolidated = consolidation.packs_removed;
+        pack_bytes_reclaimed = consolidation.pack_bytes_removed;
+
+        if !to_pack.is_empty() {
+            let stats = store.remove_loose_objects(&to_pack)?;
+            loose_removed = loose_removed.saturating_add(stats.files_removed);
+            loose_bytes_removed = loose_bytes_removed.saturating_add(stats.bytes_removed);
+        }
+    } else if !to_pack.is_empty() {
         let pack_summary = store.pack_prepared_objects(retained_loose, &to_pack)?;
         packed_objects = pack_summary.object_count;
         packed_uncompressed_bytes = pack_summary.uncompressed_bytes;
@@ -320,6 +399,8 @@ fn gc_repo_with_key_store(
         packed_objects,
         packed_uncompressed_bytes,
         pack_bytes_written,
+        packs_consolidated,
+        pack_bytes_reclaimed,
         loose_removed,
         loose_bytes_removed,
         unreachable_removed: unreachable_stats.files_removed,
@@ -623,213 +704,6 @@ fn dir_usage(root: &Path) -> Result<(u64, u64), CliError> {
         }
     }
     Ok((total_bytes, total_files))
-}
-
-/// Human-readable output for `ord gc`.
-pub fn render(summary: &GcSummary) -> String {
-    if summary.dry_run {
-        let total_removable_files = summary
-            .loose_removed
-            .saturating_add(summary.unreachable_removed)
-            .saturating_add(summary.temp_files_removed)
-            .saturating_add(summary.discarded_sidecars_removed);
-        let total_removable_bytes = summary
-            .loose_bytes_removed
-            .saturating_add(summary.unreachable_bytes_removed)
-            .saturating_add(summary.temp_bytes_removed)
-            .saturating_add(summary.discarded_sidecar_bytes_removed);
-        let mut out = format!(
-            "dry-run: {} reachable objects; would pack {} loose objects ({} bytes), remove {} unreachable loose objects, {} temp files, {} temp dirs, and {} discarded sidecars ({} files / {} bytes before compression)\n",
-            summary.reachable_objects,
-            summary.packed_objects,
-            summary.packed_uncompressed_bytes,
-            summary.unreachable_removed,
-            summary.temp_files_removed,
-            summary.temp_dirs_removed,
-            summary.discarded_sidecars_removed,
-            total_removable_files,
-            total_removable_bytes,
-        );
-        if summary.guard_blocked {
-            let _ = writeln!(
-                out,
-                "safety guard: would block a real 'ord gc' ({} blocking orphan item(s)); run 'ord doctor' to inspect recovery commands",
-                summary.blocking_orphans.len(),
-            );
-        }
-        out
-    } else {
-        let bytes_reclaimed = summary
-            .metadata_bytes_before
-            .saturating_sub(summary.metadata_bytes_after);
-        let files_reclaimed = summary
-            .metadata_files_before
-            .saturating_sub(summary.metadata_files_after);
-        let mut out = format!(
-            "gc: packed {} objects ({} bytes -> {} bytes), removed {} loose, {} unreachable, {} temp, {} temp dirs, {} discarded sidecars; reclaimed {} bytes and {} files ({} -> {} bytes, {} -> {} files)\n",
-            summary.packed_objects,
-            summary.packed_uncompressed_bytes,
-            summary.pack_bytes_written,
-            summary.loose_removed,
-            summary.unreachable_removed,
-            summary.temp_files_removed,
-            summary.temp_dirs_removed,
-            summary.discarded_sidecars_removed,
-            bytes_reclaimed,
-            files_reclaimed,
-            summary.metadata_bytes_before,
-            summary.metadata_bytes_after,
-            summary.metadata_files_before,
-            summary.metadata_files_after,
-        );
-        if let Some(rev) = &summary.rescued_revision {
-            let _ = writeln!(
-                out,
-                "rescued unsaved working-copy files into revision {rev} (RESCUE)"
-            );
-        }
-        out
-    }
-}
-
-/// Streams the stable JSON representation of a `GcSummary`.
-pub(crate) fn write_summary_json<S: json::JsonSink>(
-    w: &mut json::JsonWriter<S>,
-    summary: &GcSummary,
-) {
-    w.object(|obj| {
-        obj.field_bool("dry_run", summary.dry_run);
-        obj.field_u64("reachable_objects", summary.reachable_objects);
-        obj.field_u64("packed_objects", summary.packed_objects);
-        obj.field_u64(
-            "packed_uncompressed_bytes",
-            summary.packed_uncompressed_bytes,
-        );
-        obj.field_u64("pack_bytes_written", summary.pack_bytes_written);
-        obj.field_u64("loose_removed", summary.loose_removed);
-        obj.field_u64("loose_bytes_removed", summary.loose_bytes_removed);
-        obj.field_u64("unreachable_removed", summary.unreachable_removed);
-        obj.field_u64(
-            "unreachable_bytes_removed",
-            summary.unreachable_bytes_removed,
-        );
-        obj.field_u64("temp_files_removed", summary.temp_files_removed);
-        obj.field_u64("temp_dirs_removed", summary.temp_dirs_removed);
-        obj.field_u64("temp_bytes_removed", summary.temp_bytes_removed);
-        obj.field_u64(
-            "discarded_sidecars_removed",
-            summary.discarded_sidecars_removed,
-        );
-        obj.field_u64(
-            "discarded_sidecar_bytes_removed",
-            summary.discarded_sidecar_bytes_removed,
-        );
-        obj.field_u64("metadata_bytes_before", summary.metadata_bytes_before);
-        obj.field_u64("metadata_bytes_after", summary.metadata_bytes_after);
-        obj.field_u64("metadata_files_before", summary.metadata_files_before);
-        obj.field_u64("metadata_files_after", summary.metadata_files_after);
-        obj.field_bool("guard_blocked", summary.guard_blocked);
-        obj.field_array("blocking_orphans", |arr| {
-            for item in &summary.blocking_orphans {
-                arr.object(|o| {
-                    o.field_str("class", item.class.as_str());
-                    o.field_str("id", &item.id);
-                    o.field_str("summary", &item.summary);
-                    o.field_bool("reachable_elsewhere", item.reachable_elsewhere);
-                    o.field_array("reachability_locations", |locs| {
-                        for loc in &item.reachability_locations {
-                            locs.str(loc);
-                        }
-                    });
-                    o.field_opt_str("recovery_command", item.recovery.command.as_deref());
-                    o.field_str("recovery_guidance", &item.recovery.guidance);
-                    o.field_bool("blocks_gc", item.blocks_gc);
-                });
-            }
-        });
-        obj.field_opt_str("rescued_revision", summary.rescued_revision.as_deref());
-    });
-}
-
-/// Stable JSON representation of a `GcSummary`.
-pub fn summary_json(summary: &GcSummary) -> Json {
-    Json::Object(vec![
-        ("dry_run", Json::Bool(summary.dry_run)),
-        ("reachable_objects", Json::Number(summary.reachable_objects)),
-        ("packed_objects", Json::Number(summary.packed_objects)),
-        (
-            "packed_uncompressed_bytes",
-            Json::Number(summary.packed_uncompressed_bytes),
-        ),
-        (
-            "pack_bytes_written",
-            Json::Number(summary.pack_bytes_written),
-        ),
-        ("loose_removed", Json::Number(summary.loose_removed)),
-        (
-            "loose_bytes_removed",
-            Json::Number(summary.loose_bytes_removed),
-        ),
-        (
-            "unreachable_removed",
-            Json::Number(summary.unreachable_removed),
-        ),
-        (
-            "unreachable_bytes_removed",
-            Json::Number(summary.unreachable_bytes_removed),
-        ),
-        (
-            "temp_files_removed",
-            Json::Number(summary.temp_files_removed),
-        ),
-        ("temp_dirs_removed", Json::Number(summary.temp_dirs_removed)),
-        (
-            "temp_bytes_removed",
-            Json::Number(summary.temp_bytes_removed),
-        ),
-        (
-            "discarded_sidecars_removed",
-            Json::Number(summary.discarded_sidecars_removed),
-        ),
-        (
-            "discarded_sidecar_bytes_removed",
-            Json::Number(summary.discarded_sidecar_bytes_removed),
-        ),
-        (
-            "metadata_bytes_before",
-            Json::Number(summary.metadata_bytes_before),
-        ),
-        (
-            "metadata_bytes_after",
-            Json::Number(summary.metadata_bytes_after),
-        ),
-        (
-            "metadata_files_before",
-            Json::Number(summary.metadata_files_before),
-        ),
-        (
-            "metadata_files_after",
-            Json::Number(summary.metadata_files_after),
-        ),
-        ("guard_blocked", Json::Bool(summary.guard_blocked)),
-        (
-            "blocking_orphans",
-            Json::Array(
-                summary
-                    .blocking_orphans
-                    .iter()
-                    .map(OrphanItem::to_json)
-                    .collect(),
-            ),
-        ),
-        (
-            "rescued_revision",
-            match &summary.rescued_revision {
-                Some(rev) => Json::text(rev),
-                None => Json::Null,
-            },
-        ),
-    ])
 }
 
 fn to_u64(n: usize) -> u64 {
