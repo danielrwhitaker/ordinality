@@ -10,6 +10,7 @@ mod cli_ergonomics;
 mod cli_file;
 mod cli_file_annotate;
 mod cli_gc;
+mod cli_gc_consolidation;
 mod cli_hooks;
 mod cli_hosted;
 mod cli_init;

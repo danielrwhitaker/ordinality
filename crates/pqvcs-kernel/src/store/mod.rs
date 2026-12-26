@@ -13,9 +13,9 @@ pub mod pack;
 #[doc(hidden)]
 pub mod pack_cache;
 
-pub use fs::{CleanupStats, FsStore, FsStoreBatch};
+pub use fs::{CleanupStats, FsStore, FsStoreBatch, PackConsolidationSummary};
 pub use memory::MemoryStore;
-pub use pack::PackSummary;
+pub use pack::{PackFileInfo, PackSummary};
 pub use pack_cache::PackIndexSnapshot;
 
 use std::num::NonZeroUsize;
