@@ -21,9 +21,12 @@ from docs.prototypes.prototype_audit import (
     audit_home_workbench,
     audit_html_icon_and_wordmark_a11y,
     audit_html_text,
+    audit_page_structural_a11y,
     audit_prototype_html_a11y,
     audit_token_contrast,
+    audit_walkthrough_chrome_css,
     audit_walkthrough_pages,
+    audit_walkthrough_structural_a11y,
     collect_css_files,
     collect_html_files,
     contrast_ratio,
@@ -512,13 +515,60 @@ class PrototypeAuditTest(unittest.TestCase):
     def test_structural_parser_detects_nested_aside_and_div_in_button(self) -> None:
         bad_html = """<html><body>
           <main id="main-content" tabindex="-1">
-            <aside><button type="button"><div>Bad</div></button></aside>
+            <aside><button type="button"><div>Bad</div><h2>Heading</h2><p>Para</p></button></aside>
           </main>
         </body></html>"""
         parser = StructuralA11yParser()
         parser.feed(bad_html)
         self.assertEqual(parser.aside_in_main_count, 1)
         self.assertEqual(parser.div_in_button_count, 1)
+        self.assertEqual([tag for _, tag in parser.invalid_button_children], ["div", "h2", "p"])
+
+    def test_walkthrough_pages_pass_structural_a11y_and_shared_skip_link_css(self) -> None:
+        errors = audit_walkthrough_structural_a11y(PROTOTYPES_DIR)
+        self.assertEqual(errors, [], errors)
+
+        walkthrough_css = (PROTOTYPES_DIR / "walkthrough-chrome.css").read_text(encoding="utf-8")
+        self.assertEqual(audit_walkthrough_chrome_css(walkthrough_css), [])
+
+        try_it_html = (PROTOTYPES_DIR / "TryIt.html").read_text(encoding="utf-8")
+        parser = StructuralA11yParser()
+        parser.feed(try_it_html)
+        self.assertIn("qs-copy-btn", parser.buttons_by_id)
+        self.assertNotIn("aria-label", parser.buttons_by_id["qs-copy-btn"])
+
+    def test_walkthrough_structural_a11y_rejects_missing_skip_link_bad_button_and_static_copy_label(
+        self,
+    ) -> None:
+        bad_page = """<!DOCTYPE html>
+        <html lang="en"><body>
+          <header><a href="Home.html">Brand</a></header>
+          <main class="ord-main">
+            <button type="button" class="stage-card">
+              <div class="ord-row-between"><span>Stage 1</span></div>
+              <h2 class="ord-h3">Auto-snapshot first</h2>
+              <p class="ord-body-sm">Description</p>
+            </button>
+            <button id="qs-copy-btn" type="button" aria-label="Copy commands"><span>Copy</span></button>
+          </main>
+        </body></html>
+        """
+        errors = audit_page_structural_a11y("HowItWorks.html", bad_page)
+        joined = "\n".join(errors)
+        self.assertIn("skip-link", joined)
+        self.assertIn('id="main-content"', joined)
+        self.assertIn("nested inside <button>", joined)
+        self.assertIn("<div>", joined)
+        self.assertIn("<h2>", joined)
+        self.assertIn("<p>", joined)
+        self.assertIn("#qs-copy-btn", joined)
+
+        css_errors = audit_walkthrough_chrome_css(".sr-only { position: absolute; }")
+        css_joined = "\n".join(css_errors)
+        self.assertIn(".skip-link", css_joined)
+        self.assertIn(".skip-link:focus", css_joined)
+        self.assertIn(".skip-link:focus-visible", css_joined)
+        self.assertIn('main[tabindex="-1"]:focus', css_joined)
 
     def test_shipped_prototypes_pass_icon_ligature_and_wordmark_a11y(self) -> None:
         self.assertEqual(audit_prototype_html_a11y(PROTOTYPES_DIR), [])
