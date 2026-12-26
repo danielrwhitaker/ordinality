@@ -659,40 +659,30 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         let (repo, store, idx) = (self.repo, self.store, self.idx);
         let empty_aliases = BTreeMap::new();
         let revset_aliases = query.revset_aliases.unwrap_or(&empty_aliases);
-        let mut changes: HashMap<ObjectId, Change> = HashMap::new();
+        let mut resolver = revset::RevsetResolver::with_view(repo, store, idx, view.as_ref())
+            .with_borrowed_aliases(revset_aliases);
         let mut selected = if query.all {
-            let mut set = revset::all_reachable_cached(repo, store, idx, &mut changes)?;
+            let remotes = self.ensure_git_mapping()?.remote_branches();
+            resolver = resolver.with_remote_branches(remotes);
+            let mut set = resolver.all_reachable()?;
             if let Some(expr) = query.revision {
-                let extra = revset::resolve_log_set_cached(
-                    repo,
-                    store,
-                    idx,
-                    expr,
-                    revset_aliases,
-                    self,
-                    &mut changes,
-                )?;
+                let extra = resolver.resolve_log_set(expr, self)?;
                 set.extend(extra);
             }
             set
         } else if let Some(expr) = query.revision {
-            revset::resolve_log_set_cached(
-                repo,
-                store,
-                idx,
-                expr,
-                revset_aliases,
-                self,
-                &mut changes,
-            )?
+            resolver.resolve_log_set(expr, self)?
         } else {
             match &view {
-                Some(view) => {
-                    revset::ancestors_of_cached(store, [view.working_copy.clone()], &mut changes)?
-                }
+                Some(view) => revset::ancestors_of_cached(
+                    store,
+                    [view.working_copy.clone()],
+                    resolver.changes_mut(),
+                )?,
                 None => return Ok(empty_revisions_output(query)),
             }
         };
+        let mut changes = resolver.into_changes();
 
         if query.limit == 0 || selected.is_empty() {
             return Ok(empty_revisions_output(query));

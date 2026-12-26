@@ -274,26 +274,27 @@ fn resolve_endpoints(
     view: &View,
     args: &DiffArgs,
 ) -> Result<(Option<ObjectId>, ObjectId), CliError> {
+    let mut resolver = revset::RevsetResolver::with_view(repo, store, idx, Some(view));
     if let Some(rev_expr) = &args.revision {
-        let to_id = revset::resolve_with(repo, store, idx, Some(view), rev_expr)?;
-        let to_change = load_change(store, &to_id)?;
+        let to_id = resolver.resolve(rev_expr)?;
+        let to_change = resolver.load_change(&to_id)?;
         let from_id = to_change.parents.first().cloned();
         return Ok((from_id, to_id));
     }
 
     if args.from.is_none() && args.to.is_none() {
         let to_id = repo.workspace_working_copy(view)?.clone();
-        let to_change = load_change(store, &to_id)?;
+        let to_change = resolver.load_change(&to_id)?;
         let from_id = to_change.parents.first().cloned();
         return Ok((from_id, to_id));
     }
 
     let from_id = match &args.from {
-        Some(expr) => revset::resolve_with(repo, store, idx, Some(view), expr)?,
+        Some(expr) => resolver.resolve(expr)?,
         None => repo.workspace_working_copy(view)?.clone(),
     };
     let to_id = match &args.to {
-        Some(expr) => revset::resolve_with(repo, store, idx, Some(view), expr)?,
+        Some(expr) => resolver.resolve(expr)?,
         None => repo.workspace_working_copy(view)?.clone(),
     };
     Ok((Some(from_id), to_id))

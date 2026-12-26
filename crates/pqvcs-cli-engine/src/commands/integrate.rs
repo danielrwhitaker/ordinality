@@ -92,13 +92,14 @@ pub fn resolve_revisions(
     view: &View,
     exprs: &[String],
 ) -> Result<Vec<ObjectId>, CliError> {
+    let mut resolver = revset::RevsetResolver::with_view(repo, store, idx, Some(view));
     let mut ordered = Vec::new();
     let mut seen = HashSet::new();
     let mut ctx: Option<RepoRevsetContext<'_>> = None;
     for expr in exprs {
         // Prefer direct single-revision resolution first when the expression
         // resolves to one revision, preserving the user's argument order.
-        if let Ok(single) = revset::resolve_with(repo, store, idx, Some(view), expr) {
+        if let Ok(single) = resolver.resolve(expr) {
             if seen.insert(single.clone()) {
                 ordered.push(single);
             }
@@ -114,7 +115,7 @@ pub fn resolve_revisions(
                     .map(|(id, _)| id)
             })?),
         };
-        let set = revset::resolve_set_with(repo, store, idx, Some(view), expr, listing)?;
+        let set = resolver.resolve_set(expr, listing)?;
         if set.is_empty() {
             return Err(CliError::UnknownRevision(expr.clone()));
         }
@@ -137,7 +138,8 @@ pub fn resolve_single(
     view: &View,
     expr: &str,
 ) -> Result<ObjectId, CliError> {
-    if let Ok(single) = revset::resolve_with(repo, store, idx, Some(view), expr) {
+    let mut resolver = revset::RevsetResolver::with_view(repo, store, idx, Some(view));
+    if let Ok(single) = resolver.resolve(expr) {
         return Ok(single);
     }
     let mut ctx = RepoRevsetContext::open(repo, idx, |r| {
@@ -147,7 +149,7 @@ pub fn resolve_single(
             .flatten()
             .map(|(id, _)| id)
     })?;
-    let set = revset::resolve_set_with(repo, store, idx, Some(view), expr, &mut ctx)?;
+    let set = resolver.resolve_set(expr, &mut ctx)?;
     let mut iter = set.into_iter();
     match (iter.next(), iter.next()) {
         (Some(only), None) => Ok(only),
