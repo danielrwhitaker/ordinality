@@ -933,3 +933,9 @@ pub fn format_git_filter_command(path: &Path) -> String {
     let escaped = raw.replace('\'', "'\\\\''");
     format!("'{escaped}'")
 }
+
+/// Returns `true` when Git reports `core.ignorecase = true` for `ord`.
+pub fn git_ignorecase(ord: &OrdHarness) -> bool {
+    let out = git(ord, ["config", "--get", "core.ignorecase"]);
+    out.status.success() && out.stdout.trim_ascii().eq_ignore_ascii_case(b"true")
+}

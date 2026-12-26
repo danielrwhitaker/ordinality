@@ -1,4 +1,3 @@
-use crate::common::prepare::{direct_charge, fixture, head_path, input, sha384, Sha384};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::id::Digest48;
 use pqvcs_server_foundation::storage::{PublishMode, StorageFs};
@@ -8,12 +7,15 @@ use pqvcs_server_ops::cas::{CasError, CasNonce};
 use pqvcs_server_ops::quota::QuotaScope;
 use pqvcs_server_ops::unpublished_work::{ObligationId, ObligationKind};
 use pqvcs_server_sim::SimStorageFs;
+use pqvcs_server_sim_test_support::prepare::{
+    direct_charge, fixture, head_path, input, sha384, Sha384,
+};
 
 fn scheduler() -> PrepareScheduler<SimStorageFs, Sha384> {
     PrepareScheduler::new(SimStorageFs::new(), Sha384)
 }
 
-use crate::common::storage::zero_counts;
+use pqvcs_server_sim_test_support::storage::zero_counts;
 
 // Feature: m4-server-core, Property AT-C18: quota evidence cannot be substituted across scope
 #[test]

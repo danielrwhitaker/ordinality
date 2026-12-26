@@ -6,9 +6,11 @@
 use crate::common;
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use pqvcs_evidence_gate_adapter::contract_vector::verify_checkpoint_packet;
 use pqvcs_evidence_gate_adapter::final_unresolved_register::verify_final_unresolved_register_packet;
@@ -43,22 +45,27 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn find_python3() -> String {
-    for candidate in ["python3", "python"] {
-        if let Ok(output) = Command::new(candidate).arg("--version").output()
-            && output.status.success()
-        {
-            let version = format!(
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            if version.starts_with("Python 3.") {
-                return candidate.to_owned();
+fn find_python3() -> &'static str {
+    static PYTHON3: OnceLock<String> = OnceLock::new();
+    PYTHON3
+        .get_or_init(|| {
+            for candidate in ["python3", "python"] {
+                if let Ok(output) = Command::new(candidate).arg("--version").output()
+                    && output.status.success()
+                {
+                    let version = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    if version.starts_with("Python 3.") {
+                        return candidate.to_owned();
+                    }
+                }
             }
-        }
-    }
-    panic!("Python 3 interpreter not found on PATH for offline schema cross-validation");
+            panic!("Python 3 interpreter not found on PATH for offline schema cross-validation");
+        })
+        .as_str()
 }
 
 fn unique_temp_path(label: &str) -> PathBuf {
@@ -70,43 +77,95 @@ fn unique_temp_path(label: &str) -> PathBuf {
     ))
 }
 
-fn run_schema_validator(schema_rel: &str, instance_path: &Path) -> Output {
-    let root = repo_root();
-    let validator = root.join("scripts/validate_artifact_schemas.py");
-    let schema = root.join(schema_rel);
-    let python = find_python3();
-    Command::new(python)
-        .arg(validator)
-        .arg("--schema")
-        .arg(schema)
-        .arg(instance_path)
-        .output()
-        .expect("failed to invoke scripts/validate_artifact_schemas.py")
+struct BatchValidationResult {
+    ok: bool,
+    errors: Vec<String>,
 }
 
-fn assert_schema_accepts(schema_rel: &str, instance_path: &Path) {
-    let output = run_schema_validator(schema_rel, instance_path);
+fn run_schema_validator_batch(requests: &[(&str, &Value)]) -> Vec<BatchValidationResult> {
+    let root = repo_root();
+    let validator = root.join("scripts/validate_artifact_schemas.py");
+    let python = find_python3();
+
+    let mut stdin_payload = String::new();
+    for (schema_rel, instance) in requests {
+        let schema = root.join(schema_rel);
+        let line = serde_json::to_string(&json!({
+            "schema": schema.to_string_lossy(),
+            "instance": instance,
+        }))
+        .expect("failed to serialize schema batch request");
+        stdin_payload.push_str(&line);
+        stdin_payload.push('\n');
+    }
+
+    let mut child = Command::new(python)
+        .arg("-S")
+        .arg(&validator)
+        .arg("--batch")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to invoke scripts/validate_artifact_schemas.py --batch");
+
+    let stdin = child.stdin.take().expect("batch stdin pipe");
+    let output = std::thread::scope(|s| {
+        let writer = s.spawn(move || {
+            let mut stdin = stdin;
+            stdin
+                .write_all(stdin_payload.as_bytes())
+                .expect("failed to write batch requests to validator stdin");
+        });
+        let output = child
+            .wait_with_output()
+            .expect("failed to wait for scripts/validate_artifact_schemas.py --batch");
+        writer.join().expect("stdin writer thread panicked");
+        output
+    });
+
     assert!(
         output.status.success(),
-        "schema {schema_rel} rejected Rust-verified payload {}:\nstdout: {}\nstderr: {}",
-        instance_path.display(),
+        "scripts/validate_artifact_schemas.py --batch failed ({}):\nstdout: {}\nstderr: {}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-}
 
-fn assert_schema_rejects(schema_rel: &str, instance_path: &Path, expected_substring: &str) {
-    let output = run_schema_validator(schema_rel, instance_path);
-    assert!(
-        !output.status.success(),
-        "schema {schema_rel} unexpectedly accepted mutated payload {}",
-        instance_path.display()
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let results: Vec<BatchValidationResult> = stdout
+        .lines()
+        .map(|line| {
+            let parsed: Value = serde_json::from_str(line).unwrap_or_else(|e| {
+                panic!("invalid JSON line from batch validator: {e}: {line:?}")
+            });
+            let ok = parsed["ok"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("missing boolean 'ok' in batch result: {parsed}"));
+            let errors = parsed["errors"]
+                .as_array()
+                .unwrap_or_else(|| panic!("missing array 'errors' in batch result: {parsed}"))
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .unwrap_or_else(|| {
+                            panic!("non-string error entry in batch result: {parsed}")
+                        })
+                        .to_owned()
+                })
+                .collect();
+            BatchValidationResult { ok, errors }
+        })
+        .collect();
+
+    assert_eq!(
+        results.len(),
+        requests.len(),
+        "batch validator returned {} results for {} requests",
+        results.len(),
+        requests.len()
     );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains(expected_substring),
-        "schema {schema_rel} stderr did not contain {expected_substring:?}:\n{stderr}"
-    );
+    results
 }
 
 fn verify_evidence_gate_single(path: &Path) -> Result<(), AdapterError> {
@@ -131,6 +190,8 @@ fn verify_evidence_gate_single(path: &Path) -> Result<(), AdapterError> {
 
 #[test]
 fn all_seven_rust_verified_fixtures_validate_against_artifact_schemas() {
+    let mut batch_checks: Vec<(String, &str, Value)> = Vec::with_capacity(9);
+
     // 1. evidence-gate/platform-artifact (both linux and windows)
     for platform in ["linux", "windows"] {
         let pkt = evidence_gate_platform_packet(platform);
@@ -139,73 +200,79 @@ fn all_seven_rust_verified_fixtures_validate_against_artifact_schemas() {
         if platform == "linux" {
             verify_evidence_gate_single(&path).expect("Rust adapter accepts evidence-gate fixture");
         }
-        assert_schema_accepts(PLATFORM_ARTIFACT_SCHEMA, &path);
         let _ = fs::remove_file(&path);
+        batch_checks.push((
+            format!("platform-{platform}"),
+            PLATFORM_ARTIFACT_SCHEMA,
+            pkt,
+        ));
     }
 
     // 2. contract-vector-checkpoint
+    let cv_pkt = contract_vector_valid_packet();
     let p_cv = unique_temp_path("contract-vector");
-    fs::write(
-        &p_cv,
-        serde_json::to_vec_pretty(&contract_vector_valid_packet()).unwrap(),
-    )
-    .unwrap();
+    fs::write(&p_cv, serde_json::to_vec_pretty(&cv_pkt).unwrap()).unwrap();
     verify_checkpoint_packet(&p_cv, COMMIT, TREE)
         .expect("Rust adapter accepts contract-vector fixture");
-    assert_schema_accepts(CONTRACT_VECTOR_SCHEMA, &p_cv);
     let _ = fs::remove_file(&p_cv);
+    batch_checks.push(("contract-vector".to_owned(), CONTRACT_VECTOR_SCHEMA, cv_pkt));
 
     // 3. final-unresolved-items-register
+    let fur_pkt = final_unresolved_valid_packet();
     let p_fur = unique_temp_path("final-unresolved");
-    fs::write(
-        &p_fur,
-        serde_json::to_vec_pretty(&final_unresolved_valid_packet()).unwrap(),
-    )
-    .unwrap();
+    fs::write(&p_fur, serde_json::to_vec_pretty(&fur_pkt).unwrap()).unwrap();
     verify_final_unresolved_register_packet(&p_fur, COMMIT, TREE)
         .expect("Rust adapter accepts final-unresolved-register fixture");
-    assert_schema_accepts(FINAL_UNRESOLVED_SCHEMA, &p_fur);
     let _ = fs::remove_file(&p_fur);
+    batch_checks.push((
+        "final-unresolved".to_owned(),
+        FINAL_UNRESOLVED_SCHEMA,
+        fur_pkt,
+    ));
 
     // 4. independent-acceptance
+    let ia_pkt = independent_acceptance_valid_packet();
     let p_ia = unique_temp_path("independent-acceptance");
-    fs::write(
-        &p_ia,
-        serde_json::to_vec_pretty(&independent_acceptance_valid_packet()).unwrap(),
-    )
-    .unwrap();
+    fs::write(&p_ia, serde_json::to_vec_pretty(&ia_pkt).unwrap()).unwrap();
     verify_independent_acceptance_packet(&p_ia, COMMIT, TREE)
         .expect("Rust adapter accepts independent-acceptance fixture");
-    assert_schema_accepts(INDEPENDENT_ACCEPTANCE_SCHEMA, &p_ia);
     let _ = fs::remove_file(&p_ia);
+    batch_checks.push((
+        "independent-acceptance".to_owned(),
+        INDEPENDENT_ACCEPTANCE_SCHEMA,
+        ia_pkt,
+    ));
 
     // 5. m5-handoff
+    let m5_pkt = m5_handoff_valid_packet();
     let p_m5 = unique_temp_path("m5-handoff");
-    fs::write(
-        &p_m5,
-        serde_json::to_vec_pretty(&m5_handoff_valid_packet()).unwrap(),
-    )
-    .unwrap();
+    fs::write(&p_m5, serde_json::to_vec_pretty(&m5_pkt).unwrap()).unwrap();
     verify_m5_handoff_packet(&p_m5, COMMIT, TREE).expect("Rust adapter accepts m5-handoff fixture");
-    assert_schema_accepts(M5_HANDOFF_SCHEMA, &p_m5);
     let _ = fs::remove_file(&p_m5);
+    batch_checks.push(("m5-handoff".to_owned(), M5_HANDOFF_SCHEMA, m5_pkt));
 
     // 6. public-release-gate (both closed and pending variants)
+    let pr_closed_pkt = public_release_closed_packet();
     let p_pr_closed = unique_temp_path("public-release-closed");
     fs::write(
         &p_pr_closed,
-        serde_json::to_vec_pretty(&public_release_closed_packet()).unwrap(),
+        serde_json::to_vec_pretty(&pr_closed_pkt).unwrap(),
     )
     .unwrap();
     verify_public_release_packet(&p_pr_closed, COMMIT, TREE)
         .expect("Rust adapter accepts public-release closed fixture");
-    assert_schema_accepts(PUBLIC_RELEASE_SCHEMA, &p_pr_closed);
     let _ = fs::remove_file(&p_pr_closed);
+    batch_checks.push((
+        "public-release-closed".to_owned(),
+        PUBLIC_RELEASE_SCHEMA,
+        pr_closed_pkt,
+    ));
 
+    let pr_pending_pkt = public_release_pending_packet();
     let p_pr_pending = unique_temp_path("public-release-pending");
     fs::write(
         &p_pr_pending,
-        serde_json::to_vec_pretty(&public_release_pending_packet()).unwrap(),
+        serde_json::to_vec_pretty(&pr_pending_pkt).unwrap(),
     )
     .unwrap();
     let pending_err = verify_public_release_packet(&p_pr_pending, COMMIT, TREE).unwrap_err();
@@ -217,20 +284,38 @@ fn all_seven_rust_verified_fixtures_validate_against_artifact_schemas() {
         ),
         "expected external-pending public-release report, got {pending_err:?}"
     );
-    assert_schema_accepts(PUBLIC_RELEASE_SCHEMA, &p_pr_pending);
     let _ = fs::remove_file(&p_pr_pending);
+    batch_checks.push((
+        "public-release-pending".to_owned(),
+        PUBLIC_RELEASE_SCHEMA,
+        pr_pending_pkt,
+    ));
 
     // 7. verifier-admission-checkpoint
+    let va_pkt = verifier_admission_valid_packet();
     let p_va = unique_temp_path("verifier-admission");
-    fs::write(
-        &p_va,
-        serde_json::to_vec_pretty(&verifier_admission_valid_packet()).unwrap(),
-    )
-    .unwrap();
+    fs::write(&p_va, serde_json::to_vec_pretty(&va_pkt).unwrap()).unwrap();
     verify_verifier_admission_packet(&p_va, COMMIT, TREE)
         .expect("Rust adapter accepts verifier-admission fixture");
-    assert_schema_accepts(VERIFIER_ADMISSION_SCHEMA, &p_va);
     let _ = fs::remove_file(&p_va);
+    batch_checks.push((
+        "verifier-admission".to_owned(),
+        VERIFIER_ADMISSION_SCHEMA,
+        va_pkt,
+    ));
+
+    let requests: Vec<(&str, &Value)> = batch_checks
+        .iter()
+        .map(|(_, schema_rel, payload)| (*schema_rel, payload))
+        .collect();
+    let results = run_schema_validator_batch(&requests);
+    for ((label, schema_rel, _), result) in batch_checks.iter().zip(results) {
+        assert!(
+            result.ok,
+            "schema {schema_rel} rejected Rust-verified payload {label}:\n{}",
+            result.errors.join("\n")
+        );
+    }
 }
 
 type PacketBuilder = fn() -> Value;
@@ -291,6 +376,8 @@ fn all_seven_schemas_and_rust_adapters_reject_required_field_and_enum_drift() {
         ),
     ];
 
+    let mut batch_checks: Vec<(String, &str, Value, &str)> = Vec::with_capacity(cases.len() * 2);
+
     for (name, schema_rel, build, verify, mutate_enum) in cases {
         // Required field drift: remove `freeze`.
         let mut missing_freeze = build();
@@ -306,12 +393,13 @@ fn all_seven_schemas_and_rust_adapters_reject_required_field_and_enum_drift() {
             matches!(rust_err, AdapterError::Shape(_)),
             "{name}: missing freeze must fail as AdapterError::Shape, got {rust_err:?}"
         );
-        assert_schema_rejects(
-            schema_rel,
-            &missing_path,
-            "missing required property 'freeze'",
-        );
         let _ = fs::remove_file(&missing_path);
+        batch_checks.push((
+            format!("{name}-missing-freeze"),
+            schema_rel,
+            missing_freeze,
+            "missing required property 'freeze'",
+        ));
 
         // Enum/const drift.
         let mut drifted = build();
@@ -322,7 +410,29 @@ fn all_seven_schemas_and_rust_adapters_reject_required_field_and_enum_drift() {
             verify(&drift_path).is_err(),
             "{name}: Rust adapter must reject enum/const drift"
         );
-        assert_schema_rejects(schema_rel, &drift_path, "validation error:");
         let _ = fs::remove_file(&drift_path);
+        batch_checks.push((
+            format!("{name}-enum-drift"),
+            schema_rel,
+            drifted,
+            "validation error:",
+        ));
+    }
+
+    let requests: Vec<(&str, &Value)> = batch_checks
+        .iter()
+        .map(|(_, schema_rel, payload, _)| (*schema_rel, payload))
+        .collect();
+    let results = run_schema_validator_batch(&requests);
+    for ((label, schema_rel, _, expected_substring), result) in batch_checks.iter().zip(results) {
+        assert!(
+            !result.ok,
+            "schema {schema_rel} unexpectedly accepted mutated payload {label}"
+        );
+        let errors_joined = result.errors.join("\n");
+        assert!(
+            errors_joined.contains(expected_substring),
+            "schema {schema_rel} errors for {label} did not contain {expected_substring:?}:\n{errors_joined}"
+        );
     }
 }
