@@ -747,7 +747,7 @@ class PrototypeAuditTest(unittest.TestCase):
             '<section class="view-panel" data-view-panel="demo"><h1>Title</h1>'
             '<div aria-label="Bad panel"></div>'
             "</section></main></body></html>",
-            "function switchView(n) { document.title = n; }\n"
+            "function switchView(n) { document.title = n; OrdAriaState.syncPressedGroup(); OrdAriaState.syncCurrentGroup(); }\n"
             "var x = '<span aria-label=\"Bad span\">~</span>';\n",
         )
         self.assertEqual(len(core_errors), 2, core_errors)
