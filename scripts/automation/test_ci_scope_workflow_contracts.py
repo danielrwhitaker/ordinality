@@ -851,20 +851,10 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
     def test_compile_jobs_disable_debuginfo(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         compile_jobs = (
-            "linux_build",
-            "linux_static",
-            "linux_secondary",
-            "linux_sentry_sidecar",
-            "windows_build",
-            "windows_static",
-            "windows_e5",
-            "windows_pr_core",
-            "windows_secondary_fault_build",
-            "windows_secondary_no_default_build",
-            "windows_sentry_sidecar",
-            "macos_build",
-            "macos_clippy",
-            "macos_secondary",
+            "linux_build", "linux_static", "linux_secondary", "linux_sentry_sidecar",
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_sentry_sidecar",
+            "macos_build", "macos_clippy", "macos_secondary",
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
@@ -877,11 +867,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                 assert job_match is not None
                 job_body = job_match.group(1)
 
-                env_match = re.search(
-                    r"^    env:\n((?:      [^\n]*\n)*)",
-                    job_body,
-                    flags=re.MULTILINE,
-                )
+                env_match = re.search(r"^    env:\n((?:      [^\n]*\n)*)", job_body, flags=re.MULTILINE)
                 self.assertIsNotNone(env_match, f"missing env block in job {job_name}")
                 assert env_match is not None
                 env_lines = {line.strip() for line in env_match.group(1).splitlines()}
