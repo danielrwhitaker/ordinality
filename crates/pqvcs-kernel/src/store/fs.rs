@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod batch;
+#[cfg(debug_assertions)]
+mod batch_hooks;
 mod sync_pool;
 
 pub use batch::FsStoreBatch;
@@ -33,10 +35,10 @@ pub use batch::BATCH_CHUNK_SIZE;
 pub use batch::LINUX_SYNCFS_THRESHOLD;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
-pub use batch::{batch_get_hook, stage_write_hook};
+pub use batch_hooks::{batch_get_hook, stage_write_hook};
 #[cfg(all(debug_assertions, target_os = "linux"))]
 #[doc(hidden)]
-pub use batch::{sync_data_hook, syncfs_hook};
+pub use batch_hooks::{sync_data_hook, syncfs_hook};
 use sync_pool::{run_fs_sync_tasks, FsSyncTask};
 #[cfg(debug_assertions)]
 use sync_pool::{MAX_SYNC_WORKERS, SYNC_INLINE_THRESHOLD};
@@ -212,6 +214,23 @@ impl FsStore {
                 Some(bytes) => Ok(bytes),
                 None => self.get(id),
             },
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(super) fn get_with_index_snapshot(
+        &self,
+        id: &ObjectId,
+        snapshot: &PackIndexSnapshot,
+    ) -> Result<Vec<u8>, KernelError> {
+        match read_object(&self.object_path(id)) {
+            Ok(bytes) => verified(id, bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                match self.pack_cache.get_with_index_snapshot(id, snapshot)? {
+                    Some(bytes) => Ok(bytes),
+                    None => self.get(id),
+                }
+            }
             Err(e) => Err(e.into()),
         }
     }

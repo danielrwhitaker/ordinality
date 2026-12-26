@@ -38,7 +38,6 @@ CLI_SCHEMA = "ordinality.cli.v1"
 DEFAULT_REPO_NAME = "ordinality"
 DEFAULT_RECENT_COMMITS = 20
 COMPACT_RECENT_COMMITS = 5
-COMPACT_COMMIT_LINE_MAX = 72
 SNAPSHOT_INDEX_DIRS: tuple[tuple[str, str], ...] = (
     ("docsIndex", "docs"), ("artifactsIndex", "artifacts"),
     ("workflowsIndex", ".github/workflows"), ("scriptsIndex", "scripts"),
@@ -70,11 +69,17 @@ REPO_PATH_ROOTS = frozenset({
     "crates", "docs", "scripts", "infra", "artifacts", "actions", "examples",
     "sidecars", "supply-chain", "src", ".github", ".githooks", ".cargo", ".config",
 })
-FORBIDDEN_SPANNERCG_KEYS = frozenset({"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"})
+FORBIDDEN_SPANNERCG_KEYS = frozenset(
+    {"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"}
+)
 UNHEALTHY_SPANNERCG_STATUSES = frozenset({"error", "failed", "missing", "unavailable"})
 READY_SPANNERCG_STATUSES = frozenset({"ready", "ok", "indexed", "healthy", "complete", "completed"})
-TOP_DOC_CANDIDATES = ("README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md")
-REQUIRED_STATUS_DATA_KEYS = ("working_copy", "changes", "conflicts", "rescues", "portability_warnings")
+TOP_DOC_CANDIDATES = (
+    "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md",
+)
+REQUIRED_STATUS_DATA_KEYS = (
+    "working_copy", "changes", "conflicts", "rescues", "portability_warnings",
+)
 
 
 def default_repo_root() -> Path:
@@ -751,12 +756,8 @@ def build_snapshot(
         doc_drift_errors = check_context_doc_drift(repo_root, expected_hashes=doc_hashes, workspace_crates=crates, actual_hashes=doc_hashes)
         ord_cli = collect_ord_cli(repo_root, ord_bin=ord_bin)
         git = _assemble_git_state(status_proc, log_proc, log_args) if status_proc is not None else collect_git_state(repo_root, recent_commits=commit_limit)
-        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list):
-            commits = git["recent_commits"][:commit_limit]
-            if compact:
-                commits = [(c[: COMPACT_COMMIT_LINE_MAX - 3] + "...") if isinstance(c, str) and len(c) > COMPACT_COMMIT_LINE_MAX else c for c in commits]
-            if commits != git["recent_commits"]:
-                git = {**git, "recent_commits": commits}
+        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list) and len(git["recent_commits"]) > commit_limit:
+            git = {**git, "recent_commits": git["recent_commits"][:commit_limit]}
         dir_indexes: dict[str, dict[str, Any]] | None = None
         if ls_proc is not None:
             try:
@@ -884,9 +885,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         ),
         "validate": (
             {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
-            {"--repo-root": ("repo_root", Path)},
-            {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"},
-            "snapshot",
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
         ),
     }
     if cmd not in specs:
@@ -896,15 +895,14 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
     while idx < len(rest):
         tok = rest[idx]
         if tok in bool_flags:
-            ns[bool_flags[tok]] = True
-            idx += 1
+            ns[bool_flags[tok]], idx = True, idx + 1
         elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
             if "=" in tok and tok.startswith("--"):
                 flag, raw_val, step = *tok.split("=", 1), 1
-            elif idx + 1 < len(rest):
-                flag, raw_val, step = tok, rest[idx + 1], 2
             else:
-                return None
+                if idx + 1 >= len(rest):
+                    return None
+                flag, raw_val, step = tok, rest[idx + 1], 2
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -914,8 +912,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
                 return None
             idx += step
         elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
-            ns[pos_key] = Path(tok)
-            idx += 1
+            ns[pos_key], idx = Path(tok), idx + 1
         else:
             return None
     return None if pos_key is not None and ns[pos_key] is None else _ParsedArgs(**ns)
@@ -950,24 +947,30 @@ def _parse_args_argparse(argv: list[str] | None) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
+    args = _fast_parse_args(raw_argv)
+    if args is None:
+        args = _parse_args_argparse(raw_argv)
+
     if args.command == "check":
         errors = run_offline_check(args.repo_root.resolve())
-        for err in errors:
-            print(f"error: {err}", file=sys.stderr)
-        if not errors:
-            print("OK: workspace crates, context docs, and snapshot schema checks passed.")
-        return 1 if errors else 0
+        if errors:
+            for err in errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1
+        print("OK: workspace crates, context docs, and snapshot schema checks passed.")
+        return 0
+
     if args.command == "workspace-map":
         return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
+
     if args.command == "build":
         import json
+
         spannercg_data = json.loads(args.spannercg_json.read_text(encoding="utf-8")) if args.spannercg_json is not None else None
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -975,16 +978,20 @@ def main(argv: list[str] | None = None) -> int:
         rendered = (json.dumps(payload, separators=(",", ":")) if args.compact else json.dumps(payload, indent=2)) + "\n"
         args.output.write_text(rendered, encoding="utf-8") if args.output is not None else sys.stdout.write(rendered)
         return 0
+
     if args.command == "validate":
         import json
+
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
         errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
-        for err in errors:
-            print(f"error: {err}", file=sys.stderr)
-        if not errors:
-            print("OK: snapshot payload is valid.")
-        return 1 if errors else 0
+        if errors:
+            for err in errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1
+        print("OK: snapshot payload is valid.")
+        return 0
+
     return 2
 
 
