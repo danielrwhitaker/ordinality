@@ -45,6 +45,17 @@ syn.workspace = true
 proptest.workspace = true
 rand.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
+
+[[test]]
+name = "unit_backend"
+path = "tests/unit_backend/main.rs"
+
+[[test]]
+name = "unit_core"
+path = "tests/unit_core/main.rs"

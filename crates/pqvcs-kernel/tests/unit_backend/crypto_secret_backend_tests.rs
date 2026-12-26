@@ -16,8 +16,8 @@ use pqvcs_kernel::crypto::{verify_signature, PublicKey};
 /// RFC 10073 Appendix E `pk` and `sk` for the composite and the ML-DSA-87 cases.
 fn rfc(file: &str) -> (Vec<u8>, Vec<u8>) {
     let text = match file {
-        "composite" => include_str!("../../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt"),
-        _ => include_str!("../../../vectors/rfc10073/id-ml-dsa-87.txt"),
+        "composite" => include_str!("../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt"),
+        _ => include_str!("../../vectors/rfc10073/id-ml-dsa-87.txt"),
     };
     let field = |name: &str| {
         let line = text
