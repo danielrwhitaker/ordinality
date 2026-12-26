@@ -29,10 +29,10 @@ use crate::repo::{LockMode, Repo};
 use crate::term::Style;
 use crate::wc::checkout;
 
-/// Stable schema tag for `ord undo --json` payloads.
-pub const UNDO_JSON_SCHEMA: &str = "pqvcs/undo/v1";
-/// Stable schema tag for `ord redo --json` payloads.
-pub const REDO_JSON_SCHEMA: &str = "pqvcs/redo/v1";
+pub use pqvcs_cli_engine::commands::undo_helpers::{
+    refuse_git_in_progress, warn_dry_run_preflight, working_copy_tree, REDO_JSON_SCHEMA,
+    UNDO_JSON_SCHEMA,
+};
 
 /// Arguments of `ord undo`, shared with `ord undo --run`, `ord undo --revision`,
 /// and `ord undo --op <OP> --selective`.
@@ -125,53 +125,6 @@ fn redo_target_label_with<'a>(
         id_prefix(&target.op_id),
         super::log_helpers::type_name(target.op_type),
     )
-}
-
-/// Refuses to mutate a colocated repository while a Git operation is in
-/// progress unless `force` is set.
-pub fn refuse_git_in_progress(repo: &Repo, force: bool) -> Result<(), CliError> {
-    if force || !crate::git::colocate::is_colocated(repo) {
-        return Ok(());
-    }
-    let dot_git = crate::git::colocate::validate_dot_git(repo.root())?;
-    if let Some(operation) = crate::git::index::in_progress(&dot_git)? {
-        return Err(CliError::GitInProgress(operation));
-    }
-    Ok(())
-}
-
-/// Emits read-only warnings on stderr when real `commands::prepare` would
-/// recover an interrupted checkout/export or import colocated Git ref drift
-/// before snapshotting.
-pub fn warn_dry_run_preflight(
-    repo: &Repo,
-    idx: &OpIndex,
-    command: &str,
-    ctx: &RunContext,
-) -> Result<(), CliError> {
-    if checkout::marker_path(repo).exists() {
-        ctx.write_warning(&format!(
-            "an interrupted checkout is pending; real '{command}' will recover it before snapshotting"
-        ));
-    }
-    if crate::git::colocate::is_colocated(repo) {
-        if repo
-            .dir()
-            .join("git")
-            .join(crate::git::sync::MARKER)
-            .exists()
-        {
-            ctx.write_warning(&format!(
-                "an interrupted Git export is pending; real '{command}' will recover it before snapshotting"
-            ));
-        }
-        if crate::git::import::has_pending_import(repo, idx)? {
-            ctx.write_warning(&format!(
-                "colocated Git refs have changed since the last sync; real '{command}' will import them before snapshotting"
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Which operation `apply_undo_operation` should target.
@@ -547,18 +500,6 @@ fn undo_dry_run(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError> {
         )?;
         ctx.print_human(&out)
     })
-}
-
-/// Returns the tree object ID of the active workspace's working-copy change referenced by `view`.
-pub fn working_copy_tree(
-    repo: &Repo,
-    store: &dyn ObjectStore,
-    view: &View,
-) -> Result<ObjectId, CliError> {
-    let wc = repo.workspace_working_copy(view)?;
-    let bytes = store.get(wc)?;
-    let change = Change::decode(&bytes).map_err(KernelError::from)?;
-    Ok(change.tree)
 }
 
 #[cfg(test)]

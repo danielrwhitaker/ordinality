@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GUARD_SCRIPT = ROOT / "scripts" / "check-cli-mldsa-cfg.py"
 CLI_CRATES = (
     "pqvcs-cli-core",
+    "pqvcs-cli-bridge-api",
     "pqvcs-cli-runtime",
     "pqvcs-cli-hosted",
     "pqvcs-cli-wc",

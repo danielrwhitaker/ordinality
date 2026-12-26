@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use pqvcs_cli_core::keys::{device_signer_for_profile, VerifiedKeyStore};
+use pqvcs_cli_git::BridgeContextGitExt;
 use pqvcs_kernel::atomic_rename::rename_with_retry;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::keys::Profile;

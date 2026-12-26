@@ -1,12 +1,13 @@
 //! Production crates scanned by the build firewall's source and dependency
 //! boundary checks.
 
-pub(crate) const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
+pub(crate) const PRODUCTION_SCAN_TARGETS: [&str; 33] = [
     "pqvcs-path-guard",
     "pqvcs-kernel",
     "pqvcs-keystore",
     "pqvcs-sign",
     "pqvcs-cli-core",
+    "pqvcs-cli-bridge-api",
     "pqvcs-cli-runtime",
     "pqvcs-cli-hosted",
     "pqvcs-cli-git",

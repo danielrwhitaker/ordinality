@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI_CRATES = frozenset(
     {
         "pqvcs-cli-core",
+        "pqvcs-cli-bridge-api",
         "pqvcs-cli-runtime",
         "pqvcs-cli-hosted",
         "pqvcs-cli-wc",

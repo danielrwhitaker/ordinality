@@ -1,0 +1,20 @@
+[package]
+name = "pqvcs-cli-bridge-api"
+description = "Thin Git bridge API types, BridgeContext container, and provider registration hook for pqvcs-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# Default_Build: composite keys and signatures use the RFC 10073 algorithm ID.
+# --no-default-features gives the Interim_Build (interim algorithm ID).
+default = ["mldsa-context", "pqvcs-cli-core/default", "pqvcs-kernel/default"]
+mldsa-context = ["pqvcs-cli-core/mldsa-context", "pqvcs-kernel/mldsa-context"]
+
+[dependencies]
+pqvcs-cli-core = { path = "../pqvcs-cli-core", default-features = false }
+pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }

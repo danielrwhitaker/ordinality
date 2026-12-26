@@ -1,6 +1,6 @@
 use super::*;
 use pqvcs_cli_core::wc::state::WcState;
-use pqvcs_cli_git::bridge_context::BridgeContext;
+use pqvcs_cli_git::bridge_context::{BridgeContext, BridgeContextGitExt};
 use pqvcs_cli_git::git::binary::test_support::real_git;
 use pqvcs_cli_git::git::sync::fault;
 use pqvcs_cli_git::git::{config, index, refs};

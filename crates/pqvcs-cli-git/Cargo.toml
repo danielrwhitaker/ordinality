@@ -14,14 +14,15 @@ doctest = false
 [features]
 # Default_Build: composite keys and signatures use the RFC 10073 algorithm ID.
 # --no-default-features gives the Interim_Build (interim algorithm ID).
-default = ["mldsa-context", "pqvcs-cli-core/default", "pqvcs-kernel/default"]
-mldsa-context = ["pqvcs-cli-core/mldsa-context", "pqvcs-kernel/mldsa-context"]
+default = ["mldsa-context", "pqvcs-cli-bridge-api/default", "pqvcs-cli-core/default", "pqvcs-kernel/default"]
+mldsa-context = ["pqvcs-cli-bridge-api/mldsa-context", "pqvcs-cli-core/mldsa-context", "pqvcs-kernel/mldsa-context"]
 # Test-only hooks that stop an export at chosen points (design.md, "Testing Strategy"),
 # including the ORD_TEST_FAULT process faults Experiment 2 uses. Off by default; never
 # in a release build.
 fault-injection = []
 
 [dependencies]
+pqvcs-cli-bridge-api = { path = "../pqvcs-cli-bridge-api", default-features = false }
 pqvcs-cli-core = { path = "../pqvcs-cli-core", default-features = false }
 pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
 hex.workspace = true

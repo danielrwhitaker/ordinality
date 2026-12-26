@@ -46,5 +46,7 @@ pqvcs-wire.workspace = true
 pqvcs-wire-proofs.workspace = true
 clap.workspace = true
 hex.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
+aws-lc-rs.workspace = true

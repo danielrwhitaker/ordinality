@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use pqvcs_cli_git::BridgeContextGitExt;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::history::{Change, View};
 use pqvcs_kernel::record::op_type;

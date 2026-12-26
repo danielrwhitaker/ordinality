@@ -34,7 +34,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use pqvcs_cli_core::diag::{closest_match, format_span_diagnostic};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::git::GitSyncRecord;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{Change, ChangeId, Tree, View};
 use pqvcs_kernel::store::ObjectStore;
@@ -539,19 +538,7 @@ fn current_remote_branches(
     store: &dyn ObjectStore,
     idx: &OpIndex,
 ) -> Result<BTreeMap<Vec<u8>, ObjectId>, CliError> {
-    let Some(latest_sync_id) = idx.git_syncs().last() else {
-        return Ok(BTreeMap::new());
-    };
-    let latest_sync =
-        GitSyncRecord::decode(&store.get(latest_sync_id)?).map_err(KernelError::from)?;
-    if !latest_sync
-        .refs()
-        .iter()
-        .any(|(name, _)| crate::git::drift::remote_branch_for_ref(name).is_some())
-    {
-        return Ok(BTreeMap::new());
-    }
-    Ok(crate::git::mapping::load(repo, idx)?.remote_branches())
+    pqvcs_cli_bridge_api::current_remote_branches(repo, store, idx)
 }
 
 /// Metadata lookup used by revset predicates such as `author(...)`, `mine()`,

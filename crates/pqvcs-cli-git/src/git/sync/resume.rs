@@ -18,6 +18,7 @@ use super::{
     print_warning, record_export_operation, remove_marker, same_git_state, state_from_sync,
     sync_ref_map, write_marker, Marker,
 };
+use crate::bridge_context::BridgeContextGitExt;
 
 /// Whether `.ord/git/export-pending` is currently present on disk.
 pub fn has_pending_export(repo: &Repo) -> bool {

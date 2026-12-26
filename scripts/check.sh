@@ -328,7 +328,7 @@ feature_args=()
 if [[ ${#positional[@]} -gt 0 && -n "${positional[0]}" ]]; then
     feature_args=(--features "pqvcs-kernel/${positional[0]}")
 fi
-interim=(-p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-runtime -p pqvcs-cli-hosted -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-engine -p pqvcs-cli-proof -p pqvcs-cli-rehearse -p pqvcs-cli-agent -p pqvcs-cli-inspect -p pqvcs-cli-mutate -p pqvcs-cli -p pqvcs-keystore --no-default-features)
+interim=(-p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-bridge-api -p pqvcs-cli-runtime -p pqvcs-cli-hosted -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-engine -p pqvcs-cli-proof -p pqvcs-cli-rehearse -p pqvcs-cli-agent -p pqvcs-cli-inspect -p pqvcs-cli-mutate -p pqvcs-cli -p pqvcs-keystore --no-default-features)
 clippy_message_format_args=()
 if [[ -n "$active_units_file" ]]; then
     clippy_message_format_args=(--message-format=json-render-diagnostics)

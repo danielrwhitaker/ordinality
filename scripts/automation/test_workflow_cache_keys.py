@@ -674,6 +674,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         for crate_dir in (
             "crates/pqvcs-cli",
             "crates/pqvcs-cli-agent",
+            "crates/pqvcs-cli-bridge-api",
             "crates/pqvcs-cli-core",
             "crates/pqvcs-cli-engine",
             "crates/pqvcs-cli-git",

@@ -2,7 +2,6 @@
 
 pub mod agent_scope;
 pub mod apply_core;
-pub(crate) mod auto_pack;
 mod bridge_finish;
 /// Active-bisect guard and random-bytes helper shared by CLI command crates.
 pub mod bisect {
@@ -32,36 +31,30 @@ pub mod editor;
 pub(crate) mod ext_tool;
 pub mod file_diff;
 pub mod file_search;
-pub mod git_notices;
-pub mod git_remotes;
 pub mod integrate;
 pub mod log_graph;
 pub mod log_helpers;
 pub mod mergetool;
-pub mod pr;
 pub mod restore_paths;
-pub mod save;
+pub mod save_helpers;
 pub mod shelve_store;
-pub mod undo;
 pub mod undo_engine;
-pub mod undo_revision;
-pub(crate) mod undo_selective;
+pub mod undo_helpers;
 
 use std::sync::OnceLock;
 
 pub use self::bridge_finish::{
     finish, finish_sync_with_context, finish_with_context, has_colocated_git,
 };
-pub use crate::bridge_context::BridgeContext;
 use crate::error::CliError;
-use crate::git::import::ImportSummary;
-use crate::git::GitUnavailablePolicy;
 use crate::keys::{SignerProvider, VerifiedKeyStore};
 use crate::ops::OpIndex;
 pub use crate::ops::{open_index_read_only, open_index_write};
 use crate::repo::Repo;
 use crate::wc;
 use crate::wc::scan::SnapshotReport;
+pub use pqvcs_cli_bridge_api::BridgeContext;
+use pqvcs_cli_bridge_api::{ExportResumePolicy, GitUnavailablePolicy, ImportSummary};
 pub use pqvcs_cli_runtime::RunContext;
 
 /// Callback hook for closing dead agent runs during pre-snapshot recovery,
@@ -90,7 +83,7 @@ fn close_dead_runs_via_hook(
     Ok(())
 }
 
-struct DynSignerAdapter<'a, S: SignerProvider + ?Sized>(&'a S);
+pub(super) struct DynSignerAdapter<'a, S: SignerProvider + ?Sized>(pub(super) &'a S);
 
 impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerAdapter<'_, S> {
     fn resolve(&self) -> Result<&crate::keys::Signer, CliError> {
@@ -100,12 +93,6 @@ impl<S: SignerProvider + ?Sized> SignerProvider for DynSignerAdapter<'_, S> {
     fn verified_key_store(&self) -> Option<&VerifiedKeyStore<'_>> {
         self.0.verified_key_store()
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExportResumePolicy {
-    Strict,
-    AllowRecoverySupersede,
 }
 
 /// Pre-snapshot recovery and colocated Git import run before scanning the
@@ -150,25 +137,18 @@ where
         cached_state = None;
     }
     let mut ctx = BridgeContext::default();
-    let colocated = ctx.is_colocated(repo);
+    let colocated = pqvcs_cli_bridge_api::is_colocated(repo, Some(&mut ctx));
+    let dyn_signer = DynSignerAdapter(signer);
     if colocated {
         let ops_before = idx.ops().len();
-        match resume_policy {
-            ExportResumePolicy::Strict => {
-                crate::git::sync::resume_export_with_context_and_unavailable_policy(
-                    repo,
-                    idx,
-                    signer,
-                    &mut ctx,
-                    unavailable_policy,
-                )?;
-            }
-            ExportResumePolicy::AllowRecoverySupersede => {
-                crate::git::sync::resume_export_for_recovery_with_context(
-                    repo, idx, signer, &mut ctx,
-                )?;
-            }
-        }
+        pqvcs_cli_bridge_api::resume_export(
+            repo,
+            idx,
+            &dyn_signer,
+            &mut ctx,
+            resume_policy,
+            unavailable_policy,
+        )?;
         if idx.ops().len() != ops_before {
             cached_state = None;
         }
@@ -183,10 +163,10 @@ where
     }
     let summary = if colocated {
         let ops_before = idx.ops().len();
-        let summary = crate::git::sync::import_before_snapshot_with_context_and_policy(
+        let summary = pqvcs_cli_bridge_api::import_before_snapshot(
             repo,
             idx,
-            signer,
+            &dyn_signer,
             &mut ctx,
             unavailable_policy,
         )?;

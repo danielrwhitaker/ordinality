@@ -836,6 +836,7 @@ dependencies = [
  "hex",
  "libc",
  "pqvcs-cli-agent",
+ "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
  "pqvcs-cli-engine",
  "pqvcs-cli-git",
@@ -877,6 +878,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqvcs-cli-bridge-api"
+version = "0.1.0"
+dependencies = [
+ "pqvcs-cli-core",
+ "pqvcs-kernel",
+]
+
+[[package]]
 name = "pqvcs-cli-core"
 version = "0.1.0"
 dependencies = [
@@ -900,16 +909,14 @@ name = "pqvcs-cli-engine"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "clap",
  "getrandom 0.4.3",
  "hex",
+ "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
- "pqvcs-cli-git",
  "pqvcs-cli-runtime",
  "pqvcs-cli-wc",
  "pqvcs-kernel",
  "pqvcs-keystore",
- "pqvcs-wire-proofs",
  "rustix",
  "thiserror",
 ]
@@ -919,6 +926,7 @@ name = "pqvcs-cli-git"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "pqvcs-cli-bridge-api",
  "pqvcs-cli-core",
  "pqvcs-kernel",
  "rand",
@@ -976,6 +984,7 @@ dependencies = [
 name = "pqvcs-cli-proof"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "clap",
  "hex",
  "pqvcs-cli-core",
@@ -988,6 +997,7 @@ dependencies = [
  "pqvcs-proof-verifier",
  "pqvcs-wire",
  "pqvcs-wire-proofs",
+ "thiserror",
 ]
 
 [[package]]
@@ -1002,6 +1012,7 @@ dependencies = [
  "pqvcs-cli-runtime",
  "pqvcs-cli-wc",
  "pqvcs-kernel",
+ "pqvcs-wire-proofs",
 ]
 
 [[package]]

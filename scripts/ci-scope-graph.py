@@ -46,6 +46,7 @@ NO_DEFAULT_ROOTS = frozenset(
         "pqvcs-kernel",
         "pqvcs-sign",
         "pqvcs-cli-core",
+        "pqvcs-cli-bridge-api",
         "pqvcs-cli-runtime",
         "pqvcs-cli-hosted",
         "pqvcs-cli-wc",
