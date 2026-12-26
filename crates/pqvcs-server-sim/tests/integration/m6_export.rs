@@ -738,7 +738,7 @@ fn probe_linux_unshare_candidate() -> LinuxUnshareCandidate {
     None
 }
 
-fn cached_linux_unshare_candidate_with<F>(
+pub(crate) fn cached_linux_unshare_candidate_with<F>(
     cache: &OnceLock<LinuxUnshareCandidate>,
     probe: F,
 ) -> LinuxUnshareCandidate
@@ -881,50 +881,6 @@ fn m7_offline_runner_command_line_parsing() {
 }
 
 #[test]
-fn linux_unshare_candidate_cache_probes_once_for_some_and_none() {
-    let some_cache = OnceLock::new();
-    let mut some_probes = 0usize;
-    let first = cached_linux_unshare_candidate_with(&some_cache, || {
-        some_probes += 1;
-        Some((
-            vec!["/usr/bin/unshare".to_owned(), "--net".to_owned()],
-            "linux-unshare-net",
-        ))
-    });
-    let second = cached_linux_unshare_candidate_with(&some_cache, || {
-        some_probes += 1;
-        panic!("probe closure must not run after cache is populated");
-    });
-    assert_eq!(some_probes, 1);
-    assert_eq!(
-        first,
-        Some((
-            vec!["/usr/bin/unshare".to_owned(), "--net".to_owned()],
-            "linux-unshare-net",
-        ))
-    );
-    assert_eq!(second, first);
-
-    let none_cache = OnceLock::new();
-    let mut none_probes = 0usize;
-    assert_eq!(
-        cached_linux_unshare_candidate_with(&none_cache, || {
-            none_probes += 1;
-            None
-        }),
-        None
-    );
-    assert_eq!(
-        cached_linux_unshare_candidate_with(&none_cache, || {
-            none_probes += 1;
-            panic!("failed probe result must stay cached as None");
-        }),
-        None
-    );
-    assert_eq!(none_probes, 1);
-}
-
-#[test]
 fn offline_prefix_resolution_bypasses_probe_cache_for_explicit_runner() {
     let mut probe_calls = 0usize;
     let (m7_prefix, m7_label) = resolve_offline_prefix_with(
@@ -1045,14 +1001,22 @@ fn m6_export_positive_replays_frozen_export_disconnected_without_writes() {
     write_signer_files(&retained.signer_files, &signers);
     make_read_only(replay.path());
     let before = snapshot(replay.path());
-    let self_contained = verify_in(replay.path(), false, &signers);
+    let replay_path = replay.path();
+    let signers_path = signers.as_path();
+    let (self_contained, with_objects) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| verify_in(replay_path, false, signers_path));
+        let b = scope.spawn(|| verify_in(replay_path, true, signers_path));
+        (
+            a.join().expect("self-contained replay thread"),
+            b.join().expect("object-root replay thread"),
+        )
+    });
     assert!(
         self_contained.status.success(),
         "self-contained verifier failed: {}{}",
         String::from_utf8_lossy(&self_contained.stdout),
         String::from_utf8_lossy(&self_contained.stderr)
     );
-    let with_objects = verify_in(replay.path(), true, &signers);
     assert!(
         with_objects.status.success(),
         "object-root verifier failed: {}{}",
@@ -1071,10 +1035,44 @@ fn m6_export_positive_replays_frozen_export_disconnected_without_writes() {
     assert_eq!(snapshot(replay.path()), before);
 }
 
+fn assert_failed_json_verdict(
+    output: Output,
+    exit_code: i32,
+    kind: &str,
+    expected_code: &str,
+    extra: Option<&str>,
+) {
+    assert_eq!(
+        output.status.code(),
+        Some(exit_code),
+        "expected exit {exit_code}: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "expected empty stdout for failed JSON verdict: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let text = String::from_utf8(output.stderr).unwrap();
+    for needle in [
+        "\"schema\":\"ordinality.cli.v1\"",
+        "\"ok\":false",
+        &format!("\"kind\":\"{kind}\""),
+        "\"accepted\":false",
+        expected_code,
+    ] {
+        assert!(text.contains(needle), "missing {needle}: {text}");
+    }
+    if let Some(token) = extra {
+        assert!(text.contains(token), "missing {token}: {text}");
+    }
+}
+
 #[test]
 fn m6_export_missing_or_mutated_object_is_incomplete_in_disconnected_replay() {
     let retained = retain_and_export();
-    for mutate in [false, true] {
+    let run_case = |mutate: bool| {
         let replay = TestDir::new(if mutate {
             "mutated-object-replay"
         } else {
@@ -1104,67 +1102,55 @@ fn m6_export_missing_or_mutated_object_is_incomplete_in_disconnected_replay() {
         write_signer_files(&retained.signer_files, &signers);
         let victim_hex = victim.file_name().unwrap().to_string_lossy().into_owned();
         let output = verify_in(replay.path(), true, &signers);
-        assert_eq!(
-            output.status.code(),
-            Some(3),
-            "expected incomplete exit 3: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        assert_failed_json_verdict(
+            output,
+            3,
+            "proof_incomplete",
+            "ERR_PCC_MISSING_OBJECT",
+            Some(&victim_hex),
         );
-        assert!(
-            output.stdout.is_empty(),
-            "expected empty stdout for incomplete JSON verdict: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("\"schema\":\"ordinality.cli.v1\""), "{text}");
-        assert!(text.contains("\"ok\":false"), "{text}");
-        assert!(text.contains("\"kind\":\"proof_incomplete\""), "{text}");
-        assert!(text.contains("\"accepted\":false"), "{text}");
-        assert!(
-            text.contains("ERR_PCC_MISSING_OBJECT"),
-            "incomplete output must carry ERR_PCC_MISSING_OBJECT: {text}"
-        );
-        assert!(
-            text.contains(&victim_hex),
-            "missing dependencies must name the missing object {victim_hex}: {text}"
-        );
-    }
+    };
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| run_case(false));
+        let b = scope.spawn(|| run_case(true));
+        a.join().expect("missing object replay thread");
+        b.join().expect("mutated object replay thread");
+    });
 }
 
 #[test]
 fn m6_export_mutated_embedded_policy_or_witness_evidence_is_refused() {
     let retained = retain_and_export();
-    for (kind, field_id, expected_code) in [
-        (RecordKind::Policy, 4, "ERR_PCC_POLICY_MISMATCH"),
-        (RecordKind::Publication, 8, "ERR_PCC_PUBLICATION_MISMATCH"),
-    ] {
-        let replay = TestDir::new("mutated-evidence-replay");
+    let run_case = |kind: RecordKind, field_id: u64, expected_code: &str, dir_name: &str| {
+        let replay = TestDir::new(dir_name);
         materialize_export(&retained.artifact, replay.path());
         let signers = replay.path().join("signers");
         write_signer_files(&retained.signer_files, &signers);
         let mutated = mutated_embedded_evidence(&retained.input.proof_bytes, kind, field_id);
         fs::write(replay.path().join("change.ocp"), mutated).unwrap();
         let output = verify_in(replay.path(), true, &signers);
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "expected refusal exit 1: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            output.stdout.is_empty(),
-            "expected empty stdout for refused JSON verdict: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let text = String::from_utf8(output.stderr).unwrap();
-        assert!(text.contains("\"schema\":\"ordinality.cli.v1\""), "{text}");
-        assert!(text.contains("\"ok\":false"), "{text}");
-        assert!(text.contains("\"kind\":\"proof_refused\""), "{text}");
-        assert!(text.contains(expected_code), "{text}");
-        assert!(text.contains("\"accepted\":false"), "{text}");
-    }
+        assert_failed_json_verdict(output, 1, "proof_refused", expected_code, None);
+    };
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            run_case(
+                RecordKind::Policy,
+                4,
+                "ERR_PCC_POLICY_MISMATCH",
+                "mutated-policy-evidence-replay",
+            )
+        });
+        let b = scope.spawn(|| {
+            run_case(
+                RecordKind::Publication,
+                8,
+                "ERR_PCC_PUBLICATION_MISMATCH",
+                "mutated-witness-evidence-replay",
+            )
+        });
+        a.join().expect("mutated policy replay thread");
+        b.join().expect("mutated witness replay thread");
+    });
 }
 
 #[test]
