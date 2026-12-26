@@ -69,8 +69,24 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
             with self.subTest(sidecar_manifest=path):
                 out = self.run_classify_stdin(f"{path}\n", mode="check")
                 self.assertEqual(out["sentry_sidecar"], "true")
+                self.assertEqual(out["docs_static"], "true")
                 self.assertEqual(out["rust"], "false")
+                self.assertEqual(out["linux_rust"], "false")
+                self.assertEqual(out["windows_rust"], "false")
+                self.assertEqual(out["macos_rust"], "false")
+                self.assertEqual(out["deps"], "false")
+
+        for path in (
+            "Cargo.toml",
+            "Cargo.lock",
+            "crates/pqvcs-cli/Cargo.toml",
+            "sidecars/other/Cargo.toml",
+            "sidecars/other/Cargo.lock",
+        ):
+            with self.subTest(workspace_or_unknown_manifest=path):
+                out = self.run_classify_stdin(f"{path}\n", mode="check")
                 self.assertEqual(out["deps"], "true")
+                self.assertEqual(out["rust"], "true")
 
         for path in (
             "rust-toolchain.toml",
@@ -98,12 +114,18 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
                 empty_out = self.run_classify_stdin("", mode=mode)
                 self.assertEqual(empty_out["sentry_sidecar"], "true")
 
-        codeql_out = self.run_classify_stdin(
-            "sidecars/sentry-telemetry/src/main.rs\n",
-            mode="codeql",
-        )
-        self.assertEqual(codeql_out["rust"], "true")
-        self.assertEqual(codeql_out["sentry_sidecar"], "true")
+        for codeql_path in (
+            "sidecars/sentry-telemetry/src/main.rs",
+            "sidecars/sentry-telemetry/Cargo.toml",
+            "sidecars/sentry-telemetry/Cargo.lock",
+        ):
+            with self.subTest(codeql_sidecar=codeql_path):
+                codeql_out = self.run_classify_stdin(
+                    f"{codeql_path}\n",
+                    mode="codeql",
+                )
+                self.assertEqual(codeql_out["rust"], "true")
+                self.assertEqual(codeql_out["sentry_sidecar"], "true")
 
     def run_gha_mode(
         self,
@@ -130,6 +152,8 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
         repo, base = self.init_repo()
         pr_cases = (
             ("sidecar-src", "sidecars/sentry-telemetry/src/main.rs", "fn main() {}\n", "true", "false"),
+            ("sidecar-manifest", "sidecars/sentry-telemetry/Cargo.toml", '[package]\nname = "sentry-telemetry"\n', "true", "false"),
+            ("sidecar-lock", "sidecars/sentry-telemetry/Cargo.lock", "# lockfile\n", "true", "false"),
             ("docs-only", "README.md", "docs update\n", "false", "false"),
             ("toolchain", "rust-toolchain.toml", '[toolchain]\nchannel = "1.100.1"\n', "true", "true"),
             ("check-yml", ".github/workflows/check.yml", "name: check\n", "true", "true"),
@@ -151,6 +175,14 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
                 )
                 self.assertEqual(out["sentry_sidecar"], exp_sidecar)
                 self.assertEqual(out["rust"], exp_rust)
+                if exp_rust == "false":
+                    self.assertEqual(out["linux_rust"], "false")
+                    self.assertEqual(out["windows_rust"], "false")
+                    self.assertEqual(out["macos_rust"], "false")
+                    self.assertEqual(out["fault"], "false")
+                    self.assertEqual(out["no_default"], "false")
+                    self.assertEqual(out["e5"], "false")
+                    self.assertEqual(out["doctest"], "false")
 
         fail_open = self.run_gha_mode(
             repo,
@@ -352,8 +384,10 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
             "WINDOWS_STATIC_RESULT": "skipped",
             "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_RESULT": "skipped",
-            "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
-            "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
             "WINDOWS_SHARD_RESULT": "skipped",
             "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped",
         }

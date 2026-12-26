@@ -4,9 +4,12 @@
 > active development with no server, no background daemon, and no multi-user
 > landing service. File formats are drafts and not frozen, no FIPS-validated build
 > is shipped and no CNSA 2.0 compliance claim is offered, Git author and committer
-> identities remain unverified claims, and macOS is not a supported native
-> platform in this preview (use the Linux evaluation container or Dev Container
-> described in the [repository overview](../../README.md)).
+> identities remain unverified claims, Apple Silicon macOS
+> (`aarch64-apple-darwin`) is supported natively with ad-hoc signed preview
+> binaries (not Apple Developer notarized), and Intel macOS
+> (`x86_64-apple-darwin`) is not supported natively (use the Linux evaluation
+> container or Dev Container described in the
+> [repository overview](../../README.md)).
 
 This guide walks through the automated five-minute Ordinality Proof demo. In a
 fresh temporary Git-colocated repository with disposable software keys, the
@@ -54,18 +57,25 @@ Key terms used in the walkthrough:
 
 ## Prerequisites
 
-- A clean Linux or native Windows checkout with Rust 1.100.1 (pinned in
-  `rust-toolchain.toml`), Git 2.34 or newer, and Python 3 (`python3` or
-  `python`).
+- A clean Linux, Apple Silicon macOS (`aarch64-apple-darwin`), or native
+  Windows checkout with Rust 1.100.1 (pinned in `rust-toolchain.toml`), Git
+  2.34 or newer, and Python 3 (`python3` or `python`), or a prebuilt
+  `v0.1.0-preview.N` binary passed via `--ord <path>` (Apple Silicon macOS
+  preview binaries are ad-hoc signed and not Apple Developer notarized).
 - On Linux, `unshare` is used automatically for network-isolated offline
   verification when available; you can also pass `--offline-runner` to select a
   site-approved isolation command.
+- On Apple Silicon macOS, there is no Linux `unshare` equivalent, so supply a
+  network-isolated command via `--offline-runner` or `ORD_M5_OFFLINE_RUNNER`,
+  or run the demo inside the Linux evaluation container (`--network=none`)
+  documented in [README.md](../../README.md#evaluate-in-a-container).
 - On Windows, there is no built-in `unshare` equivalent, so you must supply an
   isolation command via `--offline-runner` or `ORD_M5_OFFLINE_RUNNER` that
   executes a command with network access actually removed (a proxy variable or
   loopback-only check is not sufficient).
-- On macOS, run the demo inside the Linux evaluation container or Dev Container
-  documented in [README.md](../../README.md#evaluate-in-a-container).
+- Intel macOS (`x86_64-apple-darwin`) is not supported natively; Intel macOS
+  users should run the demo inside the Linux evaluation container or Dev
+  Container documented in [README.md](../../README.md#evaluate-in-a-container).
 
 ## Running the demo
 
