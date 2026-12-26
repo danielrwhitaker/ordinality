@@ -423,9 +423,9 @@ def _sample_nextest_list_payload() -> dict:
 
     return {
         "rust-suites": {
-            "pqvcs-cli::cli_core_integration": {
+            "pqvcs-cli::cli_git_integration": {
                 "package-name": "pqvcs-cli",
-                "binary-id": "pqvcs-cli::cli_core_integration",
+                "binary-id": "pqvcs-cli::cli_git_integration",
                 "status": "listed",
                 "testcases": {**pinned_cases, **cli_cases},
             },
@@ -678,9 +678,9 @@ class CheckPs1WindowsShardBinPackingTest(unittest.TestCase):
             overlap = union_archive & assigned
             self.assertEqual(overlap, set(), f"duplicate tests on shard {shard}: {overlap}")
             union_archive |= assigned
-            if ("pqvcs-cli::cli_core_integration", "prop_git_export::exported_history_is_what_git_expects_shard_7") in assigned:
+            if ("pqvcs-cli::cli_git_integration", "prop_git_export::exported_history_is_what_git_expects_shard_7") in assigned:
                 export_s7_shard = shard
-            if ("pqvcs-cli::cli_core_integration", "prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_7") in assigned:
+            if ("pqvcs-cli::cli_git_integration", "prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_7") in assigned:
                 index_s7_shard = shard
             # Every shard receives tests under unpinned concurrency-aware LPT.
             self.assertGreaterEqual(len(assigned), 2, f"shard {shard} should receive tests: {assigned}")
@@ -873,9 +873,9 @@ class CheckPs1WindowsShardBinPackingTest(unittest.TestCase):
         m = {"ignored": False, "filter-match": {"status": "matches"}}
         payload = {
             "rust-suites": {
-                "pqvcs-cli::cli_core_integration": {
+                "pqvcs-cli::cli_git_integration": {
                     "package-name": "pqvcs-cli",
-                    "binary-id": "pqvcs-cli::cli_core_integration",
+                    "binary-id": "pqvcs-cli::cli_git_integration",
                     "status": "listed",
                     "testcases": {
                         **{f"prop_git_export::case_shard_{i}": m for i in range(24)},
@@ -907,12 +907,12 @@ class CheckPs1WindowsShardBinPackingTest(unittest.TestCase):
             self.assertIn("est. 60s; spread est. 0s across 8 shards", proc.stdout)
             assigned = _parse_combined_default_filter((capture_dir / f"group-shard-{shard}.toml").read_text(encoding="utf-8"))
             self.assertEqual(
-                sum(1 for b, t in assigned if b == "pqvcs-cli::cli_core_integration" and t.startswith("prop_git_export::")),
+                sum(1 for b, t in assigned if b == "pqvcs-cli::cli_git_integration" and t.startswith("prop_git_export::")),
                 3,
                 assigned,
             )
             self.assertEqual(
-                sum(1 for b, t in assigned if b == "pqvcs-cli::cli_core_integration" and t.startswith("cli_git_import::")),
+                sum(1 for b, t in assigned if b == "pqvcs-cli::cli_git_integration" and t.startswith("cli_git_import::")),
                 1,
                 assigned,
             )

@@ -31,6 +31,18 @@ name = "cli_core_integration"
 path = "tests/integration/cli_core_integration.rs"
 
 [[test]]
+name = "cli_workflow_integration"
+path = "tests/integration/cli_workflow_integration.rs"
+
+[[test]]
+name = "cli_git_integration"
+path = "tests/integration/cli_git_integration.rs"
+
+[[test]]
+name = "cli_verify_prop_integration"
+path = "tests/integration/cli_verify_prop_integration.rs"
+
+[[test]]
 name = "backend_integration"
 path = "tests/integration/backend_integration.rs"
 

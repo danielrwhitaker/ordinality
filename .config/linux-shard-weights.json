@@ -44,21 +44,21 @@
     "pqvcs-server-sim::m6_pilot": 3.0
   },
   "test_weights_secs": {
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_0": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_1": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_2": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_3": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_4": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_5": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_6": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_7": 10.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_0": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_1": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_2": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_3": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_4": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_5": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_6": 9.0,
-    "pqvcs-cli::cli_prop_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_7": 9.0
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_0": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_1": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_2": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_3": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_4": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_5": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_6": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_7": 10.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_0": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_1": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_2": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_3": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_4": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_5": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_6": 9.0,
+    "pqvcs-cli::cli_git_integration::prop_git_index::index_follows_head_and_staged_work_is_rescued_shard_7": 9.0
   }
 }
