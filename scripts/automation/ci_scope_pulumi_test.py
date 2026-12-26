@@ -97,7 +97,8 @@ class PulumiCiScopeMixin:
             "runs-on: ubuntu-latest",
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.pulumi == 'true'",
             'node-version: "22"',
-            "cache: npm",
+            "- name: Restore npm cache",
+            "path: ~/.npm",
             "infra/pulumi/package-lock.json",
             "infra/pulumi/policy/package-lock.json",
             "working-directory: infra/pulumi",
@@ -105,8 +106,11 @@ class PulumiCiScopeMixin:
             "npm ci",
             "npm run typecheck",
             "npm run build",
+            "- name: Save npm cache",
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.npm_cache.outputs.cache-hit != 'true'",
         ):
             self.assertIn(snippet, pulumi_body)
+        self.assertNotIn("cache: npm", pulumi_body)
 
         linux_body = job_body("linux")
         needs_match = re.search(r"^    needs:\s*\[([^\]]+)\]", linux_body, flags=re.MULTILINE)

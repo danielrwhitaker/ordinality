@@ -9,33 +9,52 @@
 //! - Enforces connect, read, and write timeouts.
 //! - Enforces strict response body byte limits (`Read::take(max_bytes + 1)`).
 
+#[cfg(feature = "https-transport")]
 use std::io::{Read, Write};
+#[cfg(feature = "https-transport")]
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "https-transport")]
+use std::path::PathBuf;
+#[cfg(feature = "https-transport")]
 use std::sync::Arc;
+#[cfg(feature = "https-transport")]
 use std::time::Duration;
 
+#[cfg(feature = "https-transport")]
 use rustls::crypto::aws_lc_rs::default_provider;
+#[cfg(feature = "https-transport")]
 use rustls::pki_types::{CertificateDer, ServerName};
+#[cfg(feature = "https-transport")]
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use crate::base64::decode_standard_whitespace;
+#[cfg(feature = "https-transport")]
 use crate::regular_file::read_regular_file_bounded;
 
 /// Environment variable overriding the trusted PEM CA bundle for HTTPS fetches.
+#[cfg(feature = "https-transport")]
 pub const CA_BUNDLE_VAR: &str = "PQVCS_CA_BUNDLE";
 
 /// Default TCP connect timeout.
+#[cfg(feature = "https-transport")]
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default socket read/write timeout.
+#[cfg(feature = "https-transport")]
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 /// Maximum size of a PEM CA bundle file (4 MiB).
+#[cfg(feature = "https-transport")]
 const MAX_CA_BUNDLE_BYTES: u64 = 4 * 1024 * 1024;
 /// Maximum HTTP response header block size (16 KiB).
+#[cfg(feature = "https-transport")]
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+
+#[cfg(not(feature = "https-transport"))]
+const HTTPS_TRANSPORT_DISABLED_MSG: &str = "online HTTPS transport requires building pqvcs-sign with --features https-transport (for offline verification, pass --oidc-jwks or --offline)";
 
 /// Parsed HTTPS URL (`https://<host>[:<port>][<path>]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(feature = "https-transport"), allow(dead_code))]
 pub struct HttpsUrl {
     /// Hostname or IP literal (without brackets for IPv6).
     pub host: String,
@@ -154,6 +173,7 @@ pub fn parse_pem_certificates(pem: &str) -> Result<Vec<Vec<u8>>, String> {
     Ok(certs)
 }
 
+#[cfg(feature = "https-transport")]
 fn load_root_store(ca_bundle: Option<&Path>) -> Result<RootCertStore, String> {
     let mut paths: Vec<PathBuf> = Vec::new();
     if let Some(p) = ca_bundle {
@@ -219,6 +239,7 @@ fn load_root_store(ca_bundle: Option<&Path>) -> Result<RootCertStore, String> {
     Ok(store)
 }
 
+#[cfg(feature = "https-transport")]
 fn build_tls_config(ca_bundle: Option<&Path>) -> Result<Arc<ClientConfig>, String> {
     let roots = load_root_store(ca_bundle)?;
     let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
@@ -230,6 +251,7 @@ fn build_tls_config(ca_bundle: Option<&Path>) -> Result<Arc<ClientConfig>, Strin
 }
 
 /// Performs a bounded HTTPS `GET` request and returns the UTF-8 response body.
+#[cfg(feature = "https-transport")]
 pub fn https_get_utf8(
     url: &str,
     max_body_bytes: usize,
@@ -240,8 +262,20 @@ pub fn https_get_utf8(
     String::from_utf8(body).map_err(|_| "HTTPS response body is not valid UTF-8".to_owned())
 }
 
+/// Fails closed when `pqvcs-sign` is built without `--features https-transport`.
+#[cfg(not(feature = "https-transport"))]
+pub fn https_get_utf8(
+    _url: &str,
+    _max_body_bytes: usize,
+    _ca_bundle: Option<&Path>,
+    _bearer_token: Option<&str>,
+) -> Result<String, String> {
+    Err(HTTPS_TRANSPORT_DISABLED_MSG.to_owned())
+}
+
 /// Performs a bounded HTTPS `POST` request with a JSON body and returns the
 /// UTF-8 response body.
+#[cfg(feature = "https-transport")]
 pub fn https_post_json_utf8(
     url: &str,
     json_body: &str,
@@ -260,6 +294,19 @@ pub fn https_post_json_utf8(
     String::from_utf8(body).map_err(|_| "HTTPS response body is not valid UTF-8".to_owned())
 }
 
+/// Fails closed when `pqvcs-sign` is built without `--features https-transport`.
+#[cfg(not(feature = "https-transport"))]
+pub fn https_post_json_utf8(
+    _url: &str,
+    _json_body: &str,
+    _max_body_bytes: usize,
+    _ca_bundle: Option<&Path>,
+    _bearer_token: Option<&str>,
+) -> Result<String, String> {
+    Err(HTTPS_TRANSPORT_DISABLED_MSG.to_owned())
+}
+
+#[cfg(feature = "https-transport")]
 fn https_request(
     method: &str,
     raw_url: &str,
@@ -362,10 +409,12 @@ fn https_request(
     parse_http_response(&raw_resp, max_body_bytes)
 }
 
+#[cfg(feature = "https-transport")]
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
+#[cfg(feature = "https-transport")]
 fn parse_http_response(raw: &[u8], max_body_bytes: usize) -> Result<Vec<u8>, String> {
     let Some(header_end) = find_header_end(raw) else {
         return Err("malformed HTTP response: missing header terminator".to_owned());
@@ -430,6 +479,7 @@ fn parse_http_response(raw: &[u8], max_body_bytes: usize) -> Result<Vec<u8>, Str
     Ok(decoded)
 }
 
+#[cfg(feature = "https-transport")]
 fn parse_status_code(status_line: &str) -> Result<u16, String> {
     let mut parts = status_line.split_whitespace();
     let version = parts
@@ -446,6 +496,7 @@ fn parse_status_code(status_line: &str) -> Result<u16, String> {
         .map_err(|_| format!("invalid HTTP status code '{code_str}'"))
 }
 
+#[cfg(feature = "https-transport")]
 fn decode_chunked_body(mut data: &[u8], max_body_bytes: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
@@ -499,11 +550,29 @@ mod tests {
         assert_eq!(parsed.host_header, "127.0.0.1:8443");
     }
 
+    #[cfg(feature = "https-transport")]
     #[test]
     fn parse_chunked_http_response_enforces_size_limit() {
         let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
         let body = parse_http_response(raw, 64).unwrap();
         assert_eq!(body, b"hello world");
         assert!(parse_http_response(raw, 8).is_err());
+    }
+
+    #[cfg(not(feature = "https-transport"))]
+    #[test]
+    fn disabled_https_transport_fails_closed_with_feature_guidance() {
+        let get_err = https_get_utf8("https://example.com/jwks", 1024, None, None).unwrap_err();
+        assert!(get_err.contains("--features https-transport"), "{get_err}");
+        assert!(get_err.contains("--oidc-jwks"), "{get_err}");
+        assert!(get_err.contains("--offline"), "{get_err}");
+
+        let post_err =
+            https_post_json_utf8("https://example.com/v1/entries", "{}", 1024, None, None)
+                .unwrap_err();
+        assert!(
+            post_err.contains("--features https-transport"),
+            "{post_err}"
+        );
     }
 }

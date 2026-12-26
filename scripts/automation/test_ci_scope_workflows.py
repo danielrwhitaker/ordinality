@@ -207,14 +207,16 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         )
         rust_guarded_steps = (
             "Setup pinned Rust toolchain",
-            "Cache sccache",
+            "Restore sccache cache",
             "Check preinstalled sccache",
             "Install sccache",
+            "Save sccache cache",
             "Export GitHub Actions cache env",
             "Configure sccache",
-            "Cache mold",
+            "Restore mold cache",
             "Check preinstalled mold",
             "Install mold",
+            "Save mold cache",
             "Cache Cargo registry and tools",
             "Configure mold",
             "Compute AWS-LC prefix cache key",
@@ -224,8 +226,9 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             "Restore source mtimes from target cache",
             "Prepare target cache pruning",
             "Check preinstalled cargo-deny",
-            "Cache cargo-deny",
+            "Restore cargo-deny cache",
             "Install cargo-deny",
+            "Save cargo-deny cache",
             "Restore cargo-deny advisory-db cache",
             "Run Linux doctests",
             "Prune stale target artifacts",
@@ -408,7 +411,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
 
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows")
         self.assertIn(
-            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_secondary_fault_build, windows_secondary_fault_shard, windows_secondary_no_default_build, windows_secondary_no_default_shard, windows_shard, windows_sentry_sidecar]",
+            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core_build, windows_pr_core_shard, windows_secondary_fault_build, windows_secondary_fault_shard, windows_secondary_no_default_build, windows_secondary_no_default_shard, windows_shard, windows_sentry_sidecar]",
             windows_body,
         )
 
