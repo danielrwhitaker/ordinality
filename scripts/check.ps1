@@ -1681,38 +1681,28 @@ try {
                 $testNames = $byBinary[$binaryId]
                 $testNames.Sort([System.StringComparer]::Ordinal)
                 $matchedTests = [System.Collections.Generic.List[string]]::new($testNames.Count)
-                foreach ($testName in $testNames) {
-                    $matchedTests.Add("test(=" + (Format-NextestExactMatcher $testName) + ")")
-                }
+                foreach ($testName in $testNames) { $matchedTests.Add("test(=" + (Format-NextestExactMatcher $testName) + ")") }
                 if ($matchedTests.Count -gt 0) {
                     $escapedBinaryId = Format-NextestExactMatcher $binaryId
-                    $testsExpr = [string]::Join(" | ", $matchedTests)
-                    $clauses.Add("(binary_id(=$escapedBinaryId) & ($testsExpr))")
+                    $clauses.Add("(binary_id(=$escapedBinaryId) & (" + [string]::Join(" | ", $matchedTests) + "))")
                 }
             }
         } else {
-            if (-not [string]::IsNullOrEmpty($shardedPropertyFilter)) {
-                $clauses.Add("($shardedPropertyFilter)")
-            }
+            if (-not [string]::IsNullOrEmpty($shardedPropertyFilter)) { $clauses.Add("($shardedPropertyFilter)") }
             $listed = $listJson | ConvertFrom-Json
             if ($null -ne $listed.'rust-suites') {
                 foreach ($suiteProp in $listed.'rust-suites'.PSObject.Properties) {
                     $suite = $suiteProp.Value
-                    if ($suite.status -ne "listed" -or $null -eq $suite.testcases) {
-                        continue
-                    }
+                    if ($suite.status -ne "listed" -or $null -eq $suite.testcases) { continue }
                     $binaryId = if ($suite.'binary-id') { [string]$suite.'binary-id' } else { [string]$suiteProp.Name }
                     $matchedTests = [System.Collections.Generic.List[string]]::new()
                     foreach ($tcProp in $suite.testcases.PSObject.Properties) {
                         $tc = $tcProp.Value
-                        if ($null -ne $tc.'filter-match' -and $tc.'filter-match'.status -eq "matches") {
-                            $matchedTests.Add("test(=" + (Format-NextestExactMatcher ([string]$tcProp.Name)) + ")")
-                        }
+                        if ($null -ne $tc.'filter-match' -and $tc.'filter-match'.status -eq "matches") { $matchedTests.Add("test(=" + (Format-NextestExactMatcher ([string]$tcProp.Name)) + ")") }
                     }
                     if ($matchedTests.Count -gt 0) {
                         $escapedBinaryId = Format-NextestExactMatcher $binaryId
-                        $testsExpr = [string]::Join(" | ", $matchedTests)
-                        $clauses.Add("(binary_id(=$escapedBinaryId) & ($testsExpr))")
+                        $clauses.Add("(binary_id(=$escapedBinaryId) & (" + [string]::Join(" | ", $matchedTests) + "))")
                     }
                 }
             }
@@ -1725,50 +1715,32 @@ try {
         [IO.File]::WriteAllText($outputPath, $baseConfig + $profileBlock, [Text.UTF8Encoding]::new($false))
     }
 
-    if ($isCiMode -or $env:CI) {
-        Restore-SparseRegistryConfig
-    }
+    if ($isCiMode -or $env:CI) { Restore-SparseRegistryConfig }
 
     # Check all interim-backend packages in one invocation to unify dependencies.
     $interim = @("-p", "pqvcs-kernel", "-p", "pqvcs-sign", "-p", "pqvcs-cli-core", "-p", "pqvcs-cli-runtime", "-p", "pqvcs-cli-hosted", "-p", "pqvcs-cli-wc", "-p", "pqvcs-cli-git", "-p", "pqvcs-cli-engine", "-p", "pqvcs-cli-proof", "-p", "pqvcs-cli-rehearse", "-p", "pqvcs-cli-agent", "-p", "pqvcs-cli-inspect", "-p", "pqvcs-cli-mutate", "-p", "pqvcs-cli", "-p", "pqvcs-keystore", "--no-default-features")
     # Pass 3 Clippy only lints the three crates with mldsa-context cfg gates; CLI crates
     # are guarded by scripts/check-cli-mldsa-cfg.py and still built/tested via $interim.
     $interimClippy = @("-p", "pqvcs-kernel", "-p", "pqvcs-sign", "-p", "pqvcs-keystore", "--no-default-features")
-    $clippyMessageFormatArgs = @()
-    if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-        $clippyMessageFormatArgs = @("--message-format=json-render-diagnostics")
-    }
+    $clippyMessageFormatArgs = if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { @("--message-format=json-render-diagnostics") } else { @() }
 
     function Invoke-WithoutRustcWrapper([scriptblock]$Command) {
-        $hadRustcWrapper = Test-Path Env:RUSTC_WRAPPER
-        $prevRustcWrapper = $env:RUSTC_WRAPPER
-        $hadCargoBuildRustcWrapper = Test-Path Env:CARGO_BUILD_RUSTC_WRAPPER
-        $prevCargoBuildRustcWrapper = $env:CARGO_BUILD_RUSTC_WRAPPER
+        $hadRustcWrapper = Test-Path Env:RUSTC_WRAPPER; $prevRustcWrapper = $env:RUSTC_WRAPPER
+        $hadCargoBuildRustcWrapper = Test-Path Env:CARGO_BUILD_RUSTC_WRAPPER; $prevCargoBuildRustcWrapper = $env:CARGO_BUILD_RUSTC_WRAPPER
         try {
-            $env:RUSTC_WRAPPER = ""
-            $env:CARGO_BUILD_RUSTC_WRAPPER = ""
+            $env:RUSTC_WRAPPER = ""; $env:CARGO_BUILD_RUSTC_WRAPPER = ""
             & $Command
         } finally {
-            if ($hadRustcWrapper) {
-                $env:RUSTC_WRAPPER = $prevRustcWrapper
-            } else {
-                Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-            }
-            if ($hadCargoBuildRustcWrapper) {
-                $env:CARGO_BUILD_RUSTC_WRAPPER = $prevCargoBuildRustcWrapper
-            } else {
-                Remove-Item Env:CARGO_BUILD_RUSTC_WRAPPER -ErrorAction SilentlyContinue
-            }
+            if ($hadRustcWrapper) { $env:RUSTC_WRAPPER = $prevRustcWrapper } else { Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue }
+            if ($hadCargoBuildRustcWrapper) { $env:CARGO_BUILD_RUSTC_WRAPPER = $prevCargoBuildRustcWrapper } else { Remove-Item Env:CARGO_BUILD_RUSTC_WRAPPER -ErrorAction SilentlyContinue }
         }
     }
 
     if ($CiStatic) {
         $ciStaticClippyFault = ($ScopeFault -ne "false")
         $ciStaticClippyNoDefault = ($ScopeNoDefault -ne "false")
-        # PowerShell < 7.5 drops empty env vars, so also pass a Cargo --config
-        # override to disable build.rustc-wrapper on clippy-driver invocations.
+        # PowerShell < 7.5 drops empty env vars; also override build.rustc-wrapper on clippy.
         $clippyWrapperArgs = @("--config", "build.rustc-wrapper=''")
-
         Record-CargoJsonUnits "cargo clippy" { Invoke-WithoutRustcWrapper { cargo clippy @clippyWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } }
         if ($ciStaticClippyFault) {
             Record-CargoJsonUnits "cargo clippy (fault-injection)" { Invoke-WithoutRustcWrapper { cargo clippy @clippyWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings } }
