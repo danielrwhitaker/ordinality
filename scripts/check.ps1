@@ -13,9 +13,8 @@
 #                 debug=0)
 #   -Worker       local static checks plus targeted nextest runs with
 #                 PROPTEST_CASES=16, not full CI (counterpart of check.sh --worker).
-#   -CiBuild      build the workspace nextest archive at -ArchiveFile for
-#                 Windows CI shards (or the FaultTests / NoDefaultTests archive
-#                 when combined with -CiLane FaultTests or NoDefaultTests).
+#   -CiBuild      build the workspace nextest archive at -ArchiveFile for Windows CI shards
+#                 (or FaultTests / NoDefaultTests / PR core archive with -CiLane or -CiPrCore).
 #   -CiStatic     run the Windows CI static checks (default workspace Clippy
 #                 and scoped secondary Clippy passes; OS-independent
 #                 formatting, cargo-deny, firewall, and Python checks are
@@ -27,10 +26,10 @@
 #                 values).
 #   -CiDoctests   run workspace doctests (cargo test --doc) for doctest-enabled
 #                 crates.
-#   -CiPrCore     build and run core Windows runtime tests for standard pull
-#                 requests (pqvcs-kernel, pqvcs-keystore, pqvcs-sign,
-#                 pqvcs-cli-core, pqvcs-cli-wc, pqvcs-cli-git, pqvcs-cli, and
-#                 pqvcs-proof-verifier) with PROPTEST_CASES=32 by default.
+#   -CiPrCore     build/run core Windows runtime tests for standard PRs (kernel, keystore,
+#                 sign, cli-core, cli-wc, cli-git, cli, proof-verifier) with PROPTEST_CASES=32.
+#                 Combine with -CiBuild/-ArchiveFile to archive, or -CiShard/-CiShardCount
+#                 (and optional -ArchiveFile) to run a partitioned shard.
 #   -CiLane       run a single Windows CI secondary test suite (FaultTests,
 #                 NoDefaultTests, or E5). FaultTests and NoDefaultTests may also
 #                 be combined with -CiBuild and -ArchiveFile to build a shared
@@ -44,10 +43,8 @@
 #                 or of FaultTests / NoDefaultTests when combined with -CiLane.
 #                 The default 0 runs everything locally.
 #   -CiShardCount total number of Windows CI shards (default 4, minimum 1).
-#   -ArchiveFile  path to the nextest .tar.zst archive to write (with -CiBuild)
-#                 or execute via --archive-file and --workspace-remap (with
-#                 -CiLane E5, or with -CiShard optionally combined with -CiLane
-#                 FaultTests or NoDefaultTests).
+#   -ArchiveFile  path to the nextest .tar.zst archive to write (-CiBuild) or run via
+#                 --archive-file/--workspace-remap (-CiLane E5, or -CiShard with -CiPrCore/-CiLane).
 #   -TestListJson optional path to the precomputed nextest list JSON to write
 #                 (with -CiBuild) or read (with -CiShard) so shards skip
 #                 re-running `cargo-nextest nextest list`.
@@ -88,6 +85,7 @@ param(
 $isSecondaryShardedLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")
 $isArchiveCapableLane = ($isSecondaryShardedLane -or $CiLane -eq "E5")
 $isLaneArchiveBuild = ($CiBuild -and $isSecondaryShardedLane)
+$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore -and $CiLane -eq "")
 $isShardedLane = (($isSecondaryShardedLane -or $CiPrCore) -and $CiShard -ne 0)
 if ($CiBuild -and $CiShard -ne 0) {
     throw "-CiBuild cannot be combined with -CiShard."
@@ -96,11 +94,11 @@ $ciModeCount = 0
 if ($CiBuild) { $ciModeCount++ }
 if ($CiStatic) { $ciModeCount++ }
 if ($CiDoctests) { $ciModeCount++ }
-if ($CiPrCore) { $ciModeCount++ }
+if ($CiPrCore -and -not $isPrCoreArchiveBuild) { $ciModeCount++ }
 if ($CiLane -ne "" -and -not $isLaneArchiveBuild) { $ciModeCount++ }
 if ($CiShard -ne 0 -and -not $isShardedLane) { $ciModeCount++ }
 if ($ciModeCount -gt 1) {
-    throw "-CiBuild, -CiStatic, -CiDoctests, -CiPrCore, -CiLane, and -CiShard cannot be combined (except -CiLane FaultTests or NoDefaultTests with -CiBuild or -CiShard)."
+    throw "-CiBuild, -CiStatic, -CiDoctests, -CiPrCore, -CiLane, and -CiShard cannot be combined (except -CiPrCore or -CiLane FaultTests/NoDefaultTests with -CiBuild or -CiShard)."
 }
 if ($CiShard -ne 0 -and $CiShard -gt $CiShardCount) {
     throw "-CiShard ($CiShard) cannot exceed -CiShardCount ($CiShardCount)."
@@ -119,7 +117,7 @@ if ($Worker -and ($WorkerArgs.Count -eq 0 -or -not (Get-Command cargo-nextest -E
     exit 2
 }
 if ($ArchiveFile -ne "" -and -not $CiBuild -and $CiShard -eq 0 -and $CiLane -ne "E5") {
-    throw "-ArchiveFile requires -CiBuild (optionally with -CiLane FaultTests or NoDefaultTests), -CiLane E5, or -CiShard <1-N> (optionally with -CiLane FaultTests or NoDefaultTests and -CiShardCount <N>)."
+    throw "-ArchiveFile requires -CiBuild (optionally with -CiPrCore or -CiLane FaultTests or NoDefaultTests), -CiLane E5, or -CiShard <1-N> (optionally with -CiPrCore or -CiLane FaultTests or NoDefaultTests and -CiShardCount <N>)."
 }
 if ($ArchiveFile -ne "" -and $CiLane -ne "" -and -not $isArchiveCapableLane) {
     throw "-ArchiveFile cannot be combined with -CiLane $CiLane."
@@ -139,6 +137,7 @@ if ($TestListJson -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
 if ($TestListJson -ne "" -and $CiLane -ne "") {
     throw "-TestListJson cannot be combined with -CiLane $CiLane."
 }
+if ($TestListJson -ne "" -and $CiPrCore) { throw "-TestListJson cannot be combined with -CiPrCore." }
 if ($TestListJson -ne "" -and -not [IO.Path]::IsPathRooted($TestListJson)) {
     $TestListJson = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $TestListJson))
 }
@@ -148,6 +147,7 @@ if ($FirewallGraphJson -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
 if ($FirewallGraphJson -ne "" -and $CiLane -ne "") {
     throw "-FirewallGraphJson cannot be combined with -CiLane $CiLane."
 }
+if ($FirewallGraphJson -ne "" -and $CiPrCore) { throw "-FirewallGraphJson cannot be combined with -CiPrCore." }
 if ($FirewallGraphJson -ne "" -and -not [IO.Path]::IsPathRooted($FirewallGraphJson)) {
     $FirewallGraphJson = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $FirewallGraphJson))
 }
@@ -939,9 +939,9 @@ try {
         }
     }
 
-    $isDeferred8WayArchiveShard = ($CiShard -ne 0 -and $CiLane -eq "" -and $ArchiveFile -ne "" -and $CiShardCount -eq 8)
+    $isDeferred8WayArchiveShard = ($CiShard -ne 0 -and $CiLane -eq "" -and -not $CiPrCore -and $ArchiveFile -ne "" -and $CiShardCount -eq 8)
     $hasPrecomputedFirewallGraph = $false
-    if ($CiShard -ne 0 -and $CiLane -eq "") {
+    if ($CiShard -ne 0 -and $CiLane -eq "" -and -not $CiPrCore) {
         if ($FirewallGraphJson -ne "") {
             if (-not (Test-Path -LiteralPath $FirewallGraphJson -PathType Leaf)) {
                 throw "Precomputed firewall graph not found: $FirewallGraphJson"
@@ -1753,6 +1753,7 @@ try {
         }
         if ($ciStaticClippyNoDefault) {
             Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core @clippyMessageFormatArgs -- -D warnings }
+            Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings }
         } else {
             Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
         }
@@ -2006,6 +2007,7 @@ try {
             if ($workerClippyNoDefault) {
                 Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core @clippyMessageFormatArgs -- -D warnings } -NoExit
                 if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
+                if ($workerClippyExit -eq 0) { Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit; if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode } }
             } else {
                 Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
             }
@@ -2150,7 +2152,7 @@ try {
             $localMetadataHandles = $null
             $localMetadataPool = $null
         }
-    } elseif ($CiShard -ne 0 -and $CiLane -eq "" -and -not $isDeferred8WayArchiveShard -and -not $hasPrecomputedFirewallGraph) {
+    } elseif ($CiShard -ne 0 -and $CiLane -eq "" -and -not $CiPrCore -and -not $isDeferred8WayArchiveShard -and -not $hasPrecomputedFirewallGraph) {
         Ensure-OfflineCargoMetadata
     }
 
@@ -2297,18 +2299,10 @@ try {
         Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
-    # The default pass above already lints every workspace target (including
-    # pqvcs-hosted-client). Secondary feature passes only lint targets affected
-    # by each feature configuration:
-    # - fault-injection: additive optional feature on pqvcs-cli-core and
-    #   pqvcs-cli (lib hooks and fault_integration).
-    # - --no-default-features: the three mldsa-context-gated crates
-    #   (pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and
-    #   their integration tests. The four CLI crates have no mldsa-context cfg
-    #   gates (enforced by scripts/check-cli-mldsa-cfg.py) and remain built and
-    #   tested with --no-default-features in NoDefaultTests.
-    # Extend these target lists if new fault-injection or mldsa-context-gated
-    # binaries, crates, or integration tests are added.
+    # Scope secondary feature passes to feature-affected targets: fault-injection
+    # (pqvcs-cli-wc/git/cli), --no-default-features (mldsa-context-gated crates
+    # pqvcs-kernel/sign/keystore; CLI crates enforced by check-cli-mldsa-cfg.py),
+    # and pqvcs-sign's opt-in https-transport feature.
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyFaultHostedClient")) {
         Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
@@ -2316,6 +2310,10 @@ try {
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyNoDefault")) {
         Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
+        if ($localClippyExit -eq 0) {
+            Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
+            if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
+        }
     }
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "BuildFirewall")) {
         Record-CargoJsonUnits "cargo clippy (pqvcs-build-firewall provenance)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-build-firewall --all-targets --features provenance @clippyMessageFormatArgs -- -D warnings } -NoExit
@@ -2519,6 +2517,9 @@ try {
     if (($CiShard -ne 0 -or $CiBuild -or $CiPrCore -or $CiLane -ne "") -and -not $hasNextest) {
         throw "cargo-nextest is required for Windows CI build, PR core, lane, and shard execution."
     }
+    $prCorePackages = @(
+        "-p", "pqvcs-kernel", "-p", "pqvcs-keystore", "-p", "pqvcs-sign", "-p", "pqvcs-cli-core",
+        "-p", "pqvcs-cli-wc", "-p", "pqvcs-cli-git", "-p", "pqvcs-cli", "-p", "pqvcs-proof-verifier", "-p", "pqvcs-test-git-shim")
     if ($CiBuild) {
         $archiveParent = Split-Path -Parent $ArchiveFile
         if ($archiveParent -and -not (Test-Path -LiteralPath $archiveParent)) {
@@ -2530,6 +2531,9 @@ try {
         } elseif ($CiLane -eq "NoDefaultTests") {
             Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test unit_backend --test backend_integration }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test unit_backend --test backend_integration } }
+        } elseif ($CiPrCore) {
+            Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }
+            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs } }
         } else {
             $archiveExcludeArgs = @("--exclude", "pqvcs-e5-test-adapter", "--exclude", "pqvcs-feature-qualification-adapter")
             $archiveBinAllowlistPath = ".config/nextest-archive-bins.txt"
@@ -2565,36 +2569,33 @@ try {
         }
     } elseif ($CiStatic) {
         # Static checks have already run above; doctests run via -CiDoctests when scoped.
-        if (Test-StepEnabled "AdapterTests") {
-            Invoke-AdapterLibTests
-        }
+        if (Test-StepEnabled "AdapterTests") { Invoke-AdapterLibTests }
     } elseif ($CiDoctests) {
         if (Test-StepEnabled "DocTests") { Step "cargo test --doc" { Invoke-DocTests } }
     } elseif ($CiPrCore) {
-        $prCorePackages = @("-p", "pqvcs-kernel", "-p", "pqvcs-keystore", "-p", "pqvcs-sign", "-p", "pqvcs-cli-core", "-p", "pqvcs-cli-wc", "-p", "pqvcs-cli-git", "-p", "pqvcs-cli", "-p", "pqvcs-proof-verifier")
-        $prCorePartitionArgs = @()
-        $prCoreShardSuffix = ""
+        $prCorePartitionArgs = @(); $prCoreShardSuffix = ""
         if ($CiShard -ne 0) {
             $prCorePartitionArgs = @("--partition", "count:${CiShard}/${CiShardCount}")
             $prCoreShardSuffix = " (shard ${CiShard}/${CiShardCount})"
         }
-        Step-TestRun "cargo nextest run (Windows PR core crates)$prCoreShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @prCorePartitionArgs @prCorePackages @featureArgs -E "not test(/prop_/)" }
-        if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs } }
+        if ($ArchiveFile -ne "") {
+            if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) { throw "Nextest archive not found: $ArchiveFile" }
+            $workspaceRoot = (Get-Location).Path
+            Step-TestRun "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --workspace-remap $workspaceRoot @nextestProfileArgs @prCorePartitionArgs -E "not test(/prop_/)" }
+        } else {
+            Step-TestRun "cargo nextest run (Windows PR core crates)$prCoreShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @prCorePartitionArgs @prCorePackages @featureArgs -E "not test(/prop_/)" }
+            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs } }
+        }
     } elseif ($CiLane -ne "") {
         if ($CiLane -eq "E5") {
             $e5AdapterArgs = @($nextestProfileArgs); if ($featureArgs.Count -eq 0) { $e5AdapterArgs += "--e5-only" }
             if ($ArchiveFile -ne "") {
                 if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) { throw "Nextest archive not found: $ArchiveFile" }
-                $extractBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
-                $extractDir = Join-Path $extractBase ("nextest-extract-{0}" -f [guid]::NewGuid().ToString("N"))
+                $extractDir = Join-Path $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }) ("nextest-extract-{0}" -f [guid]::NewGuid().ToString("N"))
                 New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
-                $hadReplayBin = Test-Path Env:ORD_M8_REPLAY_BIN
-                $originalReplayBin = $env:ORD_M8_REPLAY_BIN
+                $hadReplayBin = Test-Path Env:ORD_M8_REPLAY_BIN; $originalReplayBin = $env:ORD_M8_REPLAY_BIN
                 try {
-                    if (Test-StepEnabled "E5") {
-                        $archiveAdapterArgs = @($e5AdapterArgs + @("--archive-file", $ArchiveFile, "--extract-to", $extractDir))
-                        Step "E5 qualified-test execution comparison" { Invoke-E5TestAdapter $archiveAdapterArgs }
-                    }
+                    if (Test-StepEnabled "E5") { Step "E5 qualified-test execution comparison" { Invoke-E5TestAdapter @($e5AdapterArgs + @("--archive-file", $ArchiveFile, "--extract-to", $extractDir)) } }
                     if (Test-StepEnabled "ConformanceBinary") {
                         $ordExeName = if ($IsLinux -or $IsMacOS) { "ord" } else { "ord.exe" }
                         $extractedOrdBin = if (-not [string]::IsNullOrEmpty($env:ORD_M8_REPLAY_BIN)) { $env:ORD_M8_REPLAY_BIN } else { Join-Path (Join-Path (Join-Path $extractDir "target") "debug") $ordExeName }
@@ -2619,10 +2620,7 @@ try {
             }
         }
         if (Test-StepEnabled "NoDefaultTests") {
-            $noDefaultPartitionArgs = @()
-            if ($CiShard -ne 0) {
-                $noDefaultPartitionArgs = @("--partition", "count:${CiShard}/${CiShardCount}")
-            }
+            $noDefaultPartitionArgs = @(); if ($CiShard -ne 0) { $noDefaultPartitionArgs = @("--partition", "count:${CiShard}/${CiShardCount}") }
             if ($ArchiveFile -ne "") {
                 if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) {
                     throw "Nextest archive not found: $ArchiveFile"
@@ -2918,6 +2916,7 @@ try {
                 }
             }
             if (Test-StepEnabled "DocTests") { Step "cargo test --doc" { Invoke-DocTests } }
+            if (-not $Quick) { Step-TestRun "cargo nextest run (pqvcs-sign https-transport)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-sign --features https-transport --lib --test integration } }
             Step-TestRun "cargo nextest run (pqvcs-build-firewall provenance)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)' }
         }
         if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) { Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS } }
@@ -2929,6 +2928,7 @@ try {
         } else {
             Step-TestRun "cargo test (no default features, backend_ tests)" { cargo test @cargoWrapperArgs --locked @interim --lib --test integration --test unit_backend --test backend_integration backend_ }
             Step-TestRun "cargo test (checkout, bridge and export fault injection)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env }
+            Step-TestRun "cargo test (pqvcs-sign https-transport)" { cargo test @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --test integration }
             Step-TestRun "cargo test (pqvcs-build-firewall provenance)" { cargo test @cargoWrapperArgs --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads }
         }
     }

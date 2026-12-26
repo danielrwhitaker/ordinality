@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -409,6 +410,91 @@ cat "{caches_file.as_posix()}"
                 "pub fn v() -> u32 { 3 }\n", encoding="utf-8"
             )
             self.assertNotEqual(run_hash(ws, "FaultInjection"), base_fault)
+
+    def test_check_workflow_gates_tool_npm_and_sidecar_cache_saves_to_main(self) -> None:
+        text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+        cache_sha = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+        main_guard = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+        # Verify no combined actions/cache or setup-node cache: npm remains for in-scope caches.
+        self.assertNotIn("cache: npm", text)
+        for step_match in re.finditer(
+            r"^      - name: ([^\n]+)\n((?:        [^\n]*\n)+)",
+            text,
+            flags=re.MULTILINE,
+        ):
+            step_name, step_body = step_match.group(1), step_match.group(2)
+            if f"uses: actions/cache@{cache_sha}" in step_body:
+                for forbidden_prefix in (
+                    "playwright-chromium-",
+                    "cargo-nextest-",
+                    "sccache-",
+                    "mold-",
+                    "cargo-deny-",
+                    "node-cache-",
+                    "sentry-sidecar-",
+                ):
+                    self.assertNotIn(
+                        forbidden_prefix,
+                        step_body,
+                        f"combined actions/cache step {step_name!r} must be split into restore + main-only save",
+                    )
+
+        expected_pairs = [
+            ("linux_prototype_browser", "Restore Playwright Chromium browser binaries cache", "Save Playwright Chromium browser binaries cache", "playwright_cache"),
+            ("linux_pulumi", "Restore npm cache", "Save npm cache", "npm_cache"),
+            ("linux_static", "Restore cargo-deny cache", "Save cargo-deny cache", "cargo_deny_cache"),
+            ("linux_build", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("windows_build", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("macos_build", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("linux_sentry_sidecar", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("windows_sentry_sidecar", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
+            ("linux_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
+            ("linux_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
+            ("windows_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
+            ("windows_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
+        ]
+        for job in ("linux_build", "linux_static", "linux_secondary", "linux_verify_proof_action", "windows_build", "windows_static", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_pr_core_build", "macos_build", "macos_clippy", "macos_secondary"):
+            expected_pairs.append((job, "Restore sccache cache", "Save sccache cache", "sccache_cache"))
+        for job in ("linux_build", "linux_static", "linux_secondary", "linux_sign_action", "linux_verify_proof_action"):
+            expected_pairs.append((job, "Restore mold cache", "Save mold cache", "mold_cache"))
+
+        for job_name, restore_name, save_name, step_id in expected_pairs:
+            with self.subTest(job=job_name, cache_step=save_name):
+                job_match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(job_match, f"missing job {job_name}")
+                assert job_match is not None
+                job_body = job_match.group(1)
+                restore_match = re.search(
+                    rf"^      - name: {re.escape(restore_name)}\n((?:        [^\n]*\n)+)",
+                    job_body,
+                    flags=re.MULTILINE,
+                )
+                save_match = re.search(
+                    rf"^      - name: {re.escape(save_name)}\n((?:        [^\n]*\n)+)",
+                    job_body,
+                    flags=re.MULTILINE,
+                )
+                self.assertIsNotNone(restore_match, f"{job_name} missing {restore_name}")
+                self.assertIsNotNone(save_match, f"{job_name} missing {save_name}")
+                assert restore_match is not None and save_match is not None
+                self.assertIn(f"id: {step_id}", restore_match.group(1))
+                self.assertIn(f"uses: actions/cache/restore@{cache_sha}", restore_match.group(1))
+                save_body = save_match.group(1)
+                self.assertIn(f"uses: actions/cache/save@{cache_sha}", save_body)
+                self.assertIn(main_guard, save_body)
+                self.assertIn(f"steps.{step_id}.outputs.cache-hit != 'true'", save_body)
+                self.assertIn("continue-on-error: true", save_body)
+                self.assertIn(f"key: ${{{{ steps.{step_id}.outputs.cache-primary-key }}}}", save_body)
+
+        mod = _load_prune_gha_module()
+        for family in ("sentry-sidecar", "cargo-registry-packed", "aws-lc-prefix"):
+            self.assertIn(family, mod.FAMILY_ORDER)
+            self.assertNotIn(family, mod.AGE_ONLY_FAMILIES)
 
 
 if __name__ == "__main__":

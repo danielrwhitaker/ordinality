@@ -181,8 +181,11 @@ class CheckPs1ActiveUnitsTest(
         text = CHECK_PS1.read_text(encoding="utf-8")
         for needle in (
             "[switch]$CiPrCore",
+            "$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore -and $CiLane -eq \"\")",
             'if ($CiPrCore -and -not $env:PROPTEST_CASES) { $env:PROPTEST_CASES = "32" }',
+            'Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }',
             "} elseif ($CiPrCore) {",
+            'Step-TestRun "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --workspace-remap $workspaceRoot @nextestProfileArgs @prCorePartitionArgs -E "not test(/prop_/)" }',
             '"-p", "pqvcs-kernel"',
             '"-p", "pqvcs-keystore"',
             '"-p", "pqvcs-sign"',
@@ -191,6 +194,7 @@ class CheckPs1ActiveUnitsTest(
             '"-p", "pqvcs-cli-git"',
             '"-p", "pqvcs-cli"',
             '"-p", "pqvcs-proof-verifier"',
+            '"-p", "pqvcs-test-git-shim"',
         ):
             self.assertIn(needle, text)
 
@@ -215,8 +219,65 @@ class CheckPs1ActiveUnitsTest(
             "pqvcs-cli-git",
             "pqvcs-cli",
             "pqvcs-proof-verifier",
+            "pqvcs-test-git-shim",
         ):
             self.assertIn(crate, invocations[0])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
+    def test_ci_build_pr_core_archives_core_crates_and_records_active_units(self) -> None:
+        bin_dir, log_path = self._install_cargo_stubs()
+        archive_path = self.tmp_root / "pr-core-archive.tar.zst"
+        active_units_path = self.tmp_root / "pr-core-active-units.jsonl"
+        proc = self._run_check_ps1(
+            bin_dir, log_path,
+            ["-CiBuild", "-CiPrCore", "-ArchiveFile", str(archive_path), "-ActiveUnitsFile", str(active_units_path)],
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(archive_path.is_file(), "PR core archive should be created")
+        self.assertTrue(active_units_path.is_file(), "ActiveUnitsFile should be written")
+        invocations = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(invocations), 2, invocations)
+        self.assertEqual(invocations[0][:2], ["nextest", "archive"])
+        self.assertEqual(invocations[0][invocations[0].index("--zstd-level") + 1], "1")
+        self.assertIn("pqvcs-test-git-shim", invocations[0])
+        self.assertEqual(invocations[1][:4], ["test", "--locked", "--no-run", "--message-format=json"])
+        for crate in ("pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign", "pqvcs-cli-core", "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli", "pqvcs-proof-verifier"):
+            self.assertIn(crate, invocations[0])
+            self.assertIn(crate, invocations[1])
+
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
+    def test_ci_pr_core_archive_shard_runs_cargo_nextest_directly(self) -> None:
+        bin_dir, log_path = self._install_cargo_stubs()
+        nextest_log = self.tmp_root / "nextest-invocations.jsonl"
+        _write_stub_binary(
+            bin_dir, "cargo-nextest",
+            textwrap.dedent(
+                f"""\
+                import json, sys
+                from pathlib import Path
+                with Path({str(nextest_log)!r}).open("a", encoding="utf-8") as h:
+                    h.write(json.dumps(sys.argv[1:]) + "\\n")
+                print("Summary [   0.010s] 1 tests run: 1 passed, 0 skipped", file=sys.stderr)
+                raise SystemExit(0)
+                """
+            ),
+        )
+        archive_path = self.tmp_root / "pr-core-archive.tar.zst"
+        archive_path.write_bytes(b"stub-pr-core-archive")
+        proc = self._run_check_ps1(
+            bin_dir, log_path,
+            ["-CiPrCore", "-CiShard", "2", "-CiShardCount", "3", "-ArchiveFile", str(archive_path)],
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(log_path.exists(), "archive shard must not invoke cargo")
+        invocations = [json.loads(line) for line in nextest_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(invocations), 1, invocations)
+        cmd = invocations[0]
+        self.assertEqual(cmd[:2], ["nextest", "run"])
+        self.assertEqual(cmd[cmd.index("--archive-file") + 1], str(archive_path))
+        self.assertEqual(cmd[cmd.index("--workspace-remap") + 1], str(ROOT))
+        self.assertEqual(cmd[cmd.index("--partition") + 1], "count:2/3")
+        self.assertEqual(cmd[cmd.index("-E") + 1], "not test(/prop_/)")
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
     def test_ci_build_with_active_units_file_records_json_units(self) -> None:
@@ -748,39 +809,20 @@ class CheckPs1WindowsShardBinPackingTest(CheckPs1PartitionerModelingMixin, unitt
         for shard in range(1, 9):
             shard_log = self.tmp_root / f"local-shard-{shard}.jsonl"
             cfg_out = capture_dir / f"local-shard-{shard}.toml"
-            proc = self._run_shard(
-                bin_dir,
-                shard_log,
-                cfg_out,
-                shard,
-                archive_path=None,
-            )
+            proc = self._run_shard(bin_dir, shard_log, cfg_out, shard, archive_path=None)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-            invocations = [
-                json.loads(line)
-                for line in shard_log.read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            ]
-            list_calls = [
-                rec["args"]
-                for rec in invocations
-                if rec["tool"] == "cargo" and rec["args"][:2] == ["nextest", "list"]
-            ]
+            invocations = [json.loads(line) for line in shard_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            list_calls = [rec["args"] for rec in invocations if rec["tool"] == "cargo" and rec["args"][:2] == ["nextest", "list"]]
             self.assertEqual(len(list_calls), 1, invocations)
             self.assertNotIn("--partition", list_calls[0], "non-archive list must not use --partition")
             self.assertNotIn("-E", list_calls[0], "non-archive list must list all tests")
 
-            non_archive_assignments[shard] = _parse_combined_default_filter(
-                cfg_out.read_text(encoding="utf-8")
-            )
+            non_archive_assignments[shard] = _parse_combined_default_filter(cfg_out.read_text(encoding="utf-8"))
 
         self.assertEqual(non_archive_assignments, archive_assignments)
 
-    @unittest.skipUnless(
-        shutil.which("pwsh"),
-        "pwsh is required to execute scripts/check.ps1",
-    )
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
     def test_missing_weights_manifest_falls_back_deterministically(self) -> None:
         payload = _sample_nextest_list_payload()
         expected = _expected_matching_tests(payload)
@@ -796,18 +838,11 @@ class CheckPs1WindowsShardBinPackingTest(CheckPs1PartitionerModelingMixin, unitt
             shard_log = self.tmp_root / f"fallback1-shard-{shard}.jsonl"
             cfg_out = capture_dir / f"fallback1-shard-{shard}.toml"
             proc = self._run_shard(
-                bin_dir,
-                shard_log,
-                cfg_out,
-                shard,
-                archive_path=archive_path,
-                weights_file=missing_weights,
-                firewall_graph=firewall_graph,
+                bin_dir, shard_log, cfg_out, shard,
+                archive_path=archive_path, weights_file=missing_weights, firewall_graph=firewall_graph,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            first_run[shard] = _parse_combined_default_filter(
-                cfg_out.read_text(encoding="utf-8")
-            )
+            first_run[shard] = _parse_combined_default_filter(cfg_out.read_text(encoding="utf-8"))
 
         union_all: set[tuple[str, str]] = set()
         for shard, assigned in first_run.items():
@@ -820,24 +855,13 @@ class CheckPs1WindowsShardBinPackingTest(CheckPs1PartitionerModelingMixin, unitt
             shard_log = self.tmp_root / f"fallback2-shard-{shard}.jsonl"
             cfg_out = capture_dir / f"fallback2-shard-{shard}.toml"
             proc = self._run_shard(
-                bin_dir,
-                shard_log,
-                cfg_out,
-                shard,
-                archive_path=archive_path,
-                weights_file=missing_weights,
-                firewall_graph=firewall_graph,
+                bin_dir, shard_log, cfg_out, shard,
+                archive_path=archive_path, weights_file=missing_weights, firewall_graph=firewall_graph,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertEqual(
-                _parse_combined_default_filter(cfg_out.read_text(encoding="utf-8")),
-                first_run[shard],
-            )
+            self.assertEqual(_parse_combined_default_filter(cfg_out.read_text(encoding="utf-8")), first_run[shard])
 
-    @unittest.skipUnless(
-        shutil.which("pwsh"),
-        "pwsh is required to execute scripts/check.ps1",
-    )
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
     def test_lpt_balances_heavy_tests_and_accounts_for_shard_1_overhead(self) -> None:
         # 8 heavy unpinned tests (20s each) + shard 1 overhead (20s):
         # LPT must put 1 heavy test on each of shards 2..8 first (bringing all 8 shards to 20s),
