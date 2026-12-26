@@ -831,14 +831,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                 )
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
 
-        pr_core_match = re.search(
-            r"^  windows_pr_core:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-            workflow_text,
-            flags=re.MULTILINE | re.DOTALL,
+        pr_core_body = self._extract_check_workflow_job_body(
+            workflow_text, "windows_pr_core"
         )
-        self.assertIsNotNone(pr_core_match, "missing windows_pr_core job in check.yml")
-        assert pr_core_match is not None
-        pr_core_body = pr_core_match.group(1)
         self.assertIn("runs-on: windows-latest", pr_core_body)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
@@ -872,14 +867,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
-                job_match = re.search(
-                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                    workflow_text,
-                    flags=re.MULTILINE | re.DOTALL,
+                job_body = self._extract_check_workflow_job_body(
+                    workflow_text, job_name
                 )
-                self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
-                assert job_match is not None
-                job_body = job_match.group(1)
 
                 env_match = re.search(
                     r"^    env:\n((?:      [^\n]*\n)*)",
@@ -896,14 +886,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_shard"):
             with self.subTest(job=job_name):
-                job_match = re.search(
-                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                    workflow_text,
-                    flags=re.MULTILINE | re.DOTALL,
+                job_body = self._extract_check_workflow_job_body(
+                    workflow_text, job_name
                 )
-                self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
-                assert job_match is not None
-                job_body = job_match.group(1)
                 self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
                 self.assertNotIn("Swatinem/rust-cache", job_body)
                 self.assertIn(
