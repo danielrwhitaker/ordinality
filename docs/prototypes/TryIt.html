@@ -331,30 +331,11 @@ scripts/install-ord.sh --alias-only &amp;&amp; ordinality version --json</pre>
   <script src="./aria-state.js"></script>
   <script>
     var ariaState = window.OrdAriaState;
-    var menuBtn = document.getElementById('mobile-menu-btn');
-    var mobileMenu = document.getElementById('mobile-menu');
-    if (menuBtn && mobileMenu) {
-      if (ariaState) {
-        ariaState.syncDisclosure(menuBtn, mobileMenu);
-      }
-      menuBtn.addEventListener('click', function () {
-        var willExpand = mobileMenu.classList.contains('hidden');
-        if (ariaState) {
-          ariaState.syncDisclosure(menuBtn, mobileMenu, willExpand);
-        } else {
-          mobileMenu.classList.toggle('hidden', !willExpand);
-          menuBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
-        }
-      });
-      document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && !mobileMenu.classList.contains('hidden')) {
-          var focusInMenu = mobileMenu.contains(document.activeElement);
-          mobileMenu.classList.add('hidden');
-          menuBtn.setAttribute('aria-expanded', 'false');
-          if (focusInMenu) {
-            menuBtn.focus();
-          }
-        }
+    if (ariaState && typeof ariaState.bindStickyMobileMenu === 'function') {
+      ariaState.bindStickyMobileMenu({
+        trigger: document.getElementById('mobile-menu-btn'),
+        panel: document.getElementById('mobile-menu'),
+        header: document.querySelector('.ord-header')
       });
     }
 
