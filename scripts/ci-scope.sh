@@ -235,19 +235,21 @@ classify_paths() {
                 docs/m8/test_qualification_cases.py|docs/m7/protected_journey_evidence.py|scripts/m8-check.py|scripts/m8_replay.py)
                     binary_replay=true
                     ;;
-                scripts/onramp-action-test.sh)
+                scripts/onramp-action-test.sh|scripts/sccache-probe.sh)
                     linux_rust=true
                     macos_rust=true
                     macos_specific=true
                     path_rust=true
                     ;;
-                docs/onramp/format.md|scripts/check.sh|scripts/cargo-env.sh|scripts/sccache-probe.sh|.config/linux-shard-weights.json)
+                docs/onramp/format.md|scripts/check.sh|scripts/cargo-env.sh|.config/linux-shard-weights.json)
                     linux_rust=true
                     path_rust=true
                     ;;
                 scripts/aws-lc-prefix.py)
                     linux_rust=true
                     windows_rust=true
+                    macos_rust=true
+                    macos_specific=true
                     path_rust=true
                     ;;
                 scripts/check.ps1|scripts/sccache-probe.ps1|scripts/check-windows-pe-imports.py|scripts/test_check_windows_pe_imports.py|.config/windows-shard-weights.json|actions/configure-windows-lld-link/action.yml)
@@ -1034,17 +1036,15 @@ if [[ "$mode" == "check" ]]; then
     [[ "$no_default" == "true" ]] && linux_lanes+=("NoDefaultBackend")
     [[ "$fault" == "true" ]] && linux_lanes+=("FaultInjection")
     linux_secondary_lanes="$(build_json_array "${linux_lanes[@]}")"
-
-    macos_lanes=()
-    [[ "$no_default" == "true" ]] && macos_lanes+=("NoDefaultBackend")
-    [[ "$fault" == "true" ]] && macos_lanes+=("FaultInjection")
-    macos_secondary_lanes="$(build_json_array "${macos_lanes[@]}")"
+    macos_secondary_lanes="$linux_secondary_lanes"
 
     windows_lanes=()
     [[ "$no_default" == "true" ]] && windows_lanes+=("NoDefaultTests")
     [[ "$fault" == "true" ]] && windows_lanes+=("FaultTests")
     windows_secondary_lanes="$(build_json_array "${windows_lanes[@]}")"
+fi
 
+if [[ "$mode" == "check" ]]; then
     echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes macos_secondary_lanes=$macos_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes"
 else
     echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust macos_specific=$macos_specific static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates"
