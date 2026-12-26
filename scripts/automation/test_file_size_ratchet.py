@@ -86,6 +86,110 @@ class FileSizeRatchetTests(unittest.TestCase):
         self.assertIsNone(self.mod.classify_source("crates/demo/examples/bench.rs"))
         self.assertIsNone(self.mod.classify_source("README.md"))
 
+    def test_classify_script_and_web_sources(self) -> None:
+        self.assertEqual(self.mod.classify_source("scripts/check.sh"), "production")
+        self.assertEqual(self.mod.classify_source("scripts/check.ps1"), "production")
+        self.assertEqual(self.mod.classify_source("scripts/experiment-2/lib.sh"), "production")
+        self.assertEqual(self.mod.classify_source("docs/prototypes/app.js"), "production")
+        self.assertEqual(self.mod.classify_source("docs/prototypes/styles.css"), "production")
+        self.assertEqual(self.mod.classify_source("docs/prototypes/index.html"), "production")
+        self.assertEqual(self.mod.classify_source(".opencode/plugin/entire.ts"), "production")
+
+        self.assertEqual(self.mod.classify_source("scripts/experiment-2/selftest.sh"), "test")
+        self.assertEqual(self.mod.classify_source("scripts/onramp-action-test.sh"), "test")
+        self.assertEqual(self.mod.classify_source("scripts/test_helper.ps1"), "test")
+        self.assertEqual(self.mod.classify_source("scripts/tests/fixture.sh"), "test")
+        self.assertEqual(self.mod.classify_source("docs/prototypes/app.test.js"), "test")
+        self.assertEqual(self.mod.classify_source(".opencode/plugin/entire.spec.ts"), "test")
+
+        self.assertIsNone(self.mod.classify_source("crates/demo/script.sh"))
+        self.assertIsNone(self.mod.classify_source("infra/pulumi/index.ts"))
+        self.assertIsNone(self.mod.classify_source("index.html"))
+
+    def test_enforces_ratchet_on_script_and_web_files_across_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            allow_prod = "docs/prototypes/app.js"
+            allow_test = "scripts/experiment-2/selftest.sh"
+            baseline = self._write_baseline(root, {allow_prod: 1100}, {allow_test: 1050})
+
+            self._write_lines(root / allow_prod, 1100)
+            self._write_lines(root / allow_test, 1050)
+            self._write_lines(root / "scripts" / "big.sh", 1001)
+            self._write_lines(root / "scripts" / "big.ps1", 1002)
+            self._write_lines(root / "docs" / "prototypes" / "big.css", 1003)
+            self._write_lines(root / "docs" / "prototypes" / "big.html", 1004)
+            self._write_lines(root / ".opencode" / "plugin" / "big.ts", 1005)
+            self._write_lines(root / "scripts" / "foo-test.sh", 1006)
+
+            res = self.mod.check_ratchet(root, baseline)
+            self.assertEqual(res.prod_checked, 6)
+            self.assertEqual(res.test_checked, 2)
+            self.assertEqual(res.prod_allowlisted, 1)
+            self.assertEqual(res.test_allowlisted, 1)
+            self.assertEqual(len(res.violations), 6)
+            joined = "\n".join(res.violations)
+            self.assertIn("scripts/big.sh", joined)
+            self.assertIn("scripts/big.ps1", joined)
+            self.assertIn("docs/prototypes/big.css", joined)
+            self.assertIn("docs/prototypes/big.html", joined)
+            self.assertIn(".opencode/plugin/big.ts", joined)
+            self.assertIn("scripts/foo-test.sh", joined)
+            self.assertNotIn(allow_prod, joined)
+            self.assertNotIn(allow_test, joined)
+
+    def test_ci_rejects_nonzero_slack_tolerance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._write_lines(root / "crates" / "demo" / "src" / "lib.rs", 10)
+            self._write_baseline(root, {}, {})
+
+            for ci_var in ("CI", "GITHUB_ACTIONS"):
+                env = {
+                    k: v
+                    for k, v in __import__("os").environ.items()
+                    if k not in ("CI", "GITHUB_ACTIONS")
+                }
+                env[ci_var] = "true"
+                rejected = subprocess.run(
+                    [
+                        sys.executable,
+                        "-S",
+                        str(SCRIPT_PATH),
+                        "--root",
+                        str(root),
+                        "--check-slack",
+                        "--slack-tolerance",
+                        "5",
+                    ],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(rejected.returncode, 2)
+                self.assertIn("forbidden in CI", rejected.stderr)
+
+                allowed_zero = subprocess.run(
+                    [
+                        sys.executable,
+                        "-S",
+                        str(SCRIPT_PATH),
+                        "--root",
+                        str(root),
+                        "--check-slack",
+                        "--slack-tolerance",
+                        "0",
+                    ],
+                    cwd=REPO_ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(allowed_zero.returncode, 0, allowed_zero.stderr)
+
     def test_rejects_new_synthetic_production_file_over_1000_lines(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -662,24 +662,28 @@ run_wire_table_checks() {
 }
 
 run_m8_static_conformance_suites() {
-    local suite_path
-    local m8_static_suites=()
-    while IFS= read -r suite_path; do
-        [[ -n "$suite_path" ]] && m8_static_suites+=("$suite_path")
-    done < <(LC_ALL=C find docs/m8 -maxdepth 1 -type f -name 'test_*.py' ! -name 'test_qualification_cases.py' | LC_ALL=C sort)
-    if [[ ${#m8_static_suites[@]} -eq 0 ]]; then
-        echo "No static conformance suites found in docs/m8." >&2
-        return 1
-    fi
+    local suite_path m8_static_suites=()
+    while IFS= read -r suite_path; do [[ -n "$suite_path" ]] && m8_static_suites+=("$suite_path"); done < <(LC_ALL=C find docs/m8 -maxdepth 1 -type f -name 'test_*.py' ! -name 'test_qualification_cases.py' | LC_ALL=C sort)
+    if [[ ${#m8_static_suites[@]} -eq 0 ]]; then echo "No static conformance suites found in docs/m8." >&2; return 1; fi
     "$python" -m unittest "${m8_static_suites[@]}"
 }
 
 run_static_conformance_suites() {
-    local suite_dir
-    for suite_dir in docs/m4 docs/m5 docs/m6 docs/m7; do
-        step "conformance suites ($suite_dir)" "$python" -m unittest discover -s "$suite_dir" -p 'test_*.py'
-    done
-    step "conformance suites (docs/m8 static)" run_m8_static_conformance_suites
+    (
+        local conf_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" conf_tmp conf_jobs rc=0 suite
+        conf_tmp="$(mktemp -d "${conf_tmp_base%/}/ord-static-conformance-XXXXXX")"
+        bg_pool_pids=()
+        trap 'bg_pool_cleanup; [[ -n "${conf_tmp:-}" ]] && rm -rf "$conf_tmp"' EXIT INT TERM
+        conf_jobs="$(bg_job_limit)"
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m8_static" run_m8_static_conformance_suites
+        for suite in m4 m5 m6; do bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_$suite" "$python" -m unittest discover -s "docs/$suite" -p 'test_*.py'; done
+        bg_pool_wait_all
+
+        for suite in m4 m5 m6 m7; do flush_bg_step "conformance suites (docs/$suite)" "$conf_tmp/conformance_$suite" || rc=$?; done
+        flush_bg_step "conformance suites (docs/m8 static)" "$conf_tmp/conformance_m8_static" || rc=$?
+        exit "$rc"
+    )
 }
 
 run_m8_binary_conformance_suite() {
@@ -975,21 +979,14 @@ if [[ -n "$ci_static" ]]; then
     pid_b=$!
 
     fg_rc=0
-    record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
-    # The default pass above already lints every workspace target (including
-    # pqvcs-hosted-client). Secondary feature passes only lint targets affected
-    # by each feature configuration:
-    # - fault-injection: additive optional feature on pqvcs-cli-wc,
-    #   pqvcs-cli-git, and pqvcs-cli-fault-tests (lib hooks and
-    #   fault_integration).
-    # - --no-default-features: the three mldsa-context-gated crates
-    #   (pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and
-    #   their integration tests (kept in one Cargo invocation so dependency
-    #   features remain unified). The four CLI crates have no mldsa-context cfg
-    #   gates (enforced by scripts/check-cli-mldsa-cfg.py) and are still built
-    #   and tested with --no-default-features in NoDefaultBackend.
-    # Extend these target lists if new fault-injection or mldsa-context-gated
-    # binaries, crates, or integration tests are added.
+    record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
+    # Default pass above lints every workspace target (including pqvcs-hosted-client).
+    # Secondary passes lint only feature-affected targets:
+    # - fault-injection: pqvcs-cli-wc, pqvcs-cli-git, pqvcs-cli-fault-tests (lib hooks + fault_integration).
+    # - --no-default-features: mldsa-context-gated crates (pqvcs-kernel, pqvcs-sign, pqvcs-keystore),
+    #   pqvcs-sign bin, and integration tests in one invocation; CLI crates have no mldsa-context cfg
+    #   gates (scripts/check-cli-mldsa-cfg.py) and are still tested in NoDefaultBackend.
+    # Extend these lists if new fault-injection or mldsa-context-gated targets are added.
     if [[ "$fg_rc" -eq 0 ]]; then
         if [[ "$ci_static_scope_fault" != "false" ]]; then
             record_cargo_json_units_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
@@ -1168,13 +1165,9 @@ if [[ -n "$ci_lane" ]]; then
             exit 2
         fi
         if [[ "$ci_lane" == "FaultInjection" && -z "${ORD_FAULT_BIN:-}" ]]; then
-            fault_target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
-            if [[ -n "$active_units_file" ]]; then
-                record_cargo_json_units "cargo build (ord-fault)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-cli --bin ord-fault --features fault-injection
-            else
-                step "cargo build (ord-fault)" cargo build --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection
-            fi
-            export ORD_FAULT_BIN="${fault_target_dir%/}/debug/ord-fault"
+            if [[ -n "$active_units_file" ]]; then record_cargo_json_units "cargo build (ord-fault)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-cli --bin ord-fault --features fault-injection
+            else step "cargo build (ord-fault)" cargo build --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection; fi
+            fault_target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"; export ORD_FAULT_BIN="${fault_target_dir%/}/debug/ord-fault"
         fi
         step "feature qualification lane ($ci_lane)" run_qualification_adapter --lane "$ci_lane" --write-evidence "$target_evidence_dir"
         if [[ -n "$active_units_file" ]]; then
@@ -1390,9 +1383,9 @@ if (( ${#worker_tests[@]} )); then
 
     worker_fg_rc=0
     if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
-        step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+        step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
     else
-        step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+        step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
     fi
 
     if [[ "$worker_fg_rc" -eq 0 ]]; then
@@ -1529,16 +1522,11 @@ local_static_jobs="$(bg_job_limit)"
 local_static_pid=$!
 
 local_fg_rc=0
-step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
-# The default pass above already lints every workspace target (including
-# pqvcs-hosted-client). Scope secondary feature passes to feature-affected
-# targets: pqvcs-cli-wc/pqvcs-cli-git/pqvcs-cli-fault-tests's additive
-# fault-injection feature (lib hooks and fault_integration), and the three
-# mldsa-context-gated interim-backend crates (pqvcs-kernel, pqvcs-sign,
-# pqvcs-keystore). The CLI crates have no mldsa-context cfg gates (enforced by
-# scripts/check-cli-mldsa-cfg.py) and remain built and tested under
-# --no-default-features via `interim` below. Extend these target lists if new
-# fault-injection or mldsa-context-gated targets are added.
+step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
+# Default pass above lints every workspace target. Scope secondary passes to:
+# pqvcs-cli-wc/pqvcs-cli-git/pqvcs-cli-fault-tests (fault-injection) and
+# pqvcs-kernel/pqvcs-sign/pqvcs-keystore (--no-default-features; CLI crates have
+# no mldsa-context cfg gates per scripts/check-cli-mldsa-cfg.py and run via `interim`).
 if [[ "$local_fg_rc" -eq 0 ]]; then
     step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?
 fi
@@ -1643,8 +1631,7 @@ else
     step_tests "cargo test" cargo test --locked --workspace ${feature_args[@]+"${feature_args[@]}"}
     step_tests "cargo test (no default features, backend_ tests)" cargo test --locked "${interim[@]}" --lib --test integration --test backend_integration backend_
     if [[ -z "${ORD_FAULT_BIN:-}" ]]; then
-        step "cargo build (ord-fault)" cargo build --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection
-        export ORD_FAULT_BIN="${target_dir%/}/debug/ord-fault"
+        step "cargo build (ord-fault)" cargo build --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection; export ORD_FAULT_BIN="${target_dir%/}/debug/ord-fault"
     fi
     step_tests "cargo test (checkout, bridge and export fault injection)" cargo test --locked -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env
 fi
@@ -1664,10 +1651,7 @@ bg_pool_launch "$local_tail_jobs" "$local_tmp/artifact_schemas" "$python" -m uni
 bg_pool_launch "$local_tail_jobs" "$local_tmp/experiment2" bash scripts/experiment-2/selftest.sh
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m8_binary" run_m8_binary_conformance_suite
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m8_static" run_m8_static_conformance_suites
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m4" "$python" -m unittest discover -s docs/m4 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m5" "$python" -m unittest discover -s docs/m5 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
+for suite in m4 m5 m6 m7; do bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_$suite" "$python" -m unittest discover -s "docs/$suite" -p 'test_*.py'; done
 bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
 bg_pool_launch "$local_tail_jobs" "$local_tmp/wire_m4" "$python" docs/m4/gen_wire_table.py --check
 bg_pool_launch "$local_tail_jobs" "$local_tmp/wire_m7" "$python" docs/m7/gen_wire_table.py --check
@@ -1681,10 +1665,9 @@ bg_pool_wait_all
 local_tail_rc=0
 flush_bg_step "M4 wire table check" "$local_tmp/wire_m4" || local_tail_rc=$?
 flush_bg_step "M7 wire table check" "$local_tmp/wire_m7" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m4)" "$local_tmp/conformance_m4" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m5)" "$local_tmp/conformance_m5" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m6)" "$local_tmp/conformance_m6" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m7)" "$local_tmp/conformance_m7" || local_tail_rc=$?
+for suite in m4 m5 m6 m7; do
+    flush_bg_step "conformance suites (docs/$suite)" "$local_tmp/conformance_$suite" || local_tail_rc=$?
+done
 flush_bg_step "conformance suites (docs/m8 static)" "$local_tmp/conformance_m8_static" || local_tail_rc=$?
 flush_bg_step "conformance suites (docs/m8 binary)" "$local_tmp/conformance_m8_binary" || local_tail_rc=$?
 flush_bg_step "CLI user-guide documentation coverage" "$local_tmp/cli_docs" || local_tail_rc=$?

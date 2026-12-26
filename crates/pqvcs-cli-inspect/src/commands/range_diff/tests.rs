@@ -35,6 +35,47 @@ fn normalize_revision_patch_strips_line_numbers_from_hunk_headers() {
 }
 
 #[test]
+fn normalize_revision_patch_preserves_raw_crlf_and_backslashes() {
+    let base = FileDiff {
+        path: b"win.txt".to_vec(),
+        old_path: None,
+        similarity: None,
+        change: crate::commands::diff::DiffChangeKind::Modified,
+        before_kind: None,
+        after_kind: None,
+        binary: false,
+        insertions: Some(1),
+        deletions: Some(1),
+        patch: Some(
+            "diff --ord a/win.txt b/win.txt\n--- a/win.txt\n+++ b/win.txt\n@@ -1,2 +1,2 @@\n ctx\\dir\r\n-old\\val\r\n+new\\val\r\n"
+                .to_owned(),
+        ),
+    };
+    let shifted = FileDiff {
+        patch: Some(
+            "diff --ord a/win.txt b/win.txt\n--- a/win.txt\n+++ b/win.txt\n@@ -10,2 +10,2 @@\n ctx\\dir\r\n-old\\val\r\n+new\\val\r\n"
+                .to_owned(),
+        ),
+        ..base.clone()
+    };
+    let lf_only = FileDiff {
+        patch: Some(
+            "diff --ord a/win.txt b/win.txt\n--- a/win.txt\n+++ b/win.txt\n@@ -1,2 +1,2 @@\n ctx\\dir\n-old\\val\n+new\\val\n"
+                .to_owned(),
+        ),
+        ..base.clone()
+    };
+
+    let norm_base = normalize_revision_patch(&[base]);
+    let norm_shifted = normalize_revision_patch(&[shifted]);
+    let norm_lf = normalize_revision_patch(&[lf_only]);
+
+    assert_eq!(norm_base, norm_shifted);
+    assert!(norm_base.contains(" ctx\\dir\r\n"), "{norm_base:?}");
+    assert_ne!(norm_base, norm_lf);
+}
+
+#[test]
 fn pair_revisions_prefers_change_id_then_similarity_fallback() {
     let c1 = cid(1);
     let c2 = cid(2);

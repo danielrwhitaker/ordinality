@@ -1743,7 +1743,7 @@ try {
         $ciStaticClippyFault = ($ScopeFault -ne "false")
         $ciStaticClippyNoDefault = ($ScopeNoDefault -ne "false")
 
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings }
         if ($ciStaticClippyFault) {
             Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings }
         } else {
@@ -1975,10 +1975,10 @@ try {
         $workerClippyExit = 0
         if ($workerScoped -and $workerClippyPkgArgs.Count -gt 0) {
             $clippyPkgArray = $workerClippyPkgArgs.ToArray()
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
         } else {
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
         }
 
@@ -2275,22 +2275,15 @@ try {
 
     $localClippyExit = 0
     if (Test-StepEnabled "ClippyDefault") {
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
-    # The default pass above already lints every workspace target (including
-    # pqvcs-hosted-client). Secondary feature passes only lint targets affected
-    # by each feature configuration:
-    # - fault-injection: additive optional feature on pqvcs-cli-wc,
-    #   pqvcs-cli-git, and pqvcs-cli-fault-tests (lib hooks and
-    #   fault_integration).
-    # - --no-default-features: the three mldsa-context-gated crates
-    #   (pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and
-    #   their integration tests. The four CLI crates have no mldsa-context cfg
-    #   gates (enforced by scripts/check-cli-mldsa-cfg.py) and remain built and
-    #   tested with --no-default-features in NoDefaultTests.
-    # Extend these target lists if new fault-injection or mldsa-context-gated
-    # binaries, crates, or integration tests are added.
+    # Default pass above lints every workspace target (including pqvcs-hosted-client).
+    # Secondary passes lint only feature-affected targets:
+    # - fault-injection: pqvcs-cli-wc, pqvcs-cli-git, pqvcs-cli-fault-tests (lib hooks + fault_integration).
+    # - --no-default-features: mldsa-context-gated crates (pqvcs-kernel, pqvcs-sign, pqvcs-keystore),
+    #   pqvcs-sign bin, and integration tests; CLI crates have no mldsa-context cfg gates
+    #   (scripts/check-cli-mldsa-cfg.py) and remain tested in NoDefaultTests.
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyFaultHostedClient")) {
         Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
@@ -2622,35 +2615,19 @@ try {
                 try {
                     $env:ORD_TEST_WORKERS = $faultTestWorkers
                     Step-TestRun "cargo nextest run (archive, checkout, bridge and export fault injection)$nextestShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --workspace-remap $workspaceRoot --profile ci-fault @faultPartitionArgs -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)' }
-                } finally {
-                    if ($hadOrdTestWorkers) {
-                        $env:ORD_TEST_WORKERS = $originalOrdTestWorkers
-                    } else {
-                        Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue
-                    }
-                }
+                } finally { if ($hadOrdTestWorkers) { $env:ORD_TEST_WORKERS = $originalOrdTestWorkers } else { Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue } }
             } else {
-                $hadOrdFaultBin = Test-Path Env:ORD_FAULT_BIN
-                $originalOrdFaultBin = $env:ORD_FAULT_BIN
+                $hadOrdFaultBin = Test-Path Env:ORD_FAULT_BIN; $originalOrdFaultBin = $env:ORD_FAULT_BIN
                 try {
                     if ([string]::IsNullOrWhiteSpace($env:ORD_FAULT_BIN)) {
                         Step "cargo build (ord-fault)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection }
-                        $faultTargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location).Path "target" }
-                        $env:ORD_FAULT_BIN = Join-Path $faultTargetRoot "debug\ord-fault.exe"
+                        $env:ORD_FAULT_BIN = Join-Path (if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location).Path "target" }) "debug\ord-fault.exe"
                     }
                     $env:ORD_TEST_WORKERS = $faultTestWorkers
                     Step-TestRun "cargo nextest run (checkout, bridge and export fault injection)$nextestShardSuffix" { cargo nextest run --locked --profile ci-fault @cargoWrapperArgs @faultPartitionArgs -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)' }
                 } finally {
-                    if ($hadOrdTestWorkers) {
-                        $env:ORD_TEST_WORKERS = $originalOrdTestWorkers
-                    } else {
-                        Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue
-                    }
-                    if ($hadOrdFaultBin) {
-                        $env:ORD_FAULT_BIN = $originalOrdFaultBin
-                    } else {
-                        Remove-Item Env:ORD_FAULT_BIN -ErrorAction SilentlyContinue
-                    }
+                    if ($hadOrdTestWorkers) { $env:ORD_TEST_WORKERS = $originalOrdTestWorkers } else { Remove-Item Env:ORD_TEST_WORKERS -ErrorAction SilentlyContinue }
+                    if ($hadOrdFaultBin) { $env:ORD_FAULT_BIN = $originalOrdFaultBin } else { Remove-Item Env:ORD_FAULT_BIN -ErrorAction SilentlyContinue }
                 }
                 if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
                     Record-CargoJsonUnits "record active Cargo units (fault injection)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration }
@@ -2913,20 +2890,12 @@ try {
         } else {
             Step-TestRun "cargo test (no default features, backend_ tests)" { cargo test @cargoWrapperArgs --locked @interim --lib --test integration --test backend_integration backend_ }
             Step "cargo build (ord-fault)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection }
-            $faultTargetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location).Path "target" }
-            $hadOrdFaultBin = Test-Path Env:ORD_FAULT_BIN
-            $originalOrdFaultBin = $env:ORD_FAULT_BIN
+            $hadOrdFaultBin = Test-Path Env:ORD_FAULT_BIN; $originalOrdFaultBin = $env:ORD_FAULT_BIN
             try {
-                if ([string]::IsNullOrWhiteSpace($env:ORD_FAULT_BIN)) {
-                    $env:ORD_FAULT_BIN = Join-Path $faultTargetRoot "debug\ord-fault.exe"
-                }
+                if ([string]::IsNullOrWhiteSpace($env:ORD_FAULT_BIN)) { $env:ORD_FAULT_BIN = Join-Path (if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location).Path "target" }) "debug\ord-fault.exe" }
                 Step-TestRun "cargo test (checkout, bridge and export fault injection)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env }
             } finally {
-                if ($hadOrdFaultBin) {
-                    $env:ORD_FAULT_BIN = $originalOrdFaultBin
-                } else {
-                    Remove-Item Env:ORD_FAULT_BIN -ErrorAction SilentlyContinue
-                }
+                if ($hadOrdFaultBin) { $env:ORD_FAULT_BIN = $originalOrdFaultBin } else { Remove-Item Env:ORD_FAULT_BIN -ErrorAction SilentlyContinue }
             }
         }
     }
