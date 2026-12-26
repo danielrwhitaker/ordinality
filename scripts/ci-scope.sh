@@ -231,19 +231,9 @@ classify_paths() {
                     macos_rust=true
                     path_rust=true
                     ;;
-                docs/m8/test_qualification_cases.py|docs/m7/protected_journey_evidence.py|scripts/m8-check.py|scripts/m8_replay.py)
-                    binary_replay=true
-                    ;;
-                docs/onramp/format.md)
-                    linux_rust=true
-                    path_rust=true
-                    ;;
-                artifacts/*/*.schema.json)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
-                    ;;
+                docs/m8/test_qualification_cases.py|docs/m7/protected_journey_evidence.py|scripts/m8-check.py|scripts/m8_replay.py) binary_replay=true ;;
+                docs/onramp/format.md) linux_rust=true; path_rust=true ;;
+                artifacts/*/*.schema.json) linux_rust=true; windows_rust=true; macos_rust=true; path_rust=true ;;
                 scripts/onramp-action-test.sh)
                     linux_rust=true
                     macos_rust=true
@@ -263,9 +253,7 @@ classify_paths() {
                     windows_rust=true
                     path_rust=true
                     ;;
-                sidecars/sentry-telemetry/*)
-                    sentry_sidecar=true
-                    ;;
+                sidecars/sentry-telemetry/*) sentry_sidecar=true ;;
                 scripts/check_fmt.py|scripts/test_check_fmt.py|scripts/naming-guard.py|scripts/naming-guard-baseline.json|scripts/check-no-path-attrs.py|scripts/check-wildcard-reexports.py|scripts/test_check_wildcard_reexports.py|scripts/check-python-imports.py|scripts/test_check_python_imports.py|scripts/check-cli-mldsa-cfg.py|scripts/check-file-size-ratchet.py|scripts/file-size-ratchet-baseline.json|scripts/check-visibility-ratchet.py|scripts/visibility-ratchet-baseline.json|scripts/check-cli-docs-coverage.py|scripts/prune-target-cache.py|scripts/prune_target_cache_units.py|scripts/test_artifact_schemas.py|scripts/test_artifact_schemas_batch.py|scripts/validate_artifact_schemas.py|scripts/test_doc_honesty.py) ;;
                 .github/workflows/*|.github/dependabot.yml|.github/hooks/*|.github/codeql/*|.github/ISSUE_TEMPLATE/*|.github/badges/*|.githooks/*|.gitleaks.toml|docs/*|*.md|.kiro/*|.agents/*|.claude/*|.codex/*|.cursor/*|.factory/*|.opencode/*|.pi/*|.entire/*|infra/pulumi/*|deploy/appliance/*|packaging/homebrew/*|pyproject.toml|Dockerfile|.dockerignore|.devcontainer/*|scripts/automation/*|scripts/ci-runner/*|scripts/m8-lab/*|LICENSE*|NOTICE|.gitignore|.ignore|.spannercgignore|.mergify.yml|\
                 scripts/__init__.py|scripts/ci-scope.sh|scripts/ci-scope-graph.py|scripts/guard_git.py|scripts/privacy-guard.py|scripts/check-action-pins.py|scripts/diff-pe-summary.py|scripts/fetch-release-binary.sh|scripts/install-hooks.*|scripts/install-ord.sh|scripts/install-ord.ps1|scripts/prune-gha-target-caches.py|scripts/render-homebrew-formula.py|scripts/stitch_loop_sync.py|scripts/test_preview_release.py|scripts/test_release_distribution.py|scripts/update-windows-shard-weights.py|\
@@ -304,9 +292,7 @@ classify_paths() {
                 ;;
         esac
         case "$path" in
-            infra/pulumi/*|.github/workflows/check.yml)
-                pulumi=true
-                ;;
+            infra/pulumi/*|.github/workflows/check.yml) pulumi=true ;;
         esac
 
         local crate_name=""
@@ -314,12 +300,8 @@ classify_paths() {
             crate_name="${BASH_REMATCH[1]}"
         else
             case "$path" in
-                docs/onramp/format.md)
-                    crate_name="pqvcs-sign"
-                    ;;
-                artifacts/*/*.schema.json)
-                    crate_name="pqvcs-evidence-gate-adapter"
-                    ;;
+                docs/onramp/format.md) crate_name="pqvcs-sign" ;;
+                artifacts/*/*.schema.json) crate_name="pqvcs-evidence-gate-adapter" ;;
             esac
         fi
         if [[ -n "$crate_name" ]]; then
