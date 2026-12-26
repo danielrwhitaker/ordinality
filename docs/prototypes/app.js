@@ -1119,14 +1119,23 @@
     document.getElementById('bridge-diff-meta').textContent =
       'ord diff \u00b7 ' + selected.changeId;
 
+    var activeTabId = null;
     var tabsEl = document.getElementById('bridge-diff-tabs');
     preserveFocus(tabsEl, function () {
       tabsEl.innerHTML = selected.files
-        .map(function (f) {
-          var isSelected = activeFile && f.path === activeFile.path;
+        .map(function (f, idx) {
+          var isSelected = Boolean(activeFile && f.path === activeFile.path);
+          var tabId = 'bridge-diff-tab-' + idx;
+          if (isSelected) {
+            activeTabId = tabId;
+          }
           return (
-            '<button type="button" class="bridge-diff-tab" role="tab" aria-selected="' +
+            '<button type="button" class="bridge-diff-tab" id="' +
+            tabId +
+            '" role="tab" aria-selected="' +
             String(isSelected) +
+            '" aria-controls="bridge-diff-body" tabindex="' +
+            (isSelected ? '0' : '-1') +
             '" data-diff-file-path="' +
             escapeHtml(f.path) +
             '">' +
@@ -1144,19 +1153,39 @@
         })
         .join('');
 
-      tabsEl.querySelectorAll('[data-diff-file-path]').forEach(function (tab) {
-        tab.addEventListener('click', function () {
-          state.selectedBridgeFilePath = tab.getAttribute('data-diff-file-path');
-          appendCliLog(
-            '$ ord diff',
-            'Showing unified diff for ' +
-              state.selectedBridgeFilePath +
-              ' in ' +
-              selected.changeId
-          );
-          renderGitBridge();
+      function selectDiffFile(filePath) {
+        if (!filePath) return;
+        state.selectedBridgeFilePath = filePath;
+        appendCliLog(
+          '$ ord diff',
+          'Showing unified diff for ' +
+            state.selectedBridgeFilePath +
+            ' in ' +
+            selected.changeId
+        );
+        renderGitBridge();
+      }
+
+      if (
+        window.OrdKeyboardWidgets &&
+        typeof window.OrdKeyboardWidgets.bindTablist === 'function'
+      ) {
+        window.OrdKeyboardWidgets.bindTablist(tabsEl, {
+          activeId: activeFile ? activeFile.path : null,
+          getTabId: function (tab) {
+            return tab.getAttribute('data-diff-file-path');
+          },
+          onSelect: function (filePath) {
+            selectDiffFile(filePath);
+          },
         });
-      });
+      } else {
+        tabsEl.querySelectorAll('[data-diff-file-path]').forEach(function (tab) {
+          tab.addEventListener('click', function () {
+            selectDiffFile(tab.getAttribute('data-diff-file-path'));
+          });
+        });
+      }
     });
 
     var driftCount = state.data.repo.uncommittedDrift;
@@ -1195,6 +1224,13 @@
 
     var diffBody = document.getElementById('bridge-diff-body');
     diffBody.setAttribute('data-focus-side', state.selectedTreeSide);
+    if (activeTabId) {
+      diffBody.setAttribute('aria-labelledby', activeTabId);
+      diffBody.removeAttribute('aria-label');
+    } else {
+      diffBody.removeAttribute('aria-labelledby');
+      diffBody.setAttribute('aria-label', 'Unified tree diff');
+    }
     var hunksToRender = activeFile && activeFile.hunks ? activeFile.hunks.slice() : [];
     if (driftedFile && driftedFile.hunk) {
       hunksToRender.push(driftedFile.hunk);
