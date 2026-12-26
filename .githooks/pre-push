@@ -436,31 +436,117 @@ if [ "$saw_line" = "false" ]; then
     privacy_fail_open=true
 fi
 
-run_privacy_guard() {
+export PYTHONDONTWRITEBYTECODE=1
+
+pre_push_tmp=""
+pre_push_bg_pids=""
+deps_metadata_json=""
+worker_changed_files_file=""
+
+cleanup_pre_push_tmp() {
+    for _pid in $pre_push_bg_pids; do
+        kill "$_pid" 2>/dev/null || true
+        wait "$_pid" 2>/dev/null || true
+    done
+    pre_push_bg_pids=""
+    if [ -n "${pre_push_tmp:-}" ] && [ -d "$pre_push_tmp" ]; then
+        if command -v rm >/dev/null 2>&1; then
+            rm -rf "$pre_push_tmp"
+        elif [ -n "${python_bin:-}" ]; then
+            "$python_bin" -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$pre_push_tmp" 2>/dev/null || true
+        fi
+    fi
+    if [ -n "${deps_metadata_json:-}" ]; then
+        if [ -n "${python_bin:-}" ]; then
+            "$python_bin" -c 'import os, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p)' "$deps_metadata_json" 2>/dev/null || rm -f "$deps_metadata_json" 2>/dev/null || true
+        else
+            rm -f "$deps_metadata_json" 2>/dev/null || true
+        fi
+        deps_metadata_json=""
+    fi
+    if [ -n "${worker_changed_files_file:-}" ]; then
+        rm -f "$worker_changed_files_file" 2>/dev/null || true
+        worker_changed_files_file=""
+    fi
+}
+
+trap cleanup_pre_push_tmp EXIT
+trap 'cleanup_pre_push_tmp; trap - INT; kill -INT $$' INT
+trap 'cleanup_pre_push_tmp; trap - TERM; kill -TERM $$' TERM
+
+ensure_pre_push_tmp() {
+    if [ -z "$pre_push_tmp" ]; then
+        if command -v mktemp >/dev/null 2>&1; then
+            _tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+            _tmp_base="${_tmp_base%/}"
+            pre_push_tmp="$(mktemp -d "${_tmp_base}/ord-pre-push-XXXXXX")"
+        else
+            pre_push_tmp="$("$python_bin" -c 'import tempfile; print(tempfile.mkdtemp(prefix="ord-pre-push-"))')"
+        fi
+    fi
+}
+
+run_bg_step() {
+    _prefix="$1"
+    shift
+    _rc=0
+    "$@" >"${_prefix}.out" 2>"${_prefix}.err" || _rc=$?
+    printf '%s\n' "$_rc" >"${_prefix}.rc"
+    return "$_rc"
+}
+
+flush_bg_step() {
+    _name="$1"
+    _prefix="$2"
+    _wait_rc="$3"
+    printf '==> [pre-push] %s\n' "$_name"
+    if [ -s "${_prefix}.out" ]; then
+        cat "${_prefix}.out"
+    fi
+    if [ -s "${_prefix}.err" ]; then
+        cat "${_prefix}.err" >&2
+    fi
+    _rc="$_wait_rc"
+    if [ -f "${_prefix}.rc" ]; then
+        _file_rc=""
+        IFS= read -r _file_rc < "${_prefix}.rc" || true
+        case "$_file_rc" in
+            ''|*[!0-9]*) ;;
+            *) _rc="$_file_rc" ;;
+        esac
+    fi
+    if [ "$_rc" -ne 0 ]; then
+        printf 'FAILED [pre-push]: %s\n' "$_name" >&2
+        return "$_rc"
+    fi
+    return 0
+}
+
+run_privacy_guard_cmd() {
     if [ "$privacy_fail_open" = "true" ] || [ -z "$privacy_ranges" ]; then
-        step "privacy and hygiene guard" without_hook_git_environment "$python_bin" scripts/privacy-guard.py
+        without_hook_git_environment "$python_bin" scripts/privacy-guard.py
         return
     fi
     set -- --diff-only
     for rev_range in $privacy_ranges; do
         set -- "$@" --rev-range "$rev_range"
     done
-    step "privacy and hygiene guard" without_hook_git_environment "$python_bin" scripts/privacy-guard.py "$@"
+    without_hook_git_environment "$python_bin" scripts/privacy-guard.py "$@"
 }
 
-run_naming_guard() {
+run_naming_guard_cmd() {
     if [ "$privacy_fail_open" = "true" ] \
         || [ -z "$privacy_ranges" ] \
         || [ "${ORD_FULL_PREPUSH:-0}" = "1" ] \
         || [ "$naming_full" = "true" ]; then
-        step "naming hygiene guard" without_hook_git_environment "$python_bin" scripts/naming-guard.py --strict-baseline
+        without_hook_git_environment "$python_bin" scripts/naming-guard.py --strict-baseline
         return
     fi
     set --
     for rev_range in $privacy_ranges; do
         set -- "$@" --rev-range "$rev_range"
     done
-    step "naming hygiene guard" without_hook_git_environment "$python_bin" scripts/naming-guard.py "$@"
+    without_hook_git_environment "$python_bin" scripts/naming-guard.py "$@"
 }
 
 if [ "$has_new_commits" = "true" ] || [ "$privacy_fail_open" = "true" ]; then
@@ -468,8 +554,29 @@ if [ "$has_new_commits" = "true" ] || [ "$privacy_fail_open" = "true" ]; then
         printf 'FAILED [pre-push]: Python (python3 or python) is required for privacy, action-pin, automation, and isolated full checks but was not found on PATH.\n' >&2
         exit 1
     fi
-    run_privacy_guard
-    run_naming_guard
+    ensure_pre_push_tmp
+    run_bg_step "$pre_push_tmp/privacy" run_privacy_guard_cmd &
+    pid_privacy=$!
+    run_bg_step "$pre_push_tmp/naming" run_naming_guard_cmd &
+    pid_naming=$!
+    pre_push_bg_pids="$pid_privacy $pid_naming"
+
+    rc_privacy=0
+    wait "$pid_privacy" || rc_privacy=$?
+    rc_naming=0
+    wait "$pid_naming" || rc_naming=$?
+    pre_push_bg_pids=""
+
+    hygiene_rc=0
+    flush_bg_step "privacy and hygiene guard" "$pre_push_tmp/privacy" "$rc_privacy" || hygiene_rc=$?
+    naming_flush_rc=0
+    flush_bg_step "naming hygiene guard" "$pre_push_tmp/naming" "$rc_naming" || naming_flush_rc=$?
+    if [ "$hygiene_rc" -eq 0 ] && [ "$naming_flush_rc" -ne 0 ]; then
+        hygiene_rc="$naming_flush_rc"
+    fi
+    if [ "$hygiene_rc" -ne 0 ]; then
+        exit "$hygiene_rc"
+    fi
 elif [ "$has_non_delete_push" = "true" ]; then
     printf '==> [pre-push] no new commits or file changes in pushed refs; skipping checks\n'
     exit 0
@@ -487,32 +594,164 @@ if [ -z "${python_bin:-}" ]; then
     fi
 fi
 
-if [ "$needs_docs_static" = "true" ]; then
-    step "documentation honesty check" without_hook_git_environment "$python_bin" -m unittest discover -s scripts -p 'test_doc_honesty.py'
-    step "CLI user-guide documentation coverage" without_hook_git_environment "$python_bin" scripts/check-cli-docs-coverage.py
-    step "prototype suite audit" without_hook_git_environment "$python_bin" docs/prototypes/prototype_audit.py
-fi
-
-if [ "$needs_action_pins" = "true" ] || [ "$needs_automation" = "true" ] || [ "$needs_m8_lab" = "true" ]; then
+if [ "$needs_docs_static" = "true" ] || [ "$needs_action_pins" = "true" ] || [ "$needs_automation" = "true" ] || [ "$needs_m8_lab" = "true" ]; then
+    py_guard_count=0
+    if [ "$needs_docs_static" = "true" ]; then
+        py_guard_count=$((py_guard_count + 3))
+    fi
     if [ "$needs_action_pins" = "true" ]; then
-        step "GitHub Actions SHA pinning" without_hook_git_environment "$python_bin" scripts/check-action-pins.py
+        py_guard_count=$((py_guard_count + 1))
     fi
     if [ "$needs_automation" = "true" ]; then
-        if [ -f scripts/automation/run_tests.py ]; then
-            if [ "$privacy_fail_open" = "false" ] \
-                && [ "$rust_fail_open" = "false" ] \
-                && [ "${ORD_FULL_PREPUSH:-0}" != "1" ] \
-                && [ -n "$pushed_changed_files" ]; then
-                step "automation unit tests" run_automation_tests_for_pushed_paths
-            else
-                step "automation unit tests" without_hook_git_environment "$python_bin" scripts/automation/run_tests.py
-            fi
-        else
-            step "automation unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/automation
-        fi
+        py_guard_count=$((py_guard_count + 1))
     fi
     if [ "$needs_m8_lab" = "true" ]; then
-        step "M8 lab unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
+        py_guard_count=$((py_guard_count + 1))
+    fi
+
+    if [ "$py_guard_count" -gt 1 ]; then
+        ensure_pre_push_tmp
+        pid_doc_honesty=""
+        pid_cli_docs=""
+        pid_prototype_audit=""
+        pid_action_pins=""
+        pid_automation=""
+        pid_m8_lab=""
+        pre_push_bg_pids=""
+
+        if [ "$needs_docs_static" = "true" ]; then
+            run_bg_step "$pre_push_tmp/doc_honesty" without_hook_git_environment "$python_bin" -m unittest discover -s scripts -p 'test_doc_honesty.py' &
+            pid_doc_honesty=$!
+            pre_push_bg_pids="$pre_push_bg_pids $pid_doc_honesty"
+
+            run_bg_step "$pre_push_tmp/cli_docs" without_hook_git_environment "$python_bin" scripts/check-cli-docs-coverage.py &
+            pid_cli_docs=$!
+            pre_push_bg_pids="$pre_push_bg_pids $pid_cli_docs"
+
+            run_bg_step "$pre_push_tmp/prototype_audit" without_hook_git_environment "$python_bin" docs/prototypes/prototype_audit.py &
+            pid_prototype_audit=$!
+            pre_push_bg_pids="$pre_push_bg_pids $pid_prototype_audit"
+        fi
+        if [ "$needs_action_pins" = "true" ]; then
+            run_bg_step "$pre_push_tmp/action_pins" without_hook_git_environment "$python_bin" scripts/check-action-pins.py &
+            pid_action_pins=$!
+            pre_push_bg_pids="$pre_push_bg_pids $pid_action_pins"
+        fi
+        if [ "$needs_automation" = "true" ]; then
+            if [ -f scripts/automation/run_tests.py ]; then
+                if [ "$privacy_fail_open" = "false" ] \
+                    && [ "$rust_fail_open" = "false" ] \
+                    && [ "${ORD_FULL_PREPUSH:-0}" != "1" ] \
+                    && [ -n "$pushed_changed_files" ]; then
+                    run_bg_step "$pre_push_tmp/automation" run_automation_tests_for_pushed_paths &
+                else
+                    run_bg_step "$pre_push_tmp/automation" without_hook_git_environment "$python_bin" scripts/automation/run_tests.py &
+                fi
+            else
+                run_bg_step "$pre_push_tmp/automation" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/automation &
+            fi
+            pid_automation=$!
+            pre_push_bg_pids="$pre_push_bg_pids $pid_automation"
+        fi
+        if [ "$needs_m8_lab" = "true" ]; then
+            run_bg_step "$pre_push_tmp/m8_lab" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8-lab -p 'test_*.py' &
+            pid_m8_lab=$!
+            pre_push_bg_pids="$pre_push_bg_pids $pid_m8_lab"
+        fi
+
+        rc_doc_honesty=0
+        if [ -n "$pid_doc_honesty" ]; then
+            wait "$pid_doc_honesty" || rc_doc_honesty=$?
+        fi
+        rc_cli_docs=0
+        if [ -n "$pid_cli_docs" ]; then
+            wait "$pid_cli_docs" || rc_cli_docs=$?
+        fi
+        rc_prototype_audit=0
+        if [ -n "$pid_prototype_audit" ]; then
+            wait "$pid_prototype_audit" || rc_prototype_audit=$?
+        fi
+        rc_action_pins=0
+        if [ -n "$pid_action_pins" ]; then
+            wait "$pid_action_pins" || rc_action_pins=$?
+        fi
+        rc_automation=0
+        if [ -n "$pid_automation" ]; then
+            wait "$pid_automation" || rc_automation=$?
+        fi
+        rc_m8_lab=0
+        if [ -n "$pid_m8_lab" ]; then
+            wait "$pid_m8_lab" || rc_m8_lab=$?
+        fi
+        pre_push_bg_pids=""
+
+        py_batch_rc=0
+        if [ -n "$pid_doc_honesty" ]; then
+            _step_rc=0
+            flush_bg_step "documentation honesty check" "$pre_push_tmp/doc_honesty" "$rc_doc_honesty" || _step_rc=$?
+            if [ "$py_batch_rc" -eq 0 ] && [ "$_step_rc" -ne 0 ]; then
+                py_batch_rc="$_step_rc"
+            fi
+        fi
+        if [ -n "$pid_cli_docs" ]; then
+            _step_rc=0
+            flush_bg_step "CLI user-guide documentation coverage" "$pre_push_tmp/cli_docs" "$rc_cli_docs" || _step_rc=$?
+            if [ "$py_batch_rc" -eq 0 ] && [ "$_step_rc" -ne 0 ]; then
+                py_batch_rc="$_step_rc"
+            fi
+        fi
+        if [ -n "$pid_prototype_audit" ]; then
+            _step_rc=0
+            flush_bg_step "prototype suite audit" "$pre_push_tmp/prototype_audit" "$rc_prototype_audit" || _step_rc=$?
+            if [ "$py_batch_rc" -eq 0 ] && [ "$_step_rc" -ne 0 ]; then
+                py_batch_rc="$_step_rc"
+            fi
+        fi
+        if [ -n "$pid_action_pins" ]; then
+            _step_rc=0
+            flush_bg_step "GitHub Actions SHA pinning" "$pre_push_tmp/action_pins" "$rc_action_pins" || _step_rc=$?
+            if [ "$py_batch_rc" -eq 0 ] && [ "$_step_rc" -ne 0 ]; then
+                py_batch_rc="$_step_rc"
+            fi
+        fi
+        if [ -n "$pid_automation" ]; then
+            _step_rc=0
+            flush_bg_step "automation unit tests" "$pre_push_tmp/automation" "$rc_automation" || _step_rc=$?
+            if [ "$py_batch_rc" -eq 0 ] && [ "$_step_rc" -ne 0 ]; then
+                py_batch_rc="$_step_rc"
+            fi
+        fi
+        if [ -n "$pid_m8_lab" ]; then
+            _step_rc=0
+            flush_bg_step "M8 lab unit tests" "$pre_push_tmp/m8_lab" "$rc_m8_lab" || _step_rc=$?
+            if [ "$py_batch_rc" -eq 0 ] && [ "$_step_rc" -ne 0 ]; then
+                py_batch_rc="$_step_rc"
+            fi
+        fi
+        if [ "$py_batch_rc" -ne 0 ]; then
+            exit "$py_batch_rc"
+        fi
+    else
+        if [ "$needs_action_pins" = "true" ]; then
+            step "GitHub Actions SHA pinning" without_hook_git_environment "$python_bin" scripts/check-action-pins.py
+        fi
+        if [ "$needs_automation" = "true" ]; then
+            if [ -f scripts/automation/run_tests.py ]; then
+                if [ "$privacy_fail_open" = "false" ] \
+                    && [ "$rust_fail_open" = "false" ] \
+                    && [ "${ORD_FULL_PREPUSH:-0}" != "1" ] \
+                    && [ -n "$pushed_changed_files" ]; then
+                    step "automation unit tests" run_automation_tests_for_pushed_paths
+                else
+                    step "automation unit tests" without_hook_git_environment "$python_bin" scripts/automation/run_tests.py
+                fi
+            else
+                step "automation unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/automation
+            fi
+        fi
+        if [ "$needs_m8_lab" = "true" ]; then
+            step "M8 lab unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
+        fi
     fi
 fi
 
@@ -528,13 +767,6 @@ if [ "$needs_rust" = "false" ]; then
         # shellcheck source=scripts/cargo-env.sh
         . "$repo_root/scripts/cargo-env.sh"
 
-        deps_metadata_json=""
-        cleanup_deps_metadata() {
-            if [ -n "${deps_metadata_json:-}" ]; then
-                "$python_bin" -c 'import os, sys; p = sys.argv[1]; os.path.exists(p) and os.unlink(p)' "$deps_metadata_json" 2>/dev/null || rm -f "$deps_metadata_json" 2>/dev/null || true
-                deps_metadata_json=""
-            fi
-        }
         generate_deps_cargo_metadata() {
             _out_path="$1"
             if without_hook_git_environment_command "$python_bin" cargo metadata --locked --format-version 1 --all-features --offline > "$_out_path" 2>/dev/null; then
@@ -544,9 +776,6 @@ if [ "$needs_rust" = "false" ]; then
         }
 
         deps_metadata_json="$("$python_bin" -c 'import tempfile; f = tempfile.NamedTemporaryFile(prefix="ord-pre-push-metadata-", suffix=".json", delete=False); f.close(); print(f.name)' | tr -d '\r')"
-        trap cleanup_deps_metadata EXIT
-        trap 'cleanup_deps_metadata; exit 130' INT
-        trap 'cleanup_deps_metadata; exit 143' TERM
 
         step "cargo metadata (shared dependency graph)" generate_deps_cargo_metadata "$deps_metadata_json"
         step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- --metadata-path "$deps_metadata_json" .
@@ -602,14 +831,6 @@ if [ "$rust_fail_open" = "false" ] && [ -n "$changed_crates" ]; then
 else
     set -- --workspace
 fi
-
-worker_changed_files_file=""
-cleanup_worker_changed_files() {
-    if [ -n "${worker_changed_files_file:-}" ]; then
-        rm -f "$worker_changed_files_file"
-    fi
-}
-trap cleanup_worker_changed_files EXIT
 
 if [ "$rust_fail_open" = "false" ]; then
     worker_changed_paths="$(printf '%s\n' "$pushed_changed_files" | while IFS= read -r path; do

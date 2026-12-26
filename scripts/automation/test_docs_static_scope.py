@@ -297,8 +297,16 @@ class DocsStaticPrePushHookTest(unittest.TestCase):
         self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
         self.assertFalse(check_log.exists(), "docs-only push must not invoke Rust check script")
         self.assertEqual(
-            docs_log.read_text(encoding="utf-8").splitlines(),
-            ["test_doc_honesty", "cli_docs", "prototype_audit"],
+            set(docs_log.read_text(encoding="utf-8").splitlines()),
+            {"test_doc_honesty", "cli_docs", "prototype_audit"},
+        )
+        self.assertLess(
+            ok_res.stdout.index("==> [pre-push] documentation honesty check"),
+            ok_res.stdout.index("==> [pre-push] CLI user-guide documentation coverage"),
+        )
+        self.assertLess(
+            ok_res.stdout.index("==> [pre-push] CLI user-guide documentation coverage"),
+            ok_res.stdout.index("==> [pre-push] prototype suite audit"),
         )
 
         for fail_key, expected_step in (
