@@ -29,10 +29,10 @@ const ISSUER_KEY: [u8; 48] = [0x51; 48];
 const TARGET_KEY: [u8; 48] = [0x52; 48];
 const TARGET_TWO_KEY: [u8; 48] = [0x53; 48];
 
-pub(crate) type SharedStorage = crate::common::SharedStorage<SimStorageFs>;
+pub(crate) type SharedStorage = pqvcs_server_sim_test_support::SharedStorage<SimStorageFs>;
 
-pub(crate) use crate::common::encoding::deterministic_native_digest as native_digest;
-use crate::common::operations::floor_operator as operator;
+pub(crate) use pqvcs_server_sim_test_support::encoding::deterministic_native_digest as native_digest;
+use pqvcs_server_sim_test_support::operations::floor_operator as operator;
 
 fn signature(payload: &[u8]) -> Vec<u8> {
     let digest = native_digest(b"sha384", payload).expect("sha384 test digest");

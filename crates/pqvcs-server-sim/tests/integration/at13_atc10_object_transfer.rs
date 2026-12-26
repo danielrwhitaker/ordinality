@@ -1,5 +1,5 @@
-use crate::common::FoldHasher;
 use pqvcs_server_foundation::rec_codec::TypedId;
+use pqvcs_server_sim_test_support::FoldHasher;
 // Feature: m4-server-core, Property AT-13: malformed/oversized object-transfer input fails exactly at its first budget position without allocation, staging or lookup side effects.
 // Feature: m4-server-core, Property AT-C10: object transfer authorizes before lookup, conceals unauthorized/absent targets uniformly, applies tree/object/concurrency budgets, and never stages on an unsupported capability.
 
@@ -30,14 +30,14 @@ const REPO: [u8; 16] = [3; 16];
 const TARGET_LOG: [u8; 16] = [4; 16];
 const ACCOUNT: [u8; 16] = [0x11; 16];
 
-use crate::common::acl::{facts, grant};
+use pqvcs_server_sim_test_support::acl::{facts, grant};
 
 fn policy_with(rules: Vec<Rule>) -> Policy {
-    crate::common::acl::policy_with(DOMAIN, REPO, rules)
+    pqvcs_server_sim_test_support::acl::policy_with(DOMAIN, REPO, rules)
 }
 
 fn scope() -> ConcealedScope {
-    crate::common::acl::scope(DOMAIN, JOURNAL, REPO, TARGET_LOG)
+    pqvcs_server_sim_test_support::acl::scope(DOMAIN, JOURNAL, REPO, TARGET_LOG)
 }
 
 fn base_policy() -> Policy {

@@ -25,14 +25,14 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, EntryKind, Tree, View};
 use pqvcs_kernel::record::op_type;
 
-use crate::git_common::{git, init_git};
-use crate::reference::undo_model::{FileState, OpKind, UndoModel};
 use pqvcs_cli_test_support::fixture::{
     copy_dir_linking_objects, disk_files as read_disk_files, DiskSkip,
 };
+use pqvcs_cli_test_support::git::{git, init_git};
 use pqvcs_cli_test_support::git::{
     git_ok, init_default_in_process, ord_ok, save_message_in_process, undo_in_process,
 };
+use pqvcs_cli_test_support::reference::undo_model::{FileState, OpKind, UndoModel};
 use pqvcs_cli_test_support::{inspect_read_only_clean, join, load, write_work, OrdHarness, Rng};
 
 const A: &str = "a.txt";
