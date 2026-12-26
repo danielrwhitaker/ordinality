@@ -22,7 +22,7 @@ use proptest::prelude::*;
 use proptest::test_runner::RngSeed;
 use std::io::Write;
 
-use crate::git_common::{cat_file_batch, git, git_executable, isolate_git};
+use pqvcs_cli_test_support::git::{cat_file_batch, git, git_executable, isolate_git};
 use pqvcs_cli_test_support::OrdHarness;
 
 struct ScratchRepo {
