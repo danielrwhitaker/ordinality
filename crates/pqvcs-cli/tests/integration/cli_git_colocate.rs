@@ -299,7 +299,7 @@ mod tests {
             "{stdout}"
         );
         assert!(
-            stdout.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+            stdout.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
             "{stdout}"
         );
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -329,7 +329,7 @@ mod tests {
             "{stdout}"
         );
         assert!(
-            stdout.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+            stdout.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
             "{stdout}"
         );
         let stderr = String::from_utf8_lossy(&out.stderr);

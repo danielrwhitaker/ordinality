@@ -16,7 +16,21 @@ import shlex
 
 PROTOTYPE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PROTOTYPE_DIR.parent.parent
+README_MD = REPO_ROOT / "README.md"
 FIREWALL_RS = REPO_ROOT / "crates" / "pqvcs-build-firewall" / "src" / "firewall.rs"
+
+try:
+    from docs.prototypes.prototype_live_audit import (
+        audit_live_prototype_execution,
+        extract_tryit_installer_invocations,
+        extract_tryit_quickstart_sequences,
+    )
+except ModuleNotFoundError:
+    from prototype_live_audit import (  # type: ignore[import-not-found,no-redef]
+        audit_live_prototype_execution,
+        extract_tryit_installer_invocations,
+        extract_tryit_quickstart_sequences,
+    )
 CLI_RS = REPO_ROOT / "crates" / "pqvcs-cli" / "src" / "cli.rs"
 CLI_COMMANDS_DIR = REPO_ROOT / "crates" / "pqvcs-cli" / "src" / "commands"
 CLI_COMMAND_DIRS: tuple[Path, ...] = (
@@ -567,6 +581,10 @@ def extract_ord_commands_from_text(path: Path, text: str) -> list[tuple[int, str
             if not re.match(r"^ord\s+", seg):
                 continue
             seg = seg.rstrip(".,;:)").strip()
+            if seg.endswith("'") and seg.count("'") % 2 == 1:
+                seg = seg[:-1].strip()
+            if seg.endswith('"') and seg.count('"') % 2 == 1:
+                seg = seg[:-1].strip()
             parts = seg.split()
             if len(parts) < 2:
                 continue
@@ -582,10 +600,43 @@ def extract_ord_commands_from_text(path: Path, text: str) -> list[tuple[int, str
                 seen.add(key)
                 extracted.append(key)
 
+    def _unescape_js(raw: str) -> str:
+        out: list[str] = []
+        idx = 0
+        length = len(raw)
+        while idx < length:
+            ch = raw[idx]
+            if ch == "\\" and idx + 1 < length:
+                nxt = raw[idx + 1]
+                if nxt == "n":
+                    out.append("\n")
+                elif nxt == "r":
+                    out.append("\r")
+                elif nxt == "t":
+                    out.append("\t")
+                elif nxt in ("'", '"', "`", "\\"):
+                    out.append(nxt)
+                else:
+                    out.append("\\")
+                    out.append(nxt)
+                idx += 2
+            else:
+                out.append(ch)
+                idx += 1
+        return "".join(out)
+
     if ext == ".html":
-        for m in re.finditer(r'data-(?:ord-)?(?:cmd|command)\s*=\s*"([^"]+)"', text):
+        for m in re.finditer(r"""data-(?:ord-|quick-)?(?:cmd|command)\s*=\s*(["'])([^"']+)\1""", text):
             line_no = text.count("\n", 0, m.start()) + 1
-            record(line_no, m.group(1))
+            record(line_no, m.group(2))
+        for m in re.finditer(r"""\bplaceholder\s*=\s*(["'])([^"']+)\1""", text, flags=re.IGNORECASE):
+            line_no = text.count("\n", 0, m.start()) + 1
+            placeholder_val = m.group(2)
+            for frag in re.split(r"[,()]+", placeholder_val):
+                cleaned_frag = re.sub(r"^(?:e\.g\.|for\s+example:?)\s*", "", frag.strip(), flags=re.IGNORECASE)
+                cleaned_frag = re.sub(r"\.\.\.$", "", cleaned_frag).strip()
+                if re.match(r"^(?:\$\s*)?ord\s+", cleaned_frag):
+                    record(line_no, cleaned_frag)
         for m in re.finditer(r"<(code|pre)\b[^>]*>(.*?)</\1>", text, flags=re.DOTALL | re.IGNORECASE):
             base_line = text.count("\n", 0, m.start()) + 1
             inner = re.sub(r"<[^>]+>", "", m.group(2))
@@ -593,12 +644,23 @@ def extract_ord_commands_from_text(path: Path, text: str) -> list[tuple[int, str
                 stripped = line.strip()
                 if re.match(r"^(?:\$\s*)?ord\s+", stripped):
                     record(base_line + offset, stripped)
+        js_lit_re = re.compile(r"""'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`""")
         for sm in re.finditer(r"<script\b[^>]*>(.*?)</script>", text, flags=re.DOTALL | re.IGNORECASE):
             script_base = text.count("\n", 0, sm.start()) + 1
             script_body = sm.group(1)
-            for lm in re.finditer(r"""(['"`])(ord\s+[^'"`\n\\]+)\1""", script_body):
-                line_no = script_base + script_body.count("\n", 0, lm.start())
-                record(line_no, lm.group(2))
+            for lm in js_lit_re.finditer(script_body):
+                raw_lit = lm.group(1) if lm.group(1) is not None else (lm.group(2) if lm.group(2) is not None else lm.group(3))
+                if not raw_lit or "ord " not in raw_lit:
+                    continue
+                lit_line = script_base + script_body.count("\n", 0, lm.start())
+                decoded = _unescape_js(raw_lit)
+                if "<" in decoded and ">" in decoded:
+                    decoded = re.sub(r"</(?:div|p|pre|li|tr)>|<br\s*/?>", "\n", decoded, flags=re.IGNORECASE)
+                    decoded = re.sub(r"<[^>]+>", "", decoded)
+                for offset, sub_line in enumerate(decoded.splitlines()):
+                    stripped = sub_line.strip()
+                    if re.match(r"^(?:\$\s*)?ord\s+", stripped) or re.search(r"(?:&&|;)\s*ord\s+", stripped):
+                        record(lit_line + (offset if "\n" in raw_lit else 0), stripped)
 
     elif ext == ".js":
         for line_no, line in enumerate(text.splitlines(), start=1):
@@ -740,10 +802,86 @@ def validate_ord_command(
     return None
 
 
+def github_heading_slugs(markdown_text: str) -> set[str]:
+    """Generate GitHub-style heading anchor slugs from a Markdown document."""
+    slugs: set[str] = set()
+    counts: dict[str, int] = {}
+    in_fence = False
+    for line in markdown_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        match = re.match(r"^#{1,6}\s+(.+?)\s*#*\s*$", line)
+        if not match:
+            continue
+        heading = match.group(1)
+        heading = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", heading)
+        heading = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading)
+        heading = re.sub(r"`([^`]+)`", r"\1", heading)
+        heading = re.sub(r"<[^>]+>", "", heading)
+        heading = heading.strip().lower()
+        slug = re.sub(r"[^\w\s-]", "", heading, flags=re.UNICODE)
+        slug = slug.replace(" ", "-")
+        if not slug:
+            continue
+        seen_count = counts.get(slug, 0)
+        counts[slug] = seen_count + 1
+        final_slug = slug if seen_count == 0 else f"{slug}-{seen_count}"
+        slugs.add(final_slug)
+    return slugs
+
+
+_README_ANCHOR_URL_RE = re.compile(
+    r"https://github\.com/Ordinality-Labs/ordinality(?:/blob/[^#\"'\s)]+/README\.md)?#([A-Za-z0-9_.-]+)"
+)
+
+
+def audit_readme_anchors(
+    prototype_dir: Path = PROTOTYPE_DIR,
+    readme_path: Path = README_MD,
+) -> dict[str, object]:
+    """Validate GitHub README.md fragment links in prototype files against real README headings."""
+    if not readme_path.exists():
+        raise FileNotFoundError(f"README not found for anchor audit: {readme_path}")
+    valid_slugs = github_heading_slugs(readme_path.read_text(encoding="utf-8"))
+    errors: list[dict[str, object]] = []
+    checked_count = 0
+
+    for path in collect_prototype_files(prototype_dir, CLI_SCAN_EXTENSIONS):
+        rel = path.relative_to(prototype_dir).as_posix()
+        text = path.read_text(encoding="utf-8")
+        for m in _README_ANCHOR_URL_RE.finditer(text):
+            checked_count += 1
+            slug = m.group(1)
+            if slug.lower() not in valid_slugs:
+                line_no = text.count("\n", 0, m.start()) + 1
+                errors.append(
+                    {
+                        "file": rel,
+                        "line": line_no,
+                        "anchor": slug,
+                        "url": m.group(0),
+                        "error": f"dead README.md anchor `#{slug}` in `{m.group(0)}`",
+                    }
+                )
+
+    return {
+        "passed": len(errors) == 0,
+        "checked_anchor_count": checked_count,
+        "error_count": len(errors),
+        "errors": errors,
+    }
+
+
 def audit_cli_commands(
     prototype_dir: Path = PROTOTYPE_DIR,
     cli_rs: Path = CLI_RS,
     commands_dir: Path | Sequence[Path] = CLI_COMMAND_DIRS,
+    exec_ord_bin: Path | None = None,
+    repo_root: Path = REPO_ROOT,
 ) -> dict[str, object]:
     """Extract and validate all `ord` CLI invocations recursively across prototype files."""
     global_flags, commands = load_ord_cli_schema(cli_rs, commands_dir)
@@ -766,9 +904,21 @@ def audit_cli_commands(
                     }
                 )
 
-    return {
+    live_report: dict[str, object] | None = None
+    if exec_ord_bin is not None:
+        live_report = audit_live_prototype_execution(
+            exec_ord_bin,
+            prototype_dir=prototype_dir,
+            repo_root=repo_root,
+        )
+        errors.extend(live_report["errors"])  # type: ignore[arg-type]
+
+    report: dict[str, object] = {
         "passed": len(errors) == 0,
         "checked_command_count": checked_count,
         "error_count": len(errors),
         "errors": errors,
     }
+    if live_report is not None:
+        report["live_execution"] = live_report
+    return report

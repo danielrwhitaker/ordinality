@@ -177,6 +177,8 @@ class ParallelPreCommitHooksMixin:
         self.assertEqual(list(custom_tmp.glob("ord-pre-commit-*")), [])
         self.assertFalse(cargo_log.exists())
 
+
+class ParallelPrePushHooksMixin:
     def test_pre_push_concurrent_hygiene_guards_deterministic_output_and_failure_propagation(self):
         self.init_hook_repo(cargo_env_fails=True)
         bin_dir = self.make_cargo_stubs()

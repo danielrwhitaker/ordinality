@@ -27,6 +27,7 @@ README = ROOT / "README.md"
 USER_GUIDES: tuple[Path, ...] = (
     ROOT / "docs" / "m2" / "README.md",
     ROOT / "docs" / "m3" / "README.md",
+    ROOT / "docs" / "guides" / "agent-workflows.md",
     ROOT / "docs" / "guides" / "integration-and-conflicts.md",
     ROOT / "docs" / "guides" / "proofs-and-hosted.md",
 )

@@ -85,5 +85,3 @@ pub mod transport_negotiation;
 #[doc(hidden)]
 pub mod trusted_workflow;
 pub mod unpublished_work;
-
-pub use pqvcs_wire_proofs::protected_proof;

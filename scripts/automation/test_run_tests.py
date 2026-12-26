@@ -12,11 +12,10 @@ from pathlib import Path
 AUTOMATION_DIR = Path(__file__).resolve().parent
 
 try:
-    from scripts.automation import githooks_test_support, run_tests, test_githooks
+    from scripts.automation import githooks_test_support, run_tests
 except ModuleNotFoundError:
     import githooks_test_support
     import run_tests
-    import test_githooks
 
 
 class WeightedLptBatchingTest(unittest.TestCase):
@@ -27,12 +26,12 @@ class WeightedLptBatchingTest(unittest.TestCase):
             "test_fast_alpha.FastAlphaTest.test_c",
             "test_fast_alpha.FastAlphaTest.test_d",
             "test_unknown_future_module.FutureTest.test_new",
-            "test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
-            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_root_manifest",
-            "test_githooks.GitHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files",
-            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_unreadable_manifest",
-            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_empty_manifest",
-            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_absent_manifest",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_root_manifest",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_unreadable_manifest",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_empty_manifest",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_absent_manifest",
             "test_cli_docs_coverage.CliDocsCoverageTests.test_repo_passes_with_full_coverage",
             "test_cli_docs_coverage.CliDocsCoverageTests.test_a",
             "test_check_cli_mldsa_cfg.CheckCliMldsaCfgTest.test_clean_workspace_passes",
@@ -52,10 +51,12 @@ class WeightedLptBatchingTest(unittest.TestCase):
             "test_ci_scope.CiScopeTest.test_b",
             "test_ci_scope.CiScopeTest.test_c",
             "test_ci_scope.CiScopeTest.test_d",
-            "test_githooks.GitHooksTest.test_a",
-            "test_githooks.GitHooksTest.test_b",
-            "test_githooks.GitHooksTest.test_c",
-            "test_githooks.GitHooksTest.test_d",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_a",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_b",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_c",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_d",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_a",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_b",
             "test_naming_guard.NamingTest.test_a",
             "test_naming_guard.NamingTest.test_b",
             "test_naming_guard.NamingTest.test_c",
@@ -74,12 +75,12 @@ class WeightedLptBatchingTest(unittest.TestCase):
 
         # Slow methods and cargo tests are isolated as singletons at the front.
         expected_front_singletons = [
-            ["test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates"],
-            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_root_manifest"],
-            ["test_githooks.GitHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files"],
-            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_unreadable_manifest"],
-            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_empty_manifest"],
-            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_absent_manifest"],
+            ["test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates"],
+            ["test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_root_manifest"],
+            ["test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files"],
+            ["test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_unreadable_manifest"],
+            ["test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_empty_manifest"],
+            ["test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_fail_closed_on_absent_manifest"],
             ["test_cli_docs_coverage.CliDocsCoverageTests.test_repo_passes_with_full_coverage"],
             ["test_check_cli_mldsa_cfg.CheckCliMldsaCfgTest.test_clean_workspace_passes"],
             ["test_githooks_zero_diff.PrePushZeroDiffTest.test_pre_push_fast_paths_zero_diff_empty_commit_multi_ref_and_fail_open"],
@@ -129,7 +130,7 @@ class WeightedLptBatchingTest(unittest.TestCase):
 
     def test_githooks_uses_balanced_chunks_instead_of_two_test_microbatches(self) -> None:
         githooks_ids = [
-            f"test_githooks.GitHooksTest.test_case_{idx:02d}" for idx in range(44)
+            f"test_githooks_pre_commit.PreCommitHooksTest.test_case_{idx:02d}" for idx in range(44)
         ]
         batches = run_tests._build_batches(githooks_ids, workers=4)
 
@@ -156,8 +157,8 @@ class WeightedLptBatchingTest(unittest.TestCase):
 
     def test_single_worker_preserves_all_ids(self) -> None:
         test_ids = [
-            "test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
-            "test_githooks.GitHooksTest.test_fast",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_fast",
             "test_alpha.AlphaTest.test_1",
             "test_alpha.AlphaTest.test_2",
         ]
@@ -205,20 +206,20 @@ class WeightedLptBatchingTest(unittest.TestCase):
 )
 class GitHooksTemplateCacheTest(unittest.TestCase):
     def test_template_cache_reused_across_setupclass_and_remains_unmodified(self) -> None:
-        test_githooks.GitHooksTest.setUpClass()
-        first_rename = test_githooks.GitHooksTest._template_rename_repo
-        first_hook = test_githooks.GitHooksTest._template_hook_repo
+        githooks_test_support.GitHooksTestBase.setUpClass()
+        first_rename = githooks_test_support.GitHooksTestBase._template_rename_repo
+        first_hook = githooks_test_support.GitHooksTestBase._template_hook_repo
         self.assertTrue(first_rename.is_dir())
         self.assertTrue(first_hook.is_dir())
 
         # Second setUpClass in the same worker process reuses the exact same template dirs.
-        test_githooks.GitHooksTest.tearDownClass()
-        test_githooks.GitHooksTest.setUpClass()
-        self.assertEqual(test_githooks.GitHooksTest._template_rename_repo, first_rename)
-        self.assertEqual(test_githooks.GitHooksTest._template_hook_repo, first_hook)
+        githooks_test_support.GitHooksTestBase.tearDownClass()
+        githooks_test_support.GitHooksTestBase.setUpClass()
+        self.assertEqual(githooks_test_support.GitHooksTestBase._template_rename_repo, first_rename)
+        self.assertEqual(githooks_test_support.GitHooksTestBase._template_hook_repo, first_hook)
 
         # Copying into a per-test directory and mutating it never touches the template repos.
-        case = test_githooks.GitHooksTest("test_pre_commit_classifies_the_source_path_of_a_staged_rename")
+        case = githooks_test_support.GitHooksTestBase("setUp")
         case.setUp()
         try:
             case.init_rename_repo()
@@ -231,18 +232,18 @@ class GitHooksTemplateCacheTest(unittest.TestCase):
             case.doCleanups()
 
     def test_cleanup_template_cache_tolerates_missing_directory(self) -> None:
-        fixture = test_githooks._get_template_fixture()
+        fixture = githooks_test_support.get_default_template_fixture()
         tmp_dir = Path(fixture[0].name)
         self.assertTrue(tmp_dir.exists())
 
         # Simulate directory already removed before atexit cleanup runs.
         shutil.rmtree(tmp_dir)
         self.assertFalse(tmp_dir.exists())
-        test_githooks._cleanup_template_cache()
+        githooks_test_support.cleanup_template_cache()
         self.assertIsNone(githooks_test_support._TEMPLATE_CACHE)
 
         # Subsequent call re-initializes cleanly.
-        rebuilt = test_githooks._get_template_fixture()
+        rebuilt = githooks_test_support.get_default_template_fixture()
         self.assertTrue(rebuilt[1].exists())
         self.assertTrue(rebuilt[3].exists())
 
