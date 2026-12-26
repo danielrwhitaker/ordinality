@@ -3,7 +3,9 @@
 //! offline Merkle inclusion proof verification, and RFC 3161 TSA verification.
 
 use std::fs;
+#[cfg(feature = "https-transport")]
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(feature = "https-transport")]
 use std::sync::Arc;
 
 use pqvcs_kernel::artifact::SignatureFile;
@@ -13,13 +15,15 @@ use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::merkle::leaf_hash;
 use pqvcs_sign::tlog::{render_tlog_proof_json, tlog_checkpoint_payload, tlog_leaf_payload};
 
+#[cfg(feature = "https-transport")]
+use crate::backend_https_helpers::{b64_std_decode, extract_json_str, node_hash, LocalHttpsServer};
 use crate::backend_https_helpers::{
-    b64_std_decode, build_rfc3161_timestamp_resp, cert_to_pem, extract_json_str,
-    format_generalized_time, jwk_for_p256, node_hash, now_secs, self_signed_params, sign_es256_jwt,
-    write_private_key, AwsLcP256Key, LocalHttpsServer,
+    build_rfc3161_timestamp_resp, cert_to_pem, format_generalized_time, jwk_for_p256, now_secs,
+    self_signed_params, sign_es256_jwt, write_private_key, AwsLcP256Key,
 };
 use crate::common::Tool;
 
+#[cfg(feature = "https-transport")]
 #[test]
 fn oidc_online_https_discovery_caches_jwks_rotates_kid_and_enforces_offline() {
     let tool = Tool::new("oidc-https-discovery");
@@ -242,6 +246,7 @@ fn oidc_online_https_discovery_caches_jwks_rotates_kid_and_enforces_offline() {
 // 3. Transparency Log Submission, Offline Merkle Verification, & OIDC Window
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "https-transport")]
 #[test]
 fn tlog_submission_and_offline_merkle_inclusion_verification() {
     let tool = Tool::new("tlog-merkle");

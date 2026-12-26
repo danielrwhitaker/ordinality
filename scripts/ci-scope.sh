@@ -241,7 +241,7 @@ classify_paths() {
                     macos_specific=true
                     path_rust=true
                     ;;
-                docs/onramp/format.md|scripts/check.sh|scripts/cargo-env.sh|.config/linux-shard-weights.json)
+                docs/onramp/format.md|scripts/check.sh|scripts/cargo-env.sh|.config/linux-shard-weights.json|scripts/check_fmt.py|scripts/test_check_fmt.py|scripts/prune-target-cache.py|scripts/prune_target_cache_units.py)
                     linux_rust=true
                     path_rust=true
                     ;;
@@ -259,7 +259,7 @@ classify_paths() {
                 sidecars/sentry-telemetry/*)
                     sentry_sidecar=true
                     ;;
-                scripts/check_fmt.py|scripts/test_check_fmt.py|scripts/naming-guard.py|scripts/naming-guard-baseline.json|scripts/check-no-path-attrs.py|scripts/check-wildcard-reexports.py|scripts/test_check_wildcard_reexports.py|scripts/check-python-imports.py|scripts/test_check_python_imports.py|scripts/check-cli-mldsa-cfg.py|scripts/check-archive-bin-allowlist.py|scripts/check-file-size-ratchet.py|scripts/file-size-ratchet-baseline.json|scripts/check-visibility-ratchet.py|scripts/visibility-ratchet-baseline.json|scripts/check-cli-docs-coverage.py|scripts/prune-target-cache.py|scripts/prune_target_cache_units.py|scripts/test_artifact_schemas.py|scripts/test_artifact_schemas_batch.py|scripts/validate_artifact_schemas.py|scripts/test_doc_honesty.py) ;;
+                scripts/naming-guard.py|scripts/naming-guard-baseline.json|scripts/check-no-path-attrs.py|scripts/check-wildcard-reexports.py|scripts/test_check_wildcard_reexports.py|scripts/check-python-imports.py|scripts/test_check_python_imports.py|scripts/check-cli-mldsa-cfg.py|scripts/check-archive-bin-allowlist.py|scripts/check-file-size-ratchet.py|scripts/file-size-ratchet-baseline.json|scripts/check-visibility-ratchet.py|scripts/visibility-ratchet-baseline.json|scripts/check-cli-docs-coverage.py|scripts/test_artifact_schemas.py|scripts/test_artifact_schemas_batch.py|scripts/validate_artifact_schemas.py|scripts/test_doc_honesty.py) ;;
                 .github/workflows/*|.github/dependabot.yml|.github/hooks/*|.github/codeql/*|.github/ISSUE_TEMPLATE/*|.github/badges/*|.githooks/*|.gitleaks.toml|docs/*|*.md|.kiro/*|.agents/*|.claude/*|.codex/*|.cursor/*|.factory/*|.opencode/*|.pi/*|.entire/*|infra/pulumi/*|deploy/appliance/*|packaging/homebrew/*|pyproject.toml|Dockerfile|.dockerignore|.devcontainer/*|scripts/automation/*|scripts/ci-runner/*|scripts/m8-lab/*|LICENSE*|NOTICE|.gitignore|.ignore|.spannercgignore|.mergify.yml|\
                 scripts/__init__.py|scripts/ci-scope.sh|scripts/ci-scope-graph.py|scripts/guard_git.py|scripts/privacy-guard.py|scripts/check-action-pins.py|scripts/diff-pe-summary.py|scripts/fetch-release-binary.sh|scripts/install-hooks.*|scripts/install-ord.sh|scripts/install-ord.ps1|scripts/prune-gha-target-caches.py|scripts/render-homebrew-formula.py|scripts/stitch_loop_sync.py|scripts/test_preview_release.py|scripts/test_release_distribution.py|scripts/update-windows-shard-weights.py|\
                 scripts/m5-*|scripts/m6-*|scripts/m7-*|scripts/m7_*|scripts/m8-*|scripts/m8_*|scripts/qualify_common.py|\
@@ -628,7 +628,7 @@ map_failed_job_to_flags() {
             saw_windows_leaf_failure=true
             saw_mapped_leaf_failure=true
             ;;
-        "check (windows build)"|windows_build|"check (windows shard "*|windows_shard|"check (windows pr core shard "*|windows_pr_core)
+        "check (windows build)"|windows_build|"check (windows shard "*|windows_shard|"check (windows pr core build)"|windows_pr_core_build|"check (windows pr core shard "*|windows_pr_core_shard|windows_pr_core)
             force_rust=true
             force_windows_rust=true
             saw_windows_leaf_failure=true

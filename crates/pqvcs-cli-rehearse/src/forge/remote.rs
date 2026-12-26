@@ -2,13 +2,13 @@
 
 use std::ffi::OsStr;
 
-use crate::commands::git_remotes::{current_attached_branch, resolve_push_remote};
 use crate::display::escape;
 use crate::error::CliError;
 use crate::forge::{
     validate_host, validate_remote_name, validate_repo_path, ForgeKind, ForgeTarget,
 };
 use crate::git::binary::Git;
+use pqvcs_cli_git::git::remotes::{current_attached_branch, resolve_push_remote};
 
 /// Explicit CLI overrides for forge detection (supporting self-hosted GitHub
 /// Enterprise and GitLab instances).

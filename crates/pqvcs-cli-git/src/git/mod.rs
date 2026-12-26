@@ -15,21 +15,12 @@ pub mod lfs;
 pub mod mapping;
 pub mod objects;
 pub mod refs;
+pub mod remotes;
 pub mod submodule;
 pub mod sync;
 pub mod validate;
 
-/// How colocated Git import, export, and recovery handle a missing/unsupported
-/// Git binary or a `safe.directory` ownership refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GitUnavailablePolicy {
-    /// Warn on stderr and continue without syncing Git (best-effort for
-    /// implicit bridge hooks in normal writing commands).
-    #[default]
-    WarnAndContinue,
-    /// Return a `CliError` so explicit sync commands fail non-zero.
-    Fail,
-}
+pub use pqvcs_cli_bridge_api::GitUnavailablePolicy;
 
 /// Builds the `CliError` returned when Git is unavailable under
 /// [`GitUnavailablePolicy::Fail`].

@@ -11,7 +11,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
     windows_jobs = {
-        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
         "windows_secondary_fault_build", "windows_secondary_no_default_build",
     }
     target_cache_jobs = (
@@ -21,7 +21,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_build",
         "windows_static",
         "windows_e5",
-        "windows_pr_core",
+        "windows_pr_core_build",
         "windows_secondary_fault_build",
         "windows_secondary_no_default_build",
         "macos_build",
@@ -45,10 +45,14 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
             test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
             assert step_match is not None
             step_body = step_match.group(1)
-            test_case.assertIn(
-                "if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''",
-                step_body,
+            expected_mtime_if = (
+                "if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''"
             )
+            if job_name == "linux_static":
+                expected_mtime_if = (
+                    "if: needs.scope.outputs.linux_rust == 'true' && runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''"
+                )
+            test_case.assertIn(expected_mtime_if, step_body)
             if job_name in windows_jobs:
                 test_case.assertIn("shell: cmd", step_body)
                 test_case.assertNotIn("shell: pwsh", step_body)
@@ -155,6 +159,7 @@ def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
         "      - name: Save cargo-nextest cache\n"
         "        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest_cache.outputs.cache-hit != 'true'\n"
         f"        uses: actions/cache/save@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
+        "        continue-on-error: true\n"
         "        with:\n"
         "          path: |\n"
         "            ~/.cargo/bin/cargo-nextest*\n"

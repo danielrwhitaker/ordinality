@@ -431,7 +431,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         text = check_path.read_text(encoding="utf-8")
 
         for job_name in (
-            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
             "windows_secondary_fault_build", "windows_secondary_no_default_build",
         ):
             with self.subTest(job=job_name):
@@ -690,23 +690,12 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         action_path = by_rel["actions/verify-proof/action.yml"]
         text = action_path.read_text(encoding="utf-8")
         for crate_dir in (
-            "crates/pqvcs-cli",
-            "crates/pqvcs-cli-agent",
-            "crates/pqvcs-cli-core",
-            "crates/pqvcs-cli-engine",
-            "crates/pqvcs-cli-git",
-            "crates/pqvcs-cli-hosted",
-            "crates/pqvcs-cli-inspect",
-            "crates/pqvcs-cli-mutate",
-            "crates/pqvcs-cli-proof",
-            "crates/pqvcs-cli-rehearse",
-            "crates/pqvcs-cli-runtime",
-            "crates/pqvcs-cli-wc",
-            "crates/pqvcs-kernel",
-            "crates/pqvcs-keystore",
-            "crates/pqvcs-path-guard",
-            "crates/pqvcs-wire",
-            "crates/pqvcs-wire-proofs",
+            "crates/pqvcs-cli", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-bridge-api",
+            "crates/pqvcs-cli-core", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-git",
+            "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate",
+            "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-runtime",
+            "crates/pqvcs-cli-wc", "crates/pqvcs-kernel", "crates/pqvcs-keystore",
+            "crates/pqvcs-path-guard", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs",
             "crates/pqvcs-server-error",
         ):
             self.assertIn(crate_dir, text)
