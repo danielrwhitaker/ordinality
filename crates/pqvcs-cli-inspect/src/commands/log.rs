@@ -402,7 +402,7 @@ struct OperationDetails {
 pub(crate) struct Listing<'a, S: ObjectStore = FsStore> {
     repo: &'a Repo,
     store: &'a S,
-    idx: &'a OpIndex,
+    pub(crate) idx: &'a OpIndex,
     /// This computer's Device_Key, when it has one.
     you: Option<KeyId>,
     /// Merged user-global and repo-local signer labels and trust state.
@@ -516,11 +516,6 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             }
             .into()
         })
-    }
-
-    /// The replayed operation index for this listing.
-    pub(crate) fn idx(&self) -> &'a OpIndex {
-        self.idx
     }
 
     /// The resolved terminal presentation settings for this listing.
