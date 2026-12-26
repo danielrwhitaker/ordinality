@@ -96,6 +96,8 @@ pub struct GitConfig {
     /// `-c` overrides). `None` means unset; `Some(empty)` means explicitly
     /// disabled.
     pub hooks_path: Option<PathBuf>,
+    /// Whether any `branch.<name>.merge` upstream tracking key is configured.
+    pub has_branch_upstream: bool,
 }
 
 /// Result of finding Git and reading its effective configuration in one
@@ -137,6 +139,17 @@ pub fn find_and_read(repo: &Repo) -> Result<FoundGitConfig, CliError> {
 /// without writing to `.ord/` on cache miss.
 pub fn find_and_read_read_only(repo: &Repo) -> Result<FoundGitConfig, CliError> {
     find_and_read_inner(repo, false)
+}
+
+/// Returns a cached `(Git, GitConfig)` pair when `.ord/git/config-cache` is
+/// already warm and valid for the current environment, or `Ok(None)` when the
+/// cache is missing or stale.
+pub(crate) fn find_warm_cached(repo: &Repo) -> Result<Option<(Git, GitConfig)>, CliError> {
+    let Ok(root) = std::path::absolute(repo.root()) else {
+        return Ok(None);
+    };
+    let cache_path = repo.dir().join("git").join("config-cache");
+    validate_warm_cache(&root, &cache_path, true)
 }
 
 fn find_and_read_inner(repo: &Repo, write_cache_on_miss: bool) -> Result<FoundGitConfig, CliError> {
@@ -585,6 +598,7 @@ pub fn effective_config(entries: &[ConfigEntry]) -> Result<GitConfig, CliError> 
         non_deterministic_filters: BTreeSet::new(),
         lfs_storage: None,
         hooks_path: None,
+        has_branch_upstream: false,
     };
     for entry in entries {
         if is_filter_command_key(&entry.key) {
@@ -615,6 +629,12 @@ pub fn effective_config(entries: &[ConfigEntry]) -> Result<GitConfig, CliError> 
             continue;
         }
         let key = ascii_lower(&entry.key);
+        if is_branch_merge_key(&key) {
+            if entry.has_value && !entry.value.is_empty() {
+                config.has_branch_upstream = true;
+            }
+            continue;
+        }
         if key == b"core.autocrlf" {
             config.autocrlf = parse_entry_autocrlf(entry)?;
         } else if key == b"core.eol" {
@@ -658,6 +678,14 @@ pub fn effective_config(entries: &[ConfigEntry]) -> Result<GitConfig, CliError> 
         }
     }
     Ok(config)
+}
+
+/// Whether `key` (already ASCII-lowercased) is a `branch.<name>.merge` upstream
+/// tracking key.
+fn is_branch_merge_key(key: &[u8]) -> bool {
+    key.strip_prefix(b"branch.")
+        .and_then(|rest| rest.strip_suffix(b".merge"))
+        .is_some_and(|branch| !branch.is_empty())
 }
 
 /// The file keys for every distinct `file:` origin in the config output.

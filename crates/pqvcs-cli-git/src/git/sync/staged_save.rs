@@ -115,7 +115,10 @@ pub(super) fn export_once(
         print_warning(warning);
     }
 
-    let operation = index::in_progress(git.git_dir())?;
+    let operation = match ctx.as_deref_mut() {
+        Some(ctx) => ctx.in_progress(git.git_dir())?,
+        None => index::in_progress(git.git_dir())?,
+    };
     let attached = match &report.observed.head {
         HeadState::Attached(name) | HeadState::Unborn(name) => Some(name.as_slice()),
         HeadState::Detached(_) => None,

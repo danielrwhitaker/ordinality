@@ -30,6 +30,7 @@ struct ColocatedProbes {
     git_dirs: Option<ResolvedGitDirs>,
     sparse_checkout: Option<bool>,
     export_pending: Option<bool>,
+    in_progress: Option<Option<&'static str>>,
 }
 
 /// Explicit `HEAD` attachment preference for a colocated Git export (e.g. from
@@ -148,6 +149,17 @@ impl BridgeContext {
     /// Clears the cached `.ord/git/export-pending` probe result.
     pub fn invalidate_export_pending(&mut self) {
         self.probes.export_pending = None;
+    }
+
+    /// Reports the Git operation in progress in `git_dir`, caching the 7
+    /// `.git/*` marker probes for this invocation until invalidated.
+    pub fn in_progress(&mut self, git_dir: &Path) -> Result<Option<&'static str>, CliError> {
+        if let Some(op) = self.probes.in_progress {
+            return Ok(op);
+        }
+        let op = index::in_progress(git_dir)?;
+        self.probes.in_progress = Some(op);
+        Ok(op)
     }
 
     /// Stores a [`Mapping`] keyed by the current `idx.git_syncs()` snapshot.
@@ -359,6 +371,7 @@ impl BridgeContext {
         self.view_change = None;
         self.bridge_marked = None;
         self.probes.export_pending = None;
+        self.probes.in_progress = None;
     }
 }
 
@@ -388,6 +401,15 @@ pub fn git_wc_rules(repo: &Repo, ctx: Option<&mut BridgeContext>) -> Result<GitW
 /// `.ord/git/config-cache` without writing one on cache miss.
 pub fn git_wc_rules_read_only(repo: &Repo) -> Result<GitWcRules, CliError> {
     git_wc_rules_inner(repo, None, false)
+}
+
+/// Like [`git_wc_rules_read_only`], reusing cached [`BridgeContext`] state
+/// without writing `.ord/git/config-cache` on cache miss.
+pub fn git_wc_rules_read_only_with_context(
+    repo: &Repo,
+    ctx: Option<&mut BridgeContext>,
+) -> Result<GitWcRules, CliError> {
+    git_wc_rules_inner(repo, ctx, false)
 }
 
 fn git_wc_rules_inner(

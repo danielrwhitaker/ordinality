@@ -30,6 +30,7 @@ mod cli_save;
 #[cfg(unix)]
 mod cli_save_editor;
 mod cli_status;
+mod cli_status_read_first;
 mod cli_tag;
 mod cli_usage;
 mod cli_workspace;

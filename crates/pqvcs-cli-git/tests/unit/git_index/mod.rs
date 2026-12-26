@@ -152,6 +152,7 @@ fn test_config(sparse_checkout: bool) -> GitConfig {
         worktree: None,
         bare: false,
         hooks_path: None,
+        has_branch_upstream: false,
         lfs_storage: None,
         filters: std::collections::BTreeMap::new(),
         filter_required: std::collections::BTreeSet::new(),

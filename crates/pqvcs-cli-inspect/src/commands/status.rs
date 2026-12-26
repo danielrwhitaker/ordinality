@@ -8,7 +8,6 @@ use clap::Args;
 use pqvcs_cli_core::wc::portable::portability_warnings;
 use pqvcs_cli_git::git::lfs;
 use pqvcs_kernel::chunk::{open_file, read_file};
-use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::git::{GitId, HeadState};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{EntryKind, MultiConflict, View};
@@ -72,61 +71,13 @@ fn status_with_output(
     if args.no_snapshot {
         return status_read_only(ctx, emit);
     }
-    let is_json = ctx.is_json();
-    let repo = ctx.open_repo(LockMode::Write)?;
-    let (mut idx, open_report) = OpIndex::open(&repo)?;
-    let mut warnings = Vec::new();
-    if open_report.discarded_tail_bytes != 0 {
-        let warning = format!(
-            "discarded {} bytes of an unacknowledged operation log tail into a sidecar file",
-            open_report.discarded_tail_bytes
-        );
-        if is_json {
-            warnings.push(warning);
-        } else {
-            ctx.presentation().warn(&warning);
-        }
+    if matches!(
+        preflight::try_status_read_first(ctx, &mut emit)?,
+        preflight::PreflightOutcome::Completed
+    ) {
+        return Ok(());
     }
-    let key_store = ctx.key_store()?;
-    let signer = ctx.lazy_signer(&repo, &key_store, SystemClock.now())?;
-    let ops_before = idx.ops().len();
-    let snapshot = super::prepare_for_status(&repo, &mut idx, &signer, &signer);
-    let snapshot_op = if idx.ops().len() == ops_before {
-        None
-    } else {
-        idx.ops().last().map(|op| op.op_id.clone())
-    };
-    let (report, mut bridge) = match snapshot {
-        Ok(prepared) => prepared,
-        Err(source) => {
-            return Err(match snapshot_op {
-                Some(op) => CliError::RecordedThenFailed {
-                    op: revision_prefix(&op),
-                    source: Box::new(source),
-                },
-                None => source,
-            });
-        }
-    };
-    let result = (|| {
-        emit_scan_warnings(&report, is_json, ctx, &mut warnings);
-        if bridge.wc_state().is_none() {
-            bridge.set_wc_state(WcState::load(&repo)?);
-        }
-        let status_report = collect_status(&repo, &idx, &report, &mut bridge, warnings)?;
-        emit(&status_report)?;
-        super::finish_with_context(&repo, &mut idx, &signer, Some(&mut bridge))
-    })();
-    if let Err(source) = result {
-        return Err(match snapshot_op {
-            Some(op) => CliError::RecordedThenFailed {
-                op: revision_prefix(&op),
-                source: Box::new(source),
-            },
-            None => source,
-        });
-    }
-    Ok(())
+    preflight::status_write_path(ctx, emit)
 }
 
 /// Inspects the working copy read-only without recording a snapshot, touching keys, or writing `.ord/`/`.git/`.
@@ -298,7 +249,16 @@ fn collect_status_with_store_and_view(
     let git = observe_git(repo, idx, bridge)?;
     let mut lazy_attrs = match &git {
         Some(GitObservation::Active { config, .. }) => {
-            Some(LazyStatusAttributes::new(repo, &current_entries, config))
+            let common_dir = bridge
+                .resolved_git_dirs(repo)
+                .map(|dirs| dirs.common_dir)
+                .unwrap_or_else(|_| repo.root().join(".git"));
+            Some(LazyStatusAttributes::with_common_dir(
+                repo,
+                &current_entries,
+                config,
+                common_dir,
+            ))
         }
         _ => None,
     };
@@ -397,12 +357,17 @@ fn collect_status_with_store_and_view(
             path: state.path,
         })
         .collect();
-    let lfs_missing = if let Some(lazy) = lazy_attrs.as_mut() {
+    let lfs_missing = if let Some(lazy) = lazy_attrs.as_mut()
+        && (!changes.is_empty() || lazy.may_have_lfs_attributes())
+    {
+        let cached_common_dir = lazy.common_dir().map(std::path::Path::to_path_buf);
         if let Some((attrs, config)) = lazy.get(store)? {
             if attrs.has_lfs_filter() {
-                let lfs_git_dir = crate::git::colocate::resolve_git_dirs(repo.root())
-                    .map(|d| d.common_dir)
-                    .unwrap_or_else(|_| repo.root().join(".git"));
+                let lfs_git_dir = cached_common_dir.unwrap_or_else(|| {
+                    crate::git::colocate::resolve_git_dirs(repo.root())
+                        .map(|d| d.common_dir)
+                        .unwrap_or_else(|_| repo.root().join(".git"))
+                });
                 let storage_dir =
                     lfs::storage_dir(&lfs_git_dir, repo.root(), config.lfs_storage.as_deref());
                 lfs::missing_objects_in(store, &storage_dir, &current_entries, attrs)?
@@ -463,6 +428,7 @@ fn collect_status_with_store_and_view(
 }
 
 mod attributes;
+mod preflight;
 #[cfg(test)]
 use self::attributes::status_attributes;
 use self::attributes::LazyStatusAttributes;
@@ -563,8 +529,8 @@ fn observe_git(
             state
         }
     };
-    let upstream = observe_upstream(&git, &state);
-    let operation = index::in_progress(git.git_dir())?;
+    let upstream = observe_upstream(&git, &config, &state);
+    let operation = bridge.in_progress(git.git_dir())?;
     let sparse_file = bridge.sparse_checkout_exists(&dot_git);
     let sparse = if !config.sparse_checkout && !sparse_file {
         Vec::new()
@@ -618,23 +584,15 @@ fn os_ref_name(name: &[u8]) -> Option<&OsStr> {
 /// Computes ahead/behind commit counts for the attached local branch against
 /// its configured Git upstream ref, returning `None` when no upstream is set
 /// or the upstream ref does not exist locally yet.
-fn observe_upstream(git: &Git, state: &GitState) -> Option<UpstreamStatus> {
+fn observe_upstream(git: &Git, config: &GitConfig, state: &GitState) -> Option<UpstreamStatus> {
     let HeadState::Attached(local_ref) = &state.head else {
         return None;
     };
     let local_oid = state.refs.get(local_ref)?;
-    // Fast path: avoid spawning `git` on repositories with no branch upstream
-    // tracking configured (preserves zero-child `ord status` on the no-change path).
-    if let Ok(BoundedFile::Bytes(cfg)) = read_bounded(
-        &git.git_dir().join("config"),
-        crate::git::MAX_GIT_CONFIG_BYTES,
-    ) {
-        let lower = cfg.to_ascii_lowercase();
-        let has_branch_section = lower.windows(b"[branch ".len()).any(|w| w == b"[branch ");
-        let has_merge_key = lower.windows(b"merge".len()).any(|w| w == b"merge");
-        if !has_branch_section || !has_merge_key {
-            return None;
-        }
+    // Fast path: avoid spawning `git` or re-reading `.git/config` on
+    // repositories with no branch upstream tracking configured.
+    if !config.has_branch_upstream {
+        return None;
     }
     let local_ref_os = os_ref_name(local_ref)?;
     let upstream_out = git

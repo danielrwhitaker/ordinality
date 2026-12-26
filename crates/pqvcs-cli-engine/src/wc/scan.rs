@@ -5,10 +5,13 @@ use pqvcs_cli_core::error::CliError;
 use pqvcs_cli_core::keys::SignerProvider;
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
-use pqvcs_cli_git::{git_wc_rules, git_wc_rules_read_only, BridgeContext};
+use pqvcs_cli_git::{
+    git_wc_rules, git_wc_rules_read_only, git_wc_rules_read_only_with_context, BridgeContext,
+};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::store::ObjectStore;
 
+use pqvcs_cli_wc::wc::scan::scan_revision_with_store_and_rules_options;
 #[cfg(any(test, debug_assertions))]
 pub use pqvcs_cli_wc::wc::scan::{file_open_count, reset_file_open_count};
 pub use pqvcs_cli_wc::wc::scan::{
@@ -199,6 +202,32 @@ pub fn scan_revision_with_store_and_context(
         None,
         rules,
         cached_wc_state,
+    )
+}
+
+/// Strictly read-only [`scan_revision_with_store_and_context`] that never
+/// writes `.ord/git/config-cache` on miss and allows callers such as
+/// `ord status` to skip duplicate Step 6 portability checks.
+pub fn scan_revision_with_store_and_context_read_only(
+    repo: &Repo,
+    idx: &OpIndex,
+    include: &[Vec<u8>],
+    scan_store: &dyn ObjectStore,
+    mut ctx: Option<&mut BridgeContext>,
+    check_portability: bool,
+) -> Result<RevisionScan, CliError> {
+    let cached_wc_state = ctx.as_deref_mut().and_then(BridgeContext::take_wc_state);
+    let rules = git_wc_rules_read_only_with_context(repo, ctx)?;
+    scan_revision_with_store_and_rules_options(
+        repo,
+        idx,
+        include,
+        &[],
+        scan_store,
+        None,
+        rules,
+        cached_wc_state,
+        check_portability,
     )
 }
 

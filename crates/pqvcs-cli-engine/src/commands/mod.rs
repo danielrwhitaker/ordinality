@@ -51,7 +51,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 pub use self::bridge_finish::{
-    finish, finish_sync_with_context, finish_with_context, has_colocated_git,
+    can_skip_export_without_mapping, finish, finish_sync_with_context, finish_with_context,
+    has_colocated_git,
 };
 pub use crate::bridge_context::BridgeContext;
 use crate::error::CliError;

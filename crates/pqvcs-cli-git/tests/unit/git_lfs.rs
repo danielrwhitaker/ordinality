@@ -82,6 +82,7 @@ fn default_git_config() -> GitConfig {
         attributes_file: None,
         lfs_storage: None,
         hooks_path: None,
+        has_branch_upstream: false,
         object_format: ObjectFormat::Sha1,
         ref_storage: RefStorage::Files,
         sparse_checkout: false,

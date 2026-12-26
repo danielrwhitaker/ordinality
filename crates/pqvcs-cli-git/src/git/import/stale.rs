@@ -6,9 +6,12 @@ use pqvcs_cli_core::CliError;
 use pqvcs_kernel::git::{GitSyncRecord, HeadState};
 
 use super::fast_files::{
-    fast_files_state_with_mapping, resolve_fast_state, state_is_stale, FastFilesRead,
+    fast_files_state_with_mapping, load_cached_sync_point_with_bridge, resolve_fast_state,
+    state_is_stale, FastFilesRead,
 };
-use super::{print_warning, same_state_for_sync};
+use super::{print_warning, same_state, same_state_for_sync};
+use crate::bridge_context::BridgeContext;
+use crate::git::binary::Git;
 use crate::git::colocate;
 use crate::git::config::{self, FoundGitConfig};
 use crate::git::mapping::{self, Mapping};
@@ -32,6 +35,130 @@ pub fn has_pending_import_with_mapping(
     mapping: &Mapping,
 ) -> Result<bool, CliError> {
     has_pending_import_inner(repo, idx, Some(mapping), None)
+}
+
+/// Strictly read-only colocated Git drift check that reuses and populates
+/// [`BridgeContext`] on the clean fast path.
+///
+/// Returns `Ok(true)` if Git refs or `HEAD` have drifted from the last sync
+/// point, if `.ord/git/config-cache` is missing or stale (so the write path
+/// can refresh and persist it), or if Git is unavailable / refuses ownership
+/// (so write-path warning behavior remains identical).
+pub fn has_pending_import_with_context(
+    repo: &Repo,
+    idx: &OpIndex,
+    ctx: &mut BridgeContext,
+) -> Result<bool, CliError> {
+    if !ctx.is_colocated(repo) {
+        return Ok(false);
+    }
+    if ctx.git().is_none() || ctx.config().is_none() {
+        let Some((git, cfg)) = config::find_warm_cached(repo)? else {
+            return Ok(true);
+        };
+        ctx.set_git(git);
+        ctx.set_config(cfg);
+    }
+    let git_dirs = ctx.resolved_git_dirs(repo)?;
+    let bridge_config = ctx.bridge_config(repo)?;
+    let mut mapping = ctx.take_mapping(idx);
+    let mut cached_sync: Option<GitSyncRecord> = None;
+    if mapping.is_none() {
+        if idx.git_sync_entries().is_empty() {
+            mapping = Some(Mapping::empty());
+        } else {
+            match load_cached_sync_point_with_bridge(repo, idx, bridge_config)? {
+                Some(sync) => cached_sync = Some(sync),
+                None => mapping = Some(mapping::load_read_only(repo, idx)?),
+            }
+        }
+    }
+    let effective_sync = mapping
+        .as_ref()
+        .and_then(Mapping::sync_point)
+        .or(cached_sync.as_ref());
+    let mut fast_state = None;
+    let mut fast_fallback = None;
+    if let Some(bridge) = bridge_config {
+        match fast_files_state_with_mapping(
+            repo,
+            &git_dirs.git_dir,
+            &git_dirs.common_dir,
+            bridge.object_format,
+            mapping.as_ref(),
+            effective_sync,
+        ) {
+            FastFilesRead::State(state) => {
+                if effective_sync.is_some_and(|sync| same_state(&state, sync)) {
+                    ctx.set_mapping_or_sync_point(idx, mapping, cached_sync);
+                    ctx.set_git_state(state);
+                    return Ok(false);
+                }
+                fast_state = Some((
+                    git_dirs.git_dir,
+                    git_dirs.common_dir,
+                    bridge.object_format,
+                    state,
+                ));
+            }
+            FastFilesRead::Fallback {
+                git_dir,
+                common_dir,
+                format,
+            } => {
+                fast_fallback = Some((git_dir, common_dir, format));
+            }
+            FastFilesRead::Skipped => {}
+        }
+    }
+    let found = match (ctx.take_git(), ctx.take_config()) {
+        (Some(git), Some(cfg)) => Ok(FoundGitConfig::Ready(git, Box::new(cfg))),
+        (Some(git), None) => {
+            config::read_uncached(&git).map(|cfg| FoundGitConfig::Ready(git, Box::new(cfg)))
+        }
+        (None, Some(cfg)) => Ok(match Git::find(repo.root()) {
+            Ok(git) => FoundGitConfig::Ready(git, Box::new(cfg)),
+            Err(unavailable) => FoundGitConfig::Unavailable(unavailable),
+        }),
+        (None, None) => config::find_and_read_read_only(repo),
+    };
+    let (git, cfg) = match found {
+        Ok(FoundGitConfig::Ready(git, cfg)) => (git, *cfg),
+        Ok(FoundGitConfig::Unavailable(_)) | Err(CliError::GitOwnershipRefused(_)) => {
+            return Ok(true);
+        }
+        Err(error) => return Err(error),
+    };
+    let state = resolve_fast_state(
+        &git,
+        &cfg,
+        mapping.as_ref(),
+        effective_sync,
+        fast_state,
+        fast_fallback,
+    )?;
+    if let Some(sync) = effective_sync
+        && same_state_for_sync(repo, idx, mapping.as_ref(), &state, sync, None, false)?
+    {
+        ctx.set_mapping_or_sync_point(idx, mapping, cached_sync);
+        ctx.set_git(git);
+        ctx.set_config(cfg);
+        ctx.set_git_state(state);
+        return Ok(false);
+    }
+    if effective_sync.is_none()
+        && state.refs.is_empty()
+        && matches!(state.head, HeadState::Unborn(_))
+    {
+        if let Some(mapping) = mapping {
+            ctx.set_mapping(idx, mapping);
+        }
+        ctx.set_git(git);
+        ctx.set_config(cfg);
+        ctx.set_git_state(state);
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 fn has_pending_import_inner(

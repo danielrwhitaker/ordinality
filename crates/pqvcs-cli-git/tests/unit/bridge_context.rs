@@ -156,3 +156,24 @@ fn git_wc_rules_propagates_core_ignorecase_true_and_false() {
         "git_wc_rules_read_only must honor explicit core.ignorecase = false"
     );
 }
+
+#[test]
+fn bridge_context_caches_in_progress_until_export_invalidation() {
+    let f = fixture();
+    let git_dir = f.repo.root().join(".git");
+    fs::create_dir_all(&git_dir).unwrap();
+
+    let mut ctx = BridgeContext::default();
+    assert_eq!(ctx.in_progress(&git_dir).unwrap(), None);
+
+    // Creating MERGE_HEAD while cached returns the cached `None` until invalidated.
+    fs::write(
+        git_dir.join("MERGE_HEAD"),
+        b"0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+    assert_eq!(ctx.in_progress(&git_dir).unwrap(), None);
+
+    ctx.invalidate_after_export();
+    assert_eq!(ctx.in_progress(&git_dir).unwrap(), Some("merge"));
+}

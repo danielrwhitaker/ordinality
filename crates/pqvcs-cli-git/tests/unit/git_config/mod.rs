@@ -134,6 +134,7 @@ fn sample_cache() -> Cache {
             non_deterministic_filters: std::collections::BTreeSet::new(),
             lfs_storage: None,
             hooks_path: None,
+            has_branch_upstream: false,
         },
     }
 }
@@ -829,6 +830,25 @@ fn executable_selection_env_changes_invalidate_config_cache() {
     );
     env.set("MSYSTEM", "UCRT64");
     assert!(read_cache_valid(&repo).unwrap().is_some());
+}
+
+#[test]
+fn branch_upstream_presence_is_parsed_and_cached() {
+    let without = effective_from(&[(b"core.bare", b"false")]).unwrap();
+    assert!(!without.has_branch_upstream);
+
+    let with = effective_from(&[
+        (b"branch.main.remote", b"origin"),
+        (b"branch.main.merge", b"refs/heads/main"),
+    ])
+    .unwrap();
+    assert!(with.has_branch_upstream);
+
+    let mut cache = sample_cache();
+    cache.config.has_branch_upstream = true;
+    let rendered = render_cache(&cache);
+    let parsed = parse_cache(rendered.as_bytes()).expect("valid format-7 cache");
+    assert!(parsed.config.has_branch_upstream);
 }
 
 mod cache_write_tests;
