@@ -3,11 +3,6 @@
 //! Keys, hashes and signatures in this fixture are deterministic test artifacts
 //! generated in memory; they are not cryptographic evidence or secret material.
 
-use crate::common::closure_backup::HASHER;
-use crate::common::tombstones::{
-    authorization, digest, pins, redaction_payload, row, successor, successor_with_rows,
-    tombstone_path, TOMBSTONE_GENERATION,
-};
 use pqvcs_server_error::error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
 use pqvcs_server_foundation::storage::StorageObjectMetadata;
@@ -20,6 +15,11 @@ use pqvcs_server_hosted::physical_disposal::{
 };
 use pqvcs_server_hosted::tombstones::{SyncedTombstone, TombstoneStore};
 use pqvcs_server_sim::{CrashPlan, SimFs, SimStorageFs, SimStorageOperation};
+use pqvcs_server_sim_test_support::closure_backup::HASHER;
+use pqvcs_server_sim_test_support::tombstones::{
+    authorization, digest, pins, redaction_payload, row, successor, successor_with_rows,
+    tombstone_path, TOMBSTONE_GENERATION,
+};
 
 const COPY0: [u8; 16] = [0x10; 16];
 const COPY1: [u8; 16] = [0x20; 16];
@@ -103,7 +103,7 @@ impl StorageFs for TestFs {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.sync_log.push(path.as_bytes());
