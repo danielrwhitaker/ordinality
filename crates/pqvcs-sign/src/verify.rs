@@ -84,7 +84,7 @@ pub struct VerifyArgs {
     /// Optional PEM CA bundle for HTTPS OIDC discovery (or set PQVCS_CA_BUNDLE).
     #[arg(long, value_name = "PATH")]
     pub ca_bundle: Option<PathBuf>,
-    /// Explicit transparency log proof file (default: <FILE>.pqsig.tlog.json if present; one input only).
+    /// Explicit transparency log proof file (requires --tlog-key or --tlog-root; default: <FILE>.pqsig.tlog.json when pinned; one input only).
     #[arg(long = "tlog-proof", value_name = "PATH")]
     pub tlog_proof: Option<PathBuf>,
     /// Require and pin this transparency log operator Key_ID (96 hex characters).
@@ -99,6 +99,9 @@ pub struct VerifyArgs {
     /// Signed revocation manifest (`pqvcs-sign key revoke` / `key rotate`) checked offline.
     #[arg(long = "revocation-file", value_name = "PATH")]
     pub revocation_file: Option<PathBuf>,
+    /// Pinned revocation authority Key_ID allowed to sign revocations for other keys (96 hex chars). Repeat for several.
+    #[arg(long = "revocation-authority", value_name = "KEY_ID", value_parser = parse_key_id)]
+    pub revocation_authorities: Vec<KeyId>,
     /// The signature file (default: FILE.pqsig; one input only).
     #[arg(long, value_name = "S", conflicts_with = "sig_dir")]
     pub sig: Option<PathBuf>,
@@ -344,6 +347,15 @@ fn verify_tlog_for_sig(
     ctx: &VerifyContext,
     args: &VerifyArgs,
 ) -> Result<Option<VerifiedTlogProof>, ToolError> {
+    if ctx.tlog_key.is_none() && ctx.tlog_root.is_none() {
+        if args.tlog_proof.is_some() {
+            return Err(ToolError::TlogVerification(
+                "--tlog-proof requires a pinned trust anchor (--tlog-key or --tlog-root)"
+                    .to_owned(),
+            ));
+        }
+        return Ok(None);
+    }
     let Some(tlog_path) = resolve_tlog_proof_path(sig_path, args.tlog_proof.as_deref()) else {
         if ctx.require_tlog {
             return Err(ToolError::TlogVerification(format!(
@@ -680,7 +692,10 @@ pub fn verify_with_mode(args: &VerifyArgs, mode: OutputMode) -> Result<(), ToolE
         validate_sig_dir(dir)?;
     }
     let revocations = match &args.revocation_file {
-        Some(path) => Some(load_revocation_manifest(path)?),
+        Some(path) => Some(load_revocation_manifest(
+            path,
+            &args.revocation_authorities,
+        )?),
         None => None,
     };
     let oidc_jwks = if oidc_mode {
@@ -698,8 +713,25 @@ pub fn verify_with_mode(args: &VerifyArgs, mode: OutputMode) -> Result<(), ToolE
         None
     };
     let tsa_cert = load_tsa_cert(args.tsa_cert.as_deref())?;
-    let require_tlog =
-        args.tlog_proof.is_some() || args.tlog_key.is_some() || args.tlog_root.is_some();
+    let tlog_root = match args.tlog_root.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(ToolError::TlogVerification(
+                    "--tlog-root must not be empty".to_owned(),
+                ));
+            }
+            Some(trimmed.to_owned())
+        }
+        None => None,
+    };
+    let has_tlog_anchor = args.tlog_key.is_some() || tlog_root.is_some();
+    if args.tlog_proof.is_some() && !has_tlog_anchor {
+        return Err(ToolError::TlogVerification(
+            "--tlog-proof requires a pinned trust anchor (--tlog-key or --tlog-root)".to_owned(),
+        ));
+    }
+    let require_tlog = has_tlog_anchor;
     let ctx = VerifyContext {
         pins,
         revocations,
@@ -707,7 +739,7 @@ pub fn verify_with_mode(args: &VerifyArgs, mode: OutputMode) -> Result<(), ToolE
         oidc_mode,
         tsa_cert,
         tlog_key: args.tlog_key,
-        tlog_root: args.tlog_root.clone(),
+        tlog_root,
         require_tlog,
     };
 
