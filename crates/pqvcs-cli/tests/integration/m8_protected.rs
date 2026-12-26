@@ -237,10 +237,10 @@ struct PreparedV1Case {
 fn prepare_v1_case(dir: &TestDir, name: &str, evidence: &[u8]) -> PreparedV1Case {
     let case = dir.path().join(name);
     fs::create_dir_all(&case).unwrap();
-    let ord = crate::git_common::colocated_repo(name);
+    let ord = pqvcs_cli_test_support::git::colocated_repo(name);
     fs::write(ord.work().join("human.txt"), evidence).unwrap();
     let mut create = ord.command(["proof", "create", "--json"]);
-    crate::git_common::isolate_git(&mut create, &ord);
+    pqvcs_cli_test_support::git::isolate_git(&mut create, &ord);
     let create = create.output().unwrap();
     assert!(
         create.status.success(),

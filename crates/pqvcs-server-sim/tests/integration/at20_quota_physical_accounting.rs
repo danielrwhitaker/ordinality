@@ -20,7 +20,7 @@ fn scope() -> QuotaScope {
     QuotaScope::new([1u8; 16], [2u8; 16], [3u8; 16], b"eu-1".to_vec()).expect("valid test scope")
 }
 
-use crate::common::prepare::{byte_limits, quota_limits as limits};
+use pqvcs_server_sim_test_support::prepare::{byte_limits, quota_limits as limits};
 
 fn retained_components() -> RetainedBytes {
     RetainedBytes {

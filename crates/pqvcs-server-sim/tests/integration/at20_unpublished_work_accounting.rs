@@ -7,12 +7,12 @@ use pqvcs_server_ops::unpublished_work::{
 use pqvcs_server_sim::SimFs;
 use std::collections::BTreeMap;
 
-use crate::common::charge;
+use pqvcs_server_sim_test_support::charge;
 fn path(text: &str) -> StoragePath {
     StoragePath::parse(text.as_bytes()).expect("valid test path")
 }
 
-use crate::common::unpublished_work::{
+use pqvcs_server_sim_test_support::unpublished_work::{
     input, latch_input, open_latched, open_ledger, open_with_limits, small_finite_limits,
 };
 
