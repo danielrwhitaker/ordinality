@@ -14,6 +14,14 @@ class StructuralA11yParser(HTMLParser):
     """Inspects skip links, landmarks, headings, button phrasing, and div/span section-labels."""
 
     _HEADING_TAGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+    _INVALID_BUTTON_CHILDREN = frozenset(
+        {
+            "h1", "h2", "h3", "h4", "h5", "h6",
+            "div", "p", "section", "article", "aside", "header", "footer",
+            "nav", "main", "ul", "ol", "li", "table", "form", "blockquote",
+            "pre", "figure", "figcaption", "dl", "dt", "dd", "hr", "address",
+        }
+    )
     _VALID_TH_SCOPES = {"col", "row", "colgroup", "rowgroup"}
     _STATIC_PRESSED_IDS = {"agent-mode-diff-btn", "agent-mode-stat-btn"}
     _VOID_TAGS = {
@@ -38,6 +46,8 @@ class StructuralA11yParser(HTMLParser):
         self.main_elements: list[dict[str, str]] = []
         self.aside_in_main_count = 0
         self.div_in_button_count = 0
+        self.invalid_button_children: list[tuple[int, str]] = []
+        self.buttons_by_id: dict[str, dict[str, str]] = {}
         self.linkless_navs: list[str] = []
         self.section_label_non_headings: list[str] = []
         self.all_headings: list[int] = []
@@ -79,10 +89,16 @@ class StructuralA11yParser(HTMLParser):
         if tag_l == "aside" and self._main_depth > 0:
             self.aside_in_main_count += 1
 
-        if tag_l == "div" and self._button_depth > 0:
-            self.div_in_button_count += 1
+        if self._button_depth > 0:
+            if tag_l == "div":
+                self.div_in_button_count += 1
+            if tag_l in self._INVALID_BUTTON_CHILDREN:
+                self.invalid_button_children.append((self.getpos()[0], tag_l))
 
         if tag_l == "button":
+            btn_id = attr_map.get("id", "").strip()
+            if btn_id:
+                self.buttons_by_id[btn_id] = dict(attr_map)
             self._button_depth += 1
             btn_id = attr_map.get("id", "")
             in_agent_filters = self._agent_filters_depth is not None
@@ -209,6 +225,12 @@ def audit_core_suite_structure(
         errors.append(
             f"index.html: found {len(parser.section_label_non_headings)} non-heading "
             ".section-label <div>/<span> elements (use semantic <h2>/<h3>)"
+        )
+
+    if parser.invalid_button_children:
+        tags = ", ".join(f"<{tag}> (line {line})" for line, tag in parser.invalid_button_children)
+        errors.append(
+            f"index.html: invalid heading/block element(s) nested inside <button>: {tags}"
         )
 
     for tbl in parser.tables:
@@ -387,6 +409,90 @@ def audit_js_prohibited_generic_aria(rel_name: str, text: str) -> list[str]:
             f"{rel_name}:{line_no}: generic <{tag_lower}> uses {attrs_desc} with {role_desc} "
             "(use a semantic element, an explicit non-generic role, or .sr-only text)"
         )
+    return errors
+
+
+def audit_page_structural_a11y(rel_name: str, html_text: str) -> list[str]:
+    """Verify skip link, main landmark target, valid button phrasing, and copy-button label parity."""
+    errors: list[str] = []
+    parser = StructuralA11yParser()
+    parser.feed(html_text)
+
+    first = parser.first_focusable
+    if (
+        first is None
+        or first["tag"] != "a"
+        or "skip-link" not in first["class"].split()
+        or first["href"] != "#main-content"
+    ):
+        errors.append(
+            f"{rel_name}: first focusable element in <body> must be "
+            '<a class="skip-link" href="#main-content">'
+        )
+
+    if len(parser.main_elements) != 1:
+        errors.append(
+            f"{rel_name}: expected exactly 1 <main>, found {len(parser.main_elements)}"
+        )
+    else:
+        main_el = parser.main_elements[0]
+        if main_el["id"] != "main-content" or main_el["tabindex"] != "-1":
+            errors.append(
+                f'{rel_name}: <main> must have id="main-content" and tabindex="-1"'
+            )
+
+    if parser.invalid_button_children:
+        tags = ", ".join(f"<{tag}> (line {line})" for line, tag in parser.invalid_button_children)
+        errors.append(
+            f"{rel_name}: invalid heading/block element(s) nested inside <button>: {tags}"
+        )
+
+    copy_btn = parser.buttons_by_id.get("qs-copy-btn")
+    if copy_btn is not None and "aria-label" in copy_btn:
+        errors.append(
+            f"{rel_name}: #qs-copy-btn must not declare static aria-label "
+            "(let visible text provide the accessible name for WCAG 2.2 SC 2.5.3)"
+        )
+
+    return errors
+
+
+def audit_walkthrough_chrome_css(css_text: str) -> list[str]:
+    """Verify walkthrough-chrome.css defines shared bypass-block and sr-only rules."""
+    errors: list[str] = []
+    for css_token in (
+        ".sr-only",
+        ".skip-link",
+        ".skip-link:focus",
+        ".skip-link:focus-visible",
+        'main[tabindex="-1"]:focus',
+    ):
+        if css_token not in css_text:
+            errors.append(
+                f"walkthrough-chrome.css: missing required accessibility selector '{css_token}'"
+            )
+    return errors
+
+
+def audit_walkthrough_structural_a11y(
+    prototype_dir: Path = PROTOTYPE_DIR,
+    pages: tuple[str, ...] = ("Home.html", "HowItWorks.html", "TryIt.html", "index.html"),
+) -> list[str]:
+    """Audit all walkthrough pages and walkthrough-chrome.css for Level A structural a11y."""
+    errors: list[str] = []
+    chrome_css_path = prototype_dir / "walkthrough-chrome.css"
+    if not chrome_css_path.exists():
+        errors.append("missing required stylesheet: walkthrough-chrome.css")
+    else:
+        errors.extend(audit_walkthrough_chrome_css(chrome_css_path.read_text(encoding="utf-8")))
+
+    for rel_name in pages:
+        page_path = prototype_dir / rel_name
+        if not page_path.exists():
+            errors.append(f"missing walkthrough page for structural a11y check: {rel_name}")
+            continue
+        errors.extend(audit_page_structural_a11y(rel_name, page_path.read_text(encoding="utf-8")))
+
     return errors
 
 

@@ -21,6 +21,8 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_pr_core",
         "windows_secondary_build",
         "macos_build",
+        "macos_clippy",
+        "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):

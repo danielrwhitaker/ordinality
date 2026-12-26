@@ -957,7 +957,7 @@ pub fn run_binary() -> ExitCode {
         Ok(ctx) => {
             let ctx = ctx.with_presentation(presentation);
             ExitCode::from(finish_exit_code(
-                run_with_sinks(&cli, None, None, presentation),
+                run_with_sinks(&cli, Some(ctx.work_dir()), None, presentation),
                 json_cmd,
                 is_proof_verify,
                 &ctx,
