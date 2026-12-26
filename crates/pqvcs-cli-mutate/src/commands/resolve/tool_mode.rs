@@ -10,9 +10,60 @@ use pqvcs_kernel::store::ObjectStore;
 
 use crate::display::{escape, shell_quote};
 use crate::error::CliError;
+use crate::prefs::{LayeredPreferences, PrefKey};
 use crate::repo::Repo;
 
-use super::disk_path;
+use super::{disk_path, mergetool};
+
+pub(super) fn resolve_configured_tool(
+    repo: &Repo,
+    explicit_tool: Option<&str>,
+    preloaded_prefs: Option<&LayeredPreferences>,
+) -> Result<(String, Option<String>), CliError> {
+    let owned_prefs;
+    let prefs = match preloaded_prefs {
+        Some(prefs) => prefs,
+        None => {
+            owned_prefs = LayeredPreferences::load(Some(repo.dir()))?;
+            &owned_prefs
+        }
+    };
+    let configured_cmd = prefs
+        .configured_get(&PrefKey::MergeToolCmd)
+        .map(|(v, _)| v.to_owned());
+
+    if let Some(name) = explicit_tool.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok((name.to_owned(), configured_cmd));
+    }
+
+    if let Some(name) = repo
+        .config()
+        .mergetool
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok((name.to_owned(), configured_cmd));
+    }
+
+    let env_template = crate::env::var(mergetool::MERGETOOL_ENV)
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    if env_template.is_some() {
+        return Ok(("env".to_owned(), configured_cmd));
+    }
+
+    if let Some((tool, _)) = prefs.configured_get(&PrefKey::MergeTool) {
+        return Ok((tool.to_owned(), configured_cmd));
+    }
+
+    if configured_cmd.is_some() {
+        return Ok(("custom".to_owned(), configured_cmd));
+    }
+
+    let tool = mergetool::resolve_tool_name(None, None, None)?;
+    Ok((tool, configured_cmd))
+}
 
 fn merge_three_way_file_mode(conflict: &MultiConflict) -> Option<EntryKind> {
     if let ([base], [ours, theirs]) = (conflict.bases.as_slice(), conflict.adds.as_slice())
