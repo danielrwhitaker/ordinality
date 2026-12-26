@@ -875,7 +875,6 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
                 job_body = self._extract_check_workflow_job_body(workflow_text, job_name)
-
                 env_match = re.search(r"^    env:\n((?:      [^\n]*\n)*)", job_body, flags=re.MULTILINE)
                 self.assertIsNotNone(env_match, f"missing env block in job {job_name}")
                 assert env_match is not None

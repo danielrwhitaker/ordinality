@@ -6,7 +6,7 @@ use std::io::Write;
 
 use clap::Args;
 use pqvcs_cli_core::wc::portable::portability_warnings;
-use pqvcs_cli_git::git::lfs;
+use pqvcs_cli_git::{git::lfs, BridgeContextGitExt};
 use pqvcs_kernel::chunk::{open_file, read_file};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::git::{GitId, HeadState};

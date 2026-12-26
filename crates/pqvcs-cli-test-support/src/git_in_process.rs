@@ -11,6 +11,7 @@ use super::OrdHarness;
 /// isolated from host Git configuration without mutating process-global
 /// environment variables.
 pub fn isolate_git_env(ord: &OrdHarness) -> pqvcs_cli::test_env::EnvGuard {
+    pqvcs_cli::register_runtime_hooks();
     let mut env = pqvcs_cli::test_env::EnvGuard::new();
     env.set("HOME", ord.dir());
     env.set("USERPROFILE", ord.dir());
