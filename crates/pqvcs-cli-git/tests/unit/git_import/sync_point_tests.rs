@@ -69,9 +69,12 @@ fn steady_state_drift_checks_and_import_skip_full_mapping_decode_with_10000_comm
     let cache_len = fs::metadata(&cache_path).unwrap().len() as usize;
     assert!(cache_len > 1_500_000);
 
-    // 1. Steady-state has_pending_import reads only the header prefix.
+    // 1. Steady-state has_pending_import reads only the header prefix and accesses
+    //    .ord/git/config at most once.
     mapping::reset_cache_read_counts();
+    colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
     assert_eq!(mapping::header_cache_read_count(), 1);
     assert_eq!(mapping::full_cache_read_count(), 0);
     assert!(mapping::last_header_read_bytes() < 1024);
@@ -170,6 +173,56 @@ fn packed_lightweight_tag_verifies_from_sync_point_without_loading_full_mapping(
     v1[7] = 1;
     fs::write(&cache_path, &v1).unwrap();
     mapping::reset_cache_read_counts();
+    colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
     assert_eq!(fs::read(&cache_path).unwrap(), v1);
+}
+
+#[test]
+fn has_pending_import_reads_bridge_config_once_and_handles_missing_or_non_regular() {
+    let mut f = fixture();
+    let mut env = EnvGuard::new();
+    isolate_git_env(&mut env, &root(&f));
+    init_git(&f);
+    let repo_root = root(&f);
+    fs::write(repo_root.join("a.txt"), "hello\n").unwrap();
+    git(&repo_root, &["add", "a.txt"]);
+    git(&repo_root, &["commit", "-qm", "initial"]);
+
+    init(&mut f);
+
+    // 1. Missing .ord/git/config -> Ok(false) with 1 access.
+    colocate::reset_config_access_count();
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
+
+    // 2. Non-regular .ord/git/config (directory) -> Ok(false) with 1 access.
+    let bridge_cfg = f.repo.dir().join("git").join("config");
+    fs::create_dir_all(&bridge_cfg).unwrap();
+    colocate::reset_config_access_count();
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
+    fs::remove_dir(&bridge_cfg).unwrap();
+
+    // 3. Colocated synced and drifted -> 1 access each, even on mapping-cache miss.
+    colocate::colocate(&f.repo).unwrap();
+    import(&f.repo, &mut f.idx, &f.device).unwrap();
+
+    colocate::reset_config_access_count();
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
+
+    let cache_path = f.repo.dir().join("git").join("mapping-cache");
+    let _ = fs::remove_file(&cache_path);
+    colocate::reset_config_access_count();
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
+
+    fs::write(repo_root.join("a.txt"), "drifted\n").unwrap();
+    git(&repo_root, &["add", "a.txt"]);
+    git(&repo_root, &["commit", "-qm", "second"]);
+    colocate::reset_config_access_count();
+    assert!(has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(colocate::config_access_count(), 1);
 }

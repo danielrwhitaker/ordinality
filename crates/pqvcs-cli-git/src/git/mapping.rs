@@ -165,6 +165,16 @@ pub fn load_read_only_with_store<S: ObjectStore>(
     load_inner(repo, store, idx, false, None)
 }
 
+/// Like [`load_read_only`], reusing a pre-read `.ord/git/config`
+/// [`ObjectFormat`] when the caller already loaded [`BridgeConfig`](colocate::BridgeConfig).
+pub(crate) fn load_read_only_with_format(
+    repo: &Repo,
+    idx: &OpIndex,
+    config_format: Option<ObjectFormat>,
+) -> Result<Mapping, CliError> {
+    load_inner(repo, repo.store(), idx, false, Some(config_format))
+}
+
 /// Like [`load`], reusing a pre-read `.ord/git/config` [`ObjectFormat`] when
 /// the caller already loaded [`BridgeConfig`](colocate::BridgeConfig).
 pub fn load_with_format(

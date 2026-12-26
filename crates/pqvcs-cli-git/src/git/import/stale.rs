@@ -39,16 +39,26 @@ fn has_pending_import_inner(
     idx: &OpIndex,
     existing_mapping: Option<&Mapping>,
 ) -> Result<bool, CliError> {
-    if !colocate::is_colocated(repo) {
-        return Ok(false);
-    }
+    let bridge = match colocate::read_config(repo) {
+        Ok(Some(bridge)) => bridge,
+        Ok(None) | Err(CliError::GitData(".ord/git/config is not a regular file")) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
     let git_dirs = colocate::resolve_git_dirs(repo.root())?;
     let mut loaded_mapping: Option<Mapping> = None;
     let mut cached_sync: Option<GitSyncRecord> = None;
     if existing_mapping.is_none() && !idx.git_sync_entries().is_empty() {
-        match mapping::load_cached_sync_point(repo, idx)? {
+        match mapping::load_cached_sync_point_with_format(repo, idx, Some(bridge.object_format))? {
             Some(sync) => cached_sync = Some(sync),
-            None => loaded_mapping = Some(mapping::load_read_only(repo, idx)?),
+            None => {
+                loaded_mapping = Some(mapping::load_read_only_with_format(
+                    repo,
+                    idx,
+                    Some(bridge.object_format),
+                )?);
+            }
         }
     }
     let mapping_ref = existing_mapping.or(loaded_mapping.as_ref());
@@ -56,27 +66,25 @@ fn has_pending_import_inner(
         .and_then(Mapping::sync_point)
         .or(cached_sync.as_ref());
     let mut fast_fallback = None;
-    if let Some(bridge) = colocate::read_config(repo)? {
-        match fast_files_state_with_mapping(
-            repo,
-            &git_dirs.git_dir,
-            &git_dirs.common_dir,
-            bridge.object_format,
-            mapping_ref,
-            effective_sync,
-        ) {
-            FastFilesRead::State(state) => {
-                return Ok(state_is_stale(&state, effective_sync));
-            }
-            FastFilesRead::Fallback {
-                git_dir,
-                common_dir,
-                format,
-            } => {
-                fast_fallback = Some((git_dir, common_dir, format));
-            }
-            FastFilesRead::Skipped => {}
+    match fast_files_state_with_mapping(
+        repo,
+        &git_dirs.git_dir,
+        &git_dirs.common_dir,
+        bridge.object_format,
+        mapping_ref,
+        effective_sync,
+    ) {
+        FastFilesRead::State(state) => {
+            return Ok(state_is_stale(&state, effective_sync));
         }
+        FastFilesRead::Fallback {
+            git_dir,
+            common_dir,
+            format,
+        } => {
+            fast_fallback = Some((git_dir, common_dir, format));
+        }
+        FastFilesRead::Skipped => {}
     }
     let (git, cfg) = match config::find_and_read_read_only(repo) {
         Ok(FoundGitConfig::Ready(git, cfg)) => (git, *cfg),
