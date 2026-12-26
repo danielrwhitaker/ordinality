@@ -34,7 +34,6 @@ except ModuleNotFoundError:
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_SH = ROOT / "scripts" / "check.sh"
-CHECK_PS1 = ROOT / "scripts" / "check.ps1"
 PRE_PUSH = ROOT / ".githooks" / "pre-push"
 NOREPLY_EMAIL = "12345+hook-test@users.noreply.github.com"
 PINNED_SHA = "a" * 40

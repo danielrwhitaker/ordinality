@@ -584,6 +584,7 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_gha_sccache_and_scoped_caches",
                     "test_githooks",
                     "test_sparse_registry_config",
+                    "test_worker_overlap",
                 ],
             ),
             (
