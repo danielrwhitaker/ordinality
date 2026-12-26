@@ -27,6 +27,21 @@ class WeightedLptBatchingTest(unittest.TestCase):
             "test_fast_alpha.FastAlphaTest.test_c",
             "test_fast_alpha.FastAlphaTest.test_d",
             "test_unknown_future_module.FutureTest.test_new",
+            "test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
+            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_root_manifest",
+            "test_githooks.GitHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files",
+            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_unreadable_manifest",
+            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_empty_manifest",
+            "test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_absent_manifest",
+            "test_cli_docs_coverage.CliDocsCoverageTests.test_repo_passes_with_full_coverage",
+            "test_cli_docs_coverage.CliDocsCoverageTests.test_a",
+            "test_check_cli_mldsa_cfg.CheckCliMldsaCfgTest.test_clean_workspace_passes",
+            "test_check_cli_mldsa_cfg.CheckCliMldsaCfgTest.test_a",
+            "test_githooks_zero_diff.PrePushZeroDiffTest.test_pre_push_fast_paths_zero_diff_empty_commit_multi_ref_and_fail_open",
+            "test_githooks_zero_diff.PrePushZeroDiffTest.test_a",
+            "test_naming_guard.PrePushNamingGuardHookTest.test_pre_push_scopes_naming_guard_to_rev_range_and_falls_back_when_required",
+            "test_gha_sccache_and_scoped_caches.GhaSccacheTest.test_a",
+            "test_gha_sccache_and_scoped_caches.GhaSccacheTest.test_b",
             "test_ci_runner.CiRunnerTest.test_idle_container_stops_for_refresh_while_busy_container_finishes",
             "test_ci_runner.CiRunnerTest.test_a",
             "test_ci_runner.CiRunnerTest.test_b",
@@ -58,17 +73,31 @@ class WeightedLptBatchingTest(unittest.TestCase):
         self.assertEqual(set(flattened), set(test_ids))
 
         # Slow methods and cargo tests are isolated as singletons at the front.
-        self.assertEqual(
-            batches[0],
-            ["test_ci_runner.CiRunnerTest.test_idle_container_stops_for_refresh_while_busy_container_finishes"],
-        )
-        self.assertEqual(
-            batches[1],
-            ["test_ci_scope.CiScopeTest.test_non_rust_paths_and_static_scripts_scope_and_allowlist"],
-        )
-        self.assertEqual(
-            batches[2],
+        expected_front_singletons = [
+            ["test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates"],
+            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_root_manifest"],
+            ["test_githooks.GitHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files"],
+            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_unreadable_manifest"],
+            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_empty_manifest"],
+            ["test_githooks.GitHooksTest.test_check_sh_worker_fail_closed_on_absent_manifest"],
+            ["test_cli_docs_coverage.CliDocsCoverageTests.test_repo_passes_with_full_coverage"],
+            ["test_check_cli_mldsa_cfg.CheckCliMldsaCfgTest.test_clean_workspace_passes"],
+            ["test_githooks_zero_diff.PrePushZeroDiffTest.test_pre_push_fast_paths_zero_diff_empty_commit_multi_ref_and_fail_open"],
+            ["test_naming_guard.PrePushNamingGuardHookTest.test_pre_push_scopes_naming_guard_to_rev_range_and_falls_back_when_required"],
             ["test_cargo_env_windows_linker.CargoEnvTest.test_cargo_linker"],
+        ]
+        self.assertEqual(batches[: len(expected_front_singletons)], expected_front_singletons)
+
+        # Legacy fast-now methods are no longer treated as slow singletons.
+        self.assertFalse(
+            run_tests._is_singleton_test(
+                "test_ci_runner.CiRunnerTest.test_idle_container_stops_for_refresh_while_busy_container_finishes"
+            )
+        )
+        self.assertFalse(
+            run_tests._is_singleton_test(
+                "test_ci_scope.CiScopeTest.test_non_rust_paths_and_static_scripts_scope_and_allowlist"
+            )
         )
 
         # Batches are ordered by (-weight, -len, first_id).
@@ -76,12 +105,7 @@ class WeightedLptBatchingTest(unittest.TestCase):
         self.assertEqual(priorities, sorted(priorities))
 
         # Every heavy module batch precedes fast and unknown modules.
-        heavy_modules = {
-            "test_ci_runner",
-            "test_ci_scope",
-            "test_githooks",
-            "test_naming_guard",
-            "test_check_static_workers",
+        heavy_modules = set(run_tests._MODULE_TEST_WEIGHTS) | {
             "test_cargo_env_windows_linker",
         }
         fast_indices = [
@@ -114,10 +138,26 @@ class WeightedLptBatchingTest(unittest.TestCase):
         flattened = [tid for batch in batches for tid in batch]
         self.assertEqual(flattened, sorted(githooks_ids))
 
+    def test_fast_modules_use_larger_chunks_to_reduce_batch_loading_overhead(self) -> None:
+        fast_ids = [
+            f"test_fast_suite.FastSuiteTest.test_case_{idx:02d}" for idx in range(36)
+        ]
+        batches = run_tests._build_batches(fast_ids, workers=4)
+
+        self.assertEqual([len(batch) for batch in batches], [16, 16, 4])
+        flattened = [tid for batch in batches for tid in batch]
+        self.assertEqual(flattened, sorted(fast_ids))
+
+        small_fast_ids = [
+            f"test_fast_small.FastSmallTest.test_case_{idx:02d}" for idx in range(12)
+        ]
+        small_batches = run_tests._build_batches(small_fast_ids, workers=8)
+        self.assertEqual(small_batches, [sorted(small_fast_ids)])
+
     def test_single_worker_preserves_all_ids(self) -> None:
         test_ids = [
-            "test_ci_runner.CiRunnerTest.test_idle_container_stops_for_refresh_while_busy_container_finishes",
-            "test_ci_runner.CiRunnerTest.test_fast",
+            "test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
+            "test_githooks.GitHooksTest.test_fast",
             "test_alpha.AlphaTest.test_1",
             "test_alpha.AlphaTest.test_2",
         ]
