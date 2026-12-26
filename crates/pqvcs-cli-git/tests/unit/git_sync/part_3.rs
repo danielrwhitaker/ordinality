@@ -505,6 +505,60 @@ fn steady_state_export_skips_index_cat_file_and_update_index_refresh() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn packed_steady_state_export_skips_all_cat_file_spawns() {
+    let mut scratch = Scratch::new();
+    fs::write(scratch.fixture.repo.root().join("a.txt"), b"one\n").unwrap();
+    scratch.save_file(1, b"a.txt", b"one\n");
+    scratch.export().unwrap();
+
+    // Repack all Git objects so parent commit, trees, and blobs only exist in .pack.
+    scratch.git(&["gc", "--quiet", "--prune=now"]);
+
+    let log_path = scratch.fixture.repo.dir().join("packed-steady-spawns.log");
+    let real_git_path = pqvcs_cli_git::git::binary::find_on_path().unwrap();
+    let _bin_dir =
+        pqvcs_cli_git::git::binary::test_support::TestDir::new_executable("sync-packed-log");
+    let wrapper = pqvcs_cli_git::git::binary::test_support::fake_git(
+        _bin_dir.path(),
+        "git-packed-log",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&log_path),
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&real_git_path),
+        ),
+        "",
+    );
+    scratch._env.set("ORD_GIT", &wrapper);
+    // Warm config/version cache for wrapper executable, then repack again.
+    fs::write(scratch.fixture.repo.root().join("a.txt"), b"two\n").unwrap();
+    scratch.save_file(2, b"a.txt", b"two\n");
+    scratch.export().unwrap();
+    scratch.git(&["gc", "--quiet", "--prune=now"]);
+    fs::write(&log_path, b"").unwrap();
+
+    // Steady-state single-file edit and export in a fully packed repository.
+    let _ = pqvcs_cli_git::git::objects::take_cat_file_starts();
+    fs::write(scratch.fixture.repo.root().join("a.txt"), b"three\n").unwrap();
+    scratch.save_file(3, b"a.txt", b"three\n");
+    scratch.export().unwrap();
+    assert_eq!(pqvcs_cli_git::git::objects::take_cat_file_starts(), 0);
+    let log = fs::read_to_string(&log_path).unwrap();
+    let spawns: Vec<&str> = log.lines().collect();
+    let cat_file_spawns = spawns.iter().filter(|l| l.contains("cat-file")).count();
+    assert_eq!(
+        cat_file_spawns, 0,
+        "packed steady-state export must not spawn any git cat-file process: {spawns:?}"
+    );
+    let status = scratch.git(&["status", "--porcelain"]);
+    assert!(
+        status.is_empty(),
+        "working tree should be clean after packed steady-state export, got: {}",
+        String::from_utf8_lossy(&status)
+    );
+}
+
 #[test]
 fn foreign_staged_index_entry_is_skipped_with_warning_and_export_completes() {
     let mut scratch = Scratch::new();

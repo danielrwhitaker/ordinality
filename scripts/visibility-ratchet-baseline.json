@@ -90,7 +90,7 @@
       "own_test_only_pub": 3
     },
     "pqvcs-kernel": {
-      "unreferenced_pub": 90,
+      "unreferenced_pub": 89,
       "own_test_only_pub": 187
     },
     "pqvcs-kernel-test-support": {
