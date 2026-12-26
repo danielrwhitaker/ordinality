@@ -54,54 +54,21 @@ pub fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-macro_rules! fixed_id {
-    ($name:ident, $len:expr, $doc:literal) => {
-        #[doc = $doc]
-        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-        pub struct $name([u8; $len]);
+fn slice_to_array<const N: usize>(bytes: &[u8]) -> Result<[u8; N], DomainError> {
+    if bytes.len() != N {
+        return Err(DomainError::refused(RefusalReason::MalformedInput));
+    }
+    let mut out = [0u8; N];
+    out.copy_from_slice(bytes);
+    Ok(out)
+}
 
-        impl $name {
-            /// Length in bytes.
-            pub const LEN: usize = $len;
+fn is_all_zero(bytes: &[u8]) -> bool {
+    bytes.iter().all(|byte| *byte == 0)
+}
 
-            /// Wraps exactly the fixed-width byte array.
-            pub const fn from_array(bytes: [u8; $len]) -> Self {
-                Self(bytes)
-            }
-
-            /// Wraps a slice only when it has exactly the fixed width.
-            pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
-                if bytes.len() != Self::LEN {
-                    return Err(DomainError::refused(RefusalReason::MalformedInput));
-                }
-                let mut out = [0u8; $len];
-                out.copy_from_slice(bytes);
-                Ok(Self(out))
-            }
-
-            /// Borrows the bytes.
-            pub const fn as_bytes(&self) -> &[u8; $len] {
-                &self.0
-            }
-
-            /// Copies the bytes into a fixed-width array.
-            pub const fn to_array(self) -> [u8; $len] {
-                self.0
-            }
-
-            /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
-            pub fn hex(self) -> String {
-                hex_lower(&self.0)
-            }
-
-            /// Whether every byte is zero. This is an inspection helper, not a
-            /// validity rule: collision-resistant zero-valued digests are not
-            /// special-cased by the type system.
-            pub fn is_zero(&self) -> bool {
-                self.0.iter().all(|byte| *byte == 0)
-            }
-        }
-
+macro_rules! impl_fixed_id_fmt {
+    ($name:ident) => {
         impl fmt::Debug for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!(stringify!($name), "({})"), self.hex())
@@ -116,36 +83,263 @@ macro_rules! fixed_id {
     };
 }
 
-fixed_id!(
-    AuthorityDomainId,
-    AUTHORITY_DOMAIN_ID_LEN,
-    "The 16-byte identifier of one authority domain."
-);
-fixed_id!(
-    LogId,
-    LOG_ID_LEN,
-    "The opaque 16-byte identifier of one concrete log instance."
-);
-fixed_id!(
-    RepoLogId,
-    REPO_LOG_ID_LEN,
-    "The opaque 16-byte identifier of a repository log within an authority domain."
-);
-fixed_id!(
-    GenesisPin,
-    GENESIS_PIN_LEN,
-    "The opaque 48-byte pin of the genesis configuration that starts a log lineage."
-);
-fixed_id!(
-    Digest48,
-    DIGEST48_LEN,
-    "A 48-byte domain-separated digest accepted for signing or carried in a receipt."
-);
-fixed_id!(
-    SignRequestId,
-    SIGN_REQUEST_ID_LEN,
-    "A 16-byte idempotency key for one signing request."
-);
+/// The 16-byte identifier of one authority domain.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AuthorityDomainId([u8; AUTHORITY_DOMAIN_ID_LEN]);
+
+impl AuthorityDomainId {
+    /// Length in bytes.
+    pub const LEN: usize = AUTHORITY_DOMAIN_ID_LEN;
+
+    /// Wraps exactly the fixed-width byte array.
+    pub const fn from_array(bytes: [u8; AUTHORITY_DOMAIN_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Wraps a slice only when it has exactly the fixed width.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
+        slice_to_array(bytes).map(Self)
+    }
+
+    /// Borrows the bytes.
+    pub const fn as_bytes(&self) -> &[u8; AUTHORITY_DOMAIN_ID_LEN] {
+        &self.0
+    }
+
+    /// Copies the bytes into a fixed-width array.
+    pub const fn to_array(self) -> [u8; AUTHORITY_DOMAIN_ID_LEN] {
+        self.0
+    }
+
+    /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
+    pub fn hex(self) -> String {
+        hex_lower(&self.0)
+    }
+
+    /// Whether every byte is zero. This is an inspection helper, not a
+    /// validity rule: collision-resistant zero-valued digests are not
+    /// special-cased by the type system.
+    pub fn is_zero(&self) -> bool {
+        is_all_zero(&self.0)
+    }
+}
+
+impl_fixed_id_fmt!(AuthorityDomainId);
+
+/// The opaque 16-byte identifier of one concrete log instance.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LogId([u8; LOG_ID_LEN]);
+
+impl LogId {
+    /// Length in bytes.
+    pub const LEN: usize = LOG_ID_LEN;
+
+    /// Wraps exactly the fixed-width byte array.
+    pub const fn from_array(bytes: [u8; LOG_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Wraps a slice only when it has exactly the fixed width.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
+        slice_to_array(bytes).map(Self)
+    }
+
+    /// Borrows the bytes.
+    pub const fn as_bytes(&self) -> &[u8; LOG_ID_LEN] {
+        &self.0
+    }
+
+    /// Copies the bytes into a fixed-width array.
+    pub const fn to_array(self) -> [u8; LOG_ID_LEN] {
+        self.0
+    }
+
+    /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
+    pub fn hex(self) -> String {
+        hex_lower(&self.0)
+    }
+
+    /// Whether every byte is zero. This is an inspection helper, not a
+    /// validity rule: collision-resistant zero-valued digests are not
+    /// special-cased by the type system.
+    pub fn is_zero(&self) -> bool {
+        is_all_zero(&self.0)
+    }
+}
+
+impl_fixed_id_fmt!(LogId);
+
+/// The opaque 16-byte identifier of a repository log within an authority domain.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RepoLogId([u8; REPO_LOG_ID_LEN]);
+
+impl RepoLogId {
+    /// Length in bytes.
+    pub const LEN: usize = REPO_LOG_ID_LEN;
+
+    /// Wraps exactly the fixed-width byte array.
+    pub const fn from_array(bytes: [u8; REPO_LOG_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Wraps a slice only when it has exactly the fixed width.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
+        slice_to_array(bytes).map(Self)
+    }
+
+    /// Borrows the bytes.
+    pub const fn as_bytes(&self) -> &[u8; REPO_LOG_ID_LEN] {
+        &self.0
+    }
+
+    /// Copies the bytes into a fixed-width array.
+    pub const fn to_array(self) -> [u8; REPO_LOG_ID_LEN] {
+        self.0
+    }
+
+    /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
+    pub fn hex(self) -> String {
+        hex_lower(&self.0)
+    }
+
+    /// Whether every byte is zero. This is an inspection helper, not a
+    /// validity rule: collision-resistant zero-valued digests are not
+    /// special-cased by the type system.
+    pub fn is_zero(&self) -> bool {
+        is_all_zero(&self.0)
+    }
+}
+
+impl_fixed_id_fmt!(RepoLogId);
+
+/// The opaque 48-byte pin of the genesis configuration that starts a log lineage.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GenesisPin([u8; GENESIS_PIN_LEN]);
+
+impl GenesisPin {
+    /// Length in bytes.
+    pub const LEN: usize = GENESIS_PIN_LEN;
+
+    /// Wraps exactly the fixed-width byte array.
+    pub const fn from_array(bytes: [u8; GENESIS_PIN_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Wraps a slice only when it has exactly the fixed width.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
+        slice_to_array(bytes).map(Self)
+    }
+
+    /// Borrows the bytes.
+    pub const fn as_bytes(&self) -> &[u8; GENESIS_PIN_LEN] {
+        &self.0
+    }
+
+    /// Copies the bytes into a fixed-width array.
+    pub const fn to_array(self) -> [u8; GENESIS_PIN_LEN] {
+        self.0
+    }
+
+    /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
+    pub fn hex(self) -> String {
+        hex_lower(&self.0)
+    }
+
+    /// Whether every byte is zero. This is an inspection helper, not a
+    /// validity rule: collision-resistant zero-valued digests are not
+    /// special-cased by the type system.
+    pub fn is_zero(&self) -> bool {
+        is_all_zero(&self.0)
+    }
+}
+
+impl_fixed_id_fmt!(GenesisPin);
+
+/// A 48-byte domain-separated digest accepted for signing or carried in a receipt.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Digest48([u8; DIGEST48_LEN]);
+
+impl Digest48 {
+    /// Length in bytes.
+    pub const LEN: usize = DIGEST48_LEN;
+
+    /// Wraps exactly the fixed-width byte array.
+    pub const fn from_array(bytes: [u8; DIGEST48_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Wraps a slice only when it has exactly the fixed width.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
+        slice_to_array(bytes).map(Self)
+    }
+
+    /// Borrows the bytes.
+    pub const fn as_bytes(&self) -> &[u8; DIGEST48_LEN] {
+        &self.0
+    }
+
+    /// Copies the bytes into a fixed-width array.
+    pub const fn to_array(self) -> [u8; DIGEST48_LEN] {
+        self.0
+    }
+
+    /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
+    pub fn hex(self) -> String {
+        hex_lower(&self.0)
+    }
+
+    /// Whether every byte is zero. This is an inspection helper, not a
+    /// validity rule: collision-resistant zero-valued digests are not
+    /// special-cased by the type system.
+    pub fn is_zero(&self) -> bool {
+        is_all_zero(&self.0)
+    }
+}
+
+impl_fixed_id_fmt!(Digest48);
+
+/// A 16-byte idempotency key for one signing request.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SignRequestId([u8; SIGN_REQUEST_ID_LEN]);
+
+impl SignRequestId {
+    /// Length in bytes.
+    pub const LEN: usize = SIGN_REQUEST_ID_LEN;
+
+    /// Wraps exactly the fixed-width byte array.
+    pub const fn from_array(bytes: [u8; SIGN_REQUEST_ID_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// Wraps a slice only when it has exactly the fixed width.
+    pub fn from_slice(bytes: &[u8]) -> Result<Self, DomainError> {
+        slice_to_array(bytes).map(Self)
+    }
+
+    /// Borrows the bytes.
+    pub const fn as_bytes(&self) -> &[u8; SIGN_REQUEST_ID_LEN] {
+        &self.0
+    }
+
+    /// Copies the bytes into a fixed-width array.
+    pub const fn to_array(self) -> [u8; SIGN_REQUEST_ID_LEN] {
+        self.0
+    }
+
+    /// Lowercase hexadecimal form, for deterministic paths and diagnostics.
+    pub fn hex(self) -> String {
+        hex_lower(&self.0)
+    }
+
+    /// Whether every byte is zero. This is an inspection helper, not a
+    /// validity rule: collision-resistant zero-valued digests are not
+    /// special-cased by the type system.
+    pub fn is_zero(&self) -> bool {
+        is_all_zero(&self.0)
+    }
+}
+
+impl_fixed_id_fmt!(SignRequestId);
 
 #[doc(hidden)]
 pub const fn u64_to_be_bytes16(value: u64) -> [u8; 16] {
