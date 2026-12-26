@@ -3,7 +3,7 @@ use super::{
     action, chained, corrupt_sig, entries, failure, item, items, key, signed, verifier, world, ALG,
     T0,
 };
-use crate::unit::test_helpers::{approval, identity_rec};
+use crate::test_helpers::{approval, identity_rec};
 use pqvcs_kernel::crypto::KeyPair;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::log::ServerEnvelope;
