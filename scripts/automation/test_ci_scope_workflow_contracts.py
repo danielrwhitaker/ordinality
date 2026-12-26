@@ -504,6 +504,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scripts/prune-target-cache.py",
             "scripts/prune_target_cache_units.py",
             "scripts/test_artifact_schemas.py",
+            "scripts/test_artifact_schemas_batch.py",
             "scripts/validate_artifact_schemas.py",
             "scripts/test_doc_honesty.py",
         )
@@ -656,6 +657,22 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "macos_secondary_lanes: ${{ steps.scope.outputs.macos_secondary_lanes }}",
             scope_body,
         )
+        self.assertIn(
+            "macos_specific: ${{ steps.scope.outputs.macos_specific }}",
+            scope_body,
+        )
+
+        for path, exp_specific in (
+            ("scripts/check.sh\n", "true"),
+            ("scripts/cargo-env.sh\n", "true"),
+            ("scripts/onramp-action-test.sh\n", "true"),
+            ("crates/pqvcs-cli/src/main.rs\n", "false"),
+            ("README.md\n", "false"),
+            ("", "true"),
+        ):
+            with self.subTest(macos_specific_path=path.strip() or "<empty>"):
+                out = self.run_classify_stdin(path, mode="check", include_metadata=True)
+                self.assertEqual(out["macos_specific"], exp_specific)
 
         macos_build_body = self._extract_check_workflow_job_body(
             workflow_text, "macos_build"
@@ -681,7 +698,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             self.assertNotIn("mold", macos_runner_body)
 
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true'",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true' || needs.scope.outputs.macos_specific == 'true')",
             macos_build_body,
         )
         self.assertIn("cargo build --locked --workspace --all-targets", macos_build_body)
@@ -748,13 +765,14 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         )
         for dep in ("macos_build", "macos_clippy", "macos_secondary"):
             self.assertIn(dep, prune_body)
+        self.assertNotIn(", macos]", prune_body)
 
         gate_match = re.search(
             r"^      - name: Require macOS checks to pass\n.*?^        run: \|\n(.*?)(?=^      - |\Z)",
             macos_body,
             flags=re.MULTILINE | re.DOTALL,
         )
-        self.assertIsNotNone(gate_match)
+        self.assertIsNotNone(gate_match, "missing Require macOS checks to pass script")
         assert gate_match is not None
         gate_script = "\n".join(
             line[10:] if line.startswith(" " * 10) else line
@@ -764,9 +782,13 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "SCOPE_RESULT": "success",
             "SCOPE_SKIP": "false",
             "SCOPE_MACOS_RUST": "true",
+            "SCOPE_MACOS_SPECIFIC": "false",
+            "SCOPE_CACHE_PRUNING": "false",
             "SCOPE_FAULT": "true",
             "SCOPE_NO_DEFAULT": "true",
             "MACOS_SECONDARY_LANES": '["NoDefaultBackend","FaultInjection"]',
+            "EVENT_NAME": "push",
+            "FULL_CI": "false",
             "MACOS_BUILD_RESULT": "success",
             "MACOS_CLIPPY_RESULT": "success",
             "MACOS_SHARD_RESULT": "success",
@@ -779,12 +801,18 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             ("shard_failed_fails", {"MACOS_SHARD_RESULT": "failure"}, 1),
             ("clippy_failed_fails", {"MACOS_CLIPPY_RESULT": "failure"}, 1),
             ("non_rust_skipped_passes", {"SCOPE_MACOS_RUST": "false", "MACOS_BUILD_RESULT": "skipped", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
-            ("draft_skip_passes", {"SCOPE_SKIP": "true", "MACOS_BUILD_RESULT": "skipped", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
+            ("draft_skip_passes", {"EVENT_NAME": "pull_request", "SCOPE_SKIP": "true", "MACOS_BUILD_RESULT": "skipped", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
             ("missing_flags_fail_closed", {"SCOPE_FAULT": "", "SCOPE_NO_DEFAULT": ""}, 1),
+            ("pr_routine_skip", {"EVENT_NAME": "pull_request", "MACOS_BUILD_RESULT": "skipped", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
+            ("pr_cache_pruning_pass", {"EVENT_NAME": "pull_request", "SCOPE_CACHE_PRUNING": "true", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 0),
+            ("pr_cache_pruning_fail", {"EVENT_NAME": "pull_request", "SCOPE_CACHE_PRUNING": "true", "MACOS_BUILD_RESULT": "failure", "MACOS_CLIPPY_RESULT": "skipped", "MACOS_SHARD_RESULT": "skipped", "MACOS_SECONDARY_RESULT": "skipped"}, 1),
+            ("pr_full_ci_pass", {"EVENT_NAME": "pull_request", "FULL_CI": "true"}, 0),
+            ("pr_full_ci_skipped_fails", {"EVENT_NAME": "pull_request", "FULL_CI": "true", "MACOS_SHARD_RESULT": "skipped"}, 1),
+            ("pr_macos_specific_pass", {"EVENT_NAME": "pull_request", "SCOPE_MACOS_SPECIFIC": "true"}, 0),
         ):
             with self.subTest(macos_gate=case_name):
                 res = subprocess.run(
-                    [BASH, "-c", gate_script],
+                    [BASH, "-euo", "pipefail", "-c", gate_script],
                     env={**os.environ, **base_macos_env, **overrides},
                     capture_output=True,
                     text=True,

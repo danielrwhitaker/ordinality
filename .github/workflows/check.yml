@@ -34,6 +34,7 @@ jobs:
       linux_rust: ${{ steps.scope.outputs.linux_rust }}
       windows_rust: ${{ steps.scope.outputs.windows_rust }}
       macos_rust: ${{ steps.scope.outputs.macos_rust }}
+      macos_specific: ${{ steps.scope.outputs.macos_specific }}
       static_scripts: ${{ steps.scope.outputs.static_scripts }}
       conformance_static: ${{ steps.scope.outputs.conformance_static }}
       docs_static: ${{ steps.scope.outputs.docs_static }}
@@ -3702,7 +3703,7 @@ jobs:
   macos_build:
     name: check (macos build)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true' || needs.scope.outputs.macos_specific == 'true')
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -3872,6 +3873,7 @@ jobs:
           fi
       - name: Smoke-test pqvcs-sign locally on macOS
         run: |
+          sign_bin="$PWD/target/debug/pqvcs-sign"
           onramp_bash=""
           for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash "$(command -v bash)"; do
             [[ -n "$candidate" && -x "$candidate" ]] || continue
@@ -3893,13 +3895,13 @@ jobs:
               per_mode_jobs=$(( total_jobs / 2 ))
             fi
             (
-              PQVCS_SIGN_BIN="$PWD/target/debug/pqvcs-sign" \
+              PQVCS_SIGN_BIN="$sign_bin" \
               ONRAMP_TEST_JOBS="$per_mode_jobs" \
                 "$onramp_bash" scripts/onramp-action-test.sh default
             ) >"$default_log" 2>&1 &
             default_pid=$!
             (
-              PQVCS_SIGN_BIN="$PWD/target/debug/pqvcs-sign" \
+              PQVCS_SIGN_BIN="$sign_bin" \
               ONRAMP_TEST_JOBS="$per_mode_jobs" \
                 "$onramp_bash" scripts/onramp-action-test.sh strict
             ) >"$strict_log" 2>&1 &
@@ -3929,9 +3931,9 @@ jobs:
             tmp_smoke="$(mktemp -d)"
             trap 'rm -rf "$tmp_smoke"' EXIT
             printf 'macos-smoke\n' > "$tmp_smoke/artifact.txt"
-            env -u CI PQVCS_SIGN_KEY_DIR="$tmp_smoke/keys" ./target/debug/pqvcs-sign sign "$tmp_smoke/artifact.txt"
-            key_id="$(env -u CI PQVCS_SIGN_KEY_DIR="$tmp_smoke/keys" ./target/debug/pqvcs-sign key --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["key_id"])')"
-            ./target/debug/pqvcs-sign verify --key "$key_id" "$tmp_smoke/artifact.txt"
+            env -u CI PQVCS_SIGN_KEY_DIR="$tmp_smoke/keys" "$sign_bin" sign "$tmp_smoke/artifact.txt"
+            key_id="$(env -u CI PQVCS_SIGN_KEY_DIR="$tmp_smoke/keys" "$sign_bin" key --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["key_id"])')"
+            "$sign_bin" verify --key "$key_id" "$tmp_smoke/artifact.txt"
           fi
       - name: Smoke-test actions/verify-proof locally on macOS
         run: |
@@ -4055,6 +4057,7 @@ jobs:
           assert refuse_results[0]["result"]["schema"] == "pqvcs/proof-refusal/v1", refuse_results
           PY
       - name: Upload macOS nextest archive
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-nextest-archive
@@ -4095,7 +4098,7 @@ jobs:
   macos_clippy:
     name: check (macos clippy)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true')
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -4216,7 +4219,7 @@ jobs:
   macos_secondary:
     name: check (macos ${{ matrix.lane }})
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true') && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
@@ -4372,7 +4375,7 @@ jobs:
   macos_shard:
     name: check (macos shard ${{ matrix.shard }})
     needs: [scope, macos_build]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true')
     runs-on: macos-15
     timeout-minutes: 60
     strategy:
@@ -4436,15 +4439,19 @@ jobs:
           SCOPE_RESULT: ${{ needs.scope.result }}
           SCOPE_SKIP: ${{ needs.scope.outputs.skip }}
           SCOPE_MACOS_RUST: ${{ needs.scope.outputs.macos_rust }}
+          SCOPE_MACOS_SPECIFIC: ${{ needs.scope.outputs.macos_specific }}
+          SCOPE_CACHE_PRUNING: ${{ needs.scope.outputs.cache_pruning }}
           SCOPE_FAULT: ${{ needs.scope.outputs.fault }}
           SCOPE_NO_DEFAULT: ${{ needs.scope.outputs.no_default }}
           MACOS_SECONDARY_LANES: ${{ needs.scope.outputs.macos_secondary_lanes }}
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           MACOS_BUILD_RESULT: ${{ needs.macos_build.result }}
           MACOS_CLIPPY_RESULT: ${{ needs.macos_clippy.result }}
           MACOS_SHARD_RESULT: ${{ needs.macos_shard.result }}
           MACOS_SECONDARY_RESULT: ${{ needs.macos_secondary.result }}
         run: |
-          echo "scope result: $SCOPE_RESULT (skip=$SCOPE_SKIP, macos_rust=$SCOPE_MACOS_RUST, fault=$SCOPE_FAULT, no_default=$SCOPE_NO_DEFAULT, lanes=$MACOS_SECONDARY_LANES)"
+          echo "scope result: $SCOPE_RESULT (skip=$SCOPE_SKIP, macos_rust=$SCOPE_MACOS_RUST, macos_specific=$SCOPE_MACOS_SPECIFIC, cache_pruning=$SCOPE_CACHE_PRUNING, fault=$SCOPE_FAULT, no_default=$SCOPE_NO_DEFAULT, lanes=$MACOS_SECONDARY_LANES, event=$EVENT_NAME, full_ci=$FULL_CI)"
           echo "macos_build result: $MACOS_BUILD_RESULT"
           echo "macos_clippy result: $MACOS_CLIPPY_RESULT"
           echo "macos_shard result: $MACOS_SHARD_RESULT"
@@ -4472,6 +4479,28 @@ jobs:
               exit 0
             fi
             echo "macOS job had unexpected result when macOS Rust checks were not required (build=$MACOS_BUILD_RESULT, clippy=$MACOS_CLIPPY_RESULT, shard=$MACOS_SHARD_RESULT, secondary=$MACOS_SECONDARY_RESULT)."
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_MACOS_SPECIFIC" != "true" ]]; then
+            if [[ "$SCOPE_CACHE_PRUNING" == "true" ]]; then
+              if [[ "$MACOS_BUILD_RESULT" == "success" &&
+                    ( "$MACOS_CLIPPY_RESULT" == "skipped" || "$MACOS_CLIPPY_RESULT" == "success" ) &&
+                    ( "$MACOS_SHARD_RESULT" == "skipped" || "$MACOS_SHARD_RESULT" == "success" ) &&
+                    ( "$MACOS_SECONDARY_RESULT" == "skipped" || "$MACOS_SECONDARY_RESULT" == "success" ) ]]; then
+                echo "macOS cache-pruning dry-run passed; clippy, shard, and secondary lanes skipped on non-full-ci pull request."
+                exit 0
+              fi
+              echo "macOS cache-pruning dry-run failed or had unexpected downstream job result."
+              exit 1
+            fi
+            if [[ ( "$MACOS_BUILD_RESULT" == "skipped" || "$MACOS_BUILD_RESULT" == "success" ) &&
+                  ( "$MACOS_CLIPPY_RESULT" == "skipped" || "$MACOS_CLIPPY_RESULT" == "success" ) &&
+                  ( "$MACOS_SHARD_RESULT" == "skipped" || "$MACOS_SHARD_RESULT" == "success" ) &&
+                  ( "$MACOS_SECONDARY_RESULT" == "skipped" || "$MACOS_SECONDARY_RESULT" == "success" ) ]]; then
+              echo "macOS Rust checks were skipped on non-full-ci pull request."
+              exit 0
+            fi
+            echo "Non-full-ci pull request had unexpected macOS job result."
             exit 1
           fi
           for flag_pair in \
