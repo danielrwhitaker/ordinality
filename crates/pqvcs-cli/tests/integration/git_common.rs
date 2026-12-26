@@ -1,33 +1,15 @@
-//! Isolated scratch Git repositories for bridge integration tests.
-
-#[allow(unused_imports)]
-pub(super) use pqvcs_cli_test_support::git::{
-    append_git_config, append_git_config_at, cat_file_batch, cat_file_batch_all, colocated_repo,
-    colocated_with_save_repo, format_git_filter_command, git, git_executable, git_id_from_hex,
-    git_ok, git_refs, git_stdin, git_sync_ids, git_sync_in_process, git_text,
-    init_default_in_process, init_git, init_git_on_branch, isolate_git, isolate_git_env, ok,
-    ok_ord_in_process, ord_command, ord_ok, parse_cat_file_batch, run_agent_in_process,
-    run_ord_in_process, save_in_process, save_message_in_process, status_in_process,
-    status_output_in_process, sync_records, test_git_shim, try_git_sync_in_process,
-    try_save_with_git_shim_in_process, try_status_with_git_shim_in_process, undo_in_process,
-    undo_run_in_process, verify_git_version, write_loose_commit, AutoCrlfSpec, EolSpec, GitProbe,
-    RepoTemplate,
-};
-
-/// Returns `true` when Git reports `core.ignorecase = true` for `ord`.
-pub(super) fn git_ignorecase(ord: &pqvcs_cli_test_support::OrdHarness) -> bool {
-    let out = git(ord, ["config", "--get", "core.ignorecase"]);
-    out.status.success() && out.stdout.trim_ascii().eq_ignore_ascii_case(b"true")
-}
+//! Integration tests for scratch Git repository helpers and basic Git bridge flows.
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::process::Output;
 
-    use super::*;
     use ::pqvcs_kernel::record::op_type;
+    use pqvcs_cli_test_support::git::{
+        colocated_repo, git, init_git, isolate_git, parse_cat_file_batch,
+    };
     use pqvcs_cli_test_support::{op_types, OrdHarness};
-    use std::fs;
 
     fn run_ord(ord: &OrdHarness, args: &[&str]) -> Output {
         pqvcs_cli_test_support::git::run_ord_in_process(ord, args)

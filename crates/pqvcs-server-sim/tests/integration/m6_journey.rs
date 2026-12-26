@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::{HostedPolicyRelease, Signable, SignedRecord, StoredRecord};
@@ -27,6 +26,7 @@ use pqvcs_server_proofs::change_proof::{
     canonical_policy_digest, decode, sha384, ProofEnvelope, RecordKind,
 };
 use pqvcs_server_sim::SimArchiveStore;
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity, HostedScope,
     LocalEnrollmentPin, RetentionTerms, SyncHealth, TransferChoices, TransferKind,
@@ -37,6 +37,10 @@ use pqvcs_wire::hosted_policy::{
 };
 use serde_json::{json, Map, Value};
 
+use super::m6_cache::{
+    file_sha384_hex, load_or_run_local_baseline_in, m6_cache_dir, ord_binary_sha384_hex,
+    LocalBaselineCacheInputs, LOCAL_BASELINE_SUMMARY_FILE,
+};
 use super::m6_export::{
     cached_real_proof, inventory_mismatches, make_read_only, materialize_export,
     offline_runner_setting, ord_binary, snapshot, verify_in, write_signer_files, ProducedProof,
@@ -300,41 +304,7 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-fn run_local_baseline(directory: &TestDir) -> Value {
-    let archive = directory.path().join("baseline-archive");
-    let python = std::env::var("PYTHON").unwrap_or_else(|_| {
-        if cfg!(windows) {
-            "python".to_owned()
-        } else {
-            "python3".to_owned()
-        }
-    });
-    let root = workspace_root();
-    let mut pythonpath = vec![root.clone()];
-    if let Some(existing) = std::env::var_os("PYTHONPATH") {
-        pythonpath.extend(std::env::split_paths(&existing));
-    }
-    let joined_pythonpath = std::env::join_paths(pythonpath).expect("join PYTHONPATH");
-    let mut command = Command::new(python);
-    command
-        .env("PYTHONPATH", joined_pythonpath)
-        .arg(root.join("docs/m6/local_baseline.py"))
-        .arg("--ord")
-        .arg(ord_binary())
-        .arg("--json")
-        .arg("--archive-dir")
-        .arg(&archive);
-    if let Some(runner) = offline_runner_setting() {
-        command.arg("--offline-runner").arg(runner);
-    }
-    let output = command.output().expect("run local baseline");
-    assert!(
-        output.status.success(),
-        "local baseline failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let summary: Value = serde_json::from_slice(&output.stdout).expect("baseline JSON");
+fn assert_baseline_summary(summary: &Value) {
     assert_eq!(summary["passed"], true);
     assert_eq!(summary["hosted_configuration"], "none");
     assert_eq!(summary["scenarios"].as_array().map_or(0, Vec::len), 4);
@@ -346,7 +316,73 @@ fn run_local_baseline(directory: &TestDir) -> Value {
             .is_some_and(|label| label != "unavailable" && !label.is_empty()),
         "local baseline did not record strong offline isolation: {summary}"
     );
-    assert!(archive.join("m6-local-baseline-summary.json").is_file());
+}
+
+fn run_local_baseline(directory: &TestDir) -> Value {
+    let archive = directory.path().join("baseline-archive");
+    let root = workspace_root();
+    let local_baseline_script = root.join("docs/m6/local_baseline.py");
+    let demo_contract_script = root.join("docs/m5/demo_contract.py");
+    let harness_common_script = root.join("docs/harness_common.py");
+    let ord_digest = ord_binary_sha384_hex();
+    let local_baseline_digest = file_sha384_hex(&local_baseline_script);
+    let demo_contract_digest = file_sha384_hex(&demo_contract_script);
+    let harness_common_digest = file_sha384_hex(&harness_common_script);
+    let offline_runner = offline_runner_setting();
+    let inputs = LocalBaselineCacheInputs {
+        ord_sha384: &ord_digest,
+        local_baseline_py_sha384: &local_baseline_digest,
+        demo_contract_py_sha384: &demo_contract_digest,
+        harness_common_py_sha384: &harness_common_digest,
+        offline_runner: offline_runner.as_deref(),
+    };
+    let summary = load_or_run_local_baseline_in(&m6_cache_dir(), &archive, &inputs, || {
+        let python = std::env::var("PYTHON").unwrap_or_else(|_| {
+            if cfg!(windows) {
+                "python".to_owned()
+            } else {
+                "python3".to_owned()
+            }
+        });
+        let mut pythonpath = vec![root.clone()];
+        if let Some(existing) = std::env::var_os("PYTHONPATH") {
+            pythonpath.extend(std::env::split_paths(&existing));
+        }
+        let joined_pythonpath = std::env::join_paths(pythonpath).expect("join PYTHONPATH");
+        let mut command = Command::new(python);
+        command
+            .env("PYTHONPATH", joined_pythonpath)
+            .arg(&local_baseline_script)
+            .arg("--ord")
+            .arg(ord_binary())
+            .arg("--ord-sha384")
+            .arg(&ord_digest)
+            .arg("--json")
+            .arg("--archive-dir")
+            .arg(&archive);
+        if let Some(runner) = offline_runner.as_deref() {
+            command.arg("--offline-runner").arg(runner);
+        }
+        let output = command.output().expect("run local baseline");
+        assert!(
+            output.status.success(),
+            "local baseline failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let summary: Value = serde_json::from_slice(&output.stdout).expect("baseline JSON");
+        assert_baseline_summary(&summary);
+        let summary_path = archive.join(LOCAL_BASELINE_SUMMARY_FILE);
+        let summary_bytes = std::fs::read(&summary_path).unwrap_or_else(|error| {
+            panic!(
+                "missing baseline archive summary {}: {error}",
+                summary_path.display()
+            )
+        });
+        (summary, summary_bytes)
+    });
+    assert_baseline_summary(&summary);
+    assert!(archive.join(LOCAL_BASELINE_SUMMARY_FILE).is_file());
     json!({
         "passed": summary["passed"],
         "hosted_configuration": summary["hosted_configuration"],
@@ -777,8 +813,20 @@ fn m6_journey_complete_exit_path_rehearsal() {
     write_signer_files(&unenrolled.signer_files, &signers);
     make_read_only(replay.path());
     let before = snapshot(replay.path());
-    let self_contained = verify_in(replay.path(), false, &signers);
-    let with_objects = verify_in(replay.path(), true, &signers);
+    let replay_path = replay.path();
+    let signers_path = signers.as_path();
+    let (self_contained, with_objects) = std::thread::scope(|scope| {
+        let self_contained_handle = scope.spawn(|| verify_in(replay_path, false, signers_path));
+        let with_objects_handle = scope.spawn(|| verify_in(replay_path, true, signers_path));
+        (
+            self_contained_handle
+                .join()
+                .expect("self-contained replay thread"),
+            with_objects_handle
+                .join()
+                .expect("object-root replay thread"),
+        )
+    });
     for output in [&self_contained, &with_objects] {
         assert_eq!(
             output.status.code(),

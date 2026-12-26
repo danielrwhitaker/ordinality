@@ -20,11 +20,11 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, EntryKind, Tree, TreeEntry};
 use proptest::prelude::*;
 
-use crate::git_common::{
+use pqvcs_cli_test_support::fixture::copy_dir_linking_objects;
+use pqvcs_cli_test_support::git::{
     append_git_config, format_git_filter_command, git_executable, init_git, init_git_on_branch,
     isolate_git, test_git_shim, RepoTemplate,
 };
-use pqvcs_cli_test_support::fixture::copy_dir_linking_objects;
 use pqvcs_cli_test_support::git::{
     init_default_in_process, ord_command, status_in_process, sync_records, AutoCrlfSpec, EolSpec,
 };
