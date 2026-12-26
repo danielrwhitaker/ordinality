@@ -896,7 +896,7 @@ fn read_git_object(
     record_dirc_object_read();
     let reader = match cat_file {
         Some(reader) => reader,
-        slot => slot.insert(CatFile::start_without_replacements(git).ok()?),
+        slot => slot.insert(CatFile::start_with_allow_in_process(git, true)),
     };
     let (kind, body) = reader.read(id).ok()??;
     if kind != expected_kind {

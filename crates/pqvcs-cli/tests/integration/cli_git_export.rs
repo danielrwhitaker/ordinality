@@ -18,8 +18,8 @@ mod tests {
     use pqvcs_kernel::store::{FsStore, ObjectStore};
 
     use crate::cli_git_colocate::{git_ok, git_sync_ids, ok, ord_command, GitProbe};
-    use crate::git_common::{git, git_ignorecase};
     use pqvcs_cli_test_support::git::{colocated_repo, colocated_with_save_repo, git_text};
+    use pqvcs_cli_test_support::git::{git, git_ignorecase};
     use pqvcs_cli_test_support::OrdHarness;
 
     const CHILD_TIMEOUT: Duration = Duration::from_secs(15);
@@ -708,5 +708,85 @@ mod tests {
             "status started Git on the no-change path"
         );
         assert_eq!(fs::read(&oplog).unwrap(), before);
+    }
+
+    #[test]
+    fn save_and_loose_delete_avoid_git_update_ref_on_ignorecase_and_worktree() {
+        let ord = colocated_with_save_repo("export-ignorecase-and-loose-delete");
+        git_ok(&ord, &["config", "--local", "core.ignorecase", "true"]);
+        let probe = GitProbe::new(&ord);
+        // Warm Git config/version cache after modifying .git/config.
+        ok(probe.command(&ord, &["status"]));
+
+        // 1. Normal `ord save` on a repo with `core.ignorecase = true`.
+        probe.clear();
+        fs::write(ord.work().join("note.txt"), "ignorecase save\n").unwrap();
+        ok(probe.command(&ord, &["save", "-m", "ignorecase save"]));
+        assert_eq!(
+            probe.starts(),
+            "",
+            "ord save on core.ignorecase=true must not spawn git: {}",
+            probe.starts()
+        );
+
+        // 2. Loose-only `ord branch delete` while `packed-refs` exists.
+        ok(probe.command(&ord, &["branch", "create", "old-packed"]));
+        git_ok(&ord, &["pack-refs", "--all"]);
+        assert!(ord.work().join(".git/packed-refs").is_file());
+        // Advance `main` so `HEAD`'s branch is loose while older refs remain packed.
+        fs::write(ord.work().join("note.txt"), "after pack\n").unwrap();
+        ok(probe.command(&ord, &["save", "-m", "after pack"]));
+        ok(probe.command(&ord, &["branch", "create", "loose-tmp"]));
+        assert!(ord.work().join(".git/refs/heads/loose-tmp").is_file());
+        probe.clear();
+        ok(probe.command(&ord, &["branch", "delete", "loose-tmp"]));
+        assert_eq!(
+            probe.starts(),
+            "",
+            "loose-only ord branch delete with packed-refs must not spawn git: {}",
+            probe.starts()
+        );
+        assert!(!ord.work().join(".git/refs/heads/loose-tmp").exists());
+
+        // Deleting a packed branch must fall back to `git update-ref`.
+        probe.clear();
+        ok(probe.command(&ord, &["branch", "delete", "old-packed"]));
+        assert!(
+            probe.starts().lines().any(|verb| verb == "update-ref"),
+            "deleting a packed branch must fall back to git update-ref: {}",
+            probe.starts()
+        );
+
+        // 3. `ord save` inside a linked worktree with `core.ignorecase = true`.
+        ok(ord.command(["branch", "create", "wt-branch"]));
+        let wt_dir = ord.work().parent().unwrap().join("linked-wt");
+        git_ok(
+            &ord,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt_dir.to_str().unwrap(),
+                "wt-branch",
+            ],
+        );
+        let mut wt_init = probe.command(&ord, &["init", "--git"]);
+        wt_init.current_dir(&wt_dir);
+        ok(wt_init);
+        let mut wt_status = probe.command(&ord, &["status"]);
+        wt_status.current_dir(&wt_dir);
+        ok(wt_status);
+
+        probe.clear();
+        fs::write(wt_dir.join("note.txt"), "worktree save\n").unwrap();
+        let mut wt_save = probe.command(&ord, &["save", "-m", "worktree save"]);
+        wt_save.current_dir(&wt_dir);
+        ok(wt_save);
+        assert_eq!(
+            probe.starts(),
+            "",
+            "ord save in linked worktree must not spawn git: {}",
+            probe.starts()
+        );
     }
 }

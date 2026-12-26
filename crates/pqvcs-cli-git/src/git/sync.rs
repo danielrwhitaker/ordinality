@@ -29,7 +29,7 @@ use super::drift::{branch_for_ref, tag_for_ref};
 use super::export::ExportReport;
 use super::index::{self, CaptureOutcome, MarkOutcome, PendingReset, ResetOutcome, ResetTarget};
 use super::mapping::Mapping;
-use super::objects::{loose_object_exists, CatFile, CatFileCheck};
+use super::objects::{check_object_type, loose_object_exists, CatFile, CatFileCheck};
 use super::refs::{self, GitState, HeadUpdate, RefUpdate};
 use super::{GitUnavailablePolicy, MAX_EXPORT_MARKER_BYTES};
 use crate::bridge_context::{BridgeContext, DesiredHead};
@@ -625,13 +625,13 @@ impl From<KernelError> for AttemptError {
 
 fn commit_tree_with(
     git: &Git,
-    cfg: &GitConfig,
+    allow_recorded: bool,
     reader: &mut Option<CatFile>,
     id: &GitId,
 ) -> Result<Option<GitId>, CliError> {
     let reader = match reader {
         Some(reader) => reader,
-        slot => slot.insert(CatFile::start_with_config(git, cfg)?),
+        slot => slot.insert(CatFile::start_with_allow_in_process(git, allow_recorded)),
     };
     let body = match reader.read(id)? {
         Some((GitObjectType::Commit, body)) => body,
@@ -664,7 +664,7 @@ fn resolve_commit_tree(
     {
         return Ok(Some(tree));
     }
-    commit_tree_with(git, cfg, reader, commit)
+    commit_tree_with(git, allow_recorded, reader, commit)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -874,34 +874,6 @@ pub fn head_matches_plan(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn perform_index_update(
-    repo: &Repo,
-    idx: &mut OpIndex,
-    signer: &(impl SignerProvider + ?Sized),
-    git: &Git,
-    cfg: &GitConfig,
-    old_commit: Option<&GitId>,
-    mapping: &Mapping,
-    planned: &GitSyncRecord,
-    marker: &mut Marker,
-    cached_marks: Option<&MarkPlan>,
-) -> Result<bool, CliError> {
-    perform_index_update_with_barrier(
-        repo,
-        idx,
-        signer,
-        git,
-        cfg,
-        old_commit,
-        mapping,
-        planned,
-        marker,
-        cached_marks,
-        false,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 fn perform_index_update_with_barrier(
     repo: &Repo,
     idx: &mut OpIndex,
@@ -914,6 +886,7 @@ fn perform_index_update_with_barrier(
     marker: &mut Marker,
     cached_marks: Option<&MarkPlan>,
     defer_barrier: bool,
+    mut cat_file: Option<CatFile>,
 ) -> Result<bool, CliError> {
     const MAX_CHANGED_RETRIES: usize = 5;
 
@@ -937,14 +910,14 @@ fn perform_index_update_with_barrier(
     let target = new_commit
         .clone()
         .map_or(ResetTarget::Empty, ResetTarget::Commit);
-    let mut session = index::IndexSession::new();
+    let replacements_may_apply = cat_file.as_ref().map(|reader| !reader.allow_in_process());
+    let mut session = index::IndexSession::with_replacements_may_apply(replacements_may_apply);
 
     if (head_changed || reset_was_pending)
         && stage != Some(PendingStage::Mark)
         && head_still_matches()?
     {
-        let allow_recorded = !index::replacement_refs_may_apply(git, cfg);
-        let mut cat_file: Option<CatFile> = None;
+        let allow_recorded = !session.replacements_may_apply(git, cfg);
         if stage == Some(PendingStage::Reset) {
             let pending = marker
                 .index
@@ -1789,17 +1762,15 @@ fn restore_sync_point(
 
 fn commit_exists(
     git: &Git,
+    cfg: &GitConfig,
+    reader: &mut Option<CatFile>,
     checker: &mut Option<CatFileCheck>,
     id: &GitId,
 ) -> Result<bool, CliError> {
     if loose_object_exists(git, id) {
         return Ok(true);
     }
-    let checker = match checker {
-        Some(checker) => checker,
-        slot => slot.insert(CatFileCheck::start(git)?),
-    };
-    Ok(checker.check(id)? == Some(GitObjectType::Commit))
+    Ok(check_object_type(git, cfg, reader, checker, id)? == Some(GitObjectType::Commit))
 }
 
 /// Finishes the interrupted export's transaction under the compare-and-swap
@@ -1827,7 +1798,7 @@ fn finish_interrupted_refs(
         );
     }
     let planned_refs = sync_ref_map(planned);
-    let mut checker: Option<CatFileCheck> = None;
+    let (mut reader, mut checker) = (None, None);
     let mut updates = Vec::new();
     let mut barrier_refs: BTreeSet<Vec<u8>> = BTreeSet::new();
     if let Some(before_refs) = &marker.before_refs {
@@ -1842,7 +1813,7 @@ fn finish_interrupted_refs(
             }
             if now == *before {
                 if let Some(target_id) = &target
-                    && !commit_exists(git, &mut checker, target_id)?
+                    && !commit_exists(git, cfg, &mut reader, &mut checker, target_id)?
                 {
                     print_warning(&format!(
                             "left {} unchanged during export recovery: target commit {} is missing from Git; run 'ord git sync'",
@@ -1880,7 +1851,7 @@ fn finish_interrupted_refs(
             }
             if previous.is_none() || now == before || now == target {
                 if let Some(target_id) = &target
-                    && !commit_exists(git, &mut checker, target_id)?
+                    && !commit_exists(git, cfg, &mut reader, &mut checker, target_id)?
                 {
                     print_warning(&format!(
                         "left {} unchanged during export recovery: target commit {} is missing from Git; run 'ord git sync'",
@@ -1906,10 +1877,10 @@ fn finish_interrupted_refs(
             updates.iter().any(|update| update.name == *name)
                 || current.refs.get(name) == planned_refs.get(name)
         }
-        HeadState::Detached(id) => commit_exists(git, &mut checker, id)?,
+        HeadState::Detached(id) => commit_exists(git, cfg, &mut reader, &mut checker, id)?,
         HeadState::Unborn(_) => true,
     };
-    drop(checker);
+    drop((reader, checker));
     let mut head_update = None;
     let mut barrier_head = false;
     if current.head != planned.head {

@@ -2,10 +2,6 @@
 //! requirements 7.4-7.8. Positive freshness, replay idempotence, continuity,
 //! restart closure, exact write inhibition and deterministic storage seams.
 
-use crate::common::client_freshness::{
-    bootstrap, continuity_from, head, ivl, now, observation, open, path, paths, pin, OPERATOR,
-    REBOOT_TIMEBASE, SOURCE_KEY, TIMEBASE,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::storage::{
     PublishMode, StorageFs, StorageObjectMetadata, StoragePath,
@@ -16,6 +12,10 @@ use pqvcs_server_governance::client_freshness::{
 };
 use pqvcs_server_identity::verify::FreshnessStatus;
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
+use pqvcs_server_sim_test_support::client_freshness::{
+    bootstrap, continuity_from, head, ivl, now, observation, open, path, paths, pin, OPERATOR,
+    REBOOT_TIMEBASE, SOURCE_KEY, TIMEBASE,
+};
 
 fn state_bytes(fs: &SimFs, prefix: &str) -> Vec<u8> {
     fs.volatile_bytes(&path(&format!("{prefix}/state.bin")))
@@ -542,7 +542,7 @@ impl StorageFs for PositiveShortRead<'_> {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.inner.sync_dir(path)
@@ -577,7 +577,7 @@ impl StorageFs for ZeroAfterFirstRead<'_> {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.inner.sync_dir(path)
@@ -632,7 +632,7 @@ impl StorageFs for MutatingOpen<'_> {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.inner.sync_dir(path)

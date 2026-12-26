@@ -38,6 +38,8 @@ PUBLIC_DOC_DIRS = tuple(
         "docs/m8", "docs/m9", "sidecars",
     )
 )
+ISSUE_TEMPLATE_DIR = Path(".github/ISSUE_TEMPLATE")
+BUG_REPORT_TEMPLATE_REL_PATH = ISSUE_TEMPLATE_DIR / "bug_report.yml"
 LOCK_MODE_RE = re.compile(r"\bLockMode::\w+")
 MERGE_CONFLICT_MARKER_RE = re.compile(r"^(?:<{7}\s|\|{7}\s|={7}\s*$|>{7}\s)")
 DEMAND_TEST_KIT_RE = re.compile(r"demand-test-kit\.md", re.IGNORECASE)
@@ -70,7 +72,7 @@ CNSA_NEGATION_RE = re.compile(
     r"(?:"
     r"\bneither\b[^.\n]{0,160}\b(?:represented|treated|claimed)\s+as\s+CNSA\s*2\.0\b"
     r"|\bnot\s+(?:represented|treated|claimed)\s+as\s+CNSA\s*2\.0\b"
-    r"|\bno\s+(?:FIPS\s+or\s+)?CNSA\s*2\.0\s+compliance(?:\s+claim)?\b"
+    r"|\bno\s+(?:FIPS(?:\s+validation)?(?:,\s*|\s+or\s+))?CNSA\s*2\.0\s+compliance(?:\s+claim)?\b"
     r"|\bdo\s+not\s+claim\b[^.\n]{0,120}\bCNSA\s*2\.0\b"
     r")",
     re.IGNORECASE,
@@ -161,6 +163,7 @@ CAPABILITY_NEGATION_RE = re.compile(
     r"(?:"
     r"\bnot\s+(?:hardware-backed|a\s+production\s+(?:hosted\s+)?service|supported|shipped|offered|certified)\b"
     r"|\bno\s+(?:HSMs?|YubiKeys?|PKCS#?11|hardware-backed|background\s+daemon|multi-user\s+landing\s+service|server|SOC\s*2|ISO\s*27001|FedRAMP|Common\s+Criteria)\b"
+    r"|\bno\b[^.\n]{0,120}\bhardware-backed\s+keys?\b[^.\n]{0,80}\b(?:is|are)\s+(?:claimed|offered|supported|shipped)\b"
     r"|\bwithout\s+(?:HSMs?|hardware-backed|a\s+background\s+daemon)\b"
     r"|\bdo\s+not\s+claim\b"
     r"|\bdoes\s+not\s+(?:ship|include|provide|support|offer|transmit)\b"
@@ -205,6 +208,19 @@ MACOS_CI_NEGATION_RE = re.compile(
     r"|\b(?:not|neither)\b[^.!?;|\n]{0,60}\b(?:supported|validated|tested)(?:\s+or\s+(?:validated|tested))?\s+(?:in|on)\s+CI\b"
     r"|\b(?:runs?\s+)?only\s+on\s+(?:manual\s+dispatch|`?workflow_dispatch`?)\b"
     r")",
+    re.IGNORECASE,
+)
+
+BLANKET_MACOS_UNSUPPORTED_RE = re.compile(
+    r"(?:"
+    r"(?<!\bIntel\s)\bmacOS\b(?:(?!\bIntel\b)[^.!?;,|\n]){0,60}\b(?:is\s+)?not\s+(?:a\s+)?(?:supported|validated|tested|CI-validated|CI-tested)\b"
+    r"|(?<!\bIntel\s)\bmacOS\b(?:(?!\bIntel\b)[^.!?;,|\n]){0,60}\bunsupported\b"
+    r"|\bprebuilt\s+macOS\s+binaries\s+are\s+not\s+(?:published|supported|provided|offered)\b"
+    r")",
+    re.IGNORECASE,
+)
+APPLE_SILICON_MACOS_RE = re.compile(
+    r"\bmacOS\s*\(Apple\s+Silicon\)|\bApple\s+Silicon\s+macOS\b",
     re.IGNORECASE,
 )
 
@@ -334,17 +350,24 @@ def repo_macos_ci_is_manual_only(repo_root: Path) -> bool:
 
 def iter_public_markdown_files(repo_root: Path) -> list[Path]:
     """Return sorted public markdown paths relative to repo_root."""
-    files: list[Path] = []
-    for rel in PUBLIC_DOC_FILES:
-        candidate = repo_root / rel
-        if candidate.is_file():
-            files.append(rel)
+    files = [rel for rel in PUBLIC_DOC_FILES if (repo_root / rel).is_file()]
     for rel_dir in PUBLIC_DOC_DIRS:
         abs_dir = repo_root / rel_dir
         if abs_dir.is_dir():
-            for path in sorted(abs_dir.rglob("*.md")):
-                files.append(path.relative_to(repo_root))
+            files.extend(p.relative_to(repo_root) for p in sorted(abs_dir.rglob("*.md")))
     return files
+
+
+def iter_issue_template_files(repo_root: Path) -> list[Path]:
+    """Return sorted GitHub issue template paths relative to repo_root."""
+    abs_dir = repo_root / ISSUE_TEMPLATE_DIR
+    if not abs_dir.is_dir():
+        return []
+    return [
+        p.relative_to(repo_root)
+        for p in sorted(abs_dir.iterdir())
+        if p.is_file() and p.suffix.lower() in (".yml", ".yaml", ".md")
+    ]
 
 
 def iter_logical_blocks(text: str) -> list[list[tuple[int, str]]]:
@@ -521,7 +544,7 @@ def scan_markdown_text(
                     f"{rel_path}:{lineno}: unqualified claim of a shipped daemon or production multi-user service"
                 )
 
-        # 5. Check macOS CI claims when check.yml restricts the macos job to workflow_dispatch.
+        # 5. Check bidirectional macOS CI / platform honesty.
         if macos_ci_manual_only and MACOS_MENTION_RE.search(joined):
             for clause in CLAUSE_SPLIT_RE.split(joined):
                 if (
@@ -534,6 +557,15 @@ def scan_markdown_text(
                         f"{rel_path}:{lineno}: claims CI validates or tests macOS while .github/workflows/check.yml gates the macos job to workflow_dispatch"
                     )
                     break
+        elif (
+            not macos_ci_manual_only
+            and not rel_path.startswith("sidecars/")
+            and BLANKET_MACOS_UNSUPPORTED_RE.search(joined)
+        ):
+            lineno = _first_matching_line(block, BLANKET_MACOS_UNSUPPORTED_RE)
+            violations.append(
+                f"{rel_path}:{lineno}: blanket unsupported macOS disclaimer while .github/workflows/check.yml runs macos CI continuously"
+            )
 
     # 4. Check internal engineering leaks, merge markers, and public entry-point links.
     violations.extend(scan_hygiene_lines(rel_path, text))
@@ -542,13 +574,13 @@ def scan_markdown_text(
 
 
 def scan_repository(repo_root: Path) -> list[str]:
-    """Scan all public markdown files under repo_root."""
+    """Scan all public markdown files and issue templates under repo_root."""
     macos_ci_manual_only = repo_macos_ci_is_manual_only(repo_root)
-    release_distribution_present = (repo_root / RELEASE_WORKFLOW_REL_PATH).is_file()
-    homebrew_formula_present = (repo_root / HOMEBREW_FORMULA_REL_PATH).is_file()
+    release_dist = (repo_root / RELEASE_WORKFLOW_REL_PATH).is_file()
+    homebrew_present = (repo_root / HOMEBREW_FORMULA_REL_PATH).is_file()
     violations: list[str] = []
     scanned: set[Path] = set()
-    for rel in iter_public_markdown_files(repo_root):
+    for rel in (*iter_public_markdown_files(repo_root), *iter_issue_template_files(repo_root)):
         scanned.add(rel)
         content = (repo_root / rel).read_text(encoding="utf-8")
         violations.extend(
@@ -556,14 +588,17 @@ def scan_repository(repo_root: Path) -> list[str]:
                 rel.as_posix(),
                 content,
                 macos_ci_manual_only=macos_ci_manual_only,
-                release_distribution_present=release_distribution_present,
-                homebrew_formula_present=homebrew_formula_present,
+                release_distribution_present=release_dist,
+                homebrew_formula_present=homebrew_present,
             )
         )
+        if not macos_ci_manual_only and rel == BUG_REPORT_TEMPLATE_REL_PATH and not APPLE_SILICON_MACOS_RE.search(content):
+            violations.append(
+                f"{rel.as_posix()}:1: omits Apple Silicon macOS option while .github/workflows/check.yml runs macos CI continuously"
+            )
     for rel in PUBLIC_ENTRY_POINT_FILES:
         if rel not in scanned and (repo_root / rel).is_file():
-            content = (repo_root / rel).read_text(encoding="utf-8")
-            violations.extend(scan_hygiene_lines(rel.as_posix(), content))
+            violations.extend(scan_hygiene_lines(rel.as_posix(), (repo_root / rel).read_text(encoding="utf-8")))
     return violations
 
 
@@ -635,32 +670,20 @@ def scan_spec_paths(repo_root: Path) -> list[str]:
 class DocHonestyRepositoryTests(unittest.TestCase):
     def test_public_docs_pass_honesty_scan(self) -> None:
         files = iter_public_markdown_files(REPO)
-        self.assertIn(Path("README.md"), files)
-        self.assertIn(Path("CONTRIBUTING.md"), files)
-        self.assertIn(Path("SECURITY.md"), files)
-        self.assertIn(Path("docs/format-spec/03-keys-and-signatures.md"), files)
-        self.assertIn(Path("docs/onramp/README.md"), files)
-        self.assertIn(Path("docs/guides/five-minute-demo.md"), files)
-        self.assertIn(Path("docs/guides/integration-and-conflicts.md"), files)
-        self.assertIn(Path("docs/guides/proofs-and-hosted.md"), files)
-        self.assertIn(Path("docs/prototypes/README.md"), files)
-        self.assertIn(Path("sidecars/sentry-telemetry/README.md"), files)
+        for rel in (
+            "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/format-spec/03-keys-and-signatures.md",
+            "docs/onramp/README.md", "docs/guides/agent-workflows.md", "docs/guides/five-minute-demo.md",
+            "docs/guides/integration-and-conflicts.md", "docs/guides/proofs-and-hosted.md",
+            "docs/prototypes/README.md", "sidecars/sentry-telemetry/README.md",
+        ):
+            self.assertIn(Path(rel), files)
+        self.assertIn(BUG_REPORT_TEMPLATE_REL_PATH, iter_issue_template_files(REPO))
         violations = scan_repository(REPO)
-        self.assertEqual(
-            violations,
-            [],
-            "Documentation honesty violations found:\n" + "\n".join(violations),
-        )
+        self.assertEqual(violations, [], "Documentation honesty violations found:\n" + "\n".join(violations))
 
     def test_strict_profile_row_has_no_cnsa_label(self) -> None:
-        spec = (REPO / "docs/format-spec/03-keys-and-signatures.md").read_text(
-            encoding="utf-8"
-        )
-        strict_rows = [
-            line
-            for line in spec.splitlines()
-            if "`pqvcs-profile-strict-v1`" in line
-        ]
+        spec = (REPO / "docs/format-spec/03-keys-and-signatures.md").read_text(encoding="utf-8")
+        strict_rows = [line for line in spec.splitlines() if "`pqvcs-profile-strict-v1`" in line]
         self.assertEqual(len(strict_rows), 1)
         self.assertTrue(strict_rows[0].startswith("| Strict |"))
         self.assertNotIn("CNSA", strict_rows[0])
@@ -668,16 +691,9 @@ class DocHonestyRepositoryTests(unittest.TestCase):
     def test_required_disclaimers_cover_both_profiles_and_no_fips_build(self) -> None:
         for rel in ("README.md", "docs/onramp/README.md"):
             text = (REPO / rel).read_text(encoding="utf-8")
-            matching_blocks = [
-                " ".join(line.strip() for _, line in block)
-                for block in iter_logical_blocks(text)
-                if CNSA_RE.search(" ".join(line.strip() for _, line in block))
-            ]
-            self.assertTrue(
-                matching_blocks,
-                f"{rel} must contain an explicit CNSA 2.0 non-compliance disclaimer",
-            )
-            combined = " ".join(matching_blocks)
+            matching = [" ".join(ln.strip() for _, ln in blk) for blk in iter_logical_blocks(text) if CNSA_RE.search(" ".join(ln.strip() for _, ln in blk))]
+            self.assertTrue(matching, f"{rel} must contain an explicit CNSA 2.0 non-compliance disclaimer")
+            combined = " ".join(matching)
             self.assertRegex(combined, re.compile(r"\bdefault\b", re.IGNORECASE), rel)
             self.assertRegex(combined, re.compile(r"\bstrict\b", re.IGNORECASE), rel)
             self.assertRegex(combined, CNSA_NEGATION_RE, rel)
@@ -688,26 +704,18 @@ class DocHonestyRepositoryTests(unittest.TestCase):
 
     def test_macos_workflow_trigger_matches_public_disclaimers(self) -> None:
         if repo_macos_ci_is_manual_only(REPO):
+            pat = re.compile(r"macOS\s+is\s+not\s+a\s+supported(?:\s+native|\s+or\s+CI-validated)?\s+platform", re.IGNORECASE)
             for rel in ("README.md", "docs/onramp/README.md"):
-                text = (REPO / rel).read_text(encoding="utf-8")
-                self.assertRegex(
-                    text,
-                    re.compile(
-                        r"macOS\s+is\s+not\s+a\s+supported(?:\s+native|\s+or\s+CI-validated)?\s+platform",
-                        re.IGNORECASE,
-                    ),
-                    f"{rel} must state that macOS is not a supported platform while macos CI is manual-only",
-                )
+                self.assertRegex((REPO / rel).read_text(encoding="utf-8"), pat, f"{rel} must state that macOS is not a supported platform while macos CI is manual-only")
+        else:
+            bug_report = (REPO / BUG_REPORT_TEMPLATE_REL_PATH).read_text(encoding="utf-8")
+            self.assertRegex(bug_report, APPLE_SILICON_MACOS_RE, "bug_report.yml must include Apple Silicon macOS")
+            for rel in ("README.md", "docs/onramp/README.md"):
+                self.assertRegex((REPO / rel).read_text(encoding="utf-8"), re.compile(r"\baarch64-apple-darwin\b"), rel)
 
     def test_spec_paths_and_links_resolve(self) -> None:
         files = iter_spec_markdown_files(REPO)
-        for rel in (
-            "docs/format-spec/01-encoding.md",
-            "docs/m2/format.md",
-            "docs/m3/format.md",
-            "docs/m4/approved-wire-table.md",
-            "docs/m5/verifier-contract.md",
-        ):
+        for rel in ("docs/format-spec/01-encoding.md", "docs/m2/format.md", "docs/m3/format.md", "docs/m4/approved-wire-table.md", "docs/m5/verifier-contract.md"):
             self.assertIn(Path(rel), files)
         violations = scan_spec_paths(REPO)
         self.assertEqual(violations, [], "Spec path-integrity violations found:\n" + "\n".join(violations))
@@ -809,39 +817,12 @@ class DocHonestySyntheticTests(unittest.TestCase):
         self.assertEqual(violations, [])
 
     def test_detects_workflow_dispatch_macos_gate(self) -> None:
-        manual_workflow = (
-            "name: check\n"
-            "jobs:\n"
-            "  macos:\n"
-            "    name: check (macos apple silicon)\n"
-            "    needs: [scope]\n"
-            "    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.skip != 'true'\n"
-            "    runs-on: macos-15\n"
-            "    steps:\n"
-            "      - run: echo ok\n"
-        )
-        continuous_workflow = (
-            "name: check\n"
-            "jobs:\n"
-            "  macos:\n"
-            "    name: check (macos apple silicon)\n"
-            "    needs: [scope]\n"
-            "    if: needs.scope.outputs.skip != 'true'\n"
-            "    runs-on: macos-15\n"
-            "    steps:\n"
-            "      - if: github.event_name == 'workflow_dispatch'\n"
-            "        run: echo ok\n"
-        )
-        mixed_workflow = (
-            "name: check\n"
-            "jobs:\n"
-            "  macos:\n"
-            "    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"
-            "    runs-on: macos-15\n"
-        )
-        self.assertTrue(is_macos_ci_manual_only(manual_workflow))
-        self.assertFalse(is_macos_ci_manual_only(continuous_workflow))
-        self.assertFalse(is_macos_ci_manual_only(mixed_workflow))
+        manual = "name: check\njobs:\n  macos:\n    needs: [scope]\n    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.skip != 'true'\n    runs-on: macos-15\n    steps:\n      - run: echo ok\n"
+        continuous = "name: check\njobs:\n  macos:\n    needs: [scope]\n    if: needs.scope.outputs.skip != 'true'\n    runs-on: macos-15\n    steps:\n      - if: github.event_name == 'workflow_dispatch'\n        run: echo ok\n"
+        mixed = "name: check\njobs:\n  macos:\n    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n    runs-on: macos-15\n"
+        self.assertTrue(is_macos_ci_manual_only(manual))
+        self.assertFalse(is_macos_ci_manual_only(continuous))
+        self.assertFalse(is_macos_ci_manual_only(mixed))
 
     def test_rejects_false_macos_ci_claims_when_manual_only(self) -> None:
         readme_sample = (
@@ -854,18 +835,14 @@ class DocHonestySyntheticTests(unittest.TestCase):
             "  Apple Silicon macOS (`macos-15`), and Windows, and tests the GitHub Action on\n"
             "  Linux runners only.\n"
         )
-        readme_violations = scan_markdown_text(
-            "README.md", readme_sample, macos_ci_manual_only=True
-        )
-        onramp_violations = scan_markdown_text(
-            "docs/onramp/README.md", onramp_sample, macos_ci_manual_only=True
-        )
-        self.assertEqual(len(readme_violations), 1)
-        self.assertIn("README.md:2:", readme_violations[0])
-        self.assertIn("workflow_dispatch", readme_violations[0])
-        self.assertEqual(len(onramp_violations), 1)
-        self.assertIn("docs/onramp/README.md:2:", onramp_violations[0])
-        self.assertIn("workflow_dispatch", onramp_violations[0])
+        readme_v = scan_markdown_text("README.md", readme_sample, macos_ci_manual_only=True)
+        onramp_v = scan_markdown_text("docs/onramp/README.md", onramp_sample, macos_ci_manual_only=True)
+        self.assertEqual(len(readme_v), 1)
+        self.assertIn("README.md:2:", readme_v[0])
+        self.assertIn("workflow_dispatch", readme_v[0])
+        self.assertEqual(len(onramp_v), 1)
+        self.assertIn("docs/onramp/README.md:2:", onramp_v[0])
+        self.assertIn("workflow_dispatch", onramp_v[0])
 
     def test_accepts_honest_unsupported_macos_statements_when_manual_only(self) -> None:
         sample = (
@@ -895,6 +872,29 @@ class DocHonestySyntheticTests(unittest.TestCase):
             self.assertEqual(len(violations), 1)
             self.assertTrue(violations[0].startswith("README.md:1:"))
             wf.write_text("jobs:\n  macos:\n    if: needs.scope.outputs.skip != 'true'\n    runs-on: macos-15\n", encoding="utf-8")
+            continuous_violations = scan_repository(root)
+            self.assertEqual(len(continuous_violations), 1)
+            self.assertTrue(continuous_violations[0].startswith("docs/onramp/README.md:1:"))
+            (root / "docs/onramp/README.md").write_text("- CI tests `pqvcs-sign` on Linux, Apple Silicon macOS (`macos-15`), and Windows. Intel macOS (`x86_64-apple-darwin`) is not supported.\n", encoding="utf-8")
+            self.assertEqual(scan_repository(root), [])
+
+    def test_rejects_blanket_unsupported_macos_when_continuous_and_allows_narrow_disclaimers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in (".github/workflows", ".github/ISSUE_TEMPLATE", "docs/onramp"):
+                (root / rel).mkdir(parents=True)
+            (root / ".github/workflows/check.yml").write_text("jobs:\n  macos:\n    if: needs.scope.outputs.skip != 'true'\n    runs-on: macos-15\n", encoding="utf-8")
+            (root / "CONTRIBUTING.md").write_text("Note: macOS is not a supported platform for the local `ord` CLI in this preview.\n", encoding="utf-8")
+            (root / "docs/onramp/README.md").write_text("Prebuilt macOS binaries are not published in this preview.\n", encoding="utf-8")
+            (root / ".github/ISSUE_TEMPLATE/bug_report.yml").write_text("description: Note that macOS is not a supported platform.\noptions:\n  - Linux\n  - Windows\n", encoding="utf-8")
+            violations = scan_repository(root)
+            self.assertTrue(any(v.startswith("CONTRIBUTING.md:1:") for v in violations), violations)
+            self.assertTrue(any(v.startswith("docs/onramp/README.md:1:") for v in violations), violations)
+            self.assertTrue(any(v.startswith(".github/ISSUE_TEMPLATE/bug_report.yml:1:") and "blanket" in v for v in violations), violations)
+            self.assertTrue(any(v.startswith(".github/ISSUE_TEMPLATE/bug_report.yml:1:") and "omits Apple Silicon" in v for v in violations), violations)
+            (root / "CONTRIBUTING.md").write_text("Intel macOS (`x86_64-apple-darwin`) is not supported natively.\n", encoding="utf-8")
+            (root / "docs/onramp/README.md").write_text("Apple Silicon macOS (`aarch64-apple-darwin`) preview binaries are ad-hoc signed and not Apple Developer notarized. Intel macOS (`x86_64-apple-darwin`) is not supported.\n", encoding="utf-8")
+            (root / ".github/ISSUE_TEMPLATE/bug_report.yml").write_text("description: Intel macOS (`x86_64-apple-darwin`) is not supported natively.\noptions:\n  - Linux\n  - macOS (Apple Silicon)\n  - Windows\n", encoding="utf-8")
             self.assertEqual(scan_repository(root), [])
 
     def test_rejects_lock_mode_identifiers_in_public_docs(self) -> None:

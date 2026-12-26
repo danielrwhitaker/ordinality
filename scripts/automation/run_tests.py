@@ -36,8 +36,17 @@ CI_SCOPE_MODULES: tuple[str, ...] = (
     "test_ci_scope_automation_runner",
     "test_ci_scope_gha_events",
     "test_ci_scope_secondary_lanes",
+    "test_ci_scope_treeless_fallback",
     "test_ci_scope_workflow_contracts",
     "test_ci_scope_workflows",
+)
+
+GITHOOKS_MODULES: tuple[str, ...] = (
+    "test_githooks_guards",
+    "test_githooks_launcher_env",
+    "test_githooks_pre_commit",
+    "test_githooks_pre_push",
+    "test_githooks_worker",
 )
 
 EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
@@ -51,6 +60,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     ".spannercgignore": ("test_agent_navigation_hygiene",),
     "infra/pulumi/esc/ordinality-dev.yaml": (
         "test_agent_navigation_hygiene",
+        "test_stitch_loop_sync",
         "test_stitch_snapshot",
     ),
     "CLAUDE.md": ("test_agent_navigation_hygiene",),
@@ -103,17 +113,26 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_workflow_cache_keys",
         "test_workflow_concurrency",
     ),
+    ".githooks/pre-commit": (
+        "test_githooks_guards",
+        "test_githooks_launcher_env",
+        "test_githooks_pre_commit",
+    ),
     ".githooks/pre-push": (
         "test_docs_static_scope",
-        "test_githooks",
+        "test_githooks_guards",
+        "test_githooks_launcher_env",
+        "test_githooks_pre_push",
+        "test_githooks_worker",
         "test_githooks_zero_diff",
         "test_naming_guard",
+        "test_worker_overlap",
     ),
     "scripts/ci-scope.sh": (
         *CI_SCOPE_MODULES,
         "test_ci_scope_push_doctest",
         "test_docs_static_scope",
-        "test_githooks",
+        "test_githooks_guards",
         "test_naming_guard",
         "test_windows_secondary_sharding",
     ),
@@ -122,15 +141,16 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/sccache-probe.ps1": ("test_ci_runner", "test_gha_sccache_and_scoped_caches"),
     "scripts/aws-lc-prefix.py": ("test_aws_lc_prefix",),
     "Dockerfile": ("test_ci_runner",),
-    "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks"),
+    "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks_launcher_env"),
     "scripts/check.sh": (
         "test_check_debuginfo",
         "test_check_static_workers",
         "test_ci_scope_push_doctest",
         "test_generate_firewall_graph",
         "test_gha_sccache_and_scoped_caches",
-        "test_githooks",
+        "test_githooks_worker",
         "test_sparse_registry_config",
+        "test_worker_overlap",
     ),
     "scripts/check.ps1": (
         "test_check_debuginfo",
@@ -144,7 +164,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     ".config/linux-shard-weights.json": ("test_ci_scope",),
     ".config/windows-shard-weights.json": ("test_check_ps1", "test_windows_shard_weights"),
     "scripts/update-windows-shard-weights.py": ("test_windows_shard_weights",),
-    "scripts/check-action-pins.py": ("test_check_action_pins", "test_githooks"),
+    "scripts/check-action-pins.py": ("test_check_action_pins", "test_githooks_guards"),
     "scripts/check-cli-docs-coverage.py": ("test_cli_docs_coverage",),
     "scripts/check-cli-mldsa-cfg.py": ("test_check_cli_mldsa_cfg",),
     "scripts/check-file-size-ratchet.py": ("test_file_size_ratchet",),
@@ -156,9 +176,9 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_check_rust_static_guards",
     ),
     "scripts/check-wildcard-reexports.py": ("test_check_rust_static_guards",),
-    "scripts/guard_git.py": ("test_naming_guard", "test_privacy_guard", "test_githooks"),
-    "scripts/privacy-guard.py": ("test_privacy_guard", "test_githooks"),
-    "scripts/naming-guard.py": ("test_naming_guard", "test_githooks"),
+    "scripts/guard_git.py": ("test_naming_guard", "test_privacy_guard", "test_githooks_guards"),
+    "scripts/privacy-guard.py": ("test_privacy_guard", "test_githooks_guards"),
+    "scripts/naming-guard.py": ("test_naming_guard", "test_githooks_guards"),
     "scripts/naming-guard-baseline.json": ("test_naming_guard",),
     "scripts/prune-target-cache.py": ("test_check_ps1", "test_prune_target_cache"),
     "scripts/prune_target_cache_units.py": ("test_check_ps1", "test_prune_target_cache"),
@@ -175,7 +195,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "actions/compare-repro-records/action.yml": ("test_workflow_cache_keys",),
     "actions/sign/action.yml": ("test_workflow_cache_keys",),
     "actions/verify-proof/action.yml": ("test_workflow_cache_keys",),
-    ".cargo/config.toml": ("test_githooks",),
+    ".cargo/config.toml": ("test_githooks_launcher_env",),
     "Cargo.toml": (
         "test_ci_scope_workflow_contracts",
         "test_repro_paths",
@@ -185,6 +205,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "AGENTS.md": ("test_agent_navigation_hygiene", "test_stitch_snapshot"),
     "CODE_OF_CONDUCT.md": ("test_storefront_audit",),
     "scripts/automation/__init__.py": (*CI_SCOPE_MODULES, "test_required_checks", "test_stitch_snapshot"),
+    "scripts/automation/agent_navigation_hygiene_support.py": ("test_agent_navigation_hygiene",),
     "scripts/automation/ci_scope_test_support.py": CI_SCOPE_MODULES,
     "scripts/automation/pr_brief.py": ("test_preflight",),
     "scripts/automation/pr_status.py": ("test_pr_status",),
@@ -193,17 +214,36 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/installed_tool.py": ("test_repair_worker",),
     "scripts/automation/resolve_registry.py": ("test_resolve_registry",),
     "scripts/automation/stitch_snapshot.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_workspace_map.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_workspace_map_test.py": ("test_stitch_snapshot",),
     "scripts/automation/ci_scope_conformance_test.py": ("test_ci_scope",),
     "scripts/automation/ci_scope_pulumi_test.py": ("test_ci_scope",),
     "scripts/stitch_loop_sync.py": ("test_stitch_loop_sync",),
     "scripts/automation/storefront_audit.py": ("test_storefront_audit",),
+    "scripts/automation/agent_hook_hygiene_test.py": ("test_agent_navigation_hygiene",),
     "scripts/automation/check_ps1_fault_workers_test.py": ("test_check_ps1",),
     "scripts/automation/prune_target_cache_clippy_test.py": ("test_prune_target_cache",),
+    "scripts/automation/prune_target_cache_macos_test.py": ("test_prune_target_cache",),
     "scripts/automation/check_ps1_worker_mode_test.py": ("test_check_ps1",),
+    "scripts/automation/check_static_workers_contract_test.py": ("test_check_static_workers",),
     "scripts/automation/ci_scope_worker_plan_test.py": ("test_ci_scope",),
-    "scripts/automation/githooks_binary_replay_test.py": ("test_githooks",),
-    "scripts/automation/githooks_parallel_test.py": ("test_githooks",),
-    "scripts/automation/githooks_test_support.py": ("test_githooks",),
+    "scripts/automation/ci_scope_workflow_actions_test.py": ("test_ci_scope_workflow_contracts",),
+    "scripts/automation/githooks_binary_replay_test.py": (
+        "test_githooks_pre_commit",
+        "test_githooks_pre_push",
+    ),
+    "scripts/automation/githooks_parallel_test.py": (
+        "test_githooks_pre_commit",
+        "test_githooks_pre_push",
+    ),
+    "scripts/automation/githooks_rustfmt_test.py": ("test_githooks_pre_commit",),
+    "scripts/automation/githooks_test_support.py": (
+        *GITHOOKS_MODULES,
+        "test_githooks_zero_diff",
+        "test_docs_static_scope",
+        "test_run_tests",
+        "test_worker_overlap",
+    ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
         "test_check_debuginfo",
@@ -212,17 +252,18 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_ci_runner",
         *CI_SCOPE_MODULES,
         "test_generate_firewall_graph",
-        "test_githooks",
+        *GITHOOKS_MODULES,
         "test_naming_guard",
         "test_privacy_guard",
         "test_prune_gha_target_caches",
         "test_required_checks",
+        "test_worker_overlap",
         "test_workflow_concurrency",
     ),
 }
 
 PREFIX_PATH_MODULES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    (".githooks/", ("test_githooks", "test_githooks_zero_diff")),
+    (".githooks/", (*GITHOOKS_MODULES, "test_githooks_zero_diff")),
     ("actions/export-gha-cache-env/", ("test_gha_sccache_and_scoped_caches", "test_workflow_cache_keys")),
     ("docs/agent-context/", ("test_stitch_snapshot",)),
     ("scripts/ci-runner/", ("test_ci_runner",)),
@@ -271,6 +312,8 @@ def select_modules_for_paths(
 
         if mapped is None and path.startswith("scripts/automation/"):
             rel = path[len("scripts/automation/") :]
+            if rel.endswith(".md"):
+                continue
             if "/" not in rel and rel.startswith("test_") and rel.endswith(".py"):
                 stem = rel[:-3]
                 if stem in discovered_set:
@@ -340,18 +383,35 @@ def _run_batch(start_dir: str, test_ids: list[str]) -> dict[str, Any]:
 _DEFAULT_TEST_WEIGHT: float = 1.0
 _CARGO_TEST_WEIGHT: float = 25.0
 _MAX_BATCH_CHUNK: int = 4
+_MAX_FAST_BATCH_CHUNK: int = 16
 
 _MODULE_TEST_WEIGHTS: dict[str, float] = {
+    "test_check_cli_mldsa_cfg": 16.0,
+    "test_check_static_workers": 12.0,
+    "test_cli_docs_coverage": 12.0,
+    "test_githooks_guards": 10.0,
+    "test_githooks_launcher_env": 10.0,
+    "test_githooks_pre_commit": 10.0,
+    "test_githooks_pre_push": 10.0,
+    "test_githooks_worker": 10.0,
+    "test_githooks_zero_diff": 10.0,
+    "test_gha_sccache_and_scoped_caches": 8.0,
+    "test_naming_guard": 7.0,
     "test_ci_runner": 6.0,
-    "test_check_static_workers": 5.0,
-    "test_githooks": 4.0,
-    "test_ci_scope": 3.0,
-    "test_naming_guard": 3.0,
+    "test_ci_scope": 5.0,
 }
 
 _SLOW_METHOD_WEIGHTS: dict[str, float] = {
-    "test_idle_container_stops_for_refresh_while_busy_container_finishes": 60.0,
-    "test_non_rust_paths_and_static_scripts_scope_and_allowlist": 40.0,
+    "test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates": 260.0,
+    "test_check_sh_worker_fail_closed_on_root_manifest": 100.0,
+    "test_check_sh_worker_handles_deleted_and_mixed_changed_files": 95.0,
+    "test_check_sh_worker_fail_closed_on_unreadable_manifest": 90.0,
+    "test_check_sh_worker_fail_closed_on_empty_manifest": 88.0,
+    "test_check_sh_worker_fail_closed_on_absent_manifest": 85.0,
+    "test_repo_passes_with_full_coverage": 83.0,
+    "test_clean_workspace_passes": 82.0,
+    "test_pre_push_fast_paths_zero_diff_empty_commit_multi_ref_and_fail_open": 44.0,
+    "test_pre_push_scopes_naming_guard_to_rev_range_and_falls_back_when_required": 34.0,
 }
 
 
@@ -397,7 +457,11 @@ def _build_batches(test_ids: list[str], workers: int) -> list[list[str]]:
         if len(ids) <= 1 or workers <= 1:
             batches.append(ids)
             continue
-        chunk_size = max(1, min(_MAX_BATCH_CHUNK, math.ceil(len(ids) / workers)))
+        module_name = class_key.split(".", 1)[0]
+        if module_name in _MODULE_TEST_WEIGHTS:
+            chunk_size = max(1, min(_MAX_BATCH_CHUNK, math.ceil(len(ids) / workers)))
+        else:
+            chunk_size = _MAX_FAST_BATCH_CHUNK
         for idx in range(0, len(ids), chunk_size):
             batches.append(ids[idx : idx + chunk_size])
 

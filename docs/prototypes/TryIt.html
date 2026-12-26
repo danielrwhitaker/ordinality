@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="./walkthrough-chrome.css">
 </head>
 <body class="ord-page">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
 
   <!-- Flat Opaque Sticky Header -->
   <header class="ord-header">
@@ -86,7 +87,7 @@
     </div>
   </div>
 
-  <main class="ord-main">
+  <main id="main-content" tabindex="-1" class="ord-main">
     <!-- Hero + Flat Hairline Command Deck -->
     <section class="ord-hero-section">
       <div class="ord-container ord-hero-grid">
@@ -124,7 +125,7 @@
               <button type="button" data-qs="git" class="qs-tab ord-tab-btn" aria-pressed="false">3. Sync .git</button>
               <button type="button" data-qs="proof" class="qs-tab ord-tab-btn" aria-pressed="false">4. Verify Offline</button>
             </div>
-            <button id="qs-copy-btn" type="button" aria-label="Copy commands" class="ord-btn ord-btn-sm">
+            <button id="qs-copy-btn" type="button" class="ord-btn ord-btn-sm">
               <svg class="ord-icon ord-icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
                 <rect x="5" y="5" width="8" height="9" rx="1"></rect>
                 <path d="M3 11V3a1 1 0 0 1 1-1h7"></path>
@@ -141,7 +142,7 @@
                 <circle cx="8" cy="8" r="6"></circle>
                 <path d="M5.5 8.2l1.7 1.7 3.5-3.6"></path>
               </svg>
-              <span>Source-only early preview: invoke ./target/release/ord or run scripts/install-ord.sh --alias-only</span>
+              <span>Source-only early preview: invoke ./target/release/ord or run scripts/install-ord.sh --bin target/release/ord --alias-only</span>
             </div>
           </div>
           <div id="qs-copy-feedback" class="ord-copy-feedback hidden" role="status" aria-live="polite"></div>
@@ -157,7 +158,7 @@
             <span class="ord-mono ord-text-cobalt" style="font-size:11px;font-weight:600;">STEP 0 · INSTALL FROM SOURCE</span>
             <h2 class="ord-h2">Build the <code class="ord-code">ord</code> binary locally</h2>
           </div>
-          <a class="ord-btn ord-btn-sm" href="https://github.com/Ordinality-Labs/ordinality#building-from-source">Full build docs on GitHub</a>
+          <a class="ord-btn ord-btn-sm" href="https://github.com/Ordinality-Labs/ordinality#build-from-source">Full build docs on GitHub</a>
         </div>
         <p class="ord-body-sm">
           Ordinality is currently a source-only developer preview (Rust toolchain from <code class="ord-code">rust-toolchain.toml</code>). Build the CLI with Cargo, then either call <code class="ord-code">target/release/ord</code> directly or install the collision-safe <code class="ord-code">ordinality</code> alias:
@@ -167,7 +168,7 @@ cd ordinality
 rustup toolchain install
 cargo build --locked --release -p pqvcs-cli -p pqvcs-sign
 # Optional collision-aware alias on Linux (Windows: pwsh scripts/install-ord.ps1 -AliasOnly):
-scripts/install-ord.sh --alias-only &amp;&amp; ordinality version --json</pre>
+scripts/install-ord.sh --bin target/release/ord --alias-only &amp;&amp; ordinality version --json</pre>
       </section>
 
       <!-- Three Capability Cards -->
@@ -256,7 +257,7 @@ scripts/install-ord.sh --alias-only &amp;&amp; ordinality version --json</pre>
               </li>
               <li>
                 <svg class="ord-icon ord-text-secondary" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6"></circle><path d="M5.5 8.2l1.7 1.7 3.5-3.6"></path></svg>
-                <span>Verify offline with <code class="ord-code">ord proof verify bundle.ocp</code></span>
+                <span>Verify offline with <code class="ord-code">ord proof verify --trust-anchors .ord/signers bundle.ocp</code></span>
               </li>
               <li>
                 <svg class="ord-icon ord-text-secondary" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6"></circle><path d="M5.5 8.2l1.7 1.7 3.5-3.6"></path></svg>
@@ -331,45 +332,26 @@ scripts/install-ord.sh --alias-only &amp;&amp; ordinality version --json</pre>
   <script src="./aria-state.js"></script>
   <script>
     var ariaState = window.OrdAriaState;
-    var menuBtn = document.getElementById('mobile-menu-btn');
-    var mobileMenu = document.getElementById('mobile-menu');
-    if (menuBtn && mobileMenu) {
-      if (ariaState) {
-        ariaState.syncDisclosure(menuBtn, mobileMenu);
-      }
-      menuBtn.addEventListener('click', function () {
-        var willExpand = mobileMenu.classList.contains('hidden');
-        if (ariaState) {
-          ariaState.syncDisclosure(menuBtn, mobileMenu, willExpand);
-        } else {
-          mobileMenu.classList.toggle('hidden', !willExpand);
-          menuBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
-        }
-      });
-      document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && !mobileMenu.classList.contains('hidden')) {
-          var focusInMenu = mobileMenu.contains(document.activeElement);
-          mobileMenu.classList.add('hidden');
-          menuBtn.setAttribute('aria-expanded', 'false');
-          if (focusInMenu) {
-            menuBtn.focus();
-          }
-        }
+    if (ariaState && typeof ariaState.bindStickyMobileMenu === 'function') {
+      ariaState.bindStickyMobileMenu({
+        trigger: document.getElementById('mobile-menu-btn'),
+        panel: document.getElementById('mobile-menu'),
+        header: document.querySelector('.ord-header')
       });
     }
 
     var checkIconSvg = '<svg class="ord-icon ord-icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="6"></circle><path d="M5.5 8.2l1.7 1.7 3.5-3.6"></path></svg>';
     var qsData = {
-      install: '<div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>git clone https://github.com/Ordinality-Labs/ordinality.git &amp;&amp; cd ordinality</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>cargo build --locked --release -p pqvcs-cli -p pqvcs-sign</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>./target/release/ord version --json</div><div class="ord-cmd-note">' + checkIconSvg + '<span>Source-only early preview: invoke ./target/release/ord or run scripts/install-ord.sh --alias-only</span></div>',
+      install: '<div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>git clone https://github.com/Ordinality-Labs/ordinality.git &amp;&amp; cd ordinality</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>cargo build --locked --release -p pqvcs-cli -p pqvcs-sign</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>./target/release/ord version --json</div><div class="ord-cmd-note">' + checkIconSvg + '<span>Source-only early preview: invoke ./target/release/ord or run scripts/install-ord.sh --bin target/release/ord --alias-only</span></div>',
       cli: '<div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord init</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord agent --name coder -- sh -c \'printf "hello\\n" &gt; NOTES.md &amp;&amp; ord save -m "add notes"\'</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord agent list &amp;&amp; ord undo --run &lt;run-prefix&gt; --dry-run</div><div class="ord-cmd-note">' + checkIconSvg + '<span>Auto-snapshots, delegated agent tracking &amp; local signing active</span></div>',
       git: '<div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord init</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord git sync &amp;&amp; ord status</div><div class="ord-cmd-note">' + checkIconSvg + '<span>Existing .git folder untouched and synced with .ord</span></div>',
-      proof: '<div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord save -m "checkpoint"</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord proof create -m "checkpoint" --output bundle.ocp</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord proof verify bundle.ocp</div><div class="ord-cmd-note">' + checkIconSvg + '<span>Offline verification complete (0 network calls)</span></div>'
+      proof: '<div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord init</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>printf "checkpoint\\n" &gt; NOTES.md &amp;&amp; ord proof create -m "checkpoint" --output bundle.ocp</div><div class="ord-cmd-line"><span class="ord-cmd-prompt">$</span>ord proof verify --trust-anchors .ord/signers bundle.ocp</div><div class="ord-cmd-note">' + checkIconSvg + '<span>Offline verification complete (0 network calls)</span></div>'
     };
     var qsRaw = {
       install: 'git clone https://github.com/Ordinality-Labs/ordinality.git && cd ordinality\ncargo build --locked --release -p pqvcs-cli -p pqvcs-sign\n./target/release/ord version --json',
       cli: 'ord init\nord agent --name coder -- sh -c \'printf "hello\\n" > NOTES.md && ord save -m "add notes"\'\nord agent list && ord undo --run <run-prefix> --dry-run',
       git: 'ord init\nord git sync && ord status',
-      proof: 'ord save -m "checkpoint"\nord proof create -m "checkpoint" --output bundle.ocp\nord proof verify bundle.ocp'
+      proof: 'ord init\nprintf "checkpoint\\n" > NOTES.md && ord proof create -m "checkpoint" --output bundle.ocp\nord proof verify --trust-anchors .ord/signers bundle.ocp'
     };
 
     var activeQs = 'install';

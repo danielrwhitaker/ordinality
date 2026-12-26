@@ -1,8 +1,13 @@
+import http.server
 import io
+import json
 import os
 import re
+import subprocess
 import sys
+import threading
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -285,13 +290,45 @@ class RequiredChecksContractTest(unittest.TestCase):
         check_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         check_pr_types = extract_trigger_types(extract_pull_request_trigger_block(check_text))
         self.assertIn("labeled", check_pr_types)
-        for job_id in ("linux", "windows"):
+        check_labeled_guard = (
+            "github.event_name != 'pull_request' || "
+            "github.event.action != 'labeled' || "
+            "(github.event.pull_request.draft == false && github.event.label.name == 'full-ci')"
+        )
+        scope_block = extract_workflow_job_block(check_text, "scope")
+        self.assertEqual(
+            extract_job_property(scope_block, "if"),
+            check_labeled_guard,
+            "check.yml job 'scope' must guard labeled events on 'full-ci' and non-draft PRs while remaining unconditional on non-labeled events",
+        )
+        macos_block = extract_workflow_job_block(check_text, "macos")
+        self.assertEqual(
+            extract_job_property(macos_block, "if"),
+            f"always() && ({check_labeled_guard})",
+            "check.yml non-required gate job 'macos' must skip unrelated and draft labeled events instead of failing on skipped scope",
+        )
+        for job_id, expected_check_name in (("linux", "check (linux)"), ("windows", "check (windows)")):
             job_block = extract_workflow_job_block(check_text, job_id)
             self.assertEqual(
                 extract_job_property(job_block, "if"),
                 "always()",
-                f"check.yml job {job_id!r} must remain unconditional on labeled events",
+                f"check.yml job {job_id!r} must remain unconditional on labeled events so Mergify check-success never sees skipped",
             )
+            job_text = "\n".join(job_block)
+            self.assertIn("checks: read", job_text)
+            self.assertIn("contents: read", job_text)
+            for expected_env in (
+                "EVENT_ACTION: ${{ github.event.action }}",
+                "IS_DRAFT: ${{ github.event.pull_request.draft }}",
+                "LABEL_NAME: ${{ github.event.label.name }}",
+                "HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
+                "GH_REPO: ${{ github.repository }}",
+                "GITHUB_TOKEN: ${{ github.token }}",
+                "GITHUB_API_URL: ${{ github.api_url }}",
+                "CURRENT_RUN_ID: ${{ github.run_id }}",
+                f"CHECK_NAME: {expected_check_name}",
+            ):
+                self.assertIn(expected_env, job_text)
 
         opt_in_workflows = (
             (REPRO_WORKFLOW, "build", "run-repro"),
@@ -420,7 +457,13 @@ class RequiredChecksContractTest(unittest.TestCase):
                         key_value,
                         f"{CHECK_WORKFLOW.name} job {job_id!r} must hash both pruner scripts in its primary key: {key_value}",
                     )
-                    if job_id in {"linux_secondary", "windows_e5", "windows_secondary_build"}:
+                    if job_id in {
+                        "linux_secondary",
+                        "windows_e5",
+                        "windows_secondary_fault_build",
+                        "windows_secondary_no_default_build",
+                        "macos_secondary",
+                    }:
                         self.assertIn(
                             "steps.lane_cache_key.outputs.source_hash",
                             key_value,
@@ -447,8 +490,11 @@ class RequiredChecksContractTest(unittest.TestCase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_build",
-            "macos",
+            "windows_secondary_fault_build",
+            "windows_secondary_no_default_build",
+            "macos_build",
+            "macos_clippy",
+            "macos_secondary",
         }
         self.assertTrue(
             expected_jobs.issubset(checked_jobs),
@@ -765,6 +811,140 @@ class RulesetSyncContractTest(unittest.TestCase):
         self.assertIsNotNone(put_payload)
         self.assertEqual(ruleset_sync.find_ruleset_drift(put_payload), [])
         self.assertIn("strict_required_status_checks_policy=False", stdout.getvalue())
+
+    def test_check_gate_jobs_preserve_prior_status_on_unrelated_labeled_events(self) -> None:
+        check_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+
+        def extract_gate_script(job_id: str, step_name: str) -> str:
+            job_text = "\n".join(extract_workflow_job_block(check_text, job_id))
+            match = re.search(
+                rf"^      - name: {re.escape(step_name)}\n.*?^        run: \|\n(.*?)(?=^      - |\Z)",
+                job_text,
+                flags=re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(match, f"missing gate step {step_name!r} in {job_id}")
+            assert match is not None
+            return "\n".join(
+                line[10:] if line.startswith(" " * 10) else line
+                for line in match.group(1).splitlines()
+            )
+
+        state: dict[str, object] = {"status": 200, "check_runs": [], "requests": []}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                reqs = state["requests"]
+                assert isinstance(reqs, list)
+                reqs.append((self.path, self.headers.get("Authorization")))
+                status = int(state["status"])  # type: ignore[arg-type]
+                body = json.dumps({"check_runs": state["check_runs"]}).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            api_url = f"http://127.0.0.1:{server.server_port}"
+            gate_specs = (
+                ("linux", "Require Linux checks to pass", "check (linux)"),
+                ("windows", "Require Windows checks to pass", "check (windows)"),
+            )
+            for job_id, step_name, check_name in gate_specs:
+                script = extract_gate_script(job_id, step_name)
+                base_env = {
+                    "PATH": os.environ.get("PATH", ""),
+                    "EVENT_NAME": "pull_request",
+                    "EVENT_ACTION": "labeled",
+                    "IS_DRAFT": "false",
+                    "LABEL_NAME": "queued",
+                    "HEAD_SHA": "deadbeef1234",
+                    "GH_REPO": "Ordinality-Labs/ordinality",
+                    "GITHUB_TOKEN": "test-token",
+                    "GITHUB_API_URL": api_url,
+                    "CURRENT_RUN_ID": "9999",
+                    "CHECK_NAME": check_name,
+                    "SCOPE_RESULT": "skipped",
+                }
+                def _cr(
+                    cid: int,
+                    conclusion: str | None,
+                    completed_at: str | None,
+                    run_id: int = 8888,
+                    status: str = "completed",
+                    app_id: int = 15368,
+                ) -> dict[str, object]:
+                    return {
+                        "id": cid, "name": check_name, "status": status, "conclusion": conclusion,
+                        "completed_at": completed_at,
+                        "details_url": f"https://github.com/Ordinality-Labs/ordinality/actions/runs/{run_id}/job/{cid}",
+                        "app": {"id": app_id},
+                    }
+
+                cases = (
+                    ("prior_success_preserved", base_env, 200, [
+                        _cr(101, "success", "2026-12-26T15:04:00Z"),
+                        _cr(102, None, None, run_id=9999, status="in_progress"),
+                    ], 0, True),
+                    ("prior_skipped_ignored_in_favor_of_earlier_success", base_env, 200, [
+                        _cr(101, "success", "2026-12-26T15:04:00Z"),
+                        _cr(102, "skipped", "2026-12-26T15:05:00Z", run_id=8889),
+                    ], 0, True),
+                    ("prior_failure_fails_closed", {**base_env, "LABEL_NAME": "hold"}, 200, [
+                        _cr(103, "failure", "2026-12-26T15:04:00Z"),
+                    ], 1, True),
+                    ("spoofed_non_gha_app_ignored", base_env, 200, [
+                        _cr(104, "failure", "2026-12-26T15:04:00Z"),
+                        _cr(105, "success", "2026-12-26T15:05:00Z", app_id=99999),
+                    ], 1, True),
+                    ("only_current_run_fails_closed", base_env, 200, [
+                        _cr(106, None, None, run_id=9999, status="in_progress"),
+                    ], 1, True),
+                    ("api_error_fails_closed", base_env, 500, [], 1, True),
+                    ("draft_labeled_skips_without_api_call", {**base_env, "IS_DRAFT": "true", "LABEL_NAME": "full-ci"}, 200, [], 0, False),
+                )
+                for case_name, env, status, check_runs, expected_rc, expect_api in cases:
+                    with self.subTest(job=job_id, case=case_name):
+                        state["status"] = status
+                        state["check_runs"] = check_runs
+                        state["requests"] = []
+                        proc = subprocess.run(
+                            ["bash", "-c", script],
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            check=False,
+                        )
+                        self.assertEqual(
+                            proc.returncode,
+                            expected_rc,
+                            f"{job_id}/{case_name}: stdout={proc.stdout!r} stderr={proc.stderr!r}",
+                        )
+                        reqs = state["requests"]
+                        assert isinstance(reqs, list)
+                        if expect_api:
+                            self.assertEqual(len(reqs), 1)
+                            req_path, auth_header = reqs[0]
+                            self.assertEqual(auth_header, "Bearer test-token")
+                            parsed = urllib.parse.urlsplit(req_path)
+                            self.assertEqual(
+                                parsed.path,
+                                "/repos/Ordinality-Labs/ordinality/commits/deadbeef1234/check-runs",
+                            )
+                            qs = urllib.parse.parse_qs(parsed.query)
+                            self.assertEqual(qs.get("check_name"), [check_name])
+                            self.assertEqual(qs.get("filter"), ["all"])
+                        else:
+                            self.assertEqual(reqs, [])
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_ruleset_drift_workflow_is_read_only_and_uses_audit_token(self) -> None:
         text = RULESET_DRIFT_WORKFLOW.read_text(encoding="utf-8")

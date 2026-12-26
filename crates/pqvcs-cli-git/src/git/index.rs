@@ -147,12 +147,26 @@ pub fn in_progress(git_dir: &Path) -> Result<Option<&'static str>, CliError> {
 pub struct IndexSession {
     recovered: bool,
     in_progress_checked: bool,
+    replacements_may_apply: Option<bool>,
 }
 
 impl IndexSession {
     #[doc(hidden)]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn with_replacements_may_apply(replacements_may_apply: Option<bool>) -> Self {
+        Self {
+            replacements_may_apply,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn replacements_may_apply(&mut self, git: &Git, cfg: &GitConfig) -> bool {
+        *self
+            .replacements_may_apply
+            .get_or_insert_with(|| replacement_refs_may_apply(git, cfg))
     }
 
     pub(crate) fn invalidate_in_progress(&mut self) {
@@ -655,7 +669,7 @@ fn reset_with_session(
         (ResetPlan::Fresh, ResetTarget::Commit(_)) => sparse_paths(git, cfg)?,
         (ResetPlan::Resume(sparse), ResetTarget::Commit(_)) => sparse.to_vec(),
     };
-    let replacements_may_apply = replacement_refs_may_apply(git, cfg);
+    let replacements_may_apply = session.replacements_may_apply(git, cfg);
     let temp = TempIndex::new(git.git_dir());
     let in_process = if sparse.is_empty() && !replacements_may_apply {
         dirc::build_replacement_index(
@@ -973,5 +987,8 @@ use state::last_index_state_path;
 pub use state::{cached_index_tree, read_marked, state_path, write_last_index_state, write_marked};
 #[cfg(debug_assertions)]
 #[doc(hidden)]
-pub use state::{read_marked_count, reset_read_marked_count};
+pub use state::{
+    read_marked_count, replacement_ref_probe_count, reset_read_marked_count,
+    reset_replacement_ref_probe_count,
+};
 pub(crate) use state::{replacement_refs_may_apply, replacement_refs_may_apply_without_config};

@@ -23,8 +23,8 @@ mod tests {
     use pqvcs_kernel::store::ObjectStore;
 
     use super::*;
-    use crate::git_common::{git_ignorecase, init_git};
     use pqvcs_cli_test_support::git::{colocated_repo, colocated_with_save_repo};
+    use pqvcs_cli_test_support::git::{git_ignorecase, init_git};
 
     fn tree(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
         fn visit(root: &Path, path: &Path, entries: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
@@ -299,7 +299,7 @@ mod tests {
             "{stdout}"
         );
         assert!(
-            stdout.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+            stdout.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
             "{stdout}"
         );
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -329,7 +329,7 @@ mod tests {
             "{stdout}"
         );
         assert!(
-            stdout.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+            stdout.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
             "{stdout}"
         );
         let stderr = String::from_utf8_lossy(&out.stderr);

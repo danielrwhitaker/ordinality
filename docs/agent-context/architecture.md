@@ -30,6 +30,7 @@
 - `crates/pqvcs-server-foundation/` - sans-I/O server foundation types: identities, time, record codec, wire constants, config, seams, and storage.
 - `crates/pqvcs-server-governance/` - sans-I/O server governance workflows: reviews, carry-forward, holds, conflict resolution, detectors, and harnesses.
 - `crates/pqvcs-server-hosted/` - sans-I/O server hosted archive, exit, review, scope, backup, disposal, tombstones, and stop observation.
+- `crates/pqvcs-server-hosted-types/` - sans-I/O shared hosted core types (`stop_priority`, `prepare`, `git_closure_privacy`, `LandNextAction`) used by `pqvcs-server-hosted` and `pqvcs-server-admission`.
 - `crates/pqvcs-server-identity/` - sans-I/O server identity replay, certificates, signing, delegations, and hard authorization.
 - `crates/pqvcs-server-ops/` - sans-I/O server foundation-only operations: CAS, envelopes, merge, quota, holds, hosted incident, and operations.
 - `crates/pqvcs-server-proofs/` - sans-I/O server proof composition, change proofs, offline bundles, merkle projection, and witness quorum.
@@ -53,6 +54,7 @@
 ## Entry points
 
 - Workspace dependencies and profiles: `Cargo.toml`.
+- Zero-download orientation: read `Cargo.toml` and `docs/agent-context/architecture.md` or run `python3 scripts/automation/stitch_snapshot.py workspace-map` (offline, no `cargo`/`rustup` invocation) instead of bare `cargo metadata`, which triggers a `rust-toolchain.toml` (`1.100.1`) download on fresh sandboxes. If a `stable` toolchain is already preinstalled, `RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1` also avoids downloading `1.100.1`, but keep using the pinned toolchain for compilation, clippy, and tests.
 - CLI: `crates/pqvcs-cli/src/{main,lib,cli}.rs`, `crates/pqvcs-cli/src/commands/`, `crates/pqvcs-cli-core/src/{lib,repo,ops}.rs`, `crates/pqvcs-cli-core/src/wc/`, `crates/pqvcs-cli-wc/src/wc/`, `crates/pqvcs-cli-git/src/git/`.
 - Kernel / server APIs: `crates/pqvcs-kernel/src/lib.rs`, `crates/pqvcs-server-*/src/lib.rs`.
 - Verification: `scripts/check.sh`, `scripts/check.ps1`, `.github/workflows/check.yml`.

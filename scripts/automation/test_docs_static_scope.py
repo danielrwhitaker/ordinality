@@ -59,6 +59,7 @@ class DocsStaticScopeAndWorkflowTest(unittest.TestCase):
             "SECURITY.md",
             "docs/guides/integration-and-conflicts.md",
             "sidecars/sentry-telemetry/README.md",
+            ".github/ISSUE_TEMPLATE/bug_report.yml",
         ):
             with self.subTest(docs_path=docs_path):
                 out = self.classify_stdin(f"{docs_path}\n", mode="check")
@@ -230,20 +231,20 @@ class DocsStaticScopeAndWorkflowTest(unittest.TestCase):
 class DocsStaticPrePushHookTest(unittest.TestCase):
     def test_pre_push_runs_docs_guardrails_and_blocks_on_violation_without_rust(self) -> None:
         try:
-            from scripts.automation import test_githooks
+            from scripts.automation import githooks_test_support
         except ModuleNotFoundError:
-            import test_githooks
+            import githooks_test_support
 
-        test_githooks.GitHooksTest.setUpClass()
-        self.addCleanup(test_githooks.GitHooksTest.tearDownClass)
-        harness = test_githooks.GitHooksTest("test_pre_commit_and_pre_push_block_legacy_naming_tokens")
+        githooks_test_support.GitHooksTestBase.setUpClass()
+        self.addCleanup(githooks_test_support.GitHooksTestBase.tearDownClass)
+        harness = githooks_test_support.GitHooksTestBase("setUp")
         harness.setUp()
         self.addCleanup(harness.doCleanups)
 
         base_sha = harness.init_hook_repo()
         bin_dir = harness.tmp_root / "docs_guard_bin"
         bin_dir.mkdir()
-        test_githooks.write_executable(
+        githooks_test_support.write_executable(
             bin_dir / "pwsh",
             "#!/bin/sh\nprintf 'ran\\n' >> \"$HOOK_TEST_CHECK_LOG\"\nexit 0\n",
         )
@@ -255,7 +256,7 @@ class DocsStaticPrePushHookTest(unittest.TestCase):
             HOOK_TEST_DOCS_LOG=docs_log,
         )
 
-        test_githooks.write_text(
+        githooks_test_support.write_text(
             harness.repo / "scripts" / "test_doc_honesty.py",
             "import os, unittest\n\n\n"
             "class DocHonestyStub(unittest.TestCase):\n"
@@ -269,7 +270,7 @@ class DocsStaticPrePushHookTest(unittest.TestCase):
             ("scripts/check-cli-docs-coverage.py", "cli_docs", "cli_docs"),
             ("docs/prototypes/prototype_audit.py", "prototype_audit", "prototype_audit"),
         ):
-            test_githooks.write_text(
+            githooks_test_support.write_text(
                 harness.repo / rel,
                 "import os, sys\n"
                 "with open(os.environ['HOOK_TEST_DOCS_LOG'], 'a', encoding='utf-8') as f:\n"
@@ -278,15 +279,15 @@ class DocsStaticPrePushHookTest(unittest.TestCase):
                 f"    sys.stderr.write('synthetic {marker} violation\\n')\n"
                 "    sys.exit(1)\n",
             )
-        test_githooks.git(harness.repo, "add", ".")
-        test_githooks.git(harness.repo, "commit", "-m", "instrument docs guards")
-        base_sha = test_githooks.git(harness.repo, "rev-parse", "HEAD")
+        githooks_test_support.git(harness.repo, "add", ".")
+        githooks_test_support.git(harness.repo, "commit", "-m", "instrument docs guards")
+        base_sha = githooks_test_support.git(harness.repo, "rev-parse", "HEAD")
 
-        test_githooks.git(harness.repo, "checkout", "-b", "docs-only-guard", base_sha)
-        test_githooks.write_text(harness.repo / "docs" / "guides" / "sample.md", "# Sample guide\n")
-        test_githooks.git(harness.repo, "add", "docs/guides/sample.md")
-        test_githooks.git(harness.repo, "commit", "-m", "docs update")
-        docs_sha = test_githooks.git(harness.repo, "rev-parse", "HEAD")
+        githooks_test_support.git(harness.repo, "checkout", "-b", "docs-only-guard", base_sha)
+        githooks_test_support.write_text(harness.repo / "docs" / "guides" / "sample.md", "# Sample guide\n")
+        githooks_test_support.git(harness.repo, "add", "docs/guides/sample.md")
+        githooks_test_support.git(harness.repo, "commit", "-m", "docs update")
+        docs_sha = githooks_test_support.git(harness.repo, "rev-parse", "HEAD")
 
         ok_res = harness.run_hook(
             ".githooks/pre-push",
@@ -297,8 +298,16 @@ class DocsStaticPrePushHookTest(unittest.TestCase):
         self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
         self.assertFalse(check_log.exists(), "docs-only push must not invoke Rust check script")
         self.assertEqual(
-            docs_log.read_text(encoding="utf-8").splitlines(),
-            ["test_doc_honesty", "cli_docs", "prototype_audit"],
+            set(docs_log.read_text(encoding="utf-8").splitlines()),
+            {"test_doc_honesty", "cli_docs", "prototype_audit"},
+        )
+        self.assertLess(
+            ok_res.stdout.index("==> [pre-push] documentation honesty check"),
+            ok_res.stdout.index("==> [pre-push] CLI user-guide documentation coverage"),
+        )
+        self.assertLess(
+            ok_res.stdout.index("==> [pre-push] CLI user-guide documentation coverage"),
+            ok_res.stdout.index("==> [pre-push] prototype suite audit"),
         )
 
         for fail_key, expected_step in (
