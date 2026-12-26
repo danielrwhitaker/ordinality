@@ -76,7 +76,7 @@ class GitHooksGuardsTest(GitHooksTestBase):
         # existing Rust file for the targeted rustfmt invocation.
         self.assertIn("no staged .rs files; skipping rustfmt", pre_commit.stdout)
         self.assertNotIn("fmt --all -- --check", log_text)
-        self.assertIn("clippy --locked --workspace --all-targets -- -D warnings", log_text)
+        self.assertIn("clippy --locked --workspace --lib --bins --tests --examples -- -D warnings", log_text)
 
         git(self.repo, "commit", "-m", "move rust into docs")
         new_sha = git(self.repo, "rev-parse", "HEAD")

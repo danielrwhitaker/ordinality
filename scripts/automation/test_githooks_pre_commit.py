@@ -275,7 +275,7 @@ class PreCommitHooksTest(
         self.assertIn("mod missing_child;", rustfmt_files.read_text(encoding="utf-8"))
         cargo_calls = cargo_log.read_text(encoding="utf-8")
         self.assertNotIn("fmt --all -- --check", cargo_calls)
-        self.assertIn("clippy --locked -p sample --all-targets -- -D warnings", cargo_calls)
+        self.assertIn("clippy --locked -p sample --lib --bins --tests --examples -- -D warnings", cargo_calls)
 
     def test_pre_commit_skips_formatting_when_rust_true_has_zero_staged_rs_files(self):
         self.init_hook_repo()
@@ -306,7 +306,7 @@ class PreCommitHooksTest(
         self.assertFalse(rustfmt_log.exists())
         cargo_calls = cargo_log.read_text(encoding="utf-8")
         self.assertNotIn("fmt --all -- --check", cargo_calls)
-        self.assertIn("clippy --locked --workspace --all-targets -- -D warnings", cargo_calls)
+        self.assertIn("clippy --locked --workspace --lib --bins --tests --examples -- -D warnings", cargo_calls)
 
     def test_pre_commit_excludes_deleted_rs_files_from_rustfmt(self):
         self.init_hook_repo()

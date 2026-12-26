@@ -88,6 +88,60 @@ class CheckWildcardReexportsTests(unittest.TestCase):
             self.assertIn(":1:", violations[0])
             self.assertIn("pub use crate::inner::*;", violations[0])
 
+    def test_rejects_production_non_public_wildcard(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "crates" / "demo" / "src" / "helper.rs"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "use super::*;\n"
+                "use crate::inner::*;\n",
+                encoding="utf-8",
+            )
+            violations = CHECKER.check_file(path)
+            self.assertEqual(len(violations), 2)
+            self.assertIn(":1:", violations[0])
+            self.assertIn("use super::*;", violations[0])
+            self.assertIn("disallowed in production code", violations[0])
+            self.assertIn(":2:", violations[1])
+            self.assertIn("use crate::inner::*;", violations[1])
+
+    def test_inner_cfg_test_attribute_enables_test_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_path = Path(tmp) / "crates" / "demo" / "src" / "prop_helper.rs"
+            ok_path.parent.mkdir(parents=True)
+            ok_path.write_text(
+                "#![cfg(test)]\n"
+                "use super::*;\n"
+                "use proptest::prelude::*;\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(CHECKER.check_file(ok_path), [])
+
+            bad_path = Path(tmp) / "crates" / "demo" / "src" / "bad_prop_helper.rs"
+            bad_path.write_text(
+                "#![cfg(test)]\n"
+                "use super::super::*;\n",
+                encoding="utf-8",
+            )
+            violations = CHECKER.check_file(bad_path)
+            self.assertEqual(len(violations), 1)
+            self.assertIn(":2:", violations[0])
+            self.assertIn("disallowed in test code", violations[0])
+
+            mod_block_path = Path(tmp) / "crates" / "demo" / "src" / "inline_inner.rs"
+            mod_block_path.write_text(
+                "mod inner_tests {\n"
+                "    #![cfg(test)]\n"
+                "    use super::*;\n"
+                "}\n"
+                "use super::*;\n",
+                encoding="utf-8",
+            )
+            mod_violations = CHECKER.check_file(mod_block_path)
+            self.assertEqual(len(mod_violations), 1)
+            self.assertIn(":5:", mod_violations[0])
+            self.assertIn("disallowed in production code", mod_violations[0])
+
     def test_rejects_test_target_cross_module_wildcard(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "crates" / "demo" / "tests" / "integration.rs"

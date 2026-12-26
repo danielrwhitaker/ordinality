@@ -87,14 +87,14 @@ class CheckNoPathAttrsPrefilterTest(unittest.TestCase):
 
 
 class CheckWildcardReexportsPrefilterTest(unittest.TestCase):
-    def test_skips_tokenizer_for_named_pub_use_and_test_wildcard(self) -> None:
+    def test_skips_tokenizer_for_named_pub_use_without_wildcards(self) -> None:
         source = (
             "pub use crate::foo::Bar;\n"
             "pub(crate) use crate::baz::{Alpha, Beta};\n"
             "\n"
             "#[cfg(test)]\n"
             "mod tests {\n"
-            "    use super::*;\n"
+            "    use super::Item;\n"
             "}\n"
         )
         with tempfile.TemporaryDirectory() as temp:
@@ -105,6 +105,38 @@ class CheckWildcardReexportsPrefilterTest(unittest.TestCase):
                 side_effect=AssertionError("tokenizer should not run when pre-filter rejects"),
             ):
                 self.assertEqual(WILDCARD.check_file(rs), [])
+
+    def test_detects_non_public_production_wildcards_and_inner_cfg_test(self) -> None:
+        cases = [
+            ("super_glob_in_prod", "use super::*;\n", 1, "disallowed in production code"),
+            ("nested_glob_in_prod", "use crate::a::b::*;\n", 1, "disallowed in production code"),
+            (
+                "prod_glob_before_cfg_test",
+                "use super::*;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+                1,
+                ":1:",
+            ),
+            (
+                "inner_cfg_test_allows_super_and_proptest",
+                "#![cfg(test)]\nuse super::*;\nuse proptest::prelude::*;\n",
+                0,
+                "",
+            ),
+            (
+                "inner_cfg_test_rejects_super_super",
+                "#![cfg(test)]\nuse super::super::*;\n",
+                1,
+                "disallowed in test code",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for name, source, expected_count, needle in cases:
+                with self.subTest(case=name):
+                    rs = _write_rs(Path(temp), f"crates/demo/src/{name}.rs", source)
+                    errors = WILDCARD.check_file(rs)
+                    self.assertEqual(len(errors), expected_count, f"{name}: {errors}")
+                    if needle:
+                        self.assertIn(needle, errors[0])
 
     def test_detects_wildcard_reexports_across_multiline_and_comments(self) -> None:
         cases = [
@@ -142,16 +174,13 @@ class CheckWildcardReexportsPrefilterTest(unittest.TestCase):
                 "fn mul(a: usize, b: usize) -> usize { a * b }\n",
             ),
             (
-                "comments_with_use_and_standalone_allowlisted_globs",
-                "crates/demo/src/lib.rs",
+                "comments_with_use_and_standalone_allowlisted_globs_in_test_file",
+                "crates/demo/src/tests.rs",
                 "// We use helper logic with *x here.\n"
                 "pub fn deref(x: &usize) -> usize { *x }\n"
-                "#[cfg(test)]\n"
-                "mod tests {\n"
-                "    // Note: we use allowlisted wildcard imports in this test module.\n"
-                "    use super::*;\n"
-                "    use proptest::prelude::*;\n"
-                "}\n",
+                "// Note: we use allowlisted wildcard imports in this test module.\n"
+                "use super::*;\n"
+                "use proptest::prelude::*;\n",
             ),
         ]
         with tempfile.TemporaryDirectory() as temp:
@@ -203,6 +232,21 @@ class CheckWildcardReexportsPrefilterTest(unittest.TestCase):
                 "comments_only_use_word",
                 "crates/demo/src/tests.rs",
                 "// use foo::bar;\nuse super::*;\n",
+            ),
+            (
+                "prod_super_wildcard_not_skipped",
+                "crates/demo/src/helper.rs",
+                "use super::*;\n",
+            ),
+            (
+                "prod_super_wildcard_before_cfg_test_not_skipped",
+                "crates/demo/src/helper_with_tests.rs",
+                "use super::*;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n",
+            ),
+            (
+                "inner_cfg_test_parity",
+                "crates/demo/src/prop_helper.rs",
+                "#![cfg(test)]\nuse super::*;\nuse proptest::prelude::*;\n",
             ),
         ]
         with tempfile.TemporaryDirectory() as temp:
