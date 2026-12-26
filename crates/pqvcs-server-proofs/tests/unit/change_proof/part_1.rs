@@ -556,18 +556,13 @@ fn composed_pcc_accepts_matching_typed_evidence() {
 
 #[test]
 fn composed_pcc_binds_optional_handoff_capability_without_authorizing_change() {
-    let capability = handoff_build_evidence(1_000);
-    assert_eq!(
-        capability.performance_qualification(),
-        pqvcs_server_qualification::m5_handoff::HotMainQualification::NotQualified
-    );
-    assert!(!capability.authorizes_per_change());
+    let producer_build_id = handoff_producer_build_id();
     let (mut envelope, policy) = positive_typed_envelope();
     replace_bytes(
         &mut envelope,
         RecordKind::Header,
         8,
-        capability.producer_build_id().into_bytes(),
+        producer_build_id.as_bytes().to_vec(),
     );
     let envelope = decode(&encode(&envelope).unwrap()).unwrap();
     let owned_sections = positive_m4_sections();
@@ -591,18 +586,18 @@ fn composed_pcc_binds_optional_handoff_capability_without_authorizing_change() {
         &warrant,
         &outcome,
     );
-    input.build_evidence = Some(&capability);
+    input.build_evidence = Some(&producer_build_id);
     let evaluation = evaluate_pcc(&input);
     assert!(
         matches!(evaluation.verdict, ProofVerdict::Accepted(_)),
-        "not-qualified performance evidence must not decide per-change authorization: {:?}",
+        "matching producer-build provenance must not reject an otherwise authorized change: {:?}",
         evaluation.verdict
     );
 }
 
 #[test]
 fn composed_pcc_refuses_contradictory_handoff_producer_build_binding() {
-    let capability = handoff_build_evidence(800);
+    let producer_build_id = handoff_producer_build_id();
     let (envelope, policy) = positive_typed_envelope();
     let owned_sections = positive_m4_sections();
     let section_refs = owned_sections
@@ -625,7 +620,7 @@ fn composed_pcc_refuses_contradictory_handoff_producer_build_binding() {
         &warrant,
         &outcome,
     );
-    input.build_evidence = Some(&capability);
+    input.build_evidence = Some(&producer_build_id);
     let evaluation = evaluate_pcc(&input);
     let ProofVerdict::Refused(error) = evaluation.verdict else {
         panic!("expected producer-build binding refusal");
