@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use pqvcs_kernel::KernelError;
+use pqvcs_kernel_primitives::PrimitiveError;
 
 /// Why a key file was refused: it grants group or others access (Unix).
 pub const PERMISSIONS: &str = "is accessible by group or others; allow only its owner \
@@ -60,10 +60,10 @@ pub enum KeyStoreError {
         path: PathBuf,
     },
     /// A kernel operation failed: key generation, or
-    /// [`KernelError::ContextUnavailable`] for an RFC-bound key in an
+    /// [`PrimitiveError::ContextUnavailable`] for an RFC-bound key in an
     /// Interim_Build.
     #[error("{0}")]
-    Kernel(#[from] KernelError),
+    Kernel(#[from] PrimitiveError),
     /// An I/O error on a named path.
     #[error("{}: {source}", path.display())]
     Io {

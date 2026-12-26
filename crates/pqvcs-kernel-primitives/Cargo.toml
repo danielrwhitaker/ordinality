@@ -1,0 +1,45 @@
+[package]
+name = "pqvcs-kernel-primitives"
+description = "M1 trust kernel primitives: canonical encoding, object IDs, signatures, records, and artifact verification"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[features]
+# Spike E2 (docs/spike-e2.md): the context-string path verifies the RFC 10073
+# vectors, so it ships enabled and composite signatures use the RFC algorithm ID.
+# Building with --no-default-features falls back to the interim algorithm ID.
+default = ["mldsa-context"]
+# Calls AWS-LC's ML-DSA context-string sign/verify through aws-lc-sys (decision E2).
+mldsa-context = ["dep:aws-lc-sys"]
+
+[dependencies]
+aws-lc-rs.workspace = true
+aws-lc-sys = { workspace = true, optional = true }
+thiserror.workspace = true
+hex.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[build-dependencies]
+syn.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+rand.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "prop_primitives"
+path = "tests/integration/main_props.rs"

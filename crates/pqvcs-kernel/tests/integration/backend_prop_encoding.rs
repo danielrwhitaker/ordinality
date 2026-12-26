@@ -7,7 +7,7 @@ use crate::strategies;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::record::{ActionRecord, LocalOperationRecord, Payload};
-use pqvcs_kernel::{DecodeError, KernelError};
+use pqvcs_kernel::{DecodeError, PrimitiveError};
 use proptest::prelude::*;
 use reference::encoding::{self as spec, Field};
 use reference::keys as spec_keys;
@@ -228,7 +228,7 @@ proptest! {
         // An unsupported algorithm name in an Object_ID.
         let text = format!("{bad_alg}:{}", hex::encode(&digest));
         prop_assert!(
-            matches!(ObjectId::parse(&text), Err(KernelError::UnsupportedAlgorithm(ref s)) if *s == bad_alg),
+            matches!(ObjectId::parse(&text), Err(PrimitiveError::UnsupportedAlgorithm(ref s)) if *s == bad_alg),
             "{}", text
         );
     }
@@ -246,7 +246,7 @@ proptest! {
         let expected = Some(DecodeError::InvalidValue { field: "agent run" });
         let mut action = action;
         (action.record.delegation, action.record.agent_run) = one_of();
-        prop_assert!(matches!(action.encode(), Err(KernelError::InvalidParams(_))));
+        prop_assert!(matches!(action.encode(), Err(PrimitiveError::InvalidParams(_))));
         let mut action_fields = spec_records::header(&action.header);
         action_fields.extend(spec_records::action(&action.record));
         let action_bytes = spec::encode_record("pqvcs/action/v1", &action_fields);
@@ -254,7 +254,7 @@ proptest! {
 
         let mut op = op;
         (op.record.delegation, op.record.agent_run) = one_of();
-        prop_assert!(matches!(op.encode(), Err(KernelError::InvalidParams(_))));
+        prop_assert!(matches!(op.encode(), Err(PrimitiveError::InvalidParams(_))));
         let mut op_fields = spec_records::header(&op.header);
         op_fields.extend(spec_records::local_operation(&op.record));
         let op_bytes = spec::encode_record("pqvcs/localop/v1", &op_fields);

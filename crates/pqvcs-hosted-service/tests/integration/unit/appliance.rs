@@ -6,9 +6,9 @@ use pqvcs_hosted_service::daemon_backup::BACKUP_DAEMON_KIND;
 use pqvcs_hosted_service::daemon_config::DaemonConfig;
 use pqvcs_hosted_service::daemon_telemetry::TELEMETRY_DAEMON_KIND;
 use pqvcs_hosted_service::daemon_witness::{WitnessOperatorDaemon, WITNESS_DAEMON_KIND};
-use pqvcs_kernel::crypto::{verify_signature, SigAlgorithm, Signature};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::PublicKeyFile;
+use pqvcs_kernel_primitives::crypto::{verify_signature, SigAlgorithm, Signature};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::PublicKeyFile;
 use pqvcs_wire::hosted_bundle::SignedEnrollmentBundle;
 
 fn random_bytes<const N: usize>() -> [u8; N] {

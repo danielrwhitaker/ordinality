@@ -24,7 +24,7 @@ use super::super::{
 };
 use pqvcs_hosted_service::ingress::{IngressContextProvider, PayloadScopeExtractor};
 use pqvcs_hosted_store::transaction::ImmutableWriteReceipt;
-use pqvcs_kernel::encoding::Canonical;
+use pqvcs_kernel_primitives::encoding::Canonical;
 use pqvcs_server_foundation::storage::StoragePath;
 use serde_json::json;
 
@@ -1593,8 +1593,8 @@ mod gate_tests {
         use pqvcs_hosted_store::{
             HostedAuditReplay, PendingResolution, StateCommit, StateSnapshot,
         };
-        use pqvcs_kernel::crypto::{KeyPair, Profile};
-        use pqvcs_kernel::record::{HostedPolicyRelease, SignedRecord, StoredRecord};
+        use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+        use pqvcs_kernel_primitives::record::{HostedPolicyRelease, SignedRecord, StoredRecord};
         use pqvcs_server_ops::hosted_incident::{IncidentTrigger, RecoveryApproval};
         use pqvcs_server_ops::hosted_operations::AuditCheckpoint;
         use pqvcs_server_proofs::change_proof::canonical_policy_digest;
@@ -2581,8 +2581,8 @@ mod gate_tests {
         use pqvcs_hosted_store::{
             HostedAuditReplay, HostedStateStore, PendingResolution, StateCommit, StateSnapshot,
         };
-        use pqvcs_kernel::crypto::{KeyPair, Profile};
-        use pqvcs_kernel::record::{
+        use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+        use pqvcs_kernel_primitives::record::{
             HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
         };
         use pqvcs_server_ops::hosted_operations::AuditCheckpoint;
@@ -3235,7 +3235,7 @@ mod gate_tests {
 
     #[test]
     fn f1_multi_team_lifecycle_only_restart_replays_per_scope_and_rejects_broken_link() {
-        use pqvcs_kernel::crypto::Profile;
+        use pqvcs_kernel_primitives::crypto::Profile;
         use pqvcs_wire::hosted_enrollment::HostedRepositoryIdentity;
 
         let make_scope = |team: u8| -> (CoreScope, WireScope, [u8; 48]) {

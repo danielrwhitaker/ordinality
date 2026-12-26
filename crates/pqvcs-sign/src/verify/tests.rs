@@ -103,9 +103,9 @@ fn validate_sig_dir_accepts_directory_and_rejects_missing_or_file() {
 
 #[test]
 fn backend_batch_verify_single_and_multi_worker_match_for_mixed_inputs() {
-    use pqvcs_kernel::artifact::{ArtifactDigest, Claims, SignatureFile};
-    use pqvcs_kernel::crypto::{KeyPair, Profile};
-    use pqvcs_kernel::hash::HashAlgorithm;
+    use pqvcs_kernel_primitives::artifact::{ArtifactDigest, Claims, SignatureFile};
+    use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+    use pqvcs_kernel_primitives::hash::HashAlgorithm;
 
     let dir = std::env::temp_dir().join(format!("pqvcs-sign-batch-order-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -293,9 +293,9 @@ fn size_hint_returns_len_for_regular_files_and_zero_otherwise() {
 
 #[test]
 fn backend_batch_verify_large_files_last_and_non_regular_match_single_worker() {
-    use pqvcs_kernel::artifact::{ArtifactDigest, Claims, SignatureFile};
-    use pqvcs_kernel::crypto::{KeyPair, Profile};
-    use pqvcs_kernel::hash::HashAlgorithm;
+    use pqvcs_kernel_primitives::artifact::{ArtifactDigest, Claims, SignatureFile};
+    use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+    use pqvcs_kernel_primitives::hash::HashAlgorithm;
 
     let dir = std::env::temp_dir().join(format!(
         "pqvcs-sign-verify-batch-lpt-order-{}",

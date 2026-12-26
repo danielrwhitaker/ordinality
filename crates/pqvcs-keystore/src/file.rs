@@ -51,8 +51,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, SecretKey, SecretText, SigAlgorithm};
-use pqvcs_kernel::KernelError;
+use pqvcs_kernel_primitives::crypto::{
+    KeyId, KeyPair, Profile, SecretKey, SecretText, SigAlgorithm,
+};
+use pqvcs_kernel_primitives::PrimitiveError;
 use zeroize::Zeroizing;
 
 use crate::error::KeyStoreError;
@@ -365,7 +367,7 @@ impl KeyStore {
     fn load_optional_with<T>(
         &self,
         entry: &str,
-        decode: impl FnOnce(&str) -> Result<T, KernelError>,
+        decode: impl FnOnce(&str) -> Result<T, PrimitiveError>,
     ) -> Result<Option<T>, KeyStoreError> {
         match fs::symlink_metadata(self.path(entry)) {
             Ok(_) => self.read_existing_with(entry, decode).map(Some),
@@ -407,7 +409,7 @@ impl KeyStore {
     fn read_existing_with<T>(
         &self,
         entry: &str,
-        decode: impl FnOnce(&str) -> Result<T, KernelError>,
+        decode: impl FnOnce(&str) -> Result<T, PrimitiveError>,
     ) -> Result<T, KeyStoreError> {
         let path = self.path(entry);
         let damaged = || KeyStoreError::Damaged {
@@ -418,7 +420,9 @@ impl KeyStore {
         match decode(text) {
             Ok(loaded) => Ok(loaded),
             // An RFC-bound key in an Interim_Build is not damage.
-            Err(KernelError::ContextUnavailable) => Err(KernelError::ContextUnavailable.into()),
+            Err(PrimitiveError::ContextUnavailable) => {
+                Err(PrimitiveError::ContextUnavailable.into())
+            }
             Err(_) => Err(damaged()),
         }
     }

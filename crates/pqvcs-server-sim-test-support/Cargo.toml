@@ -13,7 +13,7 @@ doctest = false
 aws-lc-rs.workspace = true
 # Keep default-features = false so --no-default-features builds never
 # re-enable mldsa-context through this dev-only support crate.
-pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
+pqvcs-kernel-primitives = { path = "../pqvcs-kernel-primitives", default-features = false }
 pqvcs-server-admission.workspace = true
 pqvcs-server-concealment.workspace = true
 pqvcs-server-error.workspace = true

@@ -2331,7 +2331,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         no_default_calls = [c for c in calls if "--no-default-features" in c]
         self.assertEqual(len(no_default_calls), 1, calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings",
+            "clippy --locked -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --tests -- -D warnings",
             no_default_calls,
         )
 

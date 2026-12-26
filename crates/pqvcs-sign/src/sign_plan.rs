@@ -7,8 +7,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use pqvcs_kernel::artifact::{Claims, VerifyOptions};
-use pqvcs_kernel::clock::{Clock, SystemClock};
+use pqvcs_kernel_primitives::artifact::{Claims, VerifyOptions};
+use pqvcs_kernel_primitives::clock::{Clock, SystemClock};
 
 use crate::error::ToolError;
 use crate::sign::{BatchPlan, Plan, SignArgs, SIGNATURE_SUFFIX};
@@ -133,7 +133,7 @@ pub(crate) fn build_claims(p: &Plan<'_>, args: &SignArgs) -> Claims {
 pub(crate) fn verify_options<'a>(
     p: &'a Plan<'a>,
     args: &'a SignArgs,
-    pins: &'a [pqvcs_kernel::crypto::KeyId],
+    pins: &'a [pqvcs_kernel_primitives::crypto::KeyId],
 ) -> VerifyOptions<'a> {
     fn non_empty(v: &Option<String>) -> Option<&[u8]> {
         v.as_deref().map(str::as_bytes).filter(|b| !b.is_empty())

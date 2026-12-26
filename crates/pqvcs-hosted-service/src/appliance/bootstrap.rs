@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 #[cfg(feature = "postgres")]
 use pqvcs_hosted_store::{PgHostedStore, StoreConfig};
-use pqvcs_kernel::crypto::Profile;
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::PublicKeyFile;
+use pqvcs_kernel_primitives::crypto::Profile;
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::PublicKeyFile;
 use pqvcs_server_ops::hosted_terms::{
     ExternalApprovalV1, ExternalTermsV1, G2Disposition, RolloutAuthority, TenantConsent,
 };

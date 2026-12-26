@@ -5,8 +5,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use pqvcs_kernel::atomic_rename::rename_with_retry;
-use pqvcs_kernel::crypto::KeyId;
+use pqvcs_kernel_primitives::atomic_rename::rename_with_retry;
+use pqvcs_kernel_primitives::crypto::KeyId;
 
 use super::{
     check_private, create_private, create_temp, io_error, rename_no_replace, sync_dir_and_parents,

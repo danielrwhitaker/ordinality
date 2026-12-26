@@ -223,6 +223,7 @@ fn metadata_json(packages: &[PackageSpec]) -> String {
 
 fn base_packages() -> Vec<PackageSpec> {
     vec![
+        PackageSpec::workspace("pqvcs-kernel-primitives"),
         PackageSpec::workspace("pqvcs-kernel"),
         PackageSpec::workspace("pqvcs-keystore"),
         PackageSpec::workspace("pqvcs-sign"),
@@ -308,7 +309,13 @@ fn at_c20_public_input_accepts_exact_kernel_keystore_onramp_layering() {
     add_edge(
         &mut packages,
         "pqvcs-keystore",
+        "pqvcs-kernel-primitives",
+        EdgeKind::Normal,
+    );
+    add_edge(
+        &mut packages,
         "pqvcs-kernel",
+        "pqvcs-kernel-primitives",
         EdgeKind::Normal,
     );
     assert_eq!(analyze(&packages), Vec::new());
@@ -409,8 +416,8 @@ fn at_c20_public_input_indirect_secondary_crypto_mutant_has_exact_type() {
 fn enable_kernel_test_signer(packages: &mut [PackageSpec]) {
     let kernel = packages
         .iter_mut()
-        .find(|package| package.name == "pqvcs-kernel")
-        .unwrap_or_else(|| panic!("missing kernel"));
+        .find(|package| package.name == "pqvcs-kernel-primitives")
+        .unwrap_or_else(|| panic!("missing kernel primitives"));
     kernel.features = vec![("interop", vec!["test-utils"]), ("test-utils", Vec::new())];
 }
 
@@ -422,14 +429,14 @@ fn at_c20_public_input_transitive_test_signer_feature_is_refused() {
         .iter_mut()
         .find(|package| package.name == "pqvcs-sign")
         .unwrap_or_else(|| panic!("missing sign"));
-    let mut dependency = ManifestDep::workspace("pqvcs-kernel");
+    let mut dependency = ManifestDep::workspace("pqvcs-kernel-primitives");
     dependency.features = vec!["interop"];
     dependency.uses_default_features = false;
     sign.manifest_deps.push(dependency);
     add_edge(
         &mut packages,
         "pqvcs-sign",
-        "pqvcs-kernel",
+        "pqvcs-kernel-primitives",
         EdgeKind::Normal,
     );
     assert_eq!(
@@ -437,7 +444,7 @@ fn at_c20_public_input_transitive_test_signer_feature_is_refused() {
         vec![Violation::TestDoubleFeatureInRelease {
             package: "pqvcs-sign".to_owned(),
             feature: "test-utils".to_owned(),
-            evidence: "normal/build dependency pqvcs-kernel".to_owned(),
+            evidence: "normal/build dependency pqvcs-kernel-primitives".to_owned(),
         }]
     );
 }
@@ -452,7 +459,7 @@ fn renamed_optional_kernel_with_features(
         .iter_mut()
         .find(|package| package.name == "pqvcs-sign")
         .unwrap_or_else(|| panic!("missing sign"));
-    let mut dependency = ManifestDep::workspace("pqvcs-kernel");
+    let mut dependency = ManifestDep::workspace("pqvcs-kernel-primitives");
     dependency.rename = Some("kernel-alias");
     dependency.optional = true;
     dependency.uses_default_features = false;
@@ -467,7 +474,7 @@ fn renamed_optional_kernel_with_features(
     add_edge_target_as(
         packages,
         "pqvcs-sign",
-        "pqvcs-kernel",
+        "pqvcs-kernel-primitives",
         true,
         EdgeKind::Normal,
         Some("kernel_alias"),

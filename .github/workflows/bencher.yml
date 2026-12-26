@@ -6,6 +6,7 @@ on:
     paths:
       - 'crates/pqvcs-bench/**'
       - 'crates/pqvcs-kernel/**'
+      - 'crates/pqvcs-kernel-primitives/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -21,6 +22,7 @@ on:
     paths:
       - 'crates/pqvcs-bench/**'
       - 'crates/pqvcs-kernel/**'
+      - 'crates/pqvcs-kernel-primitives/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -60,7 +62,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: rust-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('Cargo.toml', '.cargo/**', 'crates/pqvcs-bench/**', 'crates/pqvcs-kernel/**') }}
+          key: rust-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('Cargo.toml', '.cargo/**', 'crates/pqvcs-bench/**', 'crates/pqvcs-kernel/**', 'crates/pqvcs-kernel-primitives/**') }}
           restore-keys: |
             rust-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
             rust-target-bench-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-

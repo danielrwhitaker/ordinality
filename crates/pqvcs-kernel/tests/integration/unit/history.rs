@@ -1,5 +1,5 @@
 use pqvcs_kernel::encoding::{Canonical, Decoder, DomainTag, Encoder};
-use pqvcs_kernel::error::{DecodeError, KernelError};
+use pqvcs_kernel::error::{DecodeError, KernelError, PrimitiveError};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{
     check_entry_name, fold, Change, ChangeId, Conflict, ConflictOrigin, ConflictSide, EntryKind,
@@ -310,7 +310,10 @@ fn conflict_sides_must_agree() {
             current: side,
             ..c.clone()
         };
-        assert!(matches!(bad.encode(), Err(KernelError::InvalidParams(_))));
+        assert!(matches!(
+            bad.encode(),
+            Err(PrimitiveError::InvalidParams(_))
+        ));
     }
     // The same three cases built by hand are invalid values.
     for (kind, with_id) in [(1u64, false), (0, true), (5, true), (7, true)] {
@@ -394,7 +397,7 @@ fn multi_conflict_round_trips_and_validates_invariants() {
     };
     assert!(matches!(
         nested.encode(),
-        Err(KernelError::InvalidParams(_))
+        Err(PrimitiveError::InvalidParams(_))
     ));
 
     // Invalid term counts are rejected on both encode and decode.
@@ -415,7 +418,10 @@ fn multi_conflict_round_trips_and_validates_invariants() {
             bases: bases.clone(),
             adds: adds.clone(),
         };
-        assert!(matches!(bad.encode(), Err(KernelError::InvalidParams(_))));
+        assert!(matches!(
+            bad.encode(),
+            Err(PrimitiveError::InvalidParams(_))
+        ));
 
         let mut e = Encoder::new(DomainTag::CONFLICT_V2);
         e.u64(ConflictOrigin::Merge.code());

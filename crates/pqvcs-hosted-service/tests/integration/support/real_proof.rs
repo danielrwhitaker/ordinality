@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::PublicKeyFile;
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::PublicKeyFile;
 use pqvcs_server_hosted::hosted_archive::{ArchiveObjectInput, ArchiveObjectKind};
 use pqvcs_server_proofs::change_proof::{
     object_closure_roots, sha384, ProofTrustAnchors, RecordKind, TrustedProofKey,

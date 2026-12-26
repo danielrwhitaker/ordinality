@@ -170,6 +170,7 @@ runs:
             crates/pqvcs-cli-runtime \
             crates/pqvcs-cli-wc \
             crates/pqvcs-kernel \
+            crates/pqvcs-kernel-primitives \
             crates/pqvcs-keystore \
             crates/pqvcs-path-guard \
             crates/pqvcs-wire \

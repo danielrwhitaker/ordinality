@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use common::Tool;
-use pqvcs_kernel::crypto::Profile;
+use pqvcs_kernel_primitives::crypto::Profile;
 use pqvcs_sign::keys::{select_key_with_env, KeySource, ProfileArg, SelectedKey};
 use pqvcs_sign::sign::{sign_with_env, HashArg, SignArgs};
 use pqvcs_sign::ToolError;

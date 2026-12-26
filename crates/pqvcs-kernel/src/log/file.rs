@@ -146,7 +146,7 @@ impl LogStorage for FileLogStorage {
             &mut self.append_state,
             entries,
             StoredEntry::encoded_len_hint,
-            StoredEntry::encode_into,
+            |entry, buf| Ok(entry.encode_into(buf)?),
         )
     }
 

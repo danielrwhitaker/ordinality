@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use common::Tool;
-use pqvcs_kernel::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 
 fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).unwrap()
@@ -135,8 +135,8 @@ fn interim_build_says_so_next_to_a_new_key_id() {
 
 #[cfg(not(feature = "mldsa-context"))]
 fn rfc10073_composite_secret_text() -> String {
-    use pqvcs_kernel::crypto::{PublicKey, SigAlgorithm};
-    use pqvcs_kernel::encoding::{DomainTag, Encoder};
+    use pqvcs_kernel_primitives::crypto::{PublicKey, SigAlgorithm};
+    use pqvcs_kernel_primitives::encoding::{DomainTag, Encoder};
 
     let vectors =
         include_str!("../../../pqvcs-kernel/vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt");

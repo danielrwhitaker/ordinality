@@ -22,9 +22,11 @@ use pqvcs_hosted_net::{
 use pqvcs_hosted_service::admission::{g1_signature_message, tenant_consent_message};
 use pqvcs_hosted_service::daemon_config::hex_encode;
 use pqvcs_hosted_service::{encode_archive_payload, payload, ExpectedArchiveInventory};
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{
+    HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
+};
 use pqvcs_server_hosted::hosted_archive::ProofSetInput;
 use pqvcs_server_ops::hosted_operations::{AuditAction, AuditEvent, AuditOutcome};
 use pqvcs_server_ops::hosted_terms::{

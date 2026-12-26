@@ -12,7 +12,7 @@ use std::path::Path;
 
 use pqvcs_kernel::crypto::Profile;
 use pqvcs_kernel::error::{
-    ArtifactError, DecodeError, DelegationError, KernelError, ProofError, SigError,
+    ArtifactError, DecodeError, DelegationError, KernelError, PrimitiveError, ProofError, SigError,
 };
 use pqvcs_kernel::identity::KeyState;
 use pqvcs_keystore::KeyStoreError;
@@ -524,6 +524,56 @@ pub(crate) fn format_kernel_diagnostic(error: &KernelError) -> CliDiagnostic {
     }
 }
 
+/// Translates any [`PrimitiveError`] into a plain-language [`CliDiagnostic`].
+pub(crate) fn format_primitive_diagnostic(error: &PrimitiveError) -> CliDiagnostic {
+    match error {
+        PrimitiveError::Decode(decode) => format_decode_diagnostic(decode),
+        PrimitiveError::UnsupportedAlgorithm(alg) => CliDiagnostic::with_hint(
+            format!(
+                "unsupported hash algorithm '{}'",
+                escape_truncated(alg.as_bytes())
+            ),
+            "use a repository configured with SHA-384 or SHA-512, or upgrade 'ord'",
+        ),
+        PrimitiveError::InvalidParams(msg) => CliDiagnostic::with_hint(
+            format!("invalid operation parameters: {msg}"),
+            "retry the command; if the problem persists, please report a bug",
+        ),
+        PrimitiveError::Signature(sig) => format_sig_diagnostic(sig),
+        PrimitiveError::ProfileMismatch { expected, found } => CliDiagnostic::with_hint(
+            format!(
+                "cryptographic profile mismatch: expected '{}' profile, found '{}'",
+                profile_label(*expected),
+                escape_truncated(found)
+            ),
+            "ensure the key and repository use the same profile (check 'ord config get profile')",
+        ),
+        PrimitiveError::KeyState { key, state } => CliDiagnostic::with_hint(
+            format!(
+                "signing key {} is {} at this point in history",
+                hex::encode(key.as_bytes()),
+                key_state_label(*state)
+            ),
+            "run 'ord key list' to inspect keys or rotate to a valid signing key",
+        ),
+        PrimitiveError::Delegation(del) => format_delegation_diagnostic(del),
+        PrimitiveError::Proof(proof) => format_proof_diagnostic(proof),
+        PrimitiveError::SecretKey(reason) => CliDiagnostic::with_hint(
+            format!("secret key could not be loaded: {reason}"),
+            "check your key file or 'ORD_KEY_DIR' setting; if the key is damaged, restore it from backup",
+        ),
+        PrimitiveError::Artifact(artifact) => format_artifact_diagnostic(artifact),
+        PrimitiveError::ContextUnavailable => CliDiagnostic::with_hint(
+            "ML-DSA context-string signing is not available in this build",
+            "use a full default build of 'ord' or a repository profile supported by this build",
+        ),
+        PrimitiveError::Io(source) => CliDiagnostic::with_hint(
+            format!("repository storage I/O error: {}", format_io_summary(source)),
+            io_recovery_hint(source),
+        ),
+    }
+}
+
 /// Translates any [`KeyStoreError`] into a plain-language [`CliDiagnostic`].
 pub(crate) fn format_keystore_diagnostic(error: &KeyStoreError) -> CliDiagnostic {
     match error {
@@ -557,7 +607,7 @@ pub(crate) fn format_keystore_diagnostic(error: &KeyStoreError) -> CliDiagnostic
             format!("key path '{}' is owned by a different user", escape_path(path)),
             "fix ownership so it belongs to your user, or set ORD_KEY_DIR to a private directory you own",
         ),
-        KeyStoreError::Kernel(err) => format_kernel_diagnostic(err),
+        KeyStoreError::Kernel(err) => format_primitive_diagnostic(err),
         KeyStoreError::Io { path, source } => CliDiagnostic::with_hint(
             format!(
                 "key store I/O error at '{}': {}",

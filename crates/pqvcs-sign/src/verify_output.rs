@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use pqvcs_kernel::artifact::{Claims, VerifiedArtifact};
+use pqvcs_kernel_primitives::artifact::{Claims, VerifiedArtifact};
 
 use crate::display::{escape, utc_time};
 use crate::error::ToolError;

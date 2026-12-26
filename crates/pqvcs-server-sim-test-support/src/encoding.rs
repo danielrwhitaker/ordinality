@@ -4,7 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
 use aws_lc_rs::digest;
-use pqvcs_kernel::crypto::KeyPair;
+use pqvcs_kernel_primitives::crypto::KeyPair;
 use pqvcs_server_identity::identity_replay::NativeDigest;
 
 pub fn base64_encode(bytes: &[u8]) -> Vec<u8> {

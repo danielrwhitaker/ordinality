@@ -12,7 +12,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use pqvcs_hosted_net::{HostedRequest, HostedResponse, PeerRole, ServiceHandler, TransportError};
-use pqvcs_kernel::crypto::{KeyPair, SecretKey, SigAlgorithm};
+use pqvcs_kernel_primitives::crypto::{KeyPair, SecretKey, SigAlgorithm};
 use pqvcs_server_foundation::rec_codec::{put_b, put_n, put_u64, Reader};
 use pqvcs_wire::sha384;
 
@@ -266,7 +266,7 @@ pub fn encode_strict_statement(
 
 fn encode_strict_item(
     payload: &[u8],
-    signature: &pqvcs_kernel::crypto::Signature,
+    signature: &pqvcs_kernel_primitives::crypto::Signature,
 ) -> Result<Vec<u8>, TransportError> {
     let mut out = Vec::new();
     pb(&mut out, payload)?;

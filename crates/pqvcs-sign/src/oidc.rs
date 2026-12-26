@@ -20,9 +20,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use pqvcs_kernel::clock::{Clock, SystemClock};
-use pqvcs_kernel::crypto::jws::{verify_jws_es256, verify_jws_es384, verify_jws_rs256};
-use pqvcs_kernel::crypto::{verify_signature, KeyId, Profile, PublicKey, SigAlgorithm, Signature};
+use pqvcs_kernel_primitives::clock::{Clock, SystemClock};
+use pqvcs_kernel_primitives::crypto::jws::{verify_jws_es256, verify_jws_es384, verify_jws_rs256};
+use pqvcs_kernel_primitives::crypto::{
+    verify_signature, KeyId, Profile, PublicKey, SigAlgorithm, Signature,
+};
 use zeroize::Zeroizing;
 
 use crate::base64::{decode_standard_whitespace, decode_url, encode_standard};
@@ -532,7 +534,8 @@ pub fn attest_oidc_with_mode(args: &AttestOidcArgs, mode: OutputMode) -> Result<
         return Err(ToolError::Io { path: tmp, source });
     }
     drop(file);
-    if let Err(source) = pqvcs_kernel::atomic_rename::rename_with_retry(&tmp, &args.out) {
+    if let Err(source) = pqvcs_kernel_primitives::atomic_rename::rename_with_retry(&tmp, &args.out)
+    {
         let _ = fs::remove_file(&tmp);
         return Err(ToolError::Io {
             path: args.out.clone(),

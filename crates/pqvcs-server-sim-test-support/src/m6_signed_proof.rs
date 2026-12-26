@@ -8,17 +8,17 @@ use crate::test_keys::{
     load_key_pair, TEST_ONLY_STRICT_M6_AGENT_KEY, TEST_ONLY_STRICT_M6_DEVICE_KEY,
 };
 
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     verify_signature, KeyPair, Profile, PublicKey, SigAlgorithm, Signature,
 };
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
-use pqvcs_kernel::record::action::{ActionRecord, ActionScope, ActionType};
-use pqvcs_kernel::record::agent_change_warrant::{
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::hash::{HashAlgorithm, ObjectId};
+use pqvcs_kernel_primitives::record::action::{ActionRecord, ActionScope, ActionType};
+use pqvcs_kernel_primitives::record::agent_change_warrant::{
     compute_use_key, sign_warrant, AgentChangeWarrant,
 };
-use pqvcs_kernel::record::delegation::{DelegationRecord, DelegationScope};
-use pqvcs_kernel::record::{PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::record::delegation::{DelegationRecord, DelegationScope};
+use pqvcs_kernel_primitives::record::{PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_hosted::hosted_archive::{ArchiveObjectInput, ArchiveObjectKind};
 use pqvcs_server_proofs::change_proof::{
     authorization_digest, decode, durability_digest, encode, evaluate_verified, integration_digest,

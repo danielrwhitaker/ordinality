@@ -14,7 +14,7 @@ use pqvcs_hosted_service::operators::{
     OperatorNoteComponent, OperatorNoteSignature, WitnessOperatorComponentPaths,
     WitnessPublicationArtifacts, WitnessRotationService,
 };
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     verify_signature, KeyPair, Profile, PublicKey, SigAlgorithm, Signature,
 };
 use pqvcs_server_foundation::config::ProfileSet;

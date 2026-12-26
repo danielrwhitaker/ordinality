@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_ASN1_SIGNING};
-use pqvcs_kernel::crypto::jws::sha256_digest;
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::crypto::jws::sha256_digest;
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
 use rcgen::{
     CertificateParams, PublicKeyData, SignatureAlgorithm, SigningKey, PKCS_ECDSA_P256_SHA256,
 };

@@ -25,10 +25,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     KeyId, KeyPair, Profile, PublicKey, SecretKey, SigAlgorithm, Signature,
 };
-use pqvcs_kernel::{KernelError, SigError};
+use pqvcs_kernel_primitives::{PrimitiveError, SigError};
 use pqvcs_keystore::error::{DAMAGED, NO_ATOMIC_CREATE, PERMISSIONS, WRONG_OWNER};
 use pqvcs_keystore::file::read_private_key_file;
 use pqvcs_keystore::{
@@ -318,7 +318,7 @@ impl SignerBackend for HttpsKmsSigner {
         &self.public
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         let sign_url = format!(
             "{}/v1/keys/{}/{}/sign",
             self.endpoint, self.provider, self.key_id_path
@@ -332,15 +332,16 @@ impl SignerBackend for HttpsKmsSigner {
             self.ca_bundle.as_deref(),
             self.bearer_token.as_deref().map(String::as_str),
         )
-        .map_err(|_| KernelError::from(SigError::Malformed))?;
-        let root = parse_json(&resp).map_err(|_| KernelError::from(SigError::Malformed))?;
+        .map_err(|_| PrimitiveError::from(SigError::Malformed))?;
+        let root = parse_json(&resp).map_err(|_| PrimitiveError::from(SigError::Malformed))?;
         let obj = root
             .as_object()
-            .ok_or_else(|| KernelError::from(SigError::Malformed))?;
+            .ok_or_else(|| PrimitiveError::from(SigError::Malformed))?;
         let sig_bytes = if let Some(b64) = obj.get("signature_b64").and_then(JsonValue::as_str) {
-            decode_standard_whitespace(b64).map_err(|_| KernelError::from(SigError::Malformed))?
+            decode_standard_whitespace(b64)
+                .map_err(|_| PrimitiveError::from(SigError::Malformed))?
         } else if let Some(hex_str) = obj.get("signature").and_then(JsonValue::as_str) {
-            hex::decode(hex_str).map_err(|_| KernelError::from(SigError::Malformed))?
+            hex::decode(hex_str).map_err(|_| PrimitiveError::from(SigError::Malformed))?
         } else {
             return Err(SigError::Malformed.into());
         };
@@ -618,20 +619,20 @@ fn key_from_environment(
         Ok(text) => {
             let text = Zeroizing::new(text);
             if text.is_empty() {
-                Err(KernelError::SecretKey("PQVCS_SIGNING_KEY is set but empty").into())
+                Err(PrimitiveError::SecretKey("PQVCS_SIGNING_KEY is set but empty").into())
             } else {
                 Ok(Some(text))
             }
         }
         Err(raw) => {
             drop(Zeroizing::new(raw.into_encoded_bytes()));
-            Err(KernelError::SecretKey("PQVCS_SIGNING_KEY is not a secret key text").into())
+            Err(PrimitiveError::SecretKey("PQVCS_SIGNING_KEY is not a secret key text").into())
         }
     }
 }
 
 /// Loads a key pair from Secret_Key_Text.
-fn load_text(text: &str) -> Result<KeyPair, KernelError> {
+fn load_text(text: &str) -> Result<KeyPair, PrimitiveError> {
     let (secret, pair) = SecretKey::from_text_with_key_pair(text)?;
     drop(secret);
     Ok(pair)
@@ -647,7 +648,7 @@ fn load_key_file(path: &Path, mode: OutputMode) -> Result<KeyPair, ToolError> {
             reason: "is larger than 512 bytes, so it is not a key file",
         })?;
     std::str::from_utf8(&bytes)
-        .map_err(|_| KernelError::SecretKey("not a secret key text"))
+        .map_err(|_| PrimitiveError::SecretKey("not a secret key text"))
         .and_then(load_text)
         .map_err(|e| {
             if !mode.is_json() {
@@ -741,7 +742,7 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
             reason: WRONG_OWNER,
         },
         // An RFC-bound key in an Interim_Build is not damage.
-        KeyStoreError::Kernel(KernelError::ContextUnavailable) => {
+        KeyStoreError::Kernel(PrimitiveError::ContextUnavailable) => {
             if !mode.is_json() {
                 errln!(
                     "pqvcs-sign: the laptop key {} uses the RFC 10073 algorithm, which this \
@@ -749,7 +750,7 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
                     key_path.display()
                 );
             }
-            KernelError::ContextUnavailable.into()
+            PrimitiveError::ContextUnavailable.into()
         }
         KeyStoreError::Kernel(e) => e.into(),
         KeyStoreError::Io { path, source } => ToolError::Io { path, source },

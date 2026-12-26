@@ -8,14 +8,14 @@
 //!   and have the same Entry_ID;
 //! - an ECDSA half that is not strict DER is rejected (Requirement 6.9).
 
-use crate::der;
+use crate::support::der;
 
 use der::{der_int, der_sig, ecdsa_half, parse_der, sub, tlv, with_ecdsa, P384_N};
 use pqvcs_kernel::crypto::{verify_signature, KeyPair, Profile};
 use pqvcs_kernel::encoding::{Decoder, DomainTag, Encoder};
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::record::{Signable, SignedRecord};
-use pqvcs_kernel::{DecodeError, KernelError, SigError};
+use pqvcs_kernel::{DecodeError, KernelError, PrimitiveError, SigError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Note(Vec<u8>);
@@ -157,7 +157,7 @@ fn non_der_ecdsa_halves_are_rejected() {
             assert!(
                 matches!(
                     r,
-                    Err(KernelError::Signature(
+                    Err(PrimitiveError::Signature(
                         SigError::EcdsaFailed | SigError::Malformed
                     ))
                 ),

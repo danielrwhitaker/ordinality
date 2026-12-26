@@ -445,8 +445,8 @@ def run_rust_suites() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         rows.append(matrix_row(suite_id, "pinned wire/cutover cases", "Rust production authority", passed, {"requiredTests": required, "command": test_run["command"], "exitCode": test_run["exitCode"]}))
 
     composite_commands = [
-        ["cargo", "test", "--locked", "-p", "pqvcs-kernel", "interim_signature_labeled_with_the_rfc_id_is_rejected", "--", "--test-threads=1"],
-        ["cargo", "test", "--locked", "-p", "pqvcs-kernel", "--no-default-features", "a_backend_without_context_support_never_signs_under_the_rfc_id", "--", "--test-threads=1"],
+        ["cargo", "test", "--locked", "-p", "pqvcs-kernel-primitives", "interim_signature_labeled_with_the_rfc_id_is_rejected", "--", "--test-threads=1"],
+        ["cargo", "test", "--locked", "-p", "pqvcs-kernel-primitives", "--no-default-features", "a_backend_without_context_support_never_signs_under_the_rfc_id", "--", "--test-threads=1"],
     ]
     composite_runs = [run_command(command, REPO, timeout=900) for command in composite_commands]
     evidence.append({"suite": "interim-rfc-composite-builds", "runs": composite_runs})

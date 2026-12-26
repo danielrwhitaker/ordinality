@@ -1,8 +1,16 @@
 //! Production crates scanned by the build firewall's source and dependency
 //! boundary checks.
 
-pub(crate) const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
+pub(crate) const TRUST_CRATES: [&str; 4] = [
+    "pqvcs-kernel-primitives",
+    "pqvcs-kernel",
+    "pqvcs-keystore",
+    "pqvcs-sign",
+];
+
+pub(crate) const PRODUCTION_SCAN_TARGETS: [&str; 33] = [
     "pqvcs-path-guard",
+    "pqvcs-kernel-primitives",
     "pqvcs-kernel",
     "pqvcs-keystore",
     "pqvcs-sign",

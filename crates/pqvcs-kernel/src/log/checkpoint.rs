@@ -109,13 +109,13 @@ impl<S: LogStorage> ActionLog<S> {
         log_key: &KeyPair,
     ) -> Result<SignedRecord<Checkpoint>, KernelError> {
         let checkpoint = self.snapshot_checkpoint(log_key)?;
-        SignedRecord::sign(&checkpoint, log_key, self.profile())
+        Ok(SignedRecord::sign(&checkpoint, log_key, self.profile())?)
     }
 
     /// The RFC 9162 audit path for the leaf at `index` in the tree of the first
     /// `tree_size` entries (Requirement 10.3).
     pub fn inclusion_proof(&self, index: u64, tree_size: u64) -> Result<Vec<Vec<u8>>, KernelError> {
-        self.tree().inclusion_proof(index, tree_size)
+        Ok(self.tree().inclusion_proof(index, tree_size)?)
     }
 
     /// The RFC 9162 consistency proof between the trees of the first `old_size`
@@ -125,7 +125,7 @@ impl<S: LogStorage> ActionLog<S> {
         old_size: u64,
         new_size: u64,
     ) -> Result<Vec<Vec<u8>>, KernelError> {
-        self.tree().consistency_proof(old_size, new_size)
+        Ok(self.tree().consistency_proof(old_size, new_size)?)
     }
 }
 

@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use pqvcs_kernel::crypto::{ParsedVerifyKey, PublicKey, VerifyTask, VerifyWorkerPool};
+use pqvcs_kernel_primitives::crypto::{ParsedVerifyKey, PublicKey, VerifyTask, VerifyWorkerPool};
 use pqvcs_server_foundation::time::TimeIntervalMs;
 use pqvcs_server_hosted::hosted_scope::{HostedCaller, HostedOperation, HostedScopeService};
 use pqvcs_server_ops::hosted_terms::{
@@ -255,7 +255,7 @@ impl SignedRevisionInputs {
     /// against `pinned_keys`.
     ///
     /// Decoded `signature_valid` booleans are ignored: every signature is
-    /// verified from its raw bytes using `pqvcs_kernel::crypto::verify_signature`
+    /// verified from its raw bytes using `pqvcs_kernel_primitives::crypto::verify_signature`
     /// and the pinned public key's bound algorithm.
     pub fn decode_and_verify(
         terms_bytes: &[u8],

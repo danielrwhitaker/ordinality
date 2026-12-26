@@ -316,7 +316,7 @@ classify_paths() {
             promote_tier "high-risk-core"
         elif [[ "$path" =~ ^crates/[^/]+/(tests|benches|examples)/ ]]; then
             promote_tier "tests-only"
-        elif [[ "$path" =~ ^crates/(pqvcs-crypto|pqvcs-kernel|pqvcs-keystore|pqvcs-wire|pqvcs-wire-proofs|pqvcs-server-(admission|concealment|core|foundation|governance|hosted|identity|ops|proofs)|pqvcs-sync)/ ]]; then
+        elif [[ "$path" =~ ^crates/(pqvcs-crypto|pqvcs-kernel-primitives|pqvcs-kernel|pqvcs-keystore|pqvcs-wire|pqvcs-wire-proofs|pqvcs-server-(admission|concealment|core|foundation|governance|hosted|identity|ops|proofs)|pqvcs-sync)/ ]]; then
             promote_tier "high-risk-core"
         elif [[ "$path" =~ ^crates/[^/]+/ ]]; then
             promote_tier "crate-local"

@@ -19,9 +19,11 @@ use pqvcs_hosted_store::transaction::{
 use pqvcs_hosted_store::{
     HostedAuditReplay, HostedStateStore, PendingResolution, StateCommit, StateSnapshot,
 };
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{
+    HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
+};
 use pqvcs_server_error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_foundation::storage::{FenceToken, StoragePath};
 use pqvcs_server_ops::hosted_operations::{AuditAction, AuditEvent, AuditOutcome};

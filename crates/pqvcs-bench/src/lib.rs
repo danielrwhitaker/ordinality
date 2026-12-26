@@ -16,3 +16,9 @@ pub mod prng;
 pub mod runner;
 pub mod stats;
 pub mod workload;
+
+impl From<pqvcs_kernel::PrimitiveError> for runner::BenchError {
+    fn from(e: pqvcs_kernel::PrimitiveError) -> Self {
+        Self::Kernel(e.into())
+    }
+}

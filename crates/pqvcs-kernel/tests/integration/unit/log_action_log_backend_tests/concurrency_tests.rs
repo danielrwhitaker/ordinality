@@ -165,7 +165,7 @@ fn failed_append_batch_preserves_read_state_and_failed_rollback_poisons_storage(
                 &mut self.append_state,
                 entries,
                 StoredEntry::encoded_len_hint,
-                StoredEntry::encode_into,
+                |entry, buf| Ok(entry.encode_into(buf)?),
             )?;
             self.entries.extend_from_slice(entries);
             Ok(())

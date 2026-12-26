@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pqvcs_kernel::KernelError;
+use pqvcs_kernel::{KernelError, PrimitiveError};
 use pqvcs_keystore::KeyStoreError;
 
 pub use crate::diagnostic::CliDiagnostic;
@@ -580,6 +580,12 @@ fn format_agent_scope_violation(
         None => "run 'ord restore <path>'".to_owned(),
     };
     format!("path(s) out of delegation scope: {rejected} ({details}; hint: {hint})")
+}
+
+impl From<PrimitiveError> for CliError {
+    fn from(error: PrimitiveError) -> Self {
+        Self::Kernel(error.into())
+    }
 }
 
 #[cfg(test)]

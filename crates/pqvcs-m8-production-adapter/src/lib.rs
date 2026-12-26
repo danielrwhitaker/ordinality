@@ -22,7 +22,9 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pqvcs_hosted_net::{HostedScope as WireScope, PeerRole};
-use pqvcs_kernel::atomic_rename::{atomic_publish_file, AtomicPublishOptions, AtomicPublishStep};
+use pqvcs_kernel_primitives::atomic_rename::{
+    atomic_publish_file, AtomicPublishOptions, AtomicPublishStep,
+};
 use pqvcs_wire::hosted_enrollment::{HostedRepositoryIdentity, HostedScope as CoreScope};
 use serde_json::{json, Map, Value};
 

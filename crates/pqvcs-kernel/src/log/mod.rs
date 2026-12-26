@@ -45,7 +45,7 @@ pub use oplog::{DecodedOpLogEntry, DecodedOpLogPrefix, OpLogFile, OpLogPrefix, M
 
 use crate::crypto::{SigAlgorithm, Signature};
 use crate::encoding::{Canonical, Decoder, DomainTag};
-use crate::error::{DecodeError, KernelError};
+use crate::error::{DecodeError, KernelError, PrimitiveError};
 
 /// One log entry as stored (`pqvcs/storedentry/v1`).
 ///
@@ -81,7 +81,7 @@ impl StoredEntry {
     /// Appends the canonical encoding of this entry directly to `buf` without
     /// allocating an intermediate vector.
     #[doc(hidden)]
-    pub fn encode_into(&self, buf: &mut Vec<u8>) -> Result<(), KernelError> {
+    pub fn encode_into(&self, buf: &mut Vec<u8>) -> Result<(), PrimitiveError> {
         let fields = [
             self.envelope.as_slice(),
             self.payload.as_slice(),
@@ -91,7 +91,7 @@ impl StoredEntry {
         let mut lengths = [0u32; 4];
         for (dst, field) in lengths.iter_mut().zip(fields.iter()) {
             *dst = u32::try_from(field.len()).map_err(|_| {
-                KernelError::InvalidParams(
+                PrimitiveError::InvalidParams(
                     "byte string or list longer than u32::MAX can't be encoded",
                 )
             })?;
@@ -109,7 +109,7 @@ impl StoredEntry {
 impl Canonical for StoredEntry {
     const TAG: DomainTag = DomainTag::STORED_ENTRY;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut buf = Vec::with_capacity(self.encoded_len_hint());
         self.encode_into(&mut buf)?;
         Ok(buf)

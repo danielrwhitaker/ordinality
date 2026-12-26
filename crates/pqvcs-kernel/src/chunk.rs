@@ -127,7 +127,7 @@ impl ChunkerParams {
 /// Encodes `content` as a [`Chunk`] without copying it into a `Chunk` first.
 #[doc(hidden)]
 pub fn encode_chunk(content: &[u8]) -> Result<Vec<u8>, KernelError> {
-    encode_content(DomainTag::CHUNK, content)
+    Ok(encode_content(DomainTag::CHUNK, content)?)
 }
 
 /// Stores encoded bytes and checks the store named them with `alg`.

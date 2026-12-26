@@ -11,8 +11,8 @@ doctest = false
 
 [features]
 default = ["mldsa-context"]
-mldsa-context = ["pqvcs-kernel/mldsa-context"]
+mldsa-context = ["pqvcs-kernel-primitives/mldsa-context"]
 
 [dependencies]
-pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
+pqvcs-kernel-primitives = { path = "../pqvcs-kernel-primitives", default-features = false }
 pqvcs-wire-proofs.workspace = true

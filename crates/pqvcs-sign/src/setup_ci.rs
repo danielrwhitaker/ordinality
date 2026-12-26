@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use clap::Args;
-use pqvcs_kernel::crypto::{KeyPair, Profile, SecretText};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile, SecretText};
 
 use crate::display::escape;
 use crate::error::ToolError;

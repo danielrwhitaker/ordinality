@@ -30,7 +30,7 @@ use std::time::UNIX_EPOCH;
 use pqvcs_kernel::encoding::{Canonical, Decoder, DomainTag, Encoder};
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::{check_entry_name, EntryKind};
-use pqvcs_kernel::{DecodeError, KernelError};
+use pqvcs_kernel::DecodeError;
 
 use crate::error::CliError;
 use crate::repo::Repo;
@@ -639,7 +639,7 @@ const MIN_RECORD_LEN: usize = 48;
 impl Canonical for WcState {
     const TAG: DomainTag = DomainTag::WC_STATE;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, pqvcs_kernel::PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.u64(self.written_ms);
         e.list_iter(self.records.iter(), |e, (path, rec)| {

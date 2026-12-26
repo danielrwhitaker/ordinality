@@ -75,6 +75,7 @@ impl Workload {
                     record: record.clone(),
                 }
                 .encode()
+                .map_err(KernelError::from)
             })
             .collect()
     }

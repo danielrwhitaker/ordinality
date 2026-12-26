@@ -184,8 +184,10 @@ fn m7exit_cutoff_before_expiry_exit_drill() {
 
     // Negative cryptographic replay checks against the real exported package:
     // 1. Untrusted signer key must be refused.
-    let other_kp =
-        pqvcs_kernel::crypto::KeyPair::generate(pqvcs_kernel::crypto::Profile::Strict).unwrap();
+    let other_kp = pqvcs_kernel_primitives::crypto::KeyPair::generate(
+        pqvcs_kernel_primitives::crypto::Profile::Strict,
+    )
+    .unwrap();
     let wrong_anchors = pqvcs_server_proofs::change_proof::ProofTrustAnchors::new(vec![
         pqvcs_server_proofs::change_proof::TrustedProofKey::new(
             other_kp.public().alg().id().to_vec(),

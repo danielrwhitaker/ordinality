@@ -12,8 +12,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use pqvcs_kernel::clock::{Clock, SystemClock};
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::clock::{Clock, SystemClock};
+use pqvcs_kernel_primitives::crypto::{
     verify_signature, KeyId, KeyPair, Profile, PublicKey, SigAlgorithm, Signature,
 };
 use pqvcs_keystore::SignerBackend;
@@ -487,7 +487,7 @@ fn write_manifest_atomic(path: &Path, manifest: &RevocationManifest) -> Result<(
         return Err(ToolError::Io { path: tmp, source });
     }
     drop(file);
-    if let Err(source) = pqvcs_kernel::atomic_rename::rename_with_retry(&tmp, path) {
+    if let Err(source) = pqvcs_kernel_primitives::atomic_rename::rename_with_retry(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(ToolError::Io {
             path: path.to_path_buf(),

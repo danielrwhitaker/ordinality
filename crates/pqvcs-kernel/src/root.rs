@@ -35,7 +35,7 @@ use std::fmt;
 use crate::crypto::KeyPair;
 use crate::crypto::{KeyId, Profile, PublicKey, Signature};
 use crate::encoding::{Canonical, Decoder, DomainTag, Encoder};
-use crate::error::{DecodeError, KernelError};
+use crate::error::{DecodeError, KernelError, PrimitiveError};
 use crate::hash::HashAlgorithm;
 
 /// How many more signatures a root signer can make.
@@ -174,7 +174,7 @@ impl LogKeyCertificate {
 impl Canonical for LogKeyCertificate {
     const TAG: DomainTag = DomainTag::LOG_KEY_CERT;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.bytes(self.log_key_id().as_bytes());
         self.log_public_key.encode_typed_into(&mut e);

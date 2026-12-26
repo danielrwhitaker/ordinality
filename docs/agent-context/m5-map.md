@@ -12,7 +12,7 @@ For current M8 wire-stability and hosted-proof work, start at [docs/m8/README.md
 
 ## Implementation landmarks
 
-- `crates/pqvcs-kernel/src/record/{agent_change_warrant,delegation}.rs` - warrant format and delegation validation.
+- `crates/pqvcs-kernel-primitives/src/record/{agent_change_warrant,delegation}.rs` - warrant format and delegation validation.
 - `crates/pqvcs-server-proofs/src/{change_proof,offline_bundle,proof_composition}.rs` - PCC composition, capsule lifecycle, orthogonal statuses.
 - `crates/pqvcs-server-qualification/src/lib.rs` exports `m5_handoff` (`crates/pqvcs-server-qualification/src/m5_handoff.rs`).
 - `crates/pqvcs-evidence-gate-adapter/src/m5_handoff.rs` - strict handoff packet adapter.

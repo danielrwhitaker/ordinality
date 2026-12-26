@@ -27,7 +27,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     ParsedVerifyKey, PublicKey, SigAlgorithm, VerifyTask, VerifyWorkerPool,
 };
 use pqvcs_wire_proofs::change_proof::{
@@ -321,7 +321,7 @@ mod tests {
     use super::*;
     use std::thread;
 
-    use pqvcs_kernel::crypto::{KeyPair, Profile};
+    use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 
     #[test]
     fn verifies_single_and_batch_and_maps_refusals() {

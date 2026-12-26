@@ -21,7 +21,7 @@ use crate::{FirewallError, QualificationReport};
 
 use self::feature_graph::FeatureGraph;
 use self::support_crates::{check_dev_only_support_crates, check_server_sim};
-const TRUST_CRATES: [&str; 3] = ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign"];
+use crate::scan_targets::TRUST_CRATES;
 const DEV_ONLY_SUPPORT_CRATES: [&str; 4] = [
     "pqvcs-wire-test-support",
     "pqvcs-cli-test-support",
@@ -789,8 +789,8 @@ fn reachable_names_from<'a>(
 fn allowed_trust_workspace_dependency(trust: &str, dependency: &str) -> bool {
     TRUST_CRATES.contains(&trust)
         && (dependency == trust
-            || dependency == "pqvcs-path-guard"
-            || (trust != "pqvcs-kernel" && dependency == "pqvcs-kernel")
+            || (trust != "pqvcs-kernel-primitives" && dependency == "pqvcs-path-guard")
+            || (trust != "pqvcs-kernel-primitives" && dependency == "pqvcs-kernel-primitives")
             || (trust == "pqvcs-sign" && dependency == "pqvcs-keystore"))
 }
 

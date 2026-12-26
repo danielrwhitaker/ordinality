@@ -3920,6 +3920,7 @@ jobs:
             --archive-file "${RUNNER_TEMP}/macos-default-nextest-archive.tar.zst" \
             --zstd-level 1 \
             --locked \
+            -p pqvcs-kernel-primitives \
             -p pqvcs-kernel \
             -p pqvcs-keystore \
             -p pqvcs-sign \
@@ -3936,8 +3937,8 @@ jobs:
             --archive-file "${RUNNER_TEMP}/macos-no-default-nextest-archive.tar.zst" \
             --zstd-level 1 \
             --locked \
-            -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore \
-            --no-default-features --lib --test integration --test backend_integration
+            -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore \
+            --no-default-features --lib --test integration --test prop_primitives --test integration_store --test integration_history_git --test integration_props --test backend_integration
 
           "${archive_env[@]}" cargo nextest archive \
             --archive-file "${RUNNER_TEMP}/macos-fault-nextest-archive.tar.zst" \

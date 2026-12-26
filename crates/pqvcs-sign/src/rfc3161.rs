@@ -5,7 +5,7 @@
 //! RSA/ECDSA signature verification goes through `pqvcs-kernel::crypto::jws`
 //! (`aws-lc-rs`).
 
-use pqvcs_kernel::crypto::jws::{
+use pqvcs_kernel_primitives::crypto::jws::{
     sha256_digest, sha384_digest, sha512_digest, verify_ecdsa_p256_sha256_asn1,
     verify_ecdsa_p384_sha384_asn1, verify_jws_rs256, verify_rsa_pkcs1_sha384,
     verify_rsa_pkcs1_sha512,

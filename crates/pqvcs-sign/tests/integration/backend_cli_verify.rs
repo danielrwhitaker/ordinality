@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use common::Tool;
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
 
 fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).unwrap()

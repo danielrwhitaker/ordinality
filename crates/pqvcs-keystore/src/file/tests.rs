@@ -190,7 +190,7 @@ fn load_metadata_handles_valid_missing_malformed_and_tampered_keys() {
 
     // Construct a composite key with ECDSA scalar = 0.
     {
-        use pqvcs_kernel::encoding::{DomainTag, Encoder};
+        use pqvcs_kernel_primitives::encoding::{DomainTag, Encoder};
         let mut private = vec![0x11u8; 32];
         private.extend_from_slice(&[0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30]);
         private.extend_from_slice(&[0u8; 48]);
@@ -229,7 +229,7 @@ fn load_metadata_handles_valid_missing_malformed_and_tampered_keys() {
         } else {
             assert!(matches!(
                 res,
-                Err(KeyStoreError::Kernel(KernelError::ContextUnavailable))
+                Err(KeyStoreError::Kernel(PrimitiveError::ContextUnavailable))
             ));
         }
     }

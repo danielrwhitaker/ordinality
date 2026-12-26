@@ -177,10 +177,12 @@ fn at_c20_mutant_forbidden_dependency_in_every_trust_crate_is_typed() {
 #[test]
 fn at_c20_positive_trust_workspace_layering_is_exact() {
     let mut metadata = fixture();
-    let kernel = workspace_id("pqvcs-kernel");
+    let primitives = workspace_id("pqvcs-kernel-primitives");
     let keystore = workspace_id("pqvcs-keystore");
     add_edge(&mut metadata, "pqvcs-sign", &keystore, KIND_NORMAL);
-    add_edge(&mut metadata, "pqvcs-keystore", &kernel, KIND_NORMAL);
+    add_edge(&mut metadata, "pqvcs-sign", &primitives, KIND_NORMAL);
+    add_edge(&mut metadata, "pqvcs-keystore", &primitives, KIND_NORMAL);
+    add_edge(&mut metadata, "pqvcs-kernel", &primitives, KIND_NORMAL);
     let violations = analyze(&metadata, &[]);
     assert!(
         !violations.iter().any(|violation| matches!(
@@ -191,16 +193,21 @@ fn at_c20_positive_trust_workspace_layering_is_exact() {
                 ..
             }
         )),
-        "allowed on-ramp -> keystore -> kernel layering was refused: {violations:?}"
+        "allowed trust-crate layering onto pqvcs-kernel-primitives was refused: {violations:?}"
     );
 }
 
 #[test]
 fn at_c20_mutant_reversed_trust_workspace_layering_is_typed() {
     for (trust, dependency) in [
+        ("pqvcs-kernel-primitives", "pqvcs-kernel"),
+        ("pqvcs-kernel-primitives", "pqvcs-keystore"),
+        ("pqvcs-kernel-primitives", "pqvcs-sign"),
         ("pqvcs-kernel", "pqvcs-keystore"),
         ("pqvcs-kernel", "pqvcs-sign"),
+        ("pqvcs-keystore", "pqvcs-kernel"),
         ("pqvcs-keystore", "pqvcs-sign"),
+        ("pqvcs-sign", "pqvcs-kernel"),
     ] {
         let mut metadata = fixture();
         let dependency_id = workspace_id(dependency);

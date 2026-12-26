@@ -22,9 +22,11 @@ use pqvcs_hosted_net::{
     ServiceListener, TransportError,
 };
 use pqvcs_hosted_service::{payload, ExpectedArchiveInventory, LifecycleWorker};
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{
+    HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
+};
 use pqvcs_server_foundation::rec_codec::{put_b, Reader};
 use pqvcs_server_hosted::hosted_archive::{
     preview_proof_set, ArchiveObjectInput, ArchiveObjectKind, ProofSetInput,

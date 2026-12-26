@@ -57,9 +57,14 @@ fn parse_domain_tag_consts(encoding_rs: &str) -> BTreeMap<String, String> {
 }
 
 /// Discovers every `DomainTag` used in an `impl Signable for ...` block under
-/// `crates/pqvcs-kernel/src/`.
+/// `crates/pqvcs-kernel-primitives/src/` and `crates/pqvcs-kernel/src/`.
 fn discover_signed_record_tags(kernel_src: &Path) -> BTreeSet<String> {
-    let encoding_rs = fs::read_to_string(kernel_src.join("encoding.rs")).unwrap();
+    let primitives_src = kernel_src
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/pqvcs-kernel/src has crate and crates/ parents")
+        .join("pqvcs-kernel-primitives/src");
+    let encoding_rs = fs::read_to_string(primitives_src.join("encoding.rs")).unwrap();
     let const_map = parse_domain_tag_consts(&encoding_rs);
     assert!(
         const_map.len() >= DomainTag::ALL.len(),
@@ -67,6 +72,7 @@ fn discover_signed_record_tags(kernel_src: &Path) -> BTreeSet<String> {
     );
 
     let mut rs_files = Vec::new();
+    collect_rs_files(&primitives_src, &mut rs_files);
     collect_rs_files(kernel_src, &mut rs_files);
 
     let mut signed_tags = BTreeSet::new();

@@ -20,10 +20,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     KeyId, KeyPair, Profile, PublicKey, SecretKey, SigAlgorithm, Signature,
 };
-use pqvcs_kernel::{KernelError, SigError};
+use pqvcs_kernel_primitives::{PrimitiveError, SigError};
 use zeroize::Zeroizing;
 
 use crate::error::KeyStoreError;
@@ -104,7 +104,7 @@ pub trait SignerBackend: fmt::Debug + Send + Sync {
     }
 
     /// Signs `message` using this backend.
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError>;
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError>;
 }
 
 /// Parsed key URI targeting a pluggable signer backend.
@@ -371,7 +371,7 @@ impl SignerBackend for KeyPair {
         self.public()
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         KeyPair::sign(self, message)
     }
 }
@@ -389,7 +389,7 @@ impl SignerBackend for SoftwareSigner {
         self.pair.public()
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         self.pair.sign(message)
     }
 }
@@ -437,7 +437,7 @@ impl BackendImpl {
         }
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         match self {
             Self::LocalVault { pair } => pair.sign(message),
             Self::Helper {
@@ -452,23 +452,23 @@ impl BackendImpl {
                     .stderr(Stdio::piped())
                     .spawn()
                     .map_err(|_| {
-                        KernelError::InvalidParams("signer helper could not be started")
+                        PrimitiveError::InvalidParams("signer helper could not be started")
                     })?;
                 if let Some(mut stdin) = child.stdin.take() {
                     stdin.write_all(message).map_err(|_| {
-                        KernelError::InvalidParams("signer helper stdin write failed")
+                        PrimitiveError::InvalidParams("signer helper stdin write failed")
                     })?;
                 }
                 let output = child
                     .wait_with_output()
-                    .map_err(|_| KernelError::InvalidParams("signer helper wait failed"))?;
+                    .map_err(|_| PrimitiveError::InvalidParams("signer helper wait failed"))?;
                 if !output.status.success() || output.stdout.len() > MAX_HELPER_OUTPUT_LEN {
                     return Err(SigError::Malformed.into());
                 }
                 let text = std::str::from_utf8(&output.stdout)
-                    .map_err(|_| KernelError::from(SigError::Malformed))?;
+                    .map_err(|_| PrimitiveError::from(SigError::Malformed))?;
                 let sig_bytes = decode_hex_strict(text.trim())
-                    .ok_or_else(|| KernelError::from(SigError::Malformed))?;
+                    .ok_or_else(|| PrimitiveError::from(SigError::Malformed))?;
                 Ok(Signature::new(public.alg(), sig_bytes))
             }
         }
@@ -628,7 +628,7 @@ impl SignerBackend for OsKeychainSigner {
         self.inner.public_key()
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         self.inner.sign(message)
     }
 }
@@ -734,7 +734,7 @@ impl SignerBackend for Pkcs11Signer {
         self.inner.public_key()
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         self.inner.sign(message)
     }
 }
@@ -794,7 +794,7 @@ impl SignerBackend for CloudKmsSigner {
         self.inner.public_key()
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         self.inner.sign(message)
     }
 }
@@ -802,7 +802,7 @@ impl SignerBackend for CloudKmsSigner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pqvcs_kernel::crypto::verify_signature;
+    use pqvcs_kernel_primitives::crypto::verify_signature;
 
     #[test]
     fn key_uri_parses_all_supported_schemes() {

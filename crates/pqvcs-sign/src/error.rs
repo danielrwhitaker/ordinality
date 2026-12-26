@@ -5,15 +5,15 @@
 
 use std::path::PathBuf;
 
-use pqvcs_kernel::crypto::Profile;
-use pqvcs_kernel::{ArtifactError, KernelError};
+use pqvcs_kernel_primitives::crypto::Profile;
+use pqvcs_kernel_primitives::{ArtifactError, PrimitiveError};
 
 /// Why a command failed.
 #[derive(thiserror::Error, Debug)]
 pub enum ToolError {
     /// A kernel operation failed, including every secret-key error.
     #[error("{0}")]
-    Kernel(#[from] KernelError),
+    Kernel(#[from] PrimitiveError),
     /// Verification or decoding of a Signature_File failed, with one typed
     /// reason (Requirement 9.8).
     #[error("{}", verify_reason(.0))]

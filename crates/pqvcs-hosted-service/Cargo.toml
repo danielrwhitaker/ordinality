@@ -13,7 +13,7 @@ doctest = false
 
 [features]
 default = ["mldsa-context"]
-mldsa-context = ["pqvcs-kernel/mldsa-context", "pqvcs-proof-verifier/mldsa-context"]
+mldsa-context = ["pqvcs-kernel-primitives/mldsa-context", "pqvcs-proof-verifier/mldsa-context"]
 postgres = ["pqvcs-hosted-store/postgres"]
 
 [dependencies]
@@ -21,7 +21,7 @@ aws-lc-rs.workspace = true
 hex.workspace = true
 pqvcs-hosted-net.workspace = true
 pqvcs-hosted-store.workspace = true
-pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
+pqvcs-kernel-primitives = { path = "../pqvcs-kernel-primitives", default-features = false }
 pqvcs-proof-verifier = { path = "../pqvcs-proof-verifier", default-features = false }
 pqvcs-server-error.workspace = true
 pqvcs-server-foundation.workspace = true

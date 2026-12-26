@@ -1,5 +1,5 @@
 use pqvcs_hosted_service::operators::OperatorWitnessChallenge;
-use pqvcs_kernel::crypto::SigAlgorithm;
+use pqvcs_kernel_primitives::crypto::SigAlgorithm;
 use std::path::Path;
 
 use std::fs;
@@ -7,7 +7,7 @@ use std::fs;
 use pqvcs_hosted_service::daemon_witness::{
     encode_strict_statement, load_keypair, StrictHeadInput,
 };
-use pqvcs_kernel::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 use pqvcs_server_foundation::time::TimeIntervalMs;
 
 fn write_key(path: &Path, profile: Profile) -> (Vec<u8>, [u8; 48]) {

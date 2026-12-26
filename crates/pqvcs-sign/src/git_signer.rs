@@ -10,13 +10,13 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use pqvcs_kernel::artifact::{
+use pqvcs_kernel_primitives::artifact::{
     verify_artifact, ArtifactDigest, Claims, SignatureFile, VerifyOptions,
 };
-use pqvcs_kernel::clock::{Clock, SystemClock};
-use pqvcs_kernel::crypto::{KeyId, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::clock::{Clock, SystemClock};
+use pqvcs_kernel_primitives::crypto::{KeyId, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
 
 use crate::base64::{decode_standard_whitespace, encode_standard_wrapped};
 use crate::display::{escape, utc_time};
@@ -477,7 +477,7 @@ fn run_verify(args: &GitSignerArgs, status: &mut StatusSink) -> Result<(), ToolE
         Ok(v) => v,
         Err(e) => {
             let bad_key = match &e {
-                pqvcs_kernel::ArtifactError::KeyNotPinned { signer } => {
+                pqvcs_kernel_primitives::ArtifactError::KeyNotPinned { signer } => {
                     let h = hex::encode(signer.as_bytes()).to_ascii_uppercase();
                     short_key_id_upper(&h).to_owned()
                 }
