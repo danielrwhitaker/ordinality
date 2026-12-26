@@ -163,8 +163,13 @@ class CheckPs1ClippyWrapperTest(unittest.TestCase):
         )
         sccache_stub = textwrap.dedent(
             """\
+            import json
             import sys
-            if "--version" in sys.argv[1:]:
+
+            args = sys.argv[1:]
+            if "--show-stats" in args:
+                print(json.dumps({"effective_cache_mode": "local"}))
+            elif "--version" in args:
                 print("sccache 0.21.0")
             raise SystemExit(0)
             """
@@ -201,7 +206,20 @@ class CheckPs1ClippyWrapperTest(unittest.TestCase):
             self.assertIn("build.rustc-wrapper=''", rec["args"])
             self.assertEqual(rec["rustc_wrapper"], "", rec)
             self.assertEqual(rec["cargo_build_rustc_wrapper"], "", rec)
-        self.assertEqual(test_entries[0]["rustc_wrapper"], "sccache", test_entries[0])
+        expected_sccache = (
+            bin_dir / ("sccache.cmd" if os.name == "nt" else "sccache")
+        ).resolve()
+        self.assertTrue(test_entries[0]["rustc_wrapper"], test_entries[0])
+        self.assertEqual(
+            Path(test_entries[0]["rustc_wrapper"]).resolve(),
+            expected_sccache,
+            test_entries[0],
+        )
+        self.assertEqual(
+            test_entries[0]["cargo_build_rustc_wrapper"],
+            "sccache",
+            test_entries[0],
+        )
 
 
 if __name__ == "__main__":
