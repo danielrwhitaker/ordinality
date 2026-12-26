@@ -444,12 +444,13 @@
                 </div>
                 <div class="wb-2d-scroll" style="overflow-x: auto;">
                   <table class="data-table">
+                    <caption class="sr-only">Tracked Git bridge revisions</caption>
                     <thead>
                       <tr>
-                        <th>Change ID</th>
-                        <th>Git Commit SHA</th>
-                        <th>Status</th>
-                        <th class="text-right">Actions</th>
+                        <th scope="col">Change ID</th>
+                        <th scope="col">Git Commit SHA</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" class="text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody id="bridge-revisions-tbody"></tbody>
@@ -969,7 +970,9 @@
                 <span class="mono text-muted" id="rehearsal-matrix-dims" style="font-size: 11px;">3 × 3 active</span>
               </div>
               <div class="matrix-wrap wb-2d-scroll" tabindex="0" role="region" aria-label="Pairwise compatibility matrix grid">
-                <table class="matrix-table" id="rehearsal-matrix-table"></table>
+                <table class="matrix-table" id="rehearsal-matrix-table">
+                  <caption class="sr-only">Pairwise merge rehearsal compatibility matrix</caption>
+                </table>
               </div>
               <div class="card-footer">
                 <span id="rehearsal-matrix-summary">Read-only in-memory merge rehearsal (0 objects written)</span>
@@ -1025,11 +1028,11 @@
               <div class="card-section">
                 <h3 class="section-label mb-2">FILTER BY STATUS</h3>
                 <div class="status-filter-row" id="agent-status-filters">
-                  <button type="button" class="status-chip-btn is-active" data-run-status="all">All</button>
-                  <button type="button" class="status-chip-btn" data-run-status="active">active</button>
-                  <button type="button" class="status-chip-btn" data-run-status="ended">ended</button>
-                  <button type="button" class="status-chip-btn" data-run-status="closed">closed</button>
-                  <button type="button" class="status-chip-btn" data-run-status="dead">dead</button>
+                  <button type="button" class="status-chip-btn is-active" data-run-status="all" aria-pressed="true">All</button>
+                  <button type="button" class="status-chip-btn" data-run-status="active" aria-pressed="false">active</button>
+                  <button type="button" class="status-chip-btn" data-run-status="ended" aria-pressed="false">ended</button>
+                  <button type="button" class="status-chip-btn" data-run-status="closed" aria-pressed="false">closed</button>
+                  <button type="button" class="status-chip-btn" data-run-status="dead" aria-pressed="false">dead</button>
                 </div>
               </div>
               <ul class="queue-list" id="agent-run-list"></ul>
@@ -1047,8 +1050,8 @@
                   <span class="badge badge-accent" id="agent-detail-status">active</span>
                 </div>
                 <div class="inline-controls">
-                  <button type="button" class="btn btn-sm btn-primary" id="agent-mode-diff-btn" data-agent-pane="diff">Unified Diff</button>
-                  <button type="button" class="btn btn-sm" id="agent-mode-stat-btn" data-agent-pane="stat">File Stat</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="agent-mode-diff-btn" data-agent-pane="diff" aria-pressed="true">Unified Diff</button>
+                  <button type="button" class="btn btn-sm" id="agent-mode-stat-btn" data-agent-pane="stat" aria-pressed="false">File Stat</button>
                 </div>
               </div>
               <div class="kv-table" id="agent-detail-meta"></div>
@@ -1196,12 +1199,13 @@
               </div>
               <div class="wb-2d-scroll" tabindex="0" role="region" aria-label="Blame line attribution table">
                 <table class="blame-table">
+                  <caption class="sr-only">Line-by-line signed blame attribution</caption>
                   <thead>
                     <tr>
-                      <th>Ln</th>
-                      <th>Rev</th>
-                      <th>Signer</th>
-                      <th>Source</th>
+                      <th scope="col">Ln</th>
+                      <th scope="col">Rev</th>
+                      <th scope="col">Signer</th>
+                      <th scope="col">Source</th>
                     </tr>
                   </thead>
                   <tbody id="blame-tbody"></tbody>
