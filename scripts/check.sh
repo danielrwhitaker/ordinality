@@ -950,7 +950,7 @@ if [[ -n "$ci_static" ]]; then
         trap bg_pool_cleanup EXIT INT TERM
         bg_pool_launch "$worker_b_jobs" "$static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/check_fmt_tests" "$python" -m unittest scripts/test_check_fmt.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/static_guard_tests" "$python" -m unittest scripts/test_check_python_imports.py scripts/test_check_wildcard_reexports.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/static_guard_tests" "$python" -m unittest scripts/test_check_python_imports.py scripts/test_check_wildcard_reexports.py scripts/test_check_workspace_manifests.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/python_imports" "$python" scripts/check-python-imports.py --receipt-path "$static_python_imports_receipt"
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py --receipt-path "$static_wildcard_receipt"
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m4" "$python" -m unittest discover -s docs/m4 -p 'test_*.py'
@@ -963,6 +963,7 @@ if [[ -n "$ci_static" ]]; then
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/legacy_names" "$python" scripts/naming-guard.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/firewall" "$firewall_bin" --metadata-path "$static_metadata_json" .
@@ -1057,6 +1058,7 @@ if [[ -n "$ci_static" ]]; then
     flush_bg_step "CLI mldsa-context cfg guard" "$static_tmp/cli_mldsa_cfg" || bg_rc=$?
     flush_bg_step "file-size ratchet" "$static_tmp/file_size_ratchet" || bg_rc=$?
     flush_bg_step "visibility ratchet" "$static_tmp/visibility_ratchet" || bg_rc=$?
+    flush_bg_step "workspace manifest guard" "$static_tmp/workspace_manifests" || bg_rc=$?
     flush_bg_step "locked dependency qualification and build firewall" "$static_tmp/firewall" || bg_rc=$?
     flush_bg_step "M4 wire table check" "$static_tmp/wire_m4" || bg_rc=$?
     flush_bg_step "M7 wire table check" "$static_tmp/wire_m7" || bg_rc=$?
@@ -1353,29 +1355,22 @@ if (( ${#worker_tests[@]} )); then
             bg_pool_pids=()
             trap bg_pool_cleanup EXIT INT TERM
             if [[ "$worker_run_static" -eq 1 ]]; then
-                if [[ "$worker_scoped" -eq 1 ]]; then
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}"
-                    if [[ "$worker_run_wildcard" -eq 1 ]]; then
-                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
-                    fi
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}"
-                else
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py
+                worker_file_args=()
+                [[ "$worker_scoped" -eq 1 ]] && worker_file_args=("${worker_existing_files[@]}")
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py ${worker_file_args[@]+"${worker_file_args[@]}"}
+                if [[ "$worker_scoped" -ne 1 ]]; then
                     bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+                elif [[ "$worker_run_wildcard" -eq 1 ]]; then
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
                 fi
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py ${worker_file_args[@]+"${worker_file_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack ${worker_file_args[@]+"${worker_file_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py ${worker_file_args[@]+"${worker_file_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py ${worker_file_args[@]+"${worker_file_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
             fi
-            if [[ "$worker_run_firewall" -eq 1 ]]; then
-                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/firewall" "$worker_firewall_bin" --metadata-path "$worker_metadata_json" .
-            fi
+            [[ "$worker_run_firewall" -eq 1 ]] && bg_pool_launch "$worker_bg_jobs" "$worker_tmp/firewall" "$worker_firewall_bin" --metadata-path "$worker_metadata_json" .
             bg_pool_wait_all
             trap - EXIT INT TERM
         ) &
@@ -1416,6 +1411,7 @@ if (( ${#worker_tests[@]} )); then
             flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_bg_rc=$?
             flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_bg_rc=$?
             flush_bg_step "visibility ratchet" "$worker_tmp/visibility_ratchet" || worker_bg_rc=$?
+            flush_bg_step "workspace manifest guard" "$worker_tmp/workspace_manifests" || worker_bg_rc=$?
             if [[ "$worker_run_wildcard" -eq 1 ]]; then
                 flush_bg_step "wildcard re-export check" "$worker_tmp/wildcard_reexports" || worker_bg_rc=$?
             fi
@@ -1515,6 +1511,7 @@ local_static_jobs="$(bg_job_limit)"
     bg_pool_launch "$local_static_jobs" "$local_static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
     if [[ -z "$compile_only" ]]; then
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+        bg_pool_launch "$local_static_jobs" "$local_static_tmp/workspace_manifests" "$python" scripts/check-workspace-manifests.py
     fi
     bg_pool_launch "$local_static_jobs" "$local_static_tmp/firewall" "$firewall_bin" --metadata-path "$local_static_metadata_json" .
     bg_pool_wait_all
@@ -1554,6 +1551,7 @@ if [[ -z "$compile_only" ]]; then
     flush_bg_step "no #[path] attributes" "$local_static_tmp/no_path_attrs" || local_static_bg_rc=$?
     flush_bg_step "file-size ratchet" "$local_static_tmp/file_size_ratchet" || local_static_bg_rc=$?
     flush_bg_step "visibility ratchet" "$local_static_tmp/visibility_ratchet" || local_static_bg_rc=$?
+    flush_bg_step "workspace manifest guard" "$local_static_tmp/workspace_manifests" || local_static_bg_rc=$?
 fi
 flush_bg_step "wildcard re-export check" "$local_static_tmp/wildcard_reexports" || local_static_bg_rc=$?
 flush_bg_step "python import hygiene check" "$local_static_tmp/python_imports" || local_static_bg_rc=$?

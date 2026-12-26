@@ -153,7 +153,8 @@ pub fn conflict_paths(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn collect_conflict_paths_in_tree(
+#[doc(hidden)]
+pub fn collect_conflict_paths_in_tree(
     cache: &mut TreeCache<'_>,
     tree_id: &ObjectId,
     tree: &Tree,

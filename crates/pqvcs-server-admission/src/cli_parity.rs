@@ -912,6 +912,3 @@ fn push_verified_prefix_text(
     out.push_str(&hex_lower(&prefix.cut_root.digest));
     out.push('\n');
 }
-
-#[cfg(test)]
-mod tests;

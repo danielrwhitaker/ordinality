@@ -98,9 +98,12 @@ impl Default for IdempotentStatusLimits {
 /// validation but are not derivable from the frame bytes alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledGroupPin {
-    descriptor: pqvcs_server_ops::group_boundary::Descriptor,
-    additional_checkpoints: Vec<Tuple>,
-    install_binding: Option<Vec<u8>>,
+    #[doc(hidden)]
+    pub descriptor: pqvcs_server_ops::group_boundary::Descriptor,
+    #[doc(hidden)]
+    pub additional_checkpoints: Vec<Tuple>,
+    #[doc(hidden)]
+    pub install_binding: Option<Vec<u8>>,
 }
 
 impl InstalledGroupPin {
@@ -178,13 +181,19 @@ where
 /// An immutable internal outcome selected for one scoped request token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredStatusOutcome {
-    scope: RequestScope,
-    token: RequestToken,
+    #[doc(hidden)]
+    pub scope: RequestScope,
+    #[doc(hidden)]
+    pub token: RequestToken,
     payload_digest: Digest48,
-    signed_intent_digest: Digest48,
-    group: InstalledGroupPin,
-    response_bytes: Vec<u8>,
-    record_digest: Digest48,
+    #[doc(hidden)]
+    pub signed_intent_digest: Digest48,
+    #[doc(hidden)]
+    pub group: InstalledGroupPin,
+    #[doc(hidden)]
+    pub response_bytes: Vec<u8>,
+    #[doc(hidden)]
+    pub record_digest: Digest48,
 }
 
 impl StoredStatusOutcome {
@@ -390,7 +399,8 @@ fn put_tuple(out: &mut Vec<u8>, tuple: &Tuple) -> Result<(), DomainError> {
     push_len_prefixed(out, &tuple.root)
 }
 
-fn encode_group_pin(pin: &InstalledGroupPin) -> Result<Vec<u8>, DomainError> {
+#[doc(hidden)]
+pub fn encode_group_pin(pin: &InstalledGroupPin) -> Result<Vec<u8>, DomainError> {
     let mut out = Vec::new();
     out.extend_from_slice(GROUP_PIN_TAG);
     put_tuple(&mut out, &pin.descriptor.old)?;
@@ -426,7 +436,8 @@ fn read_tuple(reader: &mut Reader<'_>, max_root_bytes: usize) -> Result<Tuple, D
     })
 }
 
-fn decode_group_pin(bytes: &[u8]) -> Result<InstalledGroupPin, DomainError> {
+#[doc(hidden)]
+pub fn decode_group_pin(bytes: &[u8]) -> Result<InstalledGroupPin, DomainError> {
     let mut reader = Reader::new(bytes);
     reader.tag(GROUP_PIN_TAG).map_err(record_corrupted)?;
     let old = read_tuple(&mut reader, 64)?;
@@ -459,16 +470,24 @@ fn decode_group_pin(bytes: &[u8]) -> Result<InstalledGroupPin, DomainError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StoredOutcomeFields {
-    scope: RequestScope,
-    token: RequestToken,
-    payload_digest: Digest48,
-    signed_intent_digest: Digest48,
-    group: InstalledGroupPin,
-    response_bytes: Vec<u8>,
+#[doc(hidden)]
+pub struct StoredOutcomeFields {
+    #[doc(hidden)]
+    pub scope: RequestScope,
+    #[doc(hidden)]
+    pub token: RequestToken,
+    #[doc(hidden)]
+    pub payload_digest: Digest48,
+    #[doc(hidden)]
+    pub signed_intent_digest: Digest48,
+    #[doc(hidden)]
+    pub group: InstalledGroupPin,
+    #[doc(hidden)]
+    pub response_bytes: Vec<u8>,
 }
 
-fn encode_outcome_record(fields: &StoredOutcomeFields) -> Result<Vec<u8>, DomainError> {
+#[doc(hidden)]
+pub fn encode_outcome_record(fields: &StoredOutcomeFields) -> Result<Vec<u8>, DomainError> {
     let group = encode_group_pin(&fields.group)?;
     tagged_bytes(
         RECORD_TAG,
@@ -485,7 +504,8 @@ fn encode_outcome_record(fields: &StoredOutcomeFields) -> Result<Vec<u8>, Domain
     )
 }
 
-fn decode_outcome_record(
+#[doc(hidden)]
+pub fn decode_outcome_record(
     bytes: &[u8],
     max_response_bytes: usize,
 ) -> Result<StoredOutcomeFields, DomainError> {
@@ -516,14 +536,20 @@ fn decode_outcome_record(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct StoredStatusLink {
-    scope: RequestScope,
-    token: RequestToken,
-    payload_digest: Digest48,
-    record_digest: Digest48,
+#[doc(hidden)]
+pub struct StoredStatusLink {
+    #[doc(hidden)]
+    pub scope: RequestScope,
+    #[doc(hidden)]
+    pub token: RequestToken,
+    #[doc(hidden)]
+    pub payload_digest: Digest48,
+    #[doc(hidden)]
+    pub record_digest: Digest48,
 }
 
-fn encode_status_link(link: StoredStatusLink) -> Result<Vec<u8>, DomainError> {
+#[doc(hidden)]
+pub fn encode_status_link(link: StoredStatusLink) -> Result<Vec<u8>, DomainError> {
     tagged_bytes(
         LINK_TAG,
         &[
@@ -537,7 +563,8 @@ fn encode_status_link(link: StoredStatusLink) -> Result<Vec<u8>, DomainError> {
     )
 }
 
-fn decode_status_link(bytes: &[u8]) -> Result<StoredStatusLink, DomainError> {
+#[doc(hidden)]
+pub fn decode_status_link(bytes: &[u8]) -> Result<StoredStatusLink, DomainError> {
     let mut reader = Reader::new(bytes);
     reader.tag(LINK_TAG).map_err(record_corrupted)?;
     let domain = reader.d().map_err(record_corrupted)?;
@@ -867,122 +894,5 @@ where
             }
             Err(failure) => Err(DomainError::Storage(failure).into()),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scope(fill: u8) -> RequestScope {
-        RequestScope::new(
-            [fill; 16],
-            [fill.wrapping_add(1); 16],
-            [fill.wrapping_add(2); 16],
-        )
-    }
-
-    fn tuple(count: u64, end: u64, fill: u8) -> Tuple {
-        Tuple {
-            count,
-            end,
-            root: vec![fill; 48],
-        }
-    }
-
-    fn pin() -> InstalledGroupPin {
-        InstalledGroupPin {
-            descriptor: pqvcs_server_ops::group_boundary::Descriptor {
-                old: tuple(1, 24, 1),
-                new: tuple(3, 72, 2),
-                deny_generation: 7,
-            },
-            additional_checkpoints: vec![tuple(2, 48, 3)],
-            install_binding: Some(b"install-binding".to_vec()),
-        }
-    }
-
-    fn fields() -> StoredOutcomeFields {
-        StoredOutcomeFields {
-            scope: scope(9),
-            token: RequestToken::from_u64(44),
-            payload_digest: Digest48::from_array([5; 48]),
-            signed_intent_digest: Digest48::from_array([6; 48]),
-            group: pin(),
-            response_bytes: b"exact internal response".to_vec(),
-        }
-    }
-
-    // Feature: m4-server-core, Property AT-08/AT-C08: idempotent status codecs are exact
-    #[test]
-    fn status_positive_group_pin_record_and_link_roundtrip_are_exact() {
-        let pin = pin();
-        let encoded_pin = encode_group_pin(&pin).expect("encode pin");
-        assert_eq!(decode_group_pin(&encoded_pin).expect("decode pin"), pin);
-
-        let fields = fields();
-        let encoded = encode_outcome_record(&fields).expect("encode record");
-        let decoded = decode_outcome_record(&encoded, MAX_RECORD_BYTES).expect("decode record");
-        assert_eq!(decoded, fields);
-
-        let link = StoredStatusLink {
-            scope: fields.scope,
-            token: fields.token,
-            payload_digest: fields.payload_digest,
-            record_digest: Digest48::from_array([7; 48]),
-        };
-        let encoded_link = encode_status_link(link).expect("encode link");
-        assert_eq!(
-            decode_status_link(&encoded_link).expect("decode link"),
-            link
-        );
-    }
-
-    // Feature: m4-server-core, Property AT-C08: corrupt status codecs fail closed
-    #[test]
-    fn status_negative_mutated_record_and_link_are_refused() {
-        let encoded = encode_outcome_record(&fields()).expect("encode record");
-        let mut bad_tag = encoded.clone();
-        if let Some(byte) = bad_tag.get_mut(0) {
-            *byte = byte.wrapping_add(1);
-        }
-        assert!(decode_outcome_record(&bad_tag, MAX_RECORD_BYTES).is_err());
-        assert!(
-            decode_outcome_record(
-                encoded
-                    .get(..encoded.len().saturating_sub(1))
-                    .expect("nonempty test record"),
-                MAX_RECORD_BYTES
-            )
-            .is_err(),
-            "truncated record must be refused"
-        );
-        let mut trailing_record = encoded.clone();
-        trailing_record.push(0);
-        assert!(decode_outcome_record(&trailing_record, MAX_RECORD_BYTES).is_err());
-
-        let link = StoredStatusLink {
-            scope: scope(1),
-            token: RequestToken::from_u64(2),
-            payload_digest: Digest48::from_array([3; 48]),
-            record_digest: Digest48::from_array([4; 48]),
-        };
-        let mut trailing = encode_status_link(link).expect("encode link");
-        trailing.push(0);
-        assert!(decode_status_link(&trailing).is_err());
-    }
-
-    // Feature: m4-server-core, Property AT-C08: absent install binding and empty response remain distinct
-    #[test]
-    fn status_positive_none_install_binding_roundtrips_and_empty_response_is_invalid() {
-        let mut pin = pin();
-        pin.install_binding = None;
-        let encoded_pin = encode_group_pin(&pin).expect("encode pin");
-        assert_eq!(decode_group_pin(&encoded_pin).expect("decode pin"), pin);
-
-        let mut fields = fields();
-        fields.response_bytes.clear();
-        let encoded = encode_outcome_record(&fields).expect("encode record");
-        assert!(decode_outcome_record(&encoded, MAX_RECORD_BYTES).is_err());
     }
 }

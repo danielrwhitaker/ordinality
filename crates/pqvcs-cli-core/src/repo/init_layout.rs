@@ -89,7 +89,8 @@ pub fn normalization_probe(dir: &Path) -> Result<Normalization, CliError> {
 // there reports an I/O error and removes its claim; a retry without the claim
 // could replace a rival's `.ord` on NTFS, so there is none. Upgrade if std
 // gains a no-replace rename.
-pub(crate) fn claim(target: &Path) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn claim(target: &Path) -> Result<(), CliError> {
     match fs::create_dir(target) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -101,22 +102,21 @@ pub(crate) fn claim(target: &Path) -> Result<(), CliError> {
 
 /// Removes the claim after a failed rename. `remove_dir` removes only an
 /// empty directory, so nothing put in it since is lost.
-pub(crate) fn unclaim(target: &Path) {
+#[doc(hidden)]
+pub fn unclaim(target: &Path) {
     let _ = fs::remove_dir(target);
 }
 
 /// Creates a new `.ord-init-<suffix>` directory in `root`, never reusing one.
-pub(crate) fn make_init_dir(root: &Path) -> Result<PathBuf, CliError> {
+#[doc(hidden)]
+pub fn make_init_dir(root: &Path) -> Result<PathBuf, CliError> {
     temp_name::create_prefixed_temp_dir(root, temp_name::INIT_DIR_PREFIX)
         .map_err(|(path, source)| CliError::io(path, source))
 }
 
 /// Builds and flushes the empty layout inside `temp`.
-pub(super) fn build_layout(
-    temp: &Path,
-    hash: HashAlgorithm,
-    profile: Profile,
-) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn build_layout(temp: &Path, hash: HashAlgorithm, profile: Profile) -> Result<(), CliError> {
     let config = Config {
         format: FORMAT,
         repository: random16()?,
@@ -154,7 +154,8 @@ pub(super) fn build_layout(
 }
 
 /// Creates `path` (it must not exist), writes `bytes` and flushes the file.
-pub(crate) fn create_flushed(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn create_flushed(path: &Path, bytes: &[u8]) -> Result<(), CliError> {
     let mut file = File::create_new(path).map_err(|e| CliError::io(path, e))?;
     file.write_all(bytes)
         .and_then(|()| file.sync_all())

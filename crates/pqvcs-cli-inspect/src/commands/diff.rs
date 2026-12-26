@@ -99,8 +99,6 @@ pub struct DiffArgs {
     pub paths: Vec<PathBuf>,
 }
 
-#[cfg(test)]
-pub(crate) use pqvcs_cli_engine::commands::diff_core::DiffChangeKind;
 pub(crate) use pqvcs_cli_engine::commands::diff_core::{
     compute_tree_diffs, diff_path_entries, is_regular_file, plan_tree_diffs, render_name_only,
     render_name_status_styled, render_patches_styled, render_patches_styled_with_options,

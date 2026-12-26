@@ -433,7 +433,8 @@ impl PublicReleaseVerification {
     }
 }
 
-fn position_platform(platform: HostPlatform, field: &str) -> String {
+#[doc(hidden)]
+pub fn position_platform(platform: HostPlatform, field: &str) -> String {
     format!("platform_provenance[{}].{field}", platform.id())
 }
 fn position_signoff(kind: SignoffKind, field: &str) -> String {
@@ -1036,6 +1037,3 @@ pub fn evaluate_public_release_gate(
         external_signoffs: approved.len(),
     })
 }
-
-#[cfg(test)]
-mod tests;

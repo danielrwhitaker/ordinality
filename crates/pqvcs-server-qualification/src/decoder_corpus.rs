@@ -283,7 +283,8 @@ impl DecoderCorpus {
     }
 }
 
-fn valid_fuzz_name(name: &str) -> bool {
+#[doc(hidden)]
+pub fn valid_fuzz_name(name: &str) -> bool {
     validation::ascii_text(name)
         && name.starts_with("fuzz_decode_")
         && name
@@ -348,7 +349,8 @@ fn base_registry_keys(
 
 const EXPECTED_SUPPORTING_CODECS: &[&str] = &["e5-summary/blob"];
 
-fn expected_max_input(record_type: &str) -> usize {
+#[doc(hidden)]
+pub fn expected_max_input(record_type: &str) -> usize {
     match record_type {
         "authority-event/v1" => AUTHORITY_EVENT_MAX_INPUT_BYTES,
         "capsule/v1" => CAPSULE_MAX_INPUT_BYTES,
@@ -615,7 +617,8 @@ fn refusal(id: &'static str, variant: &'static str, selector: &'static str) -> C
     case(id, variant, EvidenceKind::Refusal, selector)
 }
 
-fn target(
+#[doc(hidden)]
+pub fn target(
     record_type: &'static str,
     fuzz_target: &'static str,
     positive_selector: &'static str,
@@ -854,6 +857,3 @@ pub fn m4_decoder_corpus_ref() -> Result<&'static DecoderCorpus, &'static Corpus
 pub fn m4_decoder_corpus() -> Result<DecoderCorpus, CorpusError> {
     M4_DECODER_CORPUS.clone()
 }
-
-#[cfg(test)]
-mod tests;

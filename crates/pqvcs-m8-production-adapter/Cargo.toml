@@ -8,6 +8,7 @@ license.workspace = true
 
 [lib]
 doctest = false
+bench = false
 
 [features]
 default = ["mldsa-context"]

@@ -10,9 +10,12 @@ use pqvcs_kernel::store::ObjectStore;
 use crate::error::CliError;
 
 /// Default byte budget for cached historical blobs during `blame_dag`.
-pub(super) const BLAME_BLOB_CACHE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
+#[doc(hidden)]
+pub const BLAME_BLOB_CACHE_BUDGET_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) struct CachedBlob {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct CachedBlob {
     bytes: Rc<Vec<u8>>,
     last_used: u64,
 }
@@ -22,16 +25,21 @@ pub(super) struct CachedBlob {
 /// Returns `Rc<Vec<u8>>` handles so a caller can hold both a child blob and a
 /// parent blob simultaneously during a diff even if their combined size
 /// exceeds `budget_bytes`.
-pub(super) struct BlobCache {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct BlobCache {
     budget_bytes: usize,
-    pub(super) total_bytes: usize,
+    #[doc(hidden)]
+    pub total_bytes: usize,
     tick: u64,
-    pub(super) entries: HashMap<ObjectId, CachedBlob>,
+    #[doc(hidden)]
+    pub entries: HashMap<ObjectId, CachedBlob>,
     order: VecDeque<(ObjectId, u64)>,
 }
 
 impl BlobCache {
-    pub(super) fn new(budget_bytes: usize) -> Self {
+    #[doc(hidden)]
+    pub fn new(budget_bytes: usize) -> Self {
         Self {
             budget_bytes,
             total_bytes: 0,
@@ -70,7 +78,8 @@ impl BlobCache {
         self.compact_order_if_needed();
     }
 
-    pub(super) fn get_or_load(
+    #[doc(hidden)]
+    pub fn get_or_load(
         &mut self,
         store: &dyn ObjectStore,
         id: &ObjectId,

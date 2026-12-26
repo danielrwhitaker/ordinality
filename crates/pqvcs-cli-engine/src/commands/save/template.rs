@@ -16,13 +16,16 @@ use crate::error::CliError;
 use crate::term::Style;
 use crate::wc::tree::{EmptyDirs, TreeCache};
 
-pub(super) struct TreeDiffSummary {
-    pub(super) added: Vec<Vec<u8>>,
-    pub(super) modified: Vec<Vec<u8>>,
-    pub(super) deleted: Vec<Vec<u8>>,
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct TreeDiffSummary {
+    pub added: Vec<Vec<u8>>,
+    pub modified: Vec<Vec<u8>>,
+    pub deleted: Vec<Vec<u8>>,
 }
 
-pub(super) fn diff_trees(
+#[doc(hidden)]
+pub fn diff_trees(
     store: &dyn ObjectStore,
     parent_tree_id: Option<&ObjectId>,
     current_tree_id: &ObjectId,
@@ -57,7 +60,8 @@ pub(super) fn diff_trees(
 
 /// Resolved target branch display state for the interactive save template.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum TargetBranchDisplay<'a> {
+#[doc(hidden)]
+pub enum TargetBranchDisplay<'a> {
     /// Save will advance the named branch.
     Branch(&'a [u8]),
     /// Colocated Git `HEAD` is detached (or no branch attached during an active Git op).
@@ -68,13 +72,15 @@ pub(super) enum TargetBranchDisplay<'a> {
 
 /// Parent change summary shown in the interactive save template.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ParentDisplay {
-    pub(super) short_id: String,
-    pub(super) summary: Option<String>,
+#[doc(hidden)]
+pub struct ParentDisplay {
+    pub short_id: String,
+    pub summary: Option<String>,
 }
 
 impl ParentDisplay {
-    pub(super) fn from_change(change: &Change) -> Self {
+    #[doc(hidden)]
+    pub fn from_change(change: &Change) -> Self {
         let short_id: String = change
             .id
             .render()
@@ -97,16 +103,19 @@ impl ParentDisplay {
 }
 
 /// Inputs for rendering the interactive `ord save` editor template.
-pub(super) struct SaveTemplateContext<'a> {
-    pub(super) diff: &'a TreeDiffSummary,
-    pub(super) existing_description: &'a [u8],
-    pub(super) target_branch: TargetBranchDisplay<'a>,
-    pub(super) parent: Option<ParentDisplay>,
-    pub(super) verbose_diff: Option<&'a str>,
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct SaveTemplateContext<'a> {
+    pub diff: &'a TreeDiffSummary,
+    pub existing_description: &'a [u8],
+    pub target_branch: TargetBranchDisplay<'a>,
+    pub parent: Option<ParentDisplay>,
+    pub verbose_diff: Option<&'a str>,
 }
 
 /// Renders the initial buffer passed to the interactive editor for `ord save`.
-pub(super) fn save_editor_template(ctx: &SaveTemplateContext<'_>) -> String {
+#[doc(hidden)]
+pub fn save_editor_template(ctx: &SaveTemplateContext<'_>) -> String {
     let mut out = String::new();
     let existing = String::from_utf8_lossy(ctx.existing_description);
     if !existing.trim().is_empty() {
@@ -179,7 +188,8 @@ pub(super) fn save_editor_template(ctx: &SaveTemplateContext<'_>) -> String {
 
 /// Computes unified patches for all changed files between `parent_tree_id` and
 /// `current_tree_id` for `ord save -v` / `--verbose`.
-pub(super) fn build_verbose_diff(
+#[doc(hidden)]
+pub fn build_verbose_diff(
     store: &dyn ObjectStore,
     parent_tree_id: Option<&ObjectId>,
     current_tree_id: &ObjectId,
@@ -217,7 +227,8 @@ pub(super) fn build_verbose_diff(
 
 /// Formats the recovery hint printed to `stderr` when an interactive save fails
 /// after persisting `.ord/LAST_EDITMSG`.
-pub(super) fn draft_recovery_hint(path: &Path) -> String {
+#[doc(hidden)]
+pub fn draft_recovery_hint(path: &Path) -> String {
     format!(
         "ord: saved message draft to {}; recover with `ord save -m \"$(cat '{}')\"`",
         path.display(),
@@ -227,20 +238,24 @@ pub(super) fn draft_recovery_hint(path: &Path) -> String {
 
 /// Keeps `.ord/LAST_EDITMSG` and prints a recovery hint on `stderr` if an
 /// interactive save fails before `record_batch` records the `SAVE` operation.
-pub(super) struct DraftRecoveryGuard {
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct DraftRecoveryGuard {
     path: PathBuf,
     keep_on_drop: bool,
 }
 
 impl DraftRecoveryGuard {
-    pub(super) fn new(path: PathBuf) -> Self {
+    #[doc(hidden)]
+    pub fn new(path: PathBuf) -> Self {
         Self {
             path,
             keep_on_drop: true,
         }
     }
 
-    pub(super) fn disarm_and_remove(mut self) {
+    #[doc(hidden)]
+    pub fn disarm_and_remove(mut self) {
         self.keep_on_drop = false;
         let _ = editor::remove_draft_message(&self.path);
     }

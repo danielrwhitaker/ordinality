@@ -34,9 +34,6 @@ use crate::wc::tree::{EmptyDirs, TreeCache};
 
 mod render;
 
-#[cfg(test)]
-mod tests;
-
 /// Maximum edit-distance percentage (out of 100) allowed for fallback patch
 /// similarity pairing (matching Git's default 60% creation factor).
 const SIMILARITY_MAX_EDIT_PERCENT: usize = 60;
@@ -73,7 +70,8 @@ pub struct RangeDiffArgs {
 
 /// How two revisions in a range-diff were paired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MatchMethod {
+#[doc(hidden)]
+pub enum MatchMethod {
     ChangeId,
     PatchSimilarity,
 }
@@ -127,10 +125,14 @@ struct RevisionData {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RawPair {
-    old_idx: Option<usize>,
-    new_idx: Option<usize>,
-    matched_by: Option<MatchMethod>,
+#[doc(hidden)]
+pub struct RawPair {
+    #[doc(hidden)]
+    pub old_idx: Option<usize>,
+    #[doc(hidden)]
+    pub new_idx: Option<usize>,
+    #[doc(hidden)]
+    pub matched_by: Option<MatchMethod>,
 }
 
 struct MetadataDelta {
@@ -531,7 +533,8 @@ fn load_revision_data<S: ObjectStore>(
 /// Concatenates per-file patches into one normalized patch string where hunk
 /// line-number headers (`@@ -a,b +c,d @@`) are normalized to `@@` so pure
 /// line-number shifts from rebasing compare equal.
-fn normalize_revision_patch(diffs: &[FileDiff]) -> String {
+#[doc(hidden)]
+pub fn normalize_revision_patch(diffs: &[FileDiff]) -> String {
     let mut out = String::new();
     for entry in diffs {
         let Some(patch) = &entry.patch else {
@@ -596,7 +599,8 @@ fn patch_edit_cost(old_patch: &str, new_patch: &str) -> (usize, usize) {
 /// back to patch similarity via [`diff_text_lines`] for unpaired or duplicated
 /// revisions, returning entries ordered naturally along `right` with removed
 /// entries interleaved at their relative `left` positions.
-fn pair_revisions(
+#[doc(hidden)]
+pub fn pair_revisions(
     left: &[(ChangeId, &str, &[u8])],
     right: &[(ChangeId, &str, &[u8])],
 ) -> Vec<RawPair> {

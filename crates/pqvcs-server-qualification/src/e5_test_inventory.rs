@@ -585,7 +585,8 @@ fn valid_test_name(name: &str) -> bool {
     validation::valid_ident_segment(name)
 }
 
-fn valid_test_selector(selector: &str) -> bool {
+#[doc(hidden)]
+pub fn valid_test_selector(selector: &str) -> bool {
     selector.split("::").count() >= 2 && selector.split("::").all(validation::valid_ident_segment)
 }
 
@@ -1258,6 +1259,3 @@ pub fn m4_e5_test_inventory_ref() -> Result<&'static FeatureInventory, &'static 
 pub fn m4_e5_test_inventory() -> Result<FeatureInventory, InventoryError> {
     M4_E5_TEST_INVENTORY.clone()
 }
-
-#[cfg(test)]
-mod tests;

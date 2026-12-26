@@ -4,9 +4,12 @@
 //! forge CLIs (`gh` via `ORD_GH`, `glab` via `ORD_GLAB`) with interactive
 //! prompts disabled. No HTTP client crate or credential store is linked.
 
-pub(crate) mod github;
-pub(crate) mod gitlab;
-pub(crate) mod json_parse;
+#[doc(hidden)]
+pub mod github;
+#[doc(hidden)]
+pub mod gitlab;
+#[doc(hidden)]
+pub mod json_parse;
 pub mod remote;
 
 use clap::ValueEnum;
@@ -124,7 +127,8 @@ pub struct ChangeRequestView {
 
 /// Parameters for opening a new pull/merge request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CreateChangeRequest {
+#[doc(hidden)]
+pub struct CreateChangeRequest {
     /// Request title.
     pub title: String,
     /// Request description / body.
@@ -139,7 +143,8 @@ pub(crate) struct CreateChangeRequest {
 
 /// Review decision for [`ForgeAdapter::review`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReviewAction {
+#[doc(hidden)]
+pub enum ReviewAction {
     /// Approve the change request.
     Approve,
     /// Post a review comment without approving or requesting changes.
@@ -161,7 +166,8 @@ impl ReviewAction {
 
 /// Parameters for reviewing a pull/merge request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ReviewRequest {
+#[doc(hidden)]
+pub struct ReviewRequest {
     /// Request number.
     pub number: u64,
     /// Review action.
@@ -172,7 +178,8 @@ pub(crate) struct ReviewRequest {
 
 /// Merge strategy for [`ForgeAdapter::merge`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum MergeMethod {
+#[doc(hidden)]
+pub enum MergeMethod {
     /// Standard merge commit.
     #[default]
     Merge,
@@ -195,7 +202,8 @@ impl MergeMethod {
 
 /// Parameters for merging a pull/merge request.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MergeRequestOptions {
+#[doc(hidden)]
+pub struct MergeRequestOptions {
     /// Request number.
     pub number: u64,
     /// Merge strategy.
@@ -208,7 +216,8 @@ pub(crate) struct MergeRequestOptions {
 
 /// Abstract forge operation for `--dry-run` command planning.
 #[derive(Debug, Clone)]
-pub(crate) enum PlannedForgeOp<'a> {
+#[doc(hidden)]
+pub enum PlannedForgeOp<'a> {
     /// Create a pull/merge request.
     Create(&'a CreateChangeRequest),
     /// Retarget an existing pull/merge request's base branch.
@@ -312,7 +321,8 @@ pub fn validate_pr_number(number: u64) -> Result<(), CliError> {
 }
 
 /// Validates a forge hostname (no leading `-`, no whitespace or slashes).
-pub(crate) fn validate_host(host: &str) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn validate_host(host: &str) -> Result<(), CliError> {
     let ok = !host.is_empty()
         && !host.starts_with('-')
         && !host.starts_with('.')
@@ -334,7 +344,8 @@ pub(crate) fn validate_host(host: &str) -> Result<(), CliError> {
 ///
 /// - GitHub requires exactly two segments (`owner/repo`).
 /// - GitLab accepts two or more segments (`group/project` or `group/subgroup/project`).
-pub(crate) fn validate_repo_path(kind: ForgeKind, spec: &str) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn validate_repo_path(kind: ForgeKind, spec: &str) -> Result<(), CliError> {
     let segments: Vec<&str> = spec.split('/').collect();
     let valid_count = match kind {
         ForgeKind::GitHub => segments.len() == 2,
@@ -365,7 +376,8 @@ pub(crate) fn validate_repo_path(kind: ForgeKind, spec: &str) -> Result<(), CliE
 }
 
 /// Validates a Git branch name before passing it to an external forge CLI.
-pub(crate) fn validate_branch_name(branch: &str) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn validate_branch_name(branch: &str) -> Result<(), CliError> {
     let bad = branch.is_empty()
         || branch.starts_with('-')
         || branch.starts_with('/')
@@ -388,7 +400,8 @@ pub(crate) fn validate_branch_name(branch: &str) -> Result<(), CliError> {
 }
 
 /// Validates a Git remote name before passing it to `git`.
-pub(crate) fn validate_remote_name(remote: &str) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn validate_remote_name(remote: &str) -> Result<(), CliError> {
     let ok = !remote.is_empty()
         && !remote.starts_with('-')
         && !remote.contains("..")
@@ -414,45 +427,5 @@ pub(crate) fn validate_list_state(state: &str) -> Result<(), CliError> {
             "invalid state '{}': expected open, closed, merged, or all",
             escape(state.as_bytes())
         )))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validates_repo_paths_and_rejects_flag_injection() {
-        assert!(validate_repo_path(ForgeKind::GitHub, "Ordinality-Labs/ordinality").is_ok());
-        assert!(validate_repo_path(ForgeKind::GitHub, "a/b/c").is_err());
-        assert!(validate_repo_path(ForgeKind::GitHub, "--flag/repo").is_err());
-        assert!(validate_repo_path(ForgeKind::GitHub, "owner/-repo").is_err());
-        assert!(validate_repo_path(ForgeKind::GitHub, "owner/..").is_err());
-
-        assert!(validate_repo_path(ForgeKind::GitLab, "group/project").is_ok());
-        assert!(validate_repo_path(ForgeKind::GitLab, "group/sub/project").is_ok());
-        assert!(validate_repo_path(ForgeKind::GitLab, "--flag/project").is_err());
-        assert!(validate_repo_path(ForgeKind::GitLab, "group").is_err());
-    }
-
-    #[test]
-    fn validates_branch_host_remote_and_number() {
-        assert!(validate_branch_name("feat/stack-1").is_ok());
-        assert!(validate_branch_name("main").is_ok());
-        assert!(validate_branch_name("--base").is_err());
-        assert!(validate_branch_name("feat..bad").is_err());
-        assert!(validate_branch_name("feat bad").is_err());
-        assert!(validate_branch_name("feat.lock").is_err());
-
-        assert!(validate_host("github.com").is_ok());
-        assert!(validate_host("gitlab.corp.example:8443").is_ok());
-        assert!(validate_host("--evil").is_err());
-        assert!(validate_host("host/path").is_err());
-
-        assert!(validate_remote_name("origin").is_ok());
-        assert!(validate_remote_name("--upload-pack=evil").is_err());
-
-        assert!(validate_pr_number(0).is_err());
-        assert!(validate_pr_number(42).is_ok());
     }
 }

@@ -20,9 +20,11 @@ use pqvcs_cli_core::tree_path;
 /// Maximum column width used to align paths in `--stat` output.
 const MAX_STAT_PATH_WIDTH: usize = 60;
 /// Maximum number of lines in either side of a paired `-`/`+` run for intraline diffing.
-const MAX_INTRALINE_RUN_LINES: usize = 64;
+#[doc(hidden)]
+pub const MAX_INTRALINE_RUN_LINES: usize = 64;
 /// Maximum escaped byte length of a line eligible for intraline token diffing.
-const MAX_INTRALINE_LINE_BYTES: usize = 1024;
+#[doc(hidden)]
+pub const MAX_INTRALINE_LINE_BYTES: usize = 1024;
 
 fn stat_markers(entry: &FileDiff) -> Vec<String> {
     let mut markers = Vec::new();
@@ -179,8 +181,9 @@ pub fn render_stat_summary_styled(out: &mut String, diffs: &[FileDiff], style: S
 }
 
 /// Renders raw unified patches without styling.
-#[cfg(test)]
-pub(crate) fn render_patches(out: &mut String, diffs: &[FileDiff]) {
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn render_patches(out: &mut String, diffs: &[FileDiff]) {
     for entry in diffs {
         if let Some(patch) = &entry.patch {
             out.push_str(patch);
@@ -704,6 +707,3 @@ pub fn resolve_changed_filter(
 ) -> Result<Option<Vec<u8>>, CliError> {
     tree_path::resolve_path_filter(changed.iter().map(Vec::as_slice), filter, case_insensitive)
 }
-
-#[cfg(test)]
-mod tests;

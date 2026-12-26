@@ -7,6 +7,8 @@
 //! non-blocking on both Linux and Windows.
 
 mod locks;
+#[doc(hidden)]
+pub use locks::detect_foreign_path;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
@@ -95,8 +97,9 @@ impl OrphanClass {
 
 /// Typed recovery guidance distinguishing an executable `ord` command from
 /// plain-language, OS-neutral manual guidance.
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RecoveryGuidance {
+pub struct RecoveryGuidance {
     /// Concrete, safe `ord` command the user can run directly, if one exists.
     pub command: Option<String>,
     /// Plain-language, OS-neutral guidance describing the next step.
@@ -104,7 +107,8 @@ pub(crate) struct RecoveryGuidance {
 }
 
 impl RecoveryGuidance {
-    pub(crate) fn command(cmd: impl Into<String>) -> Self {
+    #[doc(hidden)]
+    pub fn command(cmd: impl Into<String>) -> Self {
         let cmd = cmd.into();
         let guidance = format!("run '{cmd}'");
         Self {
@@ -113,7 +117,8 @@ impl RecoveryGuidance {
         }
     }
 
-    pub(crate) fn manual(guidance: impl Into<String>) -> Self {
+    #[doc(hidden)]
+    pub fn manual(guidance: impl Into<String>) -> Self {
         Self {
             command: None,
             guidance: guidance.into(),
@@ -121,7 +126,8 @@ impl RecoveryGuidance {
     }
 
     /// Formats the `next:` line body (`run '<cmd>'` or `<guidance>`).
-    pub(crate) fn next_line(&self) -> String {
+    #[doc(hidden)]
+    pub fn next_line(&self) -> String {
         match &self.command {
             Some(cmd) => format!("run '{cmd}'"),
             None => self.guidance.clone(),

@@ -698,12 +698,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         macos_shard_body = self._extract_check_workflow_job_body(workflow_text, "macos_shard")
         macos_body = self._extract_check_workflow_job_body(workflow_text, "macos")
 
-        for macos_runner_body in (
-            macos_build_body,
-            macos_clippy_body,
-            macos_secondary_body,
-            macos_shard_body,
-        ):
+        for macos_runner_body in (macos_build_body, macos_clippy_body, macos_secondary_body, macos_shard_body):
             self.assertIn("runs-on: macos-15", macos_runner_body)
             self.assertNotIn("mold", macos_runner_body)
 

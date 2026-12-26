@@ -58,7 +58,7 @@ pub(crate) const KMS_BEARER_TOKEN_VAR: &str = "PQVCS_KMS_BEARER_TOKEN";
 /// The environment variable that overrides the Key_Store directory.
 pub const KEY_DIR_VAR: &str = "PQVCS_SIGN_KEY_DIR";
 /// The Key_Store directory's name under the per-user data directory.
-pub const KEY_DIR_NAME: &str = "pqvcs-sign";
+pub(crate) const KEY_DIR_NAME: &str = "pqvcs-sign";
 /// The Laptop_Key file's name inside the Key_Store.
 pub const KEY_FILE_NAME: &str = "signing-key";
 
@@ -107,7 +107,7 @@ impl From<ProfileArg> for Profile {
 }
 
 /// The profile's name as `--profile` spells it.
-pub fn profile_name(p: Profile) -> &'static str {
+pub(crate) fn profile_name(p: Profile) -> &'static str {
     match p {
         Profile::Default => "default",
         Profile::Strict => "strict",
@@ -115,12 +115,12 @@ pub fn profile_name(p: Profile) -> &'static str {
 }
 
 /// `default (id-MLDSA87-ECDSA-P384-SHA512)`: a key's profile and algorithm ID.
-pub fn profile_label(pair: &KeyPair) -> String {
+pub(crate) fn profile_label(pair: &KeyPair) -> String {
     profile_label_for(pair.profile(), pair.alg())
 }
 
 /// Formats `<profile> (<algorithm id>)` for any [`SignerBackend`] or [`PublicKey`].
-pub fn profile_label_for(profile: Profile, alg: SigAlgorithm) -> String {
+pub(crate) fn profile_label_for(profile: Profile, alg: SigAlgorithm) -> String {
     format!("{} ({})", profile_name(profile), escape(alg.id()))
 }
 
@@ -408,7 +408,8 @@ pub(crate) fn select_existing_signer_key_id_with_env_and_mode(
 /// (`--key-file`, `PQVCS_SIGNING_KEY`, or existing Laptop_Key) without
 /// expanding the cryptographic keypair, running durability barriers, or
 /// creating a new Laptop_Key.
-pub(crate) fn select_existing_key_metadata_with_env_and_mode(
+#[doc(hidden)]
+pub fn select_existing_key_metadata_with_env_and_mode(
     key_file: Option<&Path>,
     profile: Option<Profile>,
     env: impl Fn(&str) -> Option<OsString>,
@@ -656,7 +657,8 @@ fn locate_store(
 /// Loads the Laptop_Key, or creates one with `profile` if none exists and
 /// `ci` is false (Requirements 3.1, 3.4 to 3.6, 3.9, 3.10). The key file
 /// rules are `pqvcs-keystore`'s.
-fn laptop_key(
+#[doc(hidden)]
+pub fn laptop_key(
     profile: Profile,
     ci: bool,
     env: impl Fn(&str) -> Option<OsString>,
@@ -741,7 +743,7 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
     }
 }
 
-#[cfg(not(all(test, unix)))]
+#[cfg(not(all(debug_assertions, unix)))]
 fn load_confirmed_laptop_key(
     store: &KeyStore,
     entry: &str,
@@ -749,12 +751,12 @@ fn load_confirmed_laptop_key(
     store.load_confirmed_key_pair(entry)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(debug_assertions, unix))]
 fn load_confirmed_laptop_key(
     store: &KeyStore,
     entry: &str,
 ) -> Result<Option<KeyPair>, KeyStoreError> {
-    if tests::take_confirm_durability_fault(store.dir()) {
+    if take_confirm_durability_fault(store.dir()) {
         return Err(KeyStoreError::PublicationUncertain {
             entry: entry.to_owned(),
             dir: store.dir().to_path_buf(),
@@ -764,128 +766,27 @@ fn load_confirmed_laptop_key(
     store.load_confirmed_key_pair(entry)
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::fs;
+#[cfg(all(debug_assertions, unix))]
+std::thread_local! {
+    static CONFIRM_FAULTS: std::cell::RefCell<std::collections::VecDeque<PathBuf>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
 
-    thread_local! {
-        static CONFIRM_FAULTS: RefCell<VecDeque<PathBuf>> = const { RefCell::new(VecDeque::new()) };
-    }
+#[cfg(all(debug_assertions, unix))]
+#[doc(hidden)]
+pub fn fail_next_confirm_durability(dir: impl Into<PathBuf>) {
+    CONFIRM_FAULTS.with(|faults| faults.borrow_mut().push_back(dir.into()));
+}
 
-    fn fail_next_confirm_durability(dir: impl Into<PathBuf>) {
-        CONFIRM_FAULTS.with(|faults| faults.borrow_mut().push_back(dir.into()));
-    }
-
-    pub(super) fn take_confirm_durability_fault(dir: &Path) -> bool {
-        CONFIRM_FAULTS.with(|faults| {
-            let mut faults = faults.borrow_mut();
-            let Some(index) = faults.iter().position(|target| target == dir) else {
-                return false;
-            };
-            faults.remove(index);
-            true
-        })
-    }
-
-    /// Loading an unconfirmed existing Laptop_Key for signing repeats the
-    /// durability barrier: a key left visible by an uncertain publication must
-    /// not be used as if it were already durable. Once confirmed, the
-    /// durability marker is written so subsequent loads skip repeated directory
-    /// flushes.
-    #[test]
-    fn an_existing_laptop_key_is_confirmed_before_use() {
-        let dir =
-            std::env::temp_dir().join(format!("pqvcs-sign-key-confirm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        // Remove the confirmation marker to simulate an unconfirmed key left
-        // visible by an uncertain publication.
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        fs::remove_file(&marker_path).unwrap();
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        fail_next_confirm_durability(&dir);
-
-        let err = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap_err();
-        assert!(
-            matches!(err, ToolError::PublicationUncertain { ref path, .. } if path == &store.path(KEY_FILE_NAME)),
-            "{err:?}"
-        );
-        assert!(!marker_path.exists());
-
-        let selected = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap();
-        assert_eq!(selected.pair.key_id(), created.key_id());
-        assert!(marker_path.is_file());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn an_existing_laptop_key_with_stale_marker_reconfirms_with_loaded_key_id() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "pqvcs-sign-key-confirm-stale-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        let stale = "pqvcs-keystore-durable-v1\n\
-            0000000000000000000000000000000000000000000000000000000000000000\n";
-        fs::write(&marker_path, stale).unwrap();
-        fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600)).unwrap();
-
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        let selected = laptop_key(Profile::Strict, false, env, OutputMode::Human).unwrap();
-        assert_eq!(selected.pair.key_id(), created.key_id());
-        let updated = fs::read_to_string(&marker_path).unwrap();
-        assert!(
-            updated.contains(&hex::encode(created.key_id().as_bytes())),
-            "expected updated marker for loaded KeyId, got: {updated:?}"
-        );
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn metadata_selection_skips_durability_and_never_creates_laptop_key() {
-        let dir = std::env::temp_dir().join(format!(
-            "pqvcs-sign-key-meta-readonly-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let env = |name: &str| (name == KEY_DIR_VAR).then(|| dir.clone().into_os_string());
-        let err =
-            select_existing_key_metadata_with_env_and_mode(None, None, env, OutputMode::Quiet)
-                .unwrap_err();
-        assert!(matches!(err, ToolError::KeyStore { .. }), "{err:?}");
-        assert!(!dir.exists());
-
-        let store = KeyStore::file(&dir);
-        let (created, _) = store
-            .load_or_create(KEY_FILE_NAME, Profile::Strict)
-            .unwrap();
-        let marker_path = store.durability_marker_path(KEY_FILE_NAME);
-        fs::remove_file(&marker_path).unwrap();
-        fail_next_confirm_durability(&dir);
-        let (key_id, alg) = select_existing_key_metadata_with_env_and_mode(
-            None,
-            Some(Profile::Strict),
-            env,
-            OutputMode::Quiet,
-        )
-        .unwrap();
-        assert_eq!(key_id, created.key_id());
-        assert_eq!(alg.profile(), Profile::Strict);
-        assert!(!marker_path.exists());
-        assert!(take_confirm_durability_fault(&dir));
-        fs::remove_dir_all(&dir).unwrap();
-    }
+#[cfg(all(debug_assertions, unix))]
+#[doc(hidden)]
+pub fn take_confirm_durability_fault(dir: &Path) -> bool {
+    CONFIRM_FAULTS.with(|faults| {
+        let mut faults = faults.borrow_mut();
+        let Some(index) = faults.iter().position(|target| target == dir) else {
+            return false;
+        };
+        let _ = faults.remove(index);
+        true
+    })
 }

@@ -923,7 +923,7 @@ pub fn run_end<'a>(idx: &'a OpIndex, start: &'a IndexedOp) -> &'a IndexedOp {
         .unwrap_or(start)
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 #[allow(
     clippy::unwrap_used,
     clippy::expect_used,

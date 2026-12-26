@@ -15,9 +15,15 @@ pub(crate) const GH_ENV: &str = "ORD_GH";
 
 /// GitHub adapter delegating to `gh` with interactive prompts disabled.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct GitHubAdapter;
+#[doc(hidden)]
+pub struct GitHubAdapter;
 
 impl GitHubAdapter {
+    #[doc(hidden)]
+    pub fn plan_command(&self, target: &ForgeTarget, op: PlannedForgeOp<'_>) -> Vec<String> {
+        <Self as ForgeAdapter>::plan_command(self, target, op)
+    }
+
     fn run(&self, args: &[String]) -> Result<String, CliError> {
         let exe = crate::env::var_os(GH_ENV).unwrap_or_else(|| "gh".into());
         let mut command = Command::new(exe);
@@ -292,7 +298,8 @@ pub(crate) fn extract_trailing_number(text: &str) -> Option<u64> {
     last.parse::<u64>().ok().filter(|&n| n > 0)
 }
 
-fn parse_pr_list(stdout: &str) -> Result<Vec<ChangeRequestSummary>, CliError> {
+#[doc(hidden)]
+pub fn parse_pr_list(stdout: &str) -> Result<Vec<ChangeRequestSummary>, CliError> {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
         return Ok(Vec::new());
@@ -527,85 +534,4 @@ fn unescape_tsv_field(field: &str) -> String {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plans_github_commands_for_dry_run() {
-        let target = ForgeTarget {
-            kind: ForgeKind::GitHub,
-            host: None,
-            repo: "acme/widgets".to_owned(),
-        };
-        let create = CreateChangeRequest {
-            title: "Stack 1".to_owned(),
-            body: "Details".to_owned(),
-            base_ref: "main".to_owned(),
-            head_ref: "feat/one".to_owned(),
-            draft: true,
-        };
-        let cmd = GitHubAdapter.plan_command(&target, PlannedForgeOp::Create(&create));
-        assert_eq!(
-            cmd,
-            vec![
-                "gh",
-                "pr",
-                "create",
-                "--repo",
-                "acme/widgets",
-                "--base",
-                "main",
-                "--head",
-                "feat/one",
-                "--title",
-                "Stack 1",
-                "--body",
-                "Details",
-                "--draft"
-            ]
-        );
-
-        let merge = MergeRequestOptions {
-            number: 42,
-            method: MergeMethod::Squash,
-            delete_branch: true,
-            auto: true,
-        };
-        let merge_cmd = GitHubAdapter.plan_command(&target, PlannedForgeOp::Merge(&merge));
-        assert_eq!(
-            merge_cmd,
-            vec![
-                "gh",
-                "pr",
-                "merge",
-                "42",
-                "--repo",
-                "acme/widgets",
-                "--squash",
-                "--delete-branch",
-                "--auto"
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_legacy_three_column_and_full_tsv_list() {
-        let legacy = parse_pr_list("7\tABCDEF\tfeat/one\n").unwrap();
-        assert_eq!(legacy.len(), 1);
-        assert_eq!(legacy[0].number, 7);
-        assert_eq!(legacy[0].head_oid, "abcdef");
-        assert_eq!(legacy[0].head_ref, "feat/one");
-
-        let full = parse_pr_list(
-            "42\tAdd PRs\tOPEN\talice\tmain\tfeat/pr\t1234AB\thttps://github.com/a/b/pull/42\n",
-        )
-        .unwrap();
-        assert_eq!(full[0].number, 42);
-        assert_eq!(full[0].title, "Add PRs");
-        assert_eq!(full[0].base_ref, "main");
-        assert_eq!(full[0].head_ref, "feat/pr");
-    }
 }

@@ -23,13 +23,12 @@ pub mod bisect {
             .map_err(|e| std::io::Error::other(format!("random source failed: {e}")))
     }
 }
-#[cfg(test)]
-pub(crate) use diff_core as diff;
 pub mod diff_core;
 pub mod difftool;
 pub mod dry_run;
 pub mod editor;
-pub(crate) mod ext_tool;
+#[doc(hidden)]
+pub mod ext_tool;
 pub mod file_diff;
 pub mod file_search;
 pub mod git_notices;

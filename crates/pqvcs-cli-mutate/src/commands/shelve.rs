@@ -37,7 +37,6 @@ use crate::wc::checkout;
 use crate::wc::tree::TreeCache;
 use crate::wc::tree_merge;
 
-pub use super::shelve_store::collect_gc_roots;
 use super::shelve_store::{
     delete_shelf, load_all_shelves, load_shelf, shelf_exists, validate_shelf_name, write_shelf,
     ShelfManifest, SHELF_SCHEMA,

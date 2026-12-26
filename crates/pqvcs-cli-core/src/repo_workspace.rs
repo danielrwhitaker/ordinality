@@ -23,11 +23,30 @@ use crate::repo::{
 use crate::temp_name;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileAccess {
+#[doc(hidden)]
+pub enum FileAccess {
     Read,
     ReadWrite,
     #[cfg(windows)]
     SecurityOnly,
+}
+
+#[cfg(windows)]
+#[doc(hidden)]
+pub fn open_dir_handle(path: &Path) -> io::Result<(File, fs::Metadata)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, READ_CONTROL,
+    };
+
+    let mut options = fs::OpenOptions::new();
+    options.access_mode(READ_CONTROL);
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    #[cfg(debug_assertions)]
+    crate::repo::security_handle_log::record();
+    let handle = options.open(path)?;
+    let metadata = handle.metadata()?;
+    Ok((handle, metadata))
 }
 
 #[cfg(not(windows))]

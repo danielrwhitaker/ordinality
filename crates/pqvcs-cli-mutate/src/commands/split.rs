@@ -74,7 +74,7 @@ pub fn split(args: &SplitArgs, ctx: &RunContext) -> Result<(), CliError> {
 
 /// Test-only entrypoint allowing integration tests to drive interactive
 /// `ord split -p` deterministically without allocating a platform PTY.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn split_with_terminal_and_input_for_test<R: BufRead>(
     args: &SplitArgs,
     ctx: &RunContext,

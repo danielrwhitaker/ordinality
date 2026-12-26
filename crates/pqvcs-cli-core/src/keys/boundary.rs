@@ -71,26 +71,26 @@ impl<'a> VerifiedKeyStore<'a> {
     }
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 std::thread_local! {
     static KEY_STORE_CHECK_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 fn note_key_store_check() {
     KEY_STORE_CHECK_COUNT.with(|c| c.set(c.get().saturating_add(1)));
 }
 
 /// Resets the test-only `ensure_key_store_outside_repo` invocation counter on
 /// the current thread.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn reset_key_store_check_count() {
     KEY_STORE_CHECK_COUNT.with(|c| c.set(0));
 }
 
 /// Returns the number of `ensure_key_store_outside_repo` invocations recorded
 /// on the current thread since the last reset.
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub fn key_store_check_count() -> usize {
     KEY_STORE_CHECK_COUNT.with(std::cell::Cell::get)
 }
@@ -134,7 +134,7 @@ pub fn ensure_key_store_outside_repo<'a>(
     repo_root: &Path,
     store: &'a KeyStore,
 ) -> Result<VerifiedKeyStore<'a>, CliError> {
-    #[cfg(any(test, debug_assertions))]
+    #[cfg(debug_assertions)]
     note_key_store_check();
     ensure_key_store_outside_repo_with(
         repo_root,
@@ -149,8 +149,9 @@ pub fn ensure_key_store_outside_repo<'a>(
     )
 }
 
-#[cfg(test)]
-pub(super) fn ensure_key_store_outside_repo_in<'a>(
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn ensure_key_store_outside_repo_in<'a>(
     repo_root: &Path,
     cwd: &Path,
     store: &'a KeyStore,
@@ -159,7 +160,8 @@ pub(super) fn ensure_key_store_outside_repo_in<'a>(
     ensure_key_store_outside_repo_with(repo_root, store, || Ok(cwd.to_path_buf()), env)
 }
 
-pub(super) fn ensure_key_store_outside_repo_with<'a>(
+#[doc(hidden)]
+pub fn ensure_key_store_outside_repo_with<'a>(
     repo_root: &Path,
     store: &'a KeyStore,
     fetch_cwd: impl FnMut() -> Result<PathBuf, CliError>,
@@ -223,11 +225,13 @@ where
     Ok(None)
 }
 
-pub(super) fn escape_path(path: &Path) -> String {
+#[doc(hidden)]
+pub fn escape_path(path: &Path) -> String {
     escape(path.as_os_str().as_encoded_bytes())
 }
 
-pub(super) fn key_store_in_wc_error(
+#[doc(hidden)]
+pub fn key_store_in_wc_error(
     key_dir: &Path,
     repo_root: &Path,
     safe_default: Option<&Path>,
@@ -246,7 +250,8 @@ pub(super) fn key_store_in_wc_error(
     }
 }
 
-pub(super) fn env_setting_hint(dir: &Path) -> Option<String> {
+#[doc(hidden)]
+pub fn env_setting_hint(dir: &Path) -> Option<String> {
     let text = dir.to_str()?;
     if text.chars().any(char::is_control) {
         return None;
@@ -278,7 +283,8 @@ fn ps_single_quote(text: &str) -> String {
     out
 }
 
-pub(super) fn env_setting_placeholder() -> &'static str {
+#[doc(hidden)]
+pub fn env_setting_placeholder() -> &'static str {
     #[cfg(windows)]
     {
         "$env:ORD_KEY_DIR = 'C:\\path\\outside\\repo'"

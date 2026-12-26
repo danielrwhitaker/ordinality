@@ -10,7 +10,8 @@ use crate::display::{escape, shell_quote};
 use crate::error::CliError;
 use crate::term::{shortest_unique_prefixes, Style, CHANGE_PREFIX, HEX_PREFIX, MIN_UNIQUE_PREFIX};
 
-pub(super) fn render_status_text(status: &StatusReport, style: Style) -> String {
+#[doc(hidden)]
+pub fn render_status_text(status: &StatusReport, style: Style) -> String {
     let mut visible_changes: Vec<&str> = vec![status.working_copy.as_str()];
     for rescue in &status.rescues {
         visible_changes.push(rescue.change_id.as_str());

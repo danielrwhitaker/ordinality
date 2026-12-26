@@ -41,7 +41,8 @@ use crate::verify_output::{
 };
 
 /// Maximum size of a `--key-file`, in bytes (64 KiB).
-const MAX_KEY_FILE_LEN: usize = 64 * 1024;
+#[doc(hidden)]
+pub const MAX_KEY_FILE_LEN: usize = 64 * 1024;
 /// Minimum number of files in a batch before spawning scoped worker threads.
 const PARALLEL_BATCH_THRESHOLD: usize = 2;
 
@@ -153,7 +154,8 @@ pub(crate) fn parse_key_id(s: &str) -> Result<KeyId, String> {
 /// Parses 96-character hex Key_IDs from key-file bytes, ignoring blank lines
 /// and `#` comments. Rejects invalid UTF-8, malformed hex lines, and files
 /// containing zero keys.
-fn parse_key_file_bytes(path: &Path, bytes: &[u8]) -> Result<Vec<KeyId>, ToolError> {
+#[doc(hidden)]
+pub fn parse_key_file_bytes(path: &Path, bytes: &[u8]) -> Result<Vec<KeyId>, ToolError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ToolError::KeyFile {
         path: path.to_path_buf(),
         reason: "key file is not valid UTF-8".to_owned(),
@@ -186,7 +188,8 @@ pub(crate) fn load_key_file_public(path: &Path) -> Result<Vec<KeyId>, ToolError>
 }
 
 /// Loads pinned Key_IDs from a regular `--key-file`, capped at 64 KiB.
-fn load_key_file(path: &Path) -> Result<Vec<KeyId>, ToolError> {
+#[doc(hidden)]
+pub fn load_key_file(path: &Path) -> Result<Vec<KeyId>, ToolError> {
     let bytes = match read_regular_file_bounded(path, MAX_KEY_FILE_LEN as u64) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
@@ -214,7 +217,8 @@ fn load_key_file(path: &Path) -> Result<Vec<KeyId>, ToolError> {
 
 /// Validates that `--sig-dir` exists, is a directory, and is readable before
 /// any artifact is opened.
-fn validate_sig_dir(dir: &Path) -> Result<(), ToolError> {
+#[doc(hidden)]
+pub fn validate_sig_dir(dir: &Path) -> Result<(), ToolError> {
     let meta = std::fs::metadata(dir).map_err(|source| ToolError::SigDir {
         path: dir.to_path_buf(),
         reason: source.to_string(),
@@ -295,15 +299,25 @@ type FileVerifyOutcome = Result<
     ToolError,
 >;
 
-struct VerifyContext {
-    pins: Vec<KeyId>,
-    revocations: Option<RevocationManifest>,
-    oidc_jwks: Option<JwksResolver>,
-    oidc_mode: bool,
-    tsa_cert: Option<Vec<u8>>,
-    tlog_key: Option<KeyId>,
-    tlog_root: Option<String>,
-    require_tlog: bool,
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct VerifyContext {
+    #[doc(hidden)]
+    pub pins: Vec<KeyId>,
+    #[doc(hidden)]
+    pub revocations: Option<RevocationManifest>,
+    #[doc(hidden)]
+    pub oidc_jwks: Option<JwksResolver>,
+    #[doc(hidden)]
+    pub oidc_mode: bool,
+    #[doc(hidden)]
+    pub tsa_cert: Option<Vec<u8>>,
+    #[doc(hidden)]
+    pub tlog_key: Option<KeyId>,
+    #[doc(hidden)]
+    pub tlog_root: Option<String>,
+    #[doc(hidden)]
+    pub require_tlog: bool,
 }
 
 fn verify_oidc_for_sig(
@@ -489,7 +503,8 @@ fn verify_one_with(
 
 /// Selects the worker count for multi-file batch verification, falling back to
 /// inline sequential execution for small batches or single-core hosts.
-fn batch_worker_count(file_count: usize) -> usize {
+#[doc(hidden)]
+pub fn batch_worker_count(file_count: usize) -> usize {
     if file_count < PARALLEL_BATCH_THRESHOLD {
         return 1;
     }
@@ -527,7 +542,8 @@ fn verify_batch_chunk(
 /// Uses [`std::fs::symlink_metadata`] so symlinks are never followed during
 /// scheduling; missing, non-regular, or unreadable paths fall back to `0` so
 /// [`open_regular_file`] remains the authoritative check.
-fn size_hint(path: &Path) -> u64 {
+#[doc(hidden)]
+pub fn size_hint(path: &Path) -> u64 {
     std::fs::symlink_metadata(path)
         .ok()
         .filter(std::fs::Metadata::is_file)
@@ -536,7 +552,8 @@ fn size_hint(path: &Path) -> u64 {
 
 /// Returns original item indices ordered by descending size (Longest Processing
 /// Time first), breaking ties by ascending original index.
-pub(crate) fn lpt_order(sizes: impl IntoIterator<Item = u64>) -> Vec<usize> {
+#[doc(hidden)]
+pub fn lpt_order(sizes: impl IntoIterator<Item = u64>) -> Vec<usize> {
     let mut indexed: Vec<(usize, u64)> = sizes.into_iter().enumerate().collect();
     indexed.sort_by_key(|&(idx, size)| (Reverse(size), idx));
     indexed.into_iter().map(|(idx, _)| idx).collect()
@@ -586,7 +603,8 @@ fn verify_batch_worker(
 /// Verifies `files` using `workers` threads (inline when `workers <= 1`),
 /// returning per-file outcomes in exact input argument order without writing
 /// to stdout or stderr from worker threads.
-fn verify_batch_with_workers(
+#[doc(hidden)]
+pub fn verify_batch_with_workers(
     files: &[PathBuf],
     ctx: &VerifyContext,
     args: &VerifyArgs,
@@ -913,6 +931,3 @@ pub fn inspect_with_mode(args: &InspectArgs, mode: OutputMode) -> Result<(), Too
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

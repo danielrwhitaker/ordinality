@@ -15,7 +15,8 @@ use crate::repo::Repo;
 use crate::wc::portable::is_hfs_repository_alias;
 use crate::wc::tree::TreeCache;
 
-pub(super) fn build_scoped_tree(
+#[doc(hidden)]
+pub fn build_scoped_tree(
     repo: &Repo,
     store: &dyn ObjectStore,
     base_tree: &ObjectId,

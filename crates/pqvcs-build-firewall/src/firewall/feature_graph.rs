@@ -22,7 +22,8 @@ struct IndexedDep {
 }
 
 #[derive(Debug)]
-pub(super) struct FeatureGraph<'a> {
+#[doc(hidden)]
+pub struct FeatureGraph<'a> {
     pkg_id_to_idx: HashMap<&'a str, usize>,
     pkg_default_feat: Vec<Option<usize>>,
     pkg_non_optional_deps: Vec<Vec<(usize, &'a str)>>,
@@ -32,7 +33,8 @@ pub(super) struct FeatureGraph<'a> {
 }
 
 impl<'a> FeatureGraph<'a> {
-    pub(super) fn build(metadata: &'a Metadata) -> Self {
+    #[doc(hidden)]
+    pub fn build(metadata: &'a Metadata) -> Self {
         let packages: Vec<&'a Package> = metadata.packages.values().collect();
         let num_pkgs = packages.len();
         let mut pkg_id_to_idx: HashMap<&'a str, usize> = HashMap::with_capacity(num_pkgs);
@@ -243,7 +245,8 @@ impl<'a> FeatureGraph<'a> {
         }
     }
 
-    pub(super) fn feature_test_double_hits(&self, root: &Package) -> BTreeMap<String, String> {
+    #[doc(hidden)]
+    pub fn feature_test_double_hits(&self, root: &Package) -> BTreeMap<String, String> {
         const INACTIVE: u32 = u32::MAX;
         const ACTIVE_NO_EVIDENCE: u32 = u32::MAX - 1;
 

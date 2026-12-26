@@ -1581,6 +1581,3 @@ pub fn evaluate_storage_performance_matrix(
         pass_bar: evaluate_pass_bar(pass_bar_measurement),
     }
 }
-
-#[cfg(test)]
-mod tests;

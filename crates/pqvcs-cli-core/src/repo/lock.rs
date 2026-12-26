@@ -12,21 +12,25 @@ use crate::temp_name;
 use super::{open_file_nofollow, parse_size, FileAccess, LockMode};
 
 /// How long a command waits for the lock by default (Requirement 6.8).
-pub(super) const LOCK_WAIT: Duration = Duration::from_secs(30);
+#[doc(hidden)]
+pub const LOCK_WAIT: Duration = Duration::from_secs(30);
 /// Initial lock retry backoff interval in milliseconds.
-const LOCK_BACKOFF_INITIAL_MS: u64 = 5;
+#[doc(hidden)]
+pub const LOCK_BACKOFF_INITIAL_MS: u64 = 5;
 /// Maximum lock retry backoff interval in milliseconds.
 const LOCK_BACKOFF_MAX_MS: u64 = 100;
 /// Sidecar file inside `.ord` holding best-effort write-lock holder metadata.
-pub(crate) const LOCK_INFO_FILE: &str = "lock.info";
+#[doc(hidden)]
+pub const LOCK_INFO_FILE: &str = "lock.info";
 /// Strict byte cap when reading `.ord/lock.info` to prevent memory abuse.
 const MAX_LOCK_INFO_LEN: u64 = 512;
 /// Pre-sized buffer capacity for reading `lock.info` (`MAX_LOCK_INFO_LEN + 1`).
 const LOCK_INFO_READ_CAP: usize = 513;
 const _: () = assert!(LOCK_INFO_READ_CAP as u64 == MAX_LOCK_INFO_LEN.saturating_add(1));
 
-#[cfg(test)]
-pub(super) mod lock_would_block_hook {
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod lock_would_block_hook {
     use std::cell::RefCell;
 
     type Hook = Box<dyn FnMut()>;
@@ -35,7 +39,9 @@ pub(super) mod lock_would_block_hook {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
-    pub(in crate::repo) struct Guard(Option<Hook>);
+    #[doc(hidden)]
+    #[allow(missing_debug_implementations)]
+    pub struct Guard(Option<Hook>);
 
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -43,7 +49,8 @@ pub(super) mod lock_would_block_hook {
         }
     }
 
-    pub(in crate::repo) fn install(hook: impl FnMut() + 'static) -> Guard {
+    #[doc(hidden)]
+    pub fn install(hook: impl FnMut() + 'static) -> Guard {
         let prev = HOOK.with(|slot| slot.borrow_mut().replace(Box::new(hook)));
         Guard(prev)
     }
@@ -59,17 +66,22 @@ pub(super) mod lock_would_block_hook {
 
 /// Best-effort lock-holder metadata parsed from `.ord/lock.info`.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct LockHolderInfo {
-    pid: Option<u32>,
-    command: Option<String>,
-    timestamp: Option<u64>,
+#[doc(hidden)]
+pub struct LockHolderInfo {
+    #[doc(hidden)]
+    pub pid: Option<u32>,
+    #[doc(hidden)]
+    pub command: Option<String>,
+    #[doc(hidden)]
+    pub timestamp: Option<u64>,
 }
 
 /// Computes the jittered backoff sleep duration and the next base interval (ms).
 ///
 /// Uses equal jitter within `[base_ms / 2, base_ms]` (at least 1 ms), clamps
 /// the sleep to `remaining`, and doubles `base_ms` up to [`LOCK_BACKOFF_MAX_MS`].
-fn next_backoff_sleep(base_ms: u64, rand_u64: u64, remaining: Duration) -> (Duration, u64) {
+#[doc(hidden)]
+pub fn next_backoff_sleep(base_ms: u64, rand_u64: u64, remaining: Duration) -> (Duration, u64) {
     let cap_ms = base_ms.clamp(LOCK_BACKOFF_INITIAL_MS, LOCK_BACKOFF_MAX_MS);
     let half_ms = cap_ms / 2;
     let span = cap_ms.saturating_sub(half_ms).saturating_add(1);
@@ -120,7 +132,8 @@ pub(crate) fn write_lock_info(repo_dir: &Path, lock_info_path: &Path, command: O
 /// Reads and parses `.ord/lock.info` without following symlinks and with a
 /// strict [`MAX_LOCK_INFO_LEN`] byte cap. Any error or malformed content falls
 /// back to an empty [`LockHolderInfo`].
-fn read_lock_info(lock_info_path: &Path) -> LockHolderInfo {
+#[doc(hidden)]
+pub fn read_lock_info(lock_info_path: &Path) -> LockHolderInfo {
     let Ok((file, _)) = open_file_nofollow(lock_info_path, FileAccess::Read) else {
         return LockHolderInfo::default();
     };
@@ -198,7 +211,7 @@ pub(crate) fn lock_open_file(
         match tried {
             Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) => {
-                #[cfg(test)]
+                #[cfg(debug_assertions)]
                 lock_would_block_hook::notify();
                 let elapsed = started.elapsed();
                 if elapsed >= wait {
@@ -223,7 +236,8 @@ pub(crate) fn lock_open_file(
 
 /// Resolves the lock wait timeout with precedence:
 /// CLI flag -> [`super::LOCK_WAIT_ENV`] -> `.ord/config` `lock_timeout_ms` -> 30s default.
-pub(crate) fn resolve_lock_wait(
+#[doc(hidden)]
+pub fn resolve_lock_wait(
     cli_override: Option<Duration>,
     env_var: Option<&str>,
     config_ms: Option<u64>,
@@ -239,6 +253,3 @@ pub(crate) fn resolve_lock_wait(
     }
     LOCK_WAIT
 }
-
-#[cfg(test)]
-mod tests;

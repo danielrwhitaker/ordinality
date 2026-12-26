@@ -1,11 +1,14 @@
 //! File-mode resolution and validation helpers for `ord resolve --tool`.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 
 use pqvcs_cli_core::wc::conflict;
 use pqvcs_cli_core::wc::file_kind::{self, ConflictSideKinds};
-use pqvcs_kernel::history::{EntryKind, MultiConflict};
+use pqvcs_cli_core::wc::state::Entry;
+use pqvcs_kernel::hash::ObjectId;
+use pqvcs_kernel::history::{Change, EntryKind, MultiConflict, View};
 use pqvcs_kernel::store::ObjectStore;
 
 use crate::display::{escape, shell_quote};
@@ -13,6 +16,27 @@ use crate::error::CliError;
 use crate::repo::Repo;
 
 use super::disk_path;
+
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PreparedToolFile {
+    pub conflict_id: ObjectId,
+    pub base_bytes: Vec<u8>,
+    pub current_bytes: Vec<u8>,
+    pub other_bytes: Vec<u8>,
+    pub(crate) initial_output: Vec<u8>,
+    pub resolved_kind: EntryKind,
+}
+
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct TargetRevision {
+    pub(crate) view: View,
+    pub(crate) rev_id: ObjectId,
+    pub(crate) is_wc: bool,
+    pub(crate) change: Change,
+    pub flat: BTreeMap<Vec<u8>, Entry>,
+}
 
 fn merge_three_way_file_mode(conflict: &MultiConflict) -> Option<EntryKind> {
     if let ([base], [ours, theirs]) = (conflict.bases.as_slice(), conflict.adds.as_slice())
@@ -78,7 +102,8 @@ pub(super) fn resolve_tool_entry_kind(
     ))
 }
 
-pub(super) fn validate_tool_conflict(
+#[doc(hidden)]
+pub fn validate_tool_conflict(
     store: &dyn ObjectStore,
     path: &[u8],
     conflict: &MultiConflict,

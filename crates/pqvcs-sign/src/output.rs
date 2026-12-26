@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::error::ToolError;
 
 /// The path named in errors from writing to standard output.
-pub const STDOUT_PATH: &str = "<standard output>";
+pub(crate) const STDOUT_PATH: &str = "<standard output>";
 
 /// Writes one line to standard output, or `?`-returns a [`ToolError`].
 #[macro_export]
@@ -52,7 +52,7 @@ impl OutputMode {
 }
 
 /// One line to standard output.
-pub fn write_out(args: fmt::Arguments<'_>) -> Result<(), ToolError> {
+pub(crate) fn write_out(args: fmt::Arguments<'_>) -> Result<(), ToolError> {
     let mut out = io::stdout().lock();
     out.write_fmt(args)
         .and_then(|()| out.write_all(b"\n"))
@@ -60,13 +60,13 @@ pub fn write_out(args: fmt::Arguments<'_>) -> Result<(), ToolError> {
 }
 
 /// Writes pre-formatted text to standard output without appending a newline.
-pub fn write_raw_out(text: &str) -> Result<(), ToolError> {
+pub(crate) fn write_raw_out(text: &str) -> Result<(), ToolError> {
     let mut out = io::stdout().lock();
     out.write_all(text.as_bytes()).map_err(stdout_error)
 }
 
 /// One line to standard error; errors are ignored.
-pub fn write_err(args: fmt::Arguments<'_>) {
+pub(crate) fn write_err(args: fmt::Arguments<'_>) {
     let mut err = io::stderr().lock();
     let _ = err.write_fmt(args).and_then(|()| err.write_all(b"\n"));
 }
@@ -102,7 +102,7 @@ impl BatchOut {
 }
 
 /// A failed write to standard output as a [`ToolError`].
-pub fn stdout_error(source: io::Error) -> ToolError {
+pub(crate) fn stdout_error(source: io::Error) -> ToolError {
     ToolError::Io {
         path: PathBuf::from(STDOUT_PATH),
         source,
@@ -111,7 +111,7 @@ pub fn stdout_error(source: io::Error) -> ToolError {
 
 /// Whether `e` is a write to a standard output whose reader has gone away,
 /// which ends the command cleanly.
-pub fn is_closed_stdout(e: &ToolError) -> bool {
+pub(crate) fn is_closed_stdout(e: &ToolError) -> bool {
     matches!(
         e,
         ToolError::Io { path, source }

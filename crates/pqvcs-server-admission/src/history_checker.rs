@@ -1302,6 +1302,3 @@ pub fn check_real_process_history(
         }
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -917,6 +917,3 @@ fn io_recovery_hint(source: &std::io::Error) -> &'static str {
         _ => "check filesystem permissions, available disk space, and path validity, then retry",
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -17,19 +17,25 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Prefix for abandoned repository initialization staging directories at `<root>/.ord-init-*`.
 pub const INIT_DIR_PREFIX: &str = ".ord-init-";
 /// Prefix for atomic `.ord/wc-state` staging files.
-pub(crate) const WC_STATE_TEMP_PREFIX: &str = "wc-state.tmp-";
+#[doc(hidden)]
+pub const WC_STATE_TEMP_PREFIX: &str = "wc-state.tmp-";
 /// Prefix for atomic `.ord/wc-state.journal` staging files.
-pub(crate) const WC_STATE_JOURNAL_TEMP_PREFIX: &str = "wc-state.journal.tmp-";
+#[doc(hidden)]
+pub const WC_STATE_JOURNAL_TEMP_PREFIX: &str = "wc-state.journal.tmp-";
 /// Prefix for atomic `.ord/config` staging files.
-pub(crate) const CONFIG_TEMP_PREFIX: &str = "config.tmp-";
+#[doc(hidden)]
+pub const CONFIG_TEMP_PREFIX: &str = "config.tmp-";
 /// Prefix for atomic `.ord/checkout-pending` staging files.
 pub const CHECKOUT_PENDING_TEMP_PREFIX: &str = "checkout-pending.tmp-";
 /// Prefix for atomic `.ord/preferences` (and user preferences) staging files.
-pub(crate) const PREFERENCES_TEMP_PREFIX: &str = "preferences.tmp-";
+#[doc(hidden)]
+pub const PREFERENCES_TEMP_PREFIX: &str = "preferences.tmp-";
 /// Prefix for atomic `.ord/hosted-enrollment` staging files.
-pub(crate) const HOSTED_ENROLLMENT_TEMP_PREFIX: &str = "hosted-enrollment.tmp-";
+#[doc(hidden)]
+pub const HOSTED_ENROLLMENT_TEMP_PREFIX: &str = "hosted-enrollment.tmp-";
 /// Prefix for atomic `.ord/opindex.cache` staging files.
-pub(crate) const OPINDEX_CACHE_TEMP_PREFIX: &str = "opindex.cache.tmp-";
+#[doc(hidden)]
+pub const OPINDEX_CACHE_TEMP_PREFIX: &str = "opindex.cache.tmp-";
 /// Prefix for atomic `.ord/git/export-pending` staging files.
 pub const GIT_EXPORT_PENDING_TEMP_PREFIX: &str = "export-pending.tmp-";
 /// Prefix for atomic `.ord/git/mapping-cache` staging files.
@@ -111,7 +117,8 @@ fn next_suffix() -> String {
 
 /// Returns a process-unique lowercase ASCII letter suffix for filesystem probes
 /// that require alphabetic characters (such as case-sensitivity checks).
-fn next_alpha_suffix() -> String {
+#[doc(hidden)]
+pub fn next_alpha_suffix() -> String {
     let pid = u64::from(std::process::id());
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut out = String::with_capacity(24);
@@ -155,7 +162,8 @@ pub(crate) fn create_temp_file_alpha(
     create_temp_file_with(dir, next_alpha_suffix, make_name)
 }
 
-fn create_temp_file_with(
+#[doc(hidden)]
+pub fn create_temp_file_with(
     dir: &Path,
     mut next: impl FnMut() -> String,
     make_name: impl Fn(&str) -> String,
@@ -193,7 +201,8 @@ pub fn create_prefixed_temp_dir(dir: &Path, prefix: &str) -> Result<PathBuf, (Pa
     create_temp_dir(dir, |suffix| format!("{prefix}{suffix}"))
 }
 
-fn create_temp_dir_with(
+#[doc(hidden)]
+pub fn create_temp_dir_with(
     dir: &Path,
     mut next: impl FnMut() -> String,
     make_name: impl Fn(&str) -> String,
@@ -214,98 +223,4 @@ fn create_temp_dir_with(
             "could not create a unique temporary directory",
         ),
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ops::test_support::TestDir;
-
-    #[test]
-    fn alpha_suffix_is_lowercase_ascii_and_unique() {
-        let a = next_alpha_suffix();
-        let b = next_alpha_suffix();
-        assert_ne!(a, b);
-        assert!(!a.is_empty());
-        assert!(a.bytes().all(|byte| byte.is_ascii_lowercase()));
-        assert!(b.bytes().all(|byte| byte.is_ascii_lowercase()));
-    }
-
-    #[test]
-    fn create_temp_file_retries_on_already_exists() {
-        let dir = TestDir::new();
-        let colliding = dir.0.join("item.tmp-dup");
-        fs::write(&colliding, b"existing").unwrap();
-
-        let mut suffixes = ["dup", "dup", "fresh"].into_iter();
-        let (path, file, suffix) = create_temp_file_with(
-            &dir.0,
-            || suffixes.next().unwrap().to_owned(),
-            |s| format!("item.tmp-{s}"),
-        )
-        .unwrap();
-        drop(file);
-        assert_eq!(suffix, "fresh");
-        assert_eq!(path, dir.0.join("item.tmp-fresh"));
-        assert!(path.is_file());
-        assert_eq!(fs::read(&colliding).unwrap(), b"existing");
-    }
-
-    #[test]
-    fn create_temp_dir_retries_on_already_exists() {
-        let dir = TestDir::new();
-        let colliding = dir.0.join(".ord-init-dup");
-        fs::create_dir(&colliding).unwrap();
-
-        let mut suffixes = ["dup", "fresh"].into_iter();
-        let path = create_temp_dir_with(
-            &dir.0,
-            || suffixes.next().unwrap().to_owned(),
-            |s| format!(".ord-init-{s}"),
-        )
-        .unwrap();
-        assert_eq!(path, dir.0.join(".ord-init-fresh"));
-        assert!(path.is_dir());
-    }
-
-    #[test]
-    fn prefixed_helpers_and_registry_cover_all_repo_temp_patterns() {
-        let dir = TestDir::new();
-        let (file_path, file) =
-            create_prefixed_temp_file(&dir.0, CHECKOUT_PENDING_TEMP_PREFIX).unwrap();
-        drop(file);
-        assert!(file_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with(CHECKOUT_PENDING_TEMP_PREFIX)));
-        assert!(file_path.is_file());
-
-        let init_dir = create_prefixed_temp_dir(&dir.0, INIT_DIR_PREFIX).unwrap();
-        assert!(init_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with(INIT_DIR_PREFIX)));
-        assert!(init_dir.is_dir());
-
-        let expected = [
-            (RepoTempScope::RepoRoot, WC_STATE_TEMP_PREFIX),
-            (RepoTempScope::RepoRoot, WC_STATE_JOURNAL_TEMP_PREFIX),
-            (RepoTempScope::RepoRoot, CONFIG_TEMP_PREFIX),
-            (RepoTempScope::RepoRoot, CHECKOUT_PENDING_TEMP_PREFIX),
-            (RepoTempScope::RepoRoot, PREFERENCES_TEMP_PREFIX),
-            (RepoTempScope::RepoRoot, HOSTED_ENROLLMENT_TEMP_PREFIX),
-            (RepoTempScope::RepoRoot, OPINDEX_CACHE_TEMP_PREFIX),
-            (RepoTempScope::Subdir("git"), GIT_EXPORT_PENDING_TEMP_PREFIX),
-            (RepoTempScope::Subdir("git"), GIT_MAPPING_CACHE_TEMP_PREFIX),
-            (RepoTempScope::ChildDirsOf("runs"), RUN_METADATA_TEMP_PREFIX),
-        ];
-        for (scope, prefix) in expected {
-            assert!(
-                REPO_TEMP_PATTERNS
-                    .iter()
-                    .any(|p| p.scope == scope && p.prefix == prefix),
-                "missing pattern ({scope:?}, {prefix})"
-            );
-        }
-    }
 }

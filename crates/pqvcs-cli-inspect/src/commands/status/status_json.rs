@@ -32,7 +32,8 @@ pub(super) fn write_status_json(
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn render_status_json(status: &StatusReport) -> String {
+#[doc(hidden)]
+pub fn render_status_json(status: &StatusReport) -> String {
     let estimated = 512usize
         .saturating_add(status.changes.len().saturating_mul(64))
         .saturating_add(status.conflicts.len().saturating_mul(96))

@@ -383,7 +383,8 @@ pub fn parse_hook_command(s: &str) -> Option<String> {
     Some(s.to_owned())
 }
 
-fn resolve_hook_timeout(hook_timeout_seconds: u64, env_var: Option<&str>) -> Option<Duration> {
+#[doc(hidden)]
+pub fn resolve_hook_timeout(hook_timeout_seconds: u64, env_var: Option<&str>) -> Option<Duration> {
     if hook_timeout_seconds == 0 {
         return None;
     }
@@ -396,30 +397,27 @@ fn resolve_hook_timeout(hook_timeout_seconds: u64, env_var: Option<&str>) -> Opt
     Some(Duration::from_secs(hook_timeout_seconds))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn resolve_hook_timeout_honors_disabled_and_valid_ms_override() {
-        assert_eq!(resolve_hook_timeout(0, None), None);
-        assert_eq!(resolve_hook_timeout(0, Some("100")), None);
-        assert_eq!(resolve_hook_timeout(5, None), Some(Duration::from_secs(5)));
-        assert_eq!(
-            resolve_hook_timeout(5, Some("100")),
-            Some(Duration::from_millis(100))
-        );
-        assert_eq!(
-            resolve_hook_timeout(5, Some("0")),
-            Some(Duration::from_secs(5))
-        );
-        assert_eq!(
-            resolve_hook_timeout(5, Some("invalid")),
-            Some(Duration::from_secs(5))
-        );
-        assert_eq!(
-            resolve_hook_timeout(5, Some("-10")),
-            Some(Duration::from_secs(5))
-        );
+/// Reads and parses an already-opened config file, refusing one over
+/// [`super::MAX_CONFIG_LEN`].
+pub(crate) fn read_config_from_file(
+    path: &std::path::Path,
+    file: std::fs::File,
+) -> Result<Config, CliError> {
+    use std::io::Read as _;
+    let mut bytes = Vec::with_capacity(super::CONFIG_READ_CAP);
+    file.take(super::MAX_CONFIG_LEN.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| CliError::io(path, e))?;
+    if u64::try_from(bytes.len()).map_or(true, |n| n > super::MAX_CONFIG_LEN) {
+        return Err(bad("config", "too long"));
     }
+    Config::parse(&bytes)
+}
+
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub fn read_config(path: &std::path::Path) -> Result<Config, CliError> {
+    let (file, _) = super::open_file_nofollow(path, super::FileAccess::Read)
+        .map_err(|e| CliError::io(path, e))?;
+    read_config_from_file(path, file)
 }

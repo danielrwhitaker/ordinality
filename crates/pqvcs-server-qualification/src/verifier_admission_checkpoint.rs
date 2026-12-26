@@ -950,6 +950,3 @@ pub fn evaluate_verifier_admission_checkpoint(
         cross_platform_comparisons: comparisons,
     })
 }
-
-#[cfg(test)]
-mod tests;

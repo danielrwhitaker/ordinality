@@ -1202,7 +1202,8 @@ const SHA256_K: [u32; 64] = [
     0xc671_78f2,
 ];
 
-fn sha256_bytes(input: &[u8]) -> [u8; 32] {
+#[doc(hidden)]
+pub fn sha256_bytes(input: &[u8]) -> [u8; 32] {
     let bit_len = u64::try_from(input.len())
         .unwrap_or(u64::MAX)
         .wrapping_mul(8);
@@ -1438,6 +1439,3 @@ pub fn evaluate_final_unresolved_register(
         explicit_refusal_cases: refusal_cases,
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -3,7 +3,7 @@
 
 #[cfg(unix)]
 use std::collections::HashMap;
-#[cfg(any(not(unix), test))]
+#[cfg(any(not(unix), debug_assertions))]
 use std::collections::{BTreeMap, HashSet};
 #[cfg(unix)]
 use std::ffi::OsStr;
@@ -27,7 +27,7 @@ use rustix::io::Errno;
 #[cfg(unix)]
 use rustix::process::{getrlimit, Resource};
 
-#[cfg(any(not(unix), test))]
+#[cfg(any(not(unix), debug_assertions))]
 use super::descendant_bounds;
 #[cfg(unix)]
 use super::is_below;
@@ -42,28 +42,32 @@ use pqvcs_cli_core::error::CliError;
 /// Fallback maximum number of verified subdirectory FDs kept open in
 /// [`DirFdCache`] per checkout when `RLIMIT_NOFILE` is unavailable.
 #[cfg(unix)]
-pub(super) const DEFAULT_DIR_FD_CACHE_CAP: usize = 128;
+#[doc(hidden)]
+pub const DEFAULT_DIR_FD_CACHE_CAP: usize = 128;
 
 /// Lower floor for dynamically sized [`DirFdCache`] capacity.
 #[cfg(unix)]
-pub(super) const MIN_DIR_FD_CACHE_CAP: usize = 64;
+#[doc(hidden)]
+pub const MIN_DIR_FD_CACHE_CAP: usize = 64;
 
 /// Upper ceiling for dynamically sized [`DirFdCache`] capacity.
 #[cfg(unix)]
-pub(super) const MAX_DIR_FD_CACHE_CAP: usize = 4096;
+#[doc(hidden)]
+pub const MAX_DIR_FD_CACHE_CAP: usize = 4096;
 
 /// Descriptor headroom reserved for `WRITE_BATCH_SIZE` staged files,
 /// `SYNC_WORKERS` sync threads, repository FDs, and standard streams.
 #[cfg(unix)]
 pub(super) const DIR_FD_HEADROOM: u64 = 256;
 
-mod probe;
+#[doc(hidden)]
+pub mod probe;
 
 #[cfg(unix)]
 pub(in crate::wc::checkout) use self::probe::note_dir_fd_eviction;
 #[cfg(target_os = "linux")]
 pub(in crate::wc::checkout) use self::probe::note_staged_file_fstat;
-#[cfg(test)]
+#[cfg(debug_assertions)]
 pub(in crate::wc::checkout) use self::probe::{checkout_probe, note_blob_cache_peak};
 pub(in crate::wc::checkout) use self::probe::{
     configured_blob_cache_budget, note_ancestor_lookup, note_blob_handoff_hit,
@@ -73,7 +77,8 @@ pub(in crate::wc::checkout) use self::probe::{
 pub(in crate::wc::checkout) use self::probe::{note_recheck_hit, note_settled_prepass_hit};
 
 #[cfg(unix)]
-pub(super) fn dir_fd_cache_cap_for_nofile(soft_limit: Option<u64>) -> usize {
+#[doc(hidden)]
+pub fn dir_fd_cache_cap_for_nofile(soft_limit: Option<u64>) -> usize {
     let Some(limit) = soft_limit else {
         return DEFAULT_DIR_FD_CACHE_CAP;
     };
@@ -92,12 +97,13 @@ fn default_dir_fd_cache_cap() -> usize {
     dir_fd_cache_cap_for_nofile(getrlimit(Resource::Nofile).current)
 }
 
-#[cfg(all(test, unix))]
-pub(super) fn configured_dir_fd_cache_cap() -> usize {
+#[cfg(all(debug_assertions, unix))]
+#[doc(hidden)]
+pub fn configured_dir_fd_cache_cap() -> usize {
     checkout_probe::dir_fd_cache_cap().unwrap_or_else(default_dir_fd_cache_cap)
 }
 
-#[cfg(all(not(test), unix))]
+#[cfg(all(not(debug_assertions), unix))]
 pub(super) fn configured_dir_fd_cache_cap() -> usize {
     default_dir_fd_cache_cap()
 }
@@ -109,7 +115,7 @@ pub(super) fn now_ns() -> u64 {
         .ok()
         .and_then(|d| u64::try_from(d.as_nanos()).ok())
         .unwrap_or(0);
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     let base = base.saturating_add(checkout_probe::now_ns_offset());
     base
 }
@@ -248,7 +254,9 @@ pub(super) fn abs_path_or_root(root: &Path, rel: &[u8]) -> PathBuf {
 }
 
 #[cfg(unix)]
-pub(super) enum DirLookup<'a> {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub enum DirLookup<'a> {
     /// Verified real directory FD (the pinned root FD or a cached entry).
     Dir(BorrowedFd<'a>),
     /// A component cannot be named on this platform.
@@ -278,7 +286,9 @@ struct CachedDirFd {
 /// at the working-copy root FD (Requirements 9.3). Every cached entry was opened
 /// component-by-component with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`.
 #[cfg(unix)]
-pub(super) struct DirFdCache {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct DirFdCache {
     root_fd: OwnedFd,
     #[cfg(target_os = "linux")]
     root_dev: Option<u64>,
@@ -294,7 +304,8 @@ pub(super) struct DirFdCache {
 
 #[cfg(unix)]
 impl DirFdCache {
-    pub(super) fn new(root: &Path, cap: usize) -> Result<Self, CliError> {
+    #[doc(hidden)]
+    pub fn new(root: &Path, cap: usize) -> Result<Self, CliError> {
         let root_fd = open(
             root,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
@@ -318,7 +329,8 @@ impl DirFdCache {
     /// working-copy root), populating it via a single `fstat` on the cached
     /// directory FD on first use. Returns `Ok(None)` if `dir` is not cached.
     #[cfg(target_os = "linux")]
-    pub(super) fn cached_dev(&mut self, dir: &[u8]) -> io::Result<Option<u64>> {
+    #[doc(hidden)]
+    pub fn cached_dev(&mut self, dir: &[u8]) -> io::Result<Option<u64>> {
         if dir.is_empty() {
             if let Some(dev) = self.root_dev {
                 return Ok(Some(dev));
@@ -348,8 +360,9 @@ impl DirFdCache {
     /// Test-only helper to override the cached `st_dev` of an already-cached
     /// directory so multi-mount `syncfs` barriers can be tested without root
     /// privileges.
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn set_cached_dev_for_test(&mut self, dir: &[u8], dev: u64) -> bool {
+    #[cfg(all(debug_assertions, target_os = "linux"))]
+    #[doc(hidden)]
+    pub fn set_cached_dev_for_test(&mut self, dir: &[u8], dev: u64) -> bool {
         if dir.is_empty() {
             self.root_dev = Some(dev);
             return true;
@@ -363,18 +376,22 @@ impl DirFdCache {
         false
     }
 
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
         self.index.len()
     }
 
-    #[cfg(test)]
-    pub(super) fn cap(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn cap(&self) -> usize {
         self.cap
     }
 
-    #[cfg(test)]
-    pub(super) fn contains(&self, rel: &[u8]) -> bool {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn contains(&self, rel: &[u8]) -> bool {
         self.index.contains_key(rel)
     }
 
@@ -502,7 +519,8 @@ impl DirFdCache {
 
     /// Returns whether `dir` is currently cached with exact on-disk spelling
     /// verified, promoting the entry to MRU on hit.
-    pub(super) fn is_exact_verified(&mut self, dir: &[u8]) -> bool {
+    #[doc(hidden)]
+    pub fn is_exact_verified(&mut self, dir: &[u8]) -> bool {
         if dir.is_empty() {
             return true;
         }
@@ -524,7 +542,8 @@ impl DirFdCache {
     /// Marks an already-cached directory entry as having verified exact
     /// on-disk spelling. No-op if `dir` is empty or not cached (for example,
     /// non-Linux `DirLookup::SearchOnly` directories that hold no cached FD).
-    pub(super) fn mark_exact_verified(&mut self, dir: &[u8]) {
+    #[doc(hidden)]
+    pub fn mark_exact_verified(&mut self, dir: &[u8]) {
         if dir.is_empty() {
             return;
         }
@@ -539,7 +558,8 @@ impl DirFdCache {
 
     /// Invalidates `rel` and every cached descendant directory below it,
     /// evicting folded aliases and descendants when `folding.any()` is true.
-    pub(super) fn invalidate(&mut self, rel: &[u8], folding: NameFolding) {
+    #[doc(hidden)]
+    pub fn invalidate(&mut self, rel: &[u8], folding: NameFolding) {
         if rel.is_empty() {
             self.clear();
             return;
@@ -603,7 +623,7 @@ impl DirFdCache {
             let &idx = self.index.get(parent_rel)?;
             self.slots.get(idx).and_then(Option::as_ref)?.fd.as_fd()
         };
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         if let Some(err) = checkout_probe::take_next_dir_open_errno() {
             return Some(Err(err));
         }
@@ -629,7 +649,8 @@ impl DirFdCache {
 
     /// Resolves `dir` (`b""` for the working-copy root) to a verified real
     /// directory FD, opening only components not already cached.
-    pub(super) fn resolve(&mut self, root: &Path, dir: &[u8]) -> Result<DirLookup<'_>, CliError> {
+    #[doc(hidden)]
+    pub fn resolve(&mut self, root: &Path, dir: &[u8]) -> Result<DirLookup<'_>, CliError> {
         if dir.is_empty() {
             return Ok(DirLookup::Dir(self.root_fd.as_fd()));
         }
@@ -787,30 +808,33 @@ impl DirFdCache {
 /// Portable per-checkout ancestor verification cache for non-Unix targets,
 /// indexed by folded key in a [`BTreeMap`] so directory invalidation runs in
 /// `O(log D + K)` without re-folding cached entries.
-#[cfg(any(not(unix), test))]
+#[cfg(any(not(unix), debug_assertions))]
 #[derive(Default)]
-pub(super) struct DirCache {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct DirCache {
     verified: HashSet<Vec<u8>>,
     by_folded: BTreeMap<Vec<u8>, Vec<Vec<u8>>>,
     folding: NameFolding,
-    #[cfg(test)]
+    #[cfg(debug_assertions)]
     fold_key_calls: usize,
 }
 
-#[cfg(any(not(unix), test))]
+#[cfg(any(not(unix), debug_assertions))]
 impl DirCache {
-    pub(super) fn new(folding: NameFolding) -> Self {
+    #[doc(hidden)]
+    pub fn new(folding: NameFolding) -> Self {
         Self {
             verified: HashSet::new(),
             by_folded: BTreeMap::new(),
             folding,
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             fold_key_calls: 0,
         }
     }
 
     fn fold_key(&mut self, rel: &[u8]) -> Vec<u8> {
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         {
             self.fold_key_calls = self.fold_key_calls.saturating_add(1);
         }
@@ -821,7 +845,7 @@ impl DirCache {
         self.folding = folding;
         self.by_folded.clear();
         for dir in &self.verified {
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             {
                 self.fold_key_calls = self.fold_key_calls.saturating_add(1);
             }
@@ -830,18 +854,21 @@ impl DirCache {
         }
     }
 
-    pub(super) fn is_verified(&self, dir: &[u8]) -> bool {
+    #[doc(hidden)]
+    pub fn is_verified(&self, dir: &[u8]) -> bool {
         dir.is_empty() || self.verified.contains(dir)
     }
 
-    pub(super) fn mark_verified(&mut self, dir: &[u8]) {
+    #[doc(hidden)]
+    pub fn mark_verified(&mut self, dir: &[u8]) {
         if !dir.is_empty() && self.verified.insert(dir.to_vec()) {
             let key = self.fold_key(dir);
             self.by_folded.entry(key).or_default().push(dir.to_vec());
         }
     }
 
-    pub(super) fn invalidate(&mut self, rel: &[u8], folding: NameFolding) {
+    #[doc(hidden)]
+    pub fn invalidate(&mut self, rel: &[u8], folding: NameFolding) {
         if rel.is_empty() {
             self.verified.clear();
             self.by_folded.clear();
@@ -871,18 +898,22 @@ impl DirCache {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn fold_key_calls(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn fold_key_calls(&self) -> usize {
         self.fold_key_calls
     }
 
-    #[cfg(test)]
-    pub(super) fn reset_fold_key_calls(&mut self) {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn reset_fold_key_calls(&mut self) {
         self.fold_key_calls = 0;
     }
 
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
         self.verified.len()
     }
 }

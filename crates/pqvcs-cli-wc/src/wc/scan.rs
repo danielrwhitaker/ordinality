@@ -6,8 +6,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::chunk::ChunkerParams;
-#[cfg(test)]
-use pqvcs_kernel::chunk::CHUNK_THRESHOLD;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::encoding::{Canonical, DomainTag, Encoder};
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
@@ -17,31 +15,25 @@ use pqvcs_kernel::KernelError;
 
 use crate::wc::ignore::{ExcludeSource, IgnoreRules};
 use crate::wc::portable::{is_hfs_repository_alias, portability_warnings_for_added, NameFolding};
-#[cfg(all(test, unix))]
-use crate::wc::state::mtime_ns;
 use crate::wc::state::{reason, Entry, PathState, WcRecord, WcState};
 use crate::wc::tree::{join, EmptyDirs, SnapshotTreeState, TreeCache};
 use pqvcs_cli_core::error::CliError;
-#[cfg(all(test, unix))]
-use pqvcs_cli_core::ops::record;
 use pqvcs_cli_core::ops::OpIndex;
 use pqvcs_cli_core::repo::Repo;
 use pqvcs_cli_core::wc::GitWcRules;
-#[cfg(all(test, unix))]
-use pqvcs_kernel::record::op_type;
 
-mod helpers;
-mod verify;
+#[doc(hidden)]
+pub mod helpers;
+#[doc(hidden)]
+pub mod verify;
 use helpers::{build_watch_seen, list_dir};
-#[cfg(any(test, debug_assertions))]
+#[cfg(debug_assertions)]
 pub use helpers::{file_open_count, reset_file_open_count};
 pub use helpers::{record_scan, record_scan_returning_state, scan_revision};
 pub use helpers::{scan_revision_with_rules, scan_revision_with_store};
 pub use helpers::{scan_revision_with_store_and_rules, scan_revision_with_store_at};
 pub use helpers::{snapshot, snapshot_preserving_conflicts, snapshot_with};
 pub use helpers::{snapshot_with_rules, snapshot_with_rules_and_options};
-#[cfg(test)]
-use helpers::{ReusableBufReader, SYMLINK_METADATA_LOG};
 pub use helpers::{RevisionScan, SnapshotReport, Warning};
 pub use verify::verify_wc_matches_state;
 
@@ -231,64 +223,89 @@ fn scan_revision_with_store_and_rules_inner(
     })
 }
 
-mod batch;
-mod paths;
-mod walk;
+#[doc(hidden)]
+pub mod batch;
+#[doc(hidden)]
+pub mod paths;
+#[doc(hidden)]
+pub mod walk;
 use batch::PendingSmallFile;
-#[cfg(test)]
-use batch::SMALL_BATCH_MAX_FILES;
-#[cfg(test)]
-use paths::under;
 use paths::{
     ancestors, diff_flat_entries, folded_path_key, has_key_under, iter_under, keys_under, os_bytes,
     resolve_include_path, shown_path,
 };
 
 /// One Snapshot's working state.
-struct Scan<'a> {
-    batch: &'a dyn ObjectStore,
-    alg: HashAlgorithm,
-    params: ChunkerParams,
-    max_new: u64,
-    include: &'a [Vec<u8>],
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct Scan<'a> {
+    #[doc(hidden)]
+    pub batch: &'a dyn ObjectStore,
+    #[doc(hidden)]
+    pub alg: HashAlgorithm,
+    #[doc(hidden)]
+    pub params: ChunkerParams,
+    #[doc(hidden)]
+    pub max_new: u64,
+    #[doc(hidden)]
+    pub include: &'a [Vec<u8>],
     /// The Working_Copy_Change's Tree, by path.
-    old: &'a BTreeMap<Vec<u8>, Entry>,
-    old_state: &'a WcState,
-    started: u64,
-    rules: IgnoreRules,
+    #[doc(hidden)]
+    pub old: &'a BTreeMap<Vec<u8>, Entry>,
+    #[doc(hidden)]
+    pub old_state: &'a WcState,
+    #[doc(hidden)]
+    pub started: u64,
+    #[doc(hidden)]
+    pub rules: IgnoreRules,
     /// Whether plain files written for symlinks read back as symlinks.
-    symlinks_as_files: bool,
+    #[doc(hidden)]
+    pub symlinks_as_files: bool,
     /// How names compare on the working copy's volume.
-    folding: NameFolding,
+    #[doc(hidden)]
+    pub folding: NameFolding,
     /// Paths kept from the previous Tree without reading disk (Git sparse
     /// checkout skip-worktree paths and targeted conflict paths preserved for
     /// `ord resolve`).
-    skip_paths: BTreeSet<Vec<u8>>,
+    #[doc(hidden)]
+    pub skip_paths: BTreeSet<Vec<u8>>,
     /// Folded keys of `skip_paths` when `folding.any()` is true.
-    skip_folded: BTreeSet<Vec<u8>>,
+    #[doc(hidden)]
+    pub skip_folded: BTreeSet<Vec<u8>>,
     /// The new Tree, by path.
-    new: BTreeMap<Vec<u8>, Entry>,
+    #[doc(hidden)]
+    pub new: BTreeMap<Vec<u8>, Entry>,
     /// Tracks which `old_state.records` indices remain live in the new state.
-    visited_records: Vec<bool>,
+    #[doc(hidden)]
+    pub visited_records: Vec<bool>,
     /// Added or modified `WcRecord`s relative to `old_state.records`.
-    upserts: BTreeMap<Vec<u8>, WcRecord>,
+    #[doc(hidden)]
+    pub upserts: BTreeMap<Vec<u8>, WcRecord>,
     /// Whether any unchanged record newly satisfies `is_fresh` at `started`.
-    gains_freshness: bool,
+    #[doc(hidden)]
+    pub gains_freshness: bool,
     /// Special paths (`opaque` submodules and `Unmaterialized`, `Pending`, or
     /// unwritten `ConflictWritten` records) whose on-disk presence `add_back`
     /// queries via `seen`.
-    watch_seen: HashSet<&'a [u8]>,
+    #[doc(hidden)]
+    pub watch_seen: HashSet<&'a [u8]>,
     /// Watched paths found on disk.
-    seen: HashSet<&'a [u8]>,
+    #[doc(hidden)]
+    pub seen: HashSet<&'a [u8]>,
     /// Paths whose previous entries and records are kept as they were.
-    kept: Vec<Vec<u8>>,
+    #[doc(hidden)]
+    pub kept: Vec<Vec<u8>>,
     /// Bounded accumulator of pre-encoded small-file `Blob`s awaiting `put_batch`.
-    small_batch: Vec<PendingSmallFile<'a>>,
+    #[doc(hidden)]
+    pub small_batch: Vec<PendingSmallFile<'a>>,
     /// Total encoded bytes currently buffered in `small_batch`.
-    small_batch_bytes: usize,
+    #[doc(hidden)]
+    pub small_batch_bytes: usize,
     /// Reusable 256 KiB read buffer for streamed file reads, allocated lazily.
-    read_buf: Vec<u8>,
-    report: SnapshotReport,
+    #[doc(hidden)]
+    pub read_buf: Vec<u8>,
+    #[doc(hidden)]
+    pub report: SnapshotReport,
 }
 
 impl<'a> Scan<'a> {
@@ -536,6 +553,3 @@ impl<'a> Scan<'a> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

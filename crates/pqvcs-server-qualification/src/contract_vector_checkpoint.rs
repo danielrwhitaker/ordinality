@@ -1016,6 +1016,3 @@ pub fn evaluate_checkpoint(
         error_rows: m.rows.len(),
     })
 }
-
-#[cfg(test)]
-mod tests;

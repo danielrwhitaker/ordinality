@@ -263,7 +263,8 @@ fn tree_os_path(path: &[u8]) -> Option<PathBuf> {
 /// replacement characters. Such a tree path is already [`Problem::NotUtf8`],
 /// so this matters only for a non-UTF-8 repository root on a Unix disk.
 #[cfg(not(windows))]
-fn exact_utf16_units(bytes: &[u8]) -> usize {
+#[doc(hidden)]
+pub fn exact_utf16_units(bytes: &[u8]) -> usize {
     let mut units = 0usize;
     let mut rest = bytes;
     while !rest.is_empty() {
@@ -846,6 +847,3 @@ pub fn portability_warnings_for_added<'a, V>(
     }
     out
 }
-
-#[cfg(test)]
-mod tests;

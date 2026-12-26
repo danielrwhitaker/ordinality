@@ -81,7 +81,9 @@ const SEGMENT_STORAGE_SHA256: &str =
     "2d42a13aa4602dd63bbaa6c3612185d1fb089fce813b4fc2b416075fa33fadcd";
 const STRUCTURAL_LAND_SHA256: &str =
     "547e26ca59ec88517aaa0ed3ed9fbd24b3af53878b76b0203babecc91d01da48";
-const TAGS_PREFIX_SHA256: &str = "4250452e01d9013e710cb4223be7fba68f29987b9b97d7fb107fe7236403f36e";
+#[doc(hidden)]
+pub const TAGS_PREFIX_SHA256: &str =
+    "4250452e01d9013e710cb4223be7fba68f29987b9b97d7fb107fe7236403f36e";
 
 /// Registry edition.  Tag version and authority era are separate axes: M4 has
 /// new-format `/v1` tags as well as `/v2` tags.
@@ -306,7 +308,8 @@ pub struct RegistryKey {
 }
 
 impl RegistryKey {
-    const fn new(
+    #[doc(hidden)]
+    pub const fn new(
         edition: RegistryEdition,
         record_type: &'static str,
         variant: &'static str,
@@ -1214,6 +1217,3 @@ pub fn m4_conformance_manifest_ref(
 pub fn m4_conformance_manifest() -> Result<ConformanceManifest, ConformanceError> {
     M4_CONFORMANCE_MANIFEST.clone()
 }
-
-#[cfg(test)]
-mod tests;

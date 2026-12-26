@@ -247,6 +247,47 @@ impl SimFs {
             .map(|file| (file.generation, file.fence))
     }
 
+    /// Returns `true` when any crash enumeration, plan, or capture buffer is active.
+    pub fn has_crash_recording_buffers(&self) -> bool {
+        self.crash_enumeration.is_some()
+            || self.crash_plan.is_some()
+            || self.crash_capture.is_some()
+    }
+
+    /// Pointer to the shared durable byte buffer for `path`, if present.
+    pub fn durable_bytes_ptr(&self, path: &StoragePath) -> Option<*const [u8]> {
+        self.durable.get(path).map(|file| Arc::as_ptr(&file.bytes))
+    }
+
+    /// Returns `true` when `path` exists in both volatile and durable views and
+    /// shares the same underlying `Arc<[u8]>` allocation.
+    pub fn volatile_and_durable_share_bytes(&self, path: &StoragePath) -> bool {
+        match (self.durable.get(path), self.volatile.get(path)) {
+            (Some(durable), Some(volatile)) => Arc::ptr_eq(&durable.bytes, &volatile.bytes),
+            _ => false,
+        }
+    }
+
+    /// Returns `true` when `file` is tracked as dirty under `dir`.
+    pub fn is_dirty_in_dir(&self, dir: &StoragePath, file: &StoragePath) -> bool {
+        self.dirty_by_dir.get(dir).is_some_and(|s| s.contains(file))
+    }
+
+    /// Returns `true` when `dir` has any tracked dirty files.
+    pub fn has_dirty_in_dir(&self, dir: &StoragePath) -> bool {
+        self.dirty_by_dir.contains_key(dir)
+    }
+
+    /// Returns `true` when any directory has tracked dirty files.
+    pub fn has_any_dirty_dirs(&self) -> bool {
+        !self.dirty_by_dir.is_empty()
+    }
+
+    /// Monotonic epoch incremented whenever durable post-crash state changes.
+    pub fn post_crash_state_epoch(&self) -> u64 {
+        self.post_crash_state_epoch
+    }
+
     /// An owned snapshot of every file readers can see now.
     pub fn volatile_snapshot(&self) -> BTreeMap<StoragePath, SimFsFileState> {
         self.volatile
@@ -449,7 +490,8 @@ impl SimFs {
         }
     }
 
-    fn clone_without_crash_recording(&self) -> Self {
+    /// Clones this filesystem state without any active crash recording buffers.
+    pub fn clone_without_crash_recording(&self) -> Self {
         Self {
             volatile: self.volatile.clone(),
             durable: self.durable.clone(),

@@ -6,12 +6,8 @@ use std::ffi::OsStr;
 use std::path::{Component as PathComponent, Path, PathBuf};
 use std::rc::Rc;
 
-#[cfg(test)]
-use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{check_entry_name, EntryKind, Tree};
-#[cfg(test)]
-use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
@@ -61,12 +57,15 @@ struct FoldedDir {
 #[derive(Debug, Default)]
 pub struct RestoreResolver {
     folded: HashMap<(ObjectId, NameFolding), Rc<FoldedDir>>,
-    #[cfg(test)]
-    folded_builds: usize,
-    #[cfg(test)]
-    sibling_dir_checks: usize,
-    #[cfg(test)]
-    ancestor_dir_checks: usize,
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub folded_builds: usize,
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub sibling_dir_checks: usize,
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub ancestor_dir_checks: usize,
 }
 
 impl RestoreResolver {
@@ -74,11 +73,11 @@ impl RestoreResolver {
     pub fn new() -> Self {
         Self {
             folded: HashMap::new(),
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             folded_builds: 0,
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             sibling_dir_checks: 0,
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             ancestor_dir_checks: 0,
         }
     }
@@ -101,7 +100,7 @@ impl RestoreResolver {
                 .or_default()
                 .push(idx);
         }
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         {
             self.folded_builds = self.folded_builds.saturating_add(1);
         }
@@ -117,7 +116,8 @@ impl RestoreResolver {
     /// On volumes that fold case or Unicode normalization, prefers an exact match
     /// in `source` or `current`; otherwise falls back to an unambiguous folded
     /// match, erroring if no path matches or if multiple distinct spellings match.
-    fn resolve_restore_path(
+    #[doc(hidden)]
+    pub fn resolve_restore_path(
         &mut self,
         cache: &mut TreeCache<'_>,
         current_root: &ObjectId,
@@ -186,7 +186,7 @@ impl RestoreResolver {
         let mut parts = ancestor_prefix.split(|&b| b == b'/').enumerate().peekable();
         while let Some((depth, comp)) = parts.next() {
             budget.check_depth(depth)?;
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             {
                 self.ancestor_dir_checks = self.ancestor_dir_checks.saturating_add(1);
             }
@@ -295,7 +295,7 @@ impl RestoreResolver {
         budget: &mut TreeBudget,
     ) -> Result<bool, CliError> {
         for dir_id in dirs {
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             {
                 self.sibling_dir_checks = self.sibling_dir_checks.saturating_add(1);
             }
@@ -629,6 +629,3 @@ fn os_bytes(s: &OsStr) -> Option<Vec<u8>> {
 fn os_bytes(s: &OsStr) -> Option<Vec<u8>> {
     s.to_str().map(|s| s.as_bytes().to_vec())
 }
-
-#[cfg(test)]
-mod tests;

@@ -215,7 +215,8 @@ fn resolve_with_aliases_cached(
 /// Formats [`CliError::UnknownRevision`] with a closest-match suggestion from
 /// local branches, remote branches, tags, and revset aliases when one is within
 /// edit distance 2.
-fn unknown_revision_with_suggestion(
+#[doc(hidden)]
+pub fn unknown_revision_with_suggestion(
     base: &str,
     full_expr: &str,
     view: Option<&View>,
@@ -440,7 +441,8 @@ fn revision_digits(hash: HashAlgorithm, expr: &str) -> Option<&str> {
     (is_hex && digits.len() >= MIN_REVISION_PREFIX).then_some(digits)
 }
 
-fn by_revision_prefix(
+#[doc(hidden)]
+pub fn by_revision_prefix(
     idx: &OpIndex,
     view: Option<&View>,
     prefix: &str,
@@ -588,7 +590,8 @@ impl RevsetContext for NoAuthorContext {
     }
 }
 
-mod date;
+#[doc(hidden)]
+pub mod date;
 pub use date::{parse_date_spec, DateBound, DateSpec};
 
 /// Parses a repository-relative path string for `files(path)` and
@@ -2072,8 +2075,3 @@ impl<C: RevsetContext> Evaluator<'_, C> {
         Ok(entry)
     }
 }
-
-/// Signature-dependent tests: they record signed Operations, so they run in
-/// both builds (the `backend_tests` marker of issue #20).
-#[cfg(test)]
-mod backend_tests;

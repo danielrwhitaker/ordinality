@@ -1,6 +1,7 @@
 //! Build-firewall policy evaluation.
 
 mod feature_graph;
+pub use feature_graph::FeatureGraph;
 mod support_crates;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -19,10 +20,9 @@ use crate::toml_input::{
 };
 use crate::{FirewallError, QualificationReport};
 
-use self::feature_graph::FeatureGraph;
 use self::support_crates::{check_dev_only_support_crates, check_server_sim};
-const TRUST_CRATES: [&str; 3] = ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign"];
-const DEV_ONLY_SUPPORT_CRATES: [&str; 4] = [
+pub const TRUST_CRATES: [&str; 3] = ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign"];
+pub const DEV_ONLY_SUPPORT_CRATES: [&str; 4] = [
     "pqvcs-wire-test-support",
     "pqvcs-cli-test-support",
     "pqvcs-sign-test-support",
@@ -533,8 +533,7 @@ fn load_sources_indexed_with_preload(
     })
 }
 
-#[cfg(test)]
-fn load_sources(metadata: &Metadata) -> Result<Vec<SourceFile>, FirewallError> {
+pub fn load_sources(metadata: &Metadata) -> Result<Vec<SourceFile>, FirewallError> {
     let mut loaded = load_sources_indexed_with_preload(metadata, HashMap::new())?.files;
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(loaded)
@@ -564,7 +563,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), FirewallEr
     Ok(())
 }
 
-fn analyze_metadata(
+pub fn analyze_metadata(
     workspace_toml: &str,
     metadata: &Metadata,
     sources: &[SourceFile],
@@ -607,7 +606,7 @@ fn analyze_metadata_with_sources(
     }
 }
 
-fn workspace_packages(metadata: &Metadata) -> Vec<&Package> {
+pub fn workspace_packages(metadata: &Metadata) -> Vec<&Package> {
     metadata
         .workspace_members
         .iter()
@@ -615,7 +614,7 @@ fn workspace_packages(metadata: &Metadata) -> Vec<&Package> {
         .collect()
 }
 
-fn workspace_package<'a>(metadata: &'a Metadata, name: &str) -> Option<&'a Package> {
+pub fn workspace_package<'a>(metadata: &'a Metadata, name: &str) -> Option<&'a Package> {
     workspace_packages(metadata)
         .into_iter()
         .find(|package| package.name == name)
@@ -1065,16 +1064,15 @@ fn check_workspace_pins(toml: &str) -> Vec<Violation> {
     out
 }
 
-fn is_test_double_feature(name: &str) -> bool {
+pub fn is_test_double_feature(name: &str) -> bool {
     TEST_DOUBLE_FEATURES.contains(&name)
 }
 
-fn dependency_key(dep: &PackageDep) -> &str {
+pub fn dependency_key(dep: &PackageDep) -> &str {
     dep.rename.as_deref().unwrap_or(&dep.package)
 }
 
-#[cfg(test)]
-fn release_dependency<'a>(package: &'a Package, key: &str) -> Option<&'a PackageDep> {
+pub fn release_dependency<'a>(package: &'a Package, key: &str) -> Option<&'a PackageDep> {
     package
         .dependencies
         .iter()
@@ -1097,7 +1095,7 @@ fn resolved_edge<'a>(
         .find(|edge| edge.name == edge_name)
 }
 
-fn resolved_dependency_package<'a>(
+pub fn resolved_dependency_package<'a>(
     metadata: &'a Metadata,
     package: &Package,
     dep: &PackageDep,
@@ -1134,7 +1132,7 @@ fn has_nearby_test_gate(lines: &[(usize, &str)], position: usize) -> bool {
         .any(|(_, line)| line.contains("#[cfg(all(debug_assertions") && line.contains("test"))
 }
 
-fn canonical_or_original(path: &Path) -> PathBuf {
+pub fn canonical_or_original(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -1469,6 +1467,3 @@ fn check_server_core(
     }
     out
 }
-
-#[cfg(test)]
-mod tests;

@@ -26,7 +26,8 @@ fn raw_line_to_hunk_line(kind: HunkLineKind, raw: &[u8]) -> HunkLine {
 /// Computes structured unified diff [`Hunk`] values between `before` and
 /// `after` using [`match_lines`], suitable for interactive hunk selection and
 /// exact zero-fuzz application via `apply_hunks_exact`.
-pub(crate) fn diff_text_hunks(before: &[u8], after: &[u8], context: usize) -> Vec<Hunk> {
+#[doc(hidden)]
+pub fn diff_text_hunks(before: &[u8], after: &[u8], context: usize) -> Vec<Hunk> {
     let old_lines = split_lines(before);
     let new_lines = split_lines(after);
     let matches = match_lines(&old_lines, &new_lines);

@@ -5,14 +5,30 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+autotests = false
 
 [lib]
+test = false
 doctest = false
+bench = false
 
 [[bin]]
 name = "pqvcs-sign"
 path = "src/main.rs"
 test = false
+bench = false
+
+[[test]]
+name = "unit"
+path = "tests/unit/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[[test]]
+name = "smoke"
+path = "tests/smoke.rs"
 
 [features]
 # Default_Build: composite keys and signatures use the RFC 10073 algorithm ID.

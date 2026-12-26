@@ -67,6 +67,7 @@ class CheckPs1WorkerModeMixin:
             "file_size_ratchet",
             "cli_mldsa_cfg",
             "no_path_attrs",
+            "workspace_manifests",
             "firewall",
         }
         self.assertEqual(set(weights), expected_keys, weights)

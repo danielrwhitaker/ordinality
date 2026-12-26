@@ -310,11 +310,12 @@ pub(crate) fn verify_repo_with_progress(
 }
 
 /// One decoded Operation.
-struct Op {
-    signed: SignedRecord<LocalOperationRecord>,
-    header: SignedHeader,
-    rec: LocalOperationRecord,
-    id: ObjectId,
+#[allow(missing_docs, missing_debug_implementations)]
+pub struct Op {
+    pub signed: SignedRecord<LocalOperationRecord>,
+    pub header: SignedHeader,
+    pub rec: LocalOperationRecord,
+    pub id: ObjectId,
 }
 
 impl Op {
@@ -323,8 +324,7 @@ impl Op {
     }
 }
 
-/// Decoded operation log prefix together with its read report and optional
-/// `(corrupt_index, valid_prefix_bytes)` boundary.
+/// Decoded operation log prefix with read report and optional corruption boundary.
 struct OpenedLog {
     ops: Vec<Op>,
     report: ReadReport,
@@ -340,14 +340,16 @@ struct SignerKeys {
 }
 
 /// The state of one run of checks.
-struct Verify<'a> {
+#[allow(missing_debug_implementations)]
+pub struct Verify<'a> {
     repo: &'a Repo,
     /// The first failing Operation found so far, and why.
-    first: Option<(usize, String)>,
+    pub first: Option<(usize, String)>,
 }
 
 impl<'a> Verify<'a> {
-    fn new(repo: &'a Repo) -> Self {
+    /// Creates a new verifier for `repo`.
+    pub fn new(repo: &'a Repo) -> Self {
         Self { repo, first: None }
     }
 
@@ -940,7 +942,7 @@ impl<'a> Verify<'a> {
     /// Step 6: everything reachable from each Operation's outputs, in log
     /// order, so a bad object fails at the first Operation that reaches it
     /// (Requirement 16.5).
-    fn check_objects(&mut self, ops: &[Op]) -> Result<Walk<'a>, CliError> {
+    pub fn check_objects(&mut self, ops: &[Op]) -> Result<Walk<'a>, CliError> {
         let mut walk = Walk::new(self.repo);
         for (k, op) in ops.iter().enumerate().take(self.limit(ops.len())) {
             let secondary = if matches!(
@@ -970,7 +972,7 @@ impl<'a> Verify<'a> {
     /// The M3 bridge checks (Requirement 15). The mapping is replayed in
     /// Operation_Log order, with each sync record's commits parents first, so
     /// a commit is checked against exactly the mappings held when it was added.
-    fn check_bridge(&mut self, ops: &[Op], walk: &Walk) -> Result<(), CliError> {
+    pub fn check_bridge(&mut self, ops: &[Op], walk: &Walk) -> Result<(), CliError> {
         let mut expected_format = match colocate::read_config(self.repo) {
             Ok(Some(bridge)) => Some(bridge.object_format),
             Ok(None) => None,
@@ -1135,7 +1137,7 @@ fn load_cached_view(
 }
 /// The type's inputs, outputs and signer kind (design.md, Data Models,
 /// "Operation"). Init is first and only first.
-fn shape(op: &Op, position: usize) -> Result<(), String> {
+pub fn shape(op: &Op, position: usize) -> Result<(), String> {
     let rec = &op.rec;
     let t = rec.operation_type;
     // (inputs, (min_created, max_created), signer: Some(true) agent only, Some(false) device only)
@@ -1195,7 +1197,8 @@ fn shape(op: &Op, position: usize) -> Result<(), String> {
 }
 
 mod signatures;
-mod walk;
+#[doc(hidden)]
+pub mod walk;
 use walk::{Expect, Walk};
 
 fn to_u64(n: usize) -> u64 {
@@ -1208,6 +1211,3 @@ fn verify_err(position: usize, reason: impl Into<String>) -> CliError {
         reason: reason.into(),
     }
 }
-
-#[cfg(test)]
-mod tests;

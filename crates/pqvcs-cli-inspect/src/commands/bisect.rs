@@ -5,9 +5,11 @@
 //! Nothing in `ord bisect` ever appends to `.ord/oplog`, writes to `.ord/objects`,
 //! invokes `git bisect`, or creates `.git/BISECT_LOG`.
 
-mod dag;
+#[doc(hidden)]
+pub mod dag;
 mod materialize;
-mod state;
+#[doc(hidden)]
+pub mod state;
 
 use std::collections::HashSet;
 use std::ffi::OsString;

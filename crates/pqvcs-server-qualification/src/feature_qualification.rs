@@ -205,7 +205,8 @@ pub const PRODUCTION_REFUSAL_TESTS: &[PinnedRefusalTest] = &[
     },
 ];
 
-fn parse_test_id(test_id: &str) -> Option<(&str, &str, &str)> {
+#[doc(hidden)]
+pub fn parse_test_id(test_id: &str) -> Option<(&str, &str, &str)> {
     let (binary_part, selector) = test_id.split_once('$')?;
     let (package, binary) = binary_part.split_once("::")?;
     if valid_package_or_binary(package)
@@ -942,6 +943,3 @@ pub struct QualificationVerification {
     /// Number of pinned startup-refusal tests.
     pub startup_refusals: usize,
 }
-
-#[cfg(test)]
-mod tests;

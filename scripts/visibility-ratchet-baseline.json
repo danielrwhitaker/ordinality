@@ -6,8 +6,8 @@
       "own_test_only_pub": 7
     },
     "pqvcs-build-firewall": {
-      "unreferenced_pub": 24,
-      "own_test_only_pub": 27
+      "unreferenced_pub": 23,
+      "own_test_only_pub": 85
     },
     "pqvcs-cli": {
       "unreferenced_pub": 20,
@@ -18,28 +18,28 @@
       "own_test_only_pub": 0
     },
     "pqvcs-cli-core": {
-      "unreferenced_pub": 87,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 86,
+      "own_test_only_pub": 117
     },
     "pqvcs-cli-engine": {
-      "unreferenced_pub": 227,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 171,
+      "own_test_only_pub": 149
     },
     "pqvcs-cli-git": {
-      "unreferenced_pub": 78,
-      "own_test_only_pub": 334
+      "unreferenced_pub": 75,
+      "own_test_only_pub": 327
     },
     "pqvcs-cli-hosted": {
       "unreferenced_pub": 10,
       "own_test_only_pub": 0
     },
     "pqvcs-cli-inspect": {
-      "unreferenced_pub": 78,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 77,
+      "own_test_only_pub": 102
     },
     "pqvcs-cli-mutate": {
       "unreferenced_pub": 59,
-      "own_test_only_pub": 0
+      "own_test_only_pub": 18
     },
     "pqvcs-cli-proof": {
       "unreferenced_pub": 12,
@@ -50,7 +50,7 @@
       "own_test_only_pub": 0
     },
     "pqvcs-cli-runtime": {
-      "unreferenced_pub": 46,
+      "unreferenced_pub": 40,
       "own_test_only_pub": 0
     },
     "pqvcs-cli-test-support": {
@@ -58,8 +58,8 @@
       "own_test_only_pub": 0
     },
     "pqvcs-cli-wc": {
-      "unreferenced_pub": 24,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 20,
+      "own_test_only_pub": 109
     },
     "pqvcs-e5-test-adapter": {
       "unreferenced_pub": 10,
@@ -118,8 +118,8 @@
       "own_test_only_pub": 0
     },
     "pqvcs-server-admission": {
-      "unreferenced_pub": 109,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 81,
+      "own_test_only_pub": 57
     },
     "pqvcs-server-concealment": {
       "unreferenced_pub": 3,
@@ -154,20 +154,20 @@
       "own_test_only_pub": 298
     },
     "pqvcs-server-qualification": {
-      "unreferenced_pub": 114,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 40,
+      "own_test_only_pub": 93
     },
     "pqvcs-server-sim": {
-      "unreferenced_pub": 18,
-      "own_test_only_pub": 48
+      "unreferenced_pub": 17,
+      "own_test_only_pub": 51
     },
     "pqvcs-server-sim-test-support": {
       "unreferenced_pub": 44,
-      "own_test_only_pub": 4
+      "own_test_only_pub": 0
     },
     "pqvcs-sign": {
-      "unreferenced_pub": 28,
-      "own_test_only_pub": 12
+      "unreferenced_pub": 25,
+      "own_test_only_pub": 95
     },
     "pqvcs-sign-test-support": {
       "unreferenced_pub": 2,
@@ -178,8 +178,8 @@
       "own_test_only_pub": 0
     },
     "pqvcs-wire-proofs": {
-      "unreferenced_pub": 18,
-      "own_test_only_pub": 0
+      "unreferenced_pub": 13,
+      "own_test_only_pub": 6
     },
     "pqvcs-wire-test-support": {
       "unreferenced_pub": 0,

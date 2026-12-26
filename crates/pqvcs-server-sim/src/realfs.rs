@@ -21,7 +21,8 @@ use pqvcs_server_foundation::storage::{
 use pqvcs_server_proofs::floor_custody::FloorStorageFs;
 
 const MAGIC: &[u8; 8] = b"ORFobj1\0";
-const HEADER_LEN: usize = 32;
+/// Fixed byte length of the `RealFs` on-disk object header.
+pub const HEADER_LEN: usize = 32;
 const HEADER_LEN_U64: u64 = 32;
 const LOCK_NAME: &str = ".orf-lock";
 const TEMP_PREFIX: &str = ".orf-tmp-";
@@ -40,7 +41,8 @@ fn io_failure(error: io::Error) -> StorageFailure {
     }
 }
 
-fn encode_object(
+/// Encodes a `RealFs` object header and payload into its on-disk byte representation.
+pub fn encode_object(
     generation: u64,
     fence: FenceToken,
     payload: &[u8],

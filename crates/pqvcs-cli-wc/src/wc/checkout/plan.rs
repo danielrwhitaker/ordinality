@@ -2,7 +2,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pqvcs_cli_core::error::CliError;
-use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
+use pqvcs_kernel::hash::ObjectId;
+use pqvcs_kernel::history::{ChangeId, EntryKind, Tree, TreeEntry};
 use pqvcs_kernel::object::ObjectKind;
 
 use super::{clash_losers, reason_of, REPOSITORY_ALIAS};
@@ -10,29 +11,52 @@ use crate::wc::portable::{is_hfs_repository_alias, windows_name_problem, NameFol
 use crate::wc::state::{self, Entry};
 use crate::wc::tree::{join, CachedObject, TreeBudget, TreeCache, TreeDiffEntry};
 
+/// Reasons this module records besides those in [`state::reason`] and
+/// [`Problem::reason`].
+pub mod reason {
+    /// A directory holding ignored or untracked files is where a file must go.
+    pub const DIRECTORY_IN_THE_WAY: &[u8] = b"directory in the way";
+    /// Something that can't be removed is where a directory must go.
+    pub const PATH_IN_THE_WAY: &[u8] = b"path in the way";
+}
+
+/// One rescue Operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rescue {
+    /// The rescue Operation's Op_ID.
+    pub op: ObjectId,
+    /// The Rescue_Revision.
+    pub revision: ObjectId,
+    /// Its Change_ID, for `ord restore --from <prefix>`.
+    pub change: ChangeId,
+    /// The rescued paths.
+    pub paths: Vec<Vec<u8>>,
+}
+
 /// Target entries split into writable leaves and Unmaterialized_Paths, plus the
 /// diff and submodule-filtered source removal candidates collected in one pass.
 #[derive(Debug, Default)]
-pub(super) struct Plan {
+#[doc(hidden)]
+pub struct Plan {
     pub(super) budget: TreeBudget,
     /// Leaves that can be written here, by path, excluding paths at or below a
     /// submodule in either `from` or `to`.
-    pub(super) wanted: BTreeMap<Vec<u8>, Entry>,
+    #[doc(hidden)]
+    pub wanted: BTreeMap<Vec<u8>, Entry>,
     /// Shallowest paths that can't, with their entries and reasons.
-    pub(super) unmat: BTreeMap<Vec<u8>, (Entry, Vec<u8>)>,
+    #[doc(hidden)]
+    pub unmat: BTreeMap<Vec<u8>, (Entry, Vec<u8>)>,
     /// Structural `(from, to)` diff entries under `EmptyDirs::Omit` semantics.
-    pub(super) diff: BTreeMap<Vec<u8>, TreeDiffEntry>,
+    #[doc(hidden)]
+    pub diff: BTreeMap<Vec<u8>, TreeDiffEntry>,
     /// Source leaf paths that are candidates for removal, already excluding
     /// paths at or below a submodule in either `from` or `to`.
     pub(super) removal_candidates: BTreeSet<Vec<u8>>,
 }
 
 /// Platform-specific name problem for a single Tree component.
-pub(super) fn name_problem_for_platform(
-    name: &[u8],
-    is_windows: bool,
-    is_macos: bool,
-) -> Option<Problem> {
+#[doc(hidden)]
+pub fn name_problem_for_platform(name: &[u8], is_windows: bool, is_macos: bool) -> Option<Problem> {
     if is_windows {
         windows_name_problem(name)
     } else if is_macos {
@@ -129,7 +153,8 @@ fn collect_from_entry_leaves(
 /// entry equal to the source's is skipped unless it is at, above, or below a
 /// prior Unmaterialized_Path that may now be materializable.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn plan_and_diff_trees(
+#[doc(hidden)]
+pub fn plan_and_diff_trees(
     cache: &mut TreeCache<'_>,
     from: Option<&Tree>,
     to: &Tree,

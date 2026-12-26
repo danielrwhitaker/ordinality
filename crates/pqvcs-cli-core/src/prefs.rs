@@ -28,8 +28,10 @@ use crate::display::escape;
 use crate::error::CliError;
 use crate::repo::{bad, flush_dir};
 
-mod agent;
-mod template;
+#[doc(hidden)]
+pub mod agent;
+#[doc(hidden)]
+pub mod template;
 use agent::merge_additive_deny;
 pub use agent::{
     normalize_scope_pattern, parse_agent_hours, parse_agent_pattern_list, validate_agent_name,
@@ -40,7 +42,8 @@ pub use template::ALL_LOG_PLACEHOLDER_NAMES;
 
 /// Largest preference file read (64 KiB). Files larger than this are refused
 /// unread to keep parsing bounded.
-pub(crate) const MAX_PREFS_LEN: u64 = 64 * 1024;
+#[doc(hidden)]
+pub const MAX_PREFS_LEN: u64 = 64 * 1024;
 
 /// Maximum command alias expansion depth before failing cleanly.
 pub const MAX_COMMAND_ALIAS_DEPTH: usize = 8;
@@ -315,7 +318,8 @@ impl PrefKey {
 
 /// Validates a command alias name: non-empty ASCII identifier that does not
 /// shadow any built-in `ord` subcommand.
-pub(crate) fn validate_command_alias_name(name: &str) -> Result<(), CliError> {
+#[doc(hidden)]
+pub fn validate_command_alias_name(name: &str) -> Result<(), CliError> {
     if !is_valid_alias_ident(name) {
         return Err(bad(
             &format!("alias.{name}"),
@@ -962,6 +966,3 @@ impl LogTemplate {
         &self.segments
     }
 }
-
-#[cfg(test)]
-mod tests;

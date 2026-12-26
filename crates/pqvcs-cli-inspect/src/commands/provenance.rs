@@ -72,38 +72,61 @@ pub struct ProvenanceArgs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct RevisionInfo {
-    op_position: usize,
-    change_id_prefix: String,
-    revision_prefix: String,
-    revision_id: String,
-    description: Vec<u8>,
+#[doc(hidden)]
+pub struct RevisionInfo {
+    #[doc(hidden)]
+    pub op_position: usize,
+    #[doc(hidden)]
+    pub change_id_prefix: String,
+    #[doc(hidden)]
+    pub revision_prefix: String,
+    #[doc(hidden)]
+    pub revision_id: String,
+    #[doc(hidden)]
+    pub description: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct HumanGroup {
-    key_id: KeyId,
-    is_you: bool,
-    revisions: Vec<RevisionInfo>,
-    changed_files: BTreeSet<Vec<u8>>,
+#[doc(hidden)]
+pub struct HumanGroup {
+    #[doc(hidden)]
+    pub key_id: KeyId,
+    #[doc(hidden)]
+    pub is_you: bool,
+    #[doc(hidden)]
+    pub revisions: Vec<RevisionInfo>,
+    #[doc(hidden)]
+    pub changed_files: BTreeSet<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct AgentGroup {
-    run_id: Vec<u8>,
-    key_id: KeyId,
-    workload: Option<Vec<u8>>,
-    revisions: Vec<RevisionInfo>,
-    changed_files: BTreeSet<Vec<u8>>,
+#[doc(hidden)]
+pub struct AgentGroup {
+    #[doc(hidden)]
+    pub run_id: Vec<u8>,
+    #[doc(hidden)]
+    pub key_id: KeyId,
+    #[doc(hidden)]
+    pub workload: Option<Vec<u8>>,
+    #[doc(hidden)]
+    pub revisions: Vec<RevisionInfo>,
+    #[doc(hidden)]
+    pub changed_files: BTreeSet<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ProvenanceReport {
-    revset: String,
-    verification: VerifySummary,
-    warnings: Vec<String>,
-    human_signers: Vec<HumanGroup>,
-    agent_runs: Vec<AgentGroup>,
+#[doc(hidden)]
+pub struct ProvenanceReport {
+    #[doc(hidden)]
+    pub revset: String,
+    #[doc(hidden)]
+    pub verification: VerifySummary,
+    #[doc(hidden)]
+    pub warnings: Vec<String>,
+    #[doc(hidden)]
+    pub human_signers: Vec<HumanGroup>,
+    #[doc(hidden)]
+    pub agent_runs: Vec<AgentGroup>,
 }
 
 impl ProvenanceReport {
@@ -320,7 +343,8 @@ fn lookup_workload(
 /// Escapes untrusted bytes for safe Markdown text: first applies
 /// [`escape`] to strip control characters and non-ASCII bytes, then escapes
 /// Markdown formatting metacharacters.
-pub(crate) fn escape_markdown(bytes: &[u8]) -> String {
+#[doc(hidden)]
+pub fn escape_markdown(bytes: &[u8]) -> String {
     let ascii = escape(bytes);
     let mut out = String::with_capacity(ascii.len());
     for ch in ascii.chars() {
@@ -349,11 +373,13 @@ fn file_word(count: usize) -> &'static str {
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-fn render_text(report: &ProvenanceReport) -> String {
+#[doc(hidden)]
+pub fn render_text(report: &ProvenanceReport) -> String {
     render_text_styled(report, Style::plain())
 }
 
-fn render_text_styled(report: &ProvenanceReport, style: Style) -> String {
+#[doc(hidden)]
+pub fn render_text_styled(report: &ProvenanceReport, style: Style) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -478,7 +504,8 @@ fn render_text_styled(report: &ProvenanceReport, style: Style) -> String {
     out
 }
 
-fn render_markdown(report: &ProvenanceReport) -> String {
+#[doc(hidden)]
+pub fn render_markdown(report: &ProvenanceReport) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -605,7 +632,8 @@ fn to_u64(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-fn write_report_json<S: JsonSink>(w: &mut JsonObject<'_, S>, report: &ProvenanceReport) {
+#[doc(hidden)]
+pub fn write_report_json<S: JsonSink>(w: &mut JsonObject<'_, S>, report: &ProvenanceReport) {
     w.field_str("revset", &escape_cow(report.revset.as_bytes()));
     w.field_object("verification", |obj| {
         obj.field_str("status", "verified");
@@ -674,123 +702,4 @@ fn write_report_json<S: JsonSink>(w: &mut JsonObject<'_, S>, report: &Provenance
             });
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pqvcs_kernel::log::ReadReport;
-
-    fn sample_report() -> ProvenanceReport {
-        let human_key = KeyId::from_slice(&[0x11; 48]).unwrap();
-        let agent_key = KeyId::from_slice(&[0x22; 48]).unwrap();
-        let mut human_files = BTreeSet::new();
-        human_files.insert(b"src/main.rs".to_vec());
-        let mut agent_files = BTreeSet::new();
-        agent_files.insert(b"docs/[evil](http://x)_*`a`.md".to_vec());
-        ProvenanceReport {
-            revset: "main..@".to_owned(),
-            verification: VerifySummary {
-                operations: 4,
-                signers: Vec::new(),
-                objects: 12,
-                object_counts: super::verify::ObjectKindCounts::default(),
-                not_decoded: 0,
-                report: ReadReport {
-                    unrecovered_tail_bytes: 0,
-                    unrecovered_tail_offset: 0,
-                },
-            },
-            warnings: Vec::new(),
-            human_signers: vec![HumanGroup {
-                key_id: human_key,
-                is_you: true,
-                revisions: vec![RevisionInfo {
-                    op_position: 1,
-                    change_id_prefix: "kmnopqrs".to_owned(),
-                    revision_prefix: "abcdef012345".to_owned(),
-                    revision_id: "sha384:abcdef012345".to_owned(),
-                    description: b"human edit\n<script>".to_vec(),
-                }],
-                changed_files: human_files,
-            }],
-            agent_runs: vec![AgentGroup {
-                run_id: vec![0xaa; 16],
-                key_id: agent_key,
-                workload: Some(b"local:bot_*[1]".to_vec()),
-                revisions: vec![RevisionInfo {
-                    op_position: 2,
-                    change_id_prefix: "tuvwxyzl".to_owned(),
-                    revision_prefix: "012345abcdef".to_owned(),
-                    revision_id: "sha384:012345abcdef".to_owned(),
-                    description: b"agent `edit`".to_vec(),
-                }],
-                changed_files: agent_files,
-            }],
-        }
-    }
-
-    #[test]
-    fn escape_markdown_escapes_control_bytes_and_markdown_metacharacters() {
-        assert_eq!(
-            escape_markdown(b"a_b*c`d[e](f)<g>|h\n\x1b"),
-            "a\\_b\\*c\\`d\\[e\\](f)\\<g\\>\\|h\\x0a\\x1b"
-        );
-    }
-
-    #[test]
-    fn render_text_markdown_and_json_include_all_sections_and_escaping() {
-        let report = sample_report();
-
-        let text = render_text(&report);
-        assert!(text.contains("Provenance for main..@ (2 revisions: 1 human, 1 agent)"));
-        assert!(
-            text.contains("Verification: verified offline (4 operations, 0 signers, 12 objects)")
-        );
-        assert!(text.contains(ADVISORY_NOTE));
-        assert!(text.contains("you 111111111111"));
-        assert!(text.contains("run aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
-        assert!(text.contains("human edit\\x0a<script>"));
-        assert!(text.contains("local:bot_*[1]"));
-
-        let md = render_markdown(&report);
-        assert!(md.contains("## Provenance Summary (main..@)"));
-        assert!(md.contains("### Human Signers"));
-        assert!(md.contains("### Agent Runs"));
-        assert!(md.contains(ADVISORY_NOTE));
-        assert!(md.contains("human edit\\x0a\\<script\\>"));
-        assert!(md.contains("docs/\\[evil\\](http://x)\\_\\*\\`a\\`.md"));
-        assert!(md.contains("local:bot\\_\\*\\[1\\]"));
-
-        let envelope = json::success_stream("provenance", 1024, |w| {
-            w.object(|obj| write_report_json(obj, &report));
-        });
-        assert!(envelope.starts_with(
-            "{\"schema\":\"ordinality.cli.v1\",\"command\":\"provenance\",\"ok\":true,\"data\":{"
-        ));
-        assert!(envelope.contains("\"status\":\"verified\""));
-        assert!(envelope.contains("\"human_revisions\":1"));
-        assert!(envelope.contains("\"agent_revisions\":1"));
-        assert!(envelope.contains("\"run_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""));
-    }
-
-    #[test]
-    fn render_text_styled_emits_ansi_when_colored_and_matches_plain_when_plain() {
-        let report = sample_report();
-        let plain = render_text_styled(&report, Style::plain());
-        assert_eq!(plain, render_text(&report));
-        assert!(!plain.contains('\x1b'));
-
-        let colored = render_text_styled(&report, Style::colored());
-        assert!(colored.contains("\x1b[1mProvenance for\x1b[0m"));
-        assert!(colored.contains("\x1b[1;36mmain..@\x1b[0m"));
-        assert!(colored.contains("\x1b[1;32mverified offline\x1b[0m"));
-        assert!(colored.contains("\x1b[32myou\x1b[0m"));
-        assert!(colored.contains("\x1b[1;35mkmnopqrs\x1b[0m"));
-        assert!(colored.contains("\x1b[35msrc/main.rs\x1b[0m"));
-        assert!(colored.contains("\x1b[36maaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x1b[0m"));
-
-        let md = render_markdown(&report);
-        assert!(!md.contains('\x1b'));
-    }
 }

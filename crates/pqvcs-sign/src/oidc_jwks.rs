@@ -31,7 +31,8 @@ pub(crate) fn issuer_jwks_cache_path(issuer: &str) -> Option<PathBuf> {
 /// pinned local cache, and online HTTPS OIDC discovery with automatic refresh
 /// on `kid` rotation.
 #[derive(Debug)]
-pub(crate) struct JwksResolver {
+#[doc(hidden)]
+pub struct JwksResolver {
     issuer: String,
     offline: bool,
     explicit_only: bool,

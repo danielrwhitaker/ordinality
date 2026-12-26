@@ -20,7 +20,7 @@ use crate::output::OutputMode;
 use crate::version::interim_key_note;
 
 /// The Actions secret `setup-ci` writes unless `--secret-name` says otherwise.
-pub const DEFAULT_SECRET_NAME: &str = "PQVCS_SIGNING_KEY";
+pub(crate) const DEFAULT_SECRET_NAME: &str = "PQVCS_SIGNING_KEY";
 
 /// Flags for `pqvcs-sign setup-ci`.
 #[derive(Debug, Args)]
@@ -99,7 +99,7 @@ pub fn setup_ci(args: &SetupCiArgs) -> Result<(), ToolError> {
 }
 
 /// Like [`setup_ci`], formatting output according to `mode`.
-pub fn setup_ci_with_mode(args: &SetupCiArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn setup_ci_with_mode(args: &SetupCiArgs, mode: OutputMode) -> Result<(), ToolError> {
     let name = args.secret_name.as_deref().unwrap_or(DEFAULT_SECRET_NAME);
     let profile = args.profile.map_or(Profile::Default, Profile::from);
 
@@ -192,7 +192,7 @@ pub fn keygen(args: &KeygenArgs) -> Result<(), ToolError> {
 }
 
 /// Like [`keygen`], formatting output according to `mode`.
-pub fn keygen_with_mode(args: &KeygenArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn keygen_with_mode(args: &KeygenArgs, mode: OutputMode) -> Result<(), ToolError> {
     let profile = args.profile.map_or(Profile::Default, Profile::from);
     let (pair, text) = generate(profile)?;
     let path = &args.out;

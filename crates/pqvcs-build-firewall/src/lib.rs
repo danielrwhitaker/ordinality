@@ -21,20 +21,28 @@
 
 pub mod capability;
 mod error;
-mod firewall;
-mod json;
-mod license;
-mod lockfile;
-mod metadata;
-mod policy;
-mod precomputed;
+#[doc(hidden)]
+pub mod firewall;
+#[doc(hidden)]
+pub mod json;
+#[doc(hidden)]
+pub mod license;
+#[doc(hidden)]
+pub mod lockfile;
+#[doc(hidden)]
+pub mod metadata;
+#[doc(hidden)]
+pub mod policy;
+#[doc(hidden)]
+pub mod precomputed;
 #[cfg(feature = "provenance")]
 pub mod provenance;
 mod qualification;
 pub mod regular_file;
 mod repro;
 mod scan_targets;
-mod toml_input;
+#[doc(hidden)]
+pub mod toml_input;
 
 pub use error::FirewallError;
 pub use firewall::{

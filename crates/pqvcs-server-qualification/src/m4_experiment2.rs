@@ -1190,6 +1190,3 @@ pub fn evaluate_pass_bar(measurement: PassBarMeasurement) -> PassBarOutcome {
         all_passed,
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -13,7 +13,9 @@ use crate::wc::tree::TreeCache;
 
 /// Pure-Rust, zero-panic amortized-O(1) entry-capped LRU map.
 #[derive(Clone)]
-pub(super) struct BoundedLruMap<V> {
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct BoundedLruMap<V> {
     pub(super) max_entries: usize,
     tick: u64,
     pub(super) entries: HashMap<ObjectId, (V, u64)>,
@@ -21,7 +23,8 @@ pub(super) struct BoundedLruMap<V> {
 }
 
 impl<V> BoundedLruMap<V> {
-    pub(super) fn new(max_entries: usize) -> Self {
+    #[doc(hidden)]
+    pub fn new(max_entries: usize) -> Self {
         Self {
             max_entries,
             tick: 0,
@@ -35,7 +38,8 @@ impl<V> BoundedLruMap<V> {
         self.tick
     }
 
-    pub(super) fn get(&mut self, id: &ObjectId) -> Option<&V> {
+    #[doc(hidden)]
+    pub fn get(&mut self, id: &ObjectId) -> Option<&V> {
         let tick = self.next_tick();
         if let Some((_, last_used)) = self.entries.get_mut(id) {
             *last_used = tick;
@@ -107,7 +111,9 @@ impl<V> BoundedLruMap<V> {
         }
     }
 
-    pub(super) fn len(&self) -> usize {
+    #[doc(hidden)]
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
         self.entries.len()
     }
 }

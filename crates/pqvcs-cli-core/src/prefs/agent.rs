@@ -183,7 +183,8 @@ pub fn validate_agent_pref_value(key: &PrefKey, value: &str) -> Result<(), CliEr
 
 /// Combines global and local additive deny-path values, normalizing and
 /// deduplicating patterns while preserving precedence order.
-pub(super) fn merge_additive_deny(key: &PrefKey, global: &str, local: &str) -> String {
+#[doc(hidden)]
+pub fn merge_additive_deny(key: &PrefKey, global: &str, local: &str) -> String {
     let key_str = key.as_key_string();
     let Ok(mut merged) = parse_agent_pattern_list(&key_str, global) else {
         return format!("{global},{local}");

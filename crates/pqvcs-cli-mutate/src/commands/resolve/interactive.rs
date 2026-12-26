@@ -45,7 +45,8 @@ fn write_out(output: &mut dyn Write, text: &str) -> Result<(), CliError> {
         })
 }
 
-pub(super) fn wizard_prompt(summary: &conflict::ConflictSummary) -> String {
+#[doc(hidden)]
+pub fn wizard_prompt(summary: &conflict::ConflictSummary) -> String {
     if summary.is_multi_sided() {
         let base_opt = match summary.bases.len() {
             0 => String::new(),
@@ -131,7 +132,8 @@ fn load_wizard_preview(ctx: &RunContext, path: &[u8]) -> Result<String, CliError
     Ok(style_preview(&plain, ctx.presentation().style()))
 }
 
-pub(super) fn resolve_interactive_in(
+#[doc(hidden)]
+pub fn resolve_interactive_in(
     ctx: &RunContext,
     force: bool,
     raw_paths: &[PathBuf],
@@ -670,12 +672,8 @@ pub(super) fn show_conflicts(
     write_stdout(ctx, &out)
 }
 
-pub(super) fn format_show_header(
-    path: &[u8],
-    kind_desc: &str,
-    hunk_desc: &str,
-    style: Style,
-) -> String {
+#[doc(hidden)]
+pub fn format_show_header(path: &[u8], kind_desc: &str, hunk_desc: &str, style: Style) -> String {
     let escaped_path = escape(path);
     let meta = format!("[{kind_desc}{hunk_desc}] ===");
     format!(
@@ -701,7 +699,8 @@ enum PreviewSection {
 /// When `style` is disabled, returns `plain` unchanged. When enabled, wraps
 /// only exact substrings of `plain` so `strip_ansi(colored) == plain` holds
 /// byte-for-byte.
-pub(super) fn style_preview(plain: &str, style: Style) -> String {
+#[doc(hidden)]
+pub fn style_preview(plain: &str, style: Style) -> String {
     if !style.is_enabled() {
         return plain.to_owned();
     }

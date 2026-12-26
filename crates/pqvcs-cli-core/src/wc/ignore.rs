@@ -17,18 +17,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-mod git_excludes;
-mod pattern;
+#[doc(hidden)]
+pub mod git_excludes;
+#[doc(hidden)]
+pub mod pattern;
 
-#[cfg(test)]
-use crate::wc::MAX_GIT_CONFIG_BYTES;
-#[cfg(all(test, windows))]
-use git_excludes::system_config_file;
 use git_excludes::user_excludes_file;
-#[cfg(all(test, unix))]
-use git_excludes::ExcludesSetting;
-#[cfg(test)]
-use git_excludes::{configured_excludes_file, default_excludes_file, strip_comment, unquote};
 use pattern::{file_patterns, FoldedBytes, Pattern, PatternKind, SegMatcher, SegsBuf};
 
 /// Which of Git's repository-wide exclude files a pattern came from.
@@ -524,6 +518,3 @@ fn exclude_file_list(root: &Path, excludes_file: Option<PathBuf>) -> Vec<(Exclud
     ));
     files
 }
-
-#[cfg(test)]
-mod tests;

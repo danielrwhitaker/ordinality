@@ -105,7 +105,7 @@ pub struct ParsedRfc3161Token {
 
 /// Verified RFC 3161 timestamp result.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedRfc3161Timestamp {
+pub(crate) struct VerifiedRfc3161Timestamp {
     /// Witnessed timestamp (`TSTInfo.genTime`), in seconds since Unix epoch.
     pub gen_time_secs: u64,
     /// Hash algorithm of the verified message imprint.
@@ -210,7 +210,7 @@ fn encode_der_tlv(tag: u8, value: &[u8]) -> Vec<u8> {
 
 /// Parses an RFC 3161 `TimeStampResp` or bare `TimeStampToken` (`ContentInfo`)
 /// and strictly validates its CMS `SignedData` and `TSTInfo` structure.
-pub fn parse_rfc3161_der(der: &[u8]) -> Result<ParsedRfc3161Token, String> {
+pub(crate) fn parse_rfc3161_der(der: &[u8]) -> Result<ParsedRfc3161Token, String> {
     let outer = expect_exact_tlv(der, 0x30)
         .map_err(|_| "RFC 3161 timestamp token is not a valid DER SEQUENCE".to_owned())?;
     let (first, after_first) = read_tlv(outer)?;
@@ -386,7 +386,8 @@ fn verify_signed_attrs_message_digest(
 }
 
 /// Parses an ASN.1 `GeneralizedTime` (`YYYYMMDDHHMMSS[.fff]Z`) into Unix epoch seconds.
-fn parse_generalized_time(bytes: &[u8]) -> Result<u64, String> {
+#[doc(hidden)]
+pub fn parse_generalized_time(bytes: &[u8]) -> Result<u64, String> {
     let s =
         std::str::from_utf8(bytes).map_err(|_| "TSTInfo genTime is not valid UTF-8".to_owned())?;
     let Some(core) = s.strip_suffix('Z') else {
@@ -545,7 +546,7 @@ pub fn validate_rfc3161_der(der: &[u8]) -> Result<ParsedRfc3161Token, String> {
 /// Verifies an RFC 3161 timestamp token's CMS signature against one or more
 /// trusted TSA certificates (PEM or DER) and checks that `TSTInfo.messageImprint`
 /// matches the digest of `expected_timestamped_data`.
-pub fn verify_rfc3161_timestamp(
+pub(crate) fn verify_rfc3161_timestamp(
     der: &[u8],
     expected_timestamped_data: &[u8],
     tsa_cert_bytes: &[u8],
@@ -624,28 +625,4 @@ pub fn verify_rfc3161_timestamp(
         "RFC 3161 timestamp signature verification failed against trusted TSA certificate"
             .to_owned(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generalized_time_parses_epoch_and_known_date() {
-        assert_eq!(parse_generalized_time(b"19700101000000Z").unwrap(), 0);
-        assert_eq!(
-            parse_generalized_time(b"20260101000000Z").unwrap(),
-            1_767_225_600
-        );
-        assert_eq!(
-            parse_generalized_time(b"20260101000000.500Z").unwrap(),
-            1_767_225_600
-        );
-        assert!(parse_generalized_time(b"20260101000000").is_err());
-    }
-
-    #[test]
-    fn minimal_garbage_sequence_is_rejected() {
-        assert!(validate_rfc3161_der(&[0x30, 0x02, 0x05, 0x00]).is_err());
-    }
 }

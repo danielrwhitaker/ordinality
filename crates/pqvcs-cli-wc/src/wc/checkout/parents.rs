@@ -23,14 +23,16 @@ use super::{
 impl<'a> Ctx<'a> {
     /// Invalidates cached ancestor directory entries at and below `rel`,
     /// evicting folded aliases on name-folding volumes.
-    pub(super) fn invalidate_dir_cache(&mut self, rel: &[u8]) {
+    #[doc(hidden)]
+    pub fn invalidate_dir_cache(&mut self, rel: &[u8]) {
         note_dir_cache_invalidation();
         self.dir_cache.invalidate(rel, self.folding);
     }
 
     /// Checks whether `rel` (`b""` for the working-copy root) is currently a
     /// real directory on disk, reusing `dir_cache`.
-    pub(super) fn is_real_dir_cached(&mut self, rel: &[u8]) -> Result<bool, CliError> {
+    #[doc(hidden)]
+    pub fn is_real_dir_cached(&mut self, rel: &[u8]) -> Result<bool, CliError> {
         if rel.is_empty() {
             return Ok(true);
         }
@@ -93,7 +95,8 @@ impl<'a> Ctx<'a> {
     /// Removes an empty wrong-case or normalization-alias ancestor directory so
     /// the target spelling can be created in its place. Never touches a
     /// non-empty directory; returns `false` if removal fails.
-    pub(super) fn clear_alias_dir(&mut self, path: &[u8]) -> Result<bool, CliError> {
+    #[doc(hidden)]
+    pub fn clear_alias_dir(&mut self, path: &[u8]) -> Result<bool, CliError> {
         let Some(abs) = abs_path(self.root(), path) else {
             return Ok(false);
         };
@@ -132,7 +135,8 @@ impl<'a> Ctx<'a> {
     /// a missing one is created with `mkdirat`/`create_dir`; anything else is
     /// removed first, as a link and never through it. `Err(reason)` when it
     /// can't.
-    pub(super) fn make_parents(&mut self, path: &[u8]) -> Result<Result<(), Vec<u8>>, CliError> {
+    #[doc(hidden)]
+    pub fn make_parents(&mut self, path: &[u8]) -> Result<Result<(), Vec<u8>>, CliError> {
         #[cfg(unix)]
         {
             let (parent, _) = split_last(path);

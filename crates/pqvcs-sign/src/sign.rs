@@ -125,22 +125,33 @@ pub struct SignArgs {
 }
 
 /// One input and where its Signature_File goes.
-pub(crate) struct Plan<'a> {
-    pub(crate) input: &'a Path,
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct Plan<'a> {
+    #[doc(hidden)]
+    pub input: &'a Path,
     /// The artifact name to sign.
-    pub(crate) name: Vec<u8>,
+    #[doc(hidden)]
+    pub name: Vec<u8>,
     /// The output directory.
-    pub(crate) dir: PathBuf,
+    #[doc(hidden)]
+    pub dir: PathBuf,
     /// `<dir>/<file name>.pqsig`.
-    pub(crate) out: PathBuf,
+    #[doc(hidden)]
+    pub out: PathBuf,
 }
 
 /// A planned signing item together with its canonical output directory for
 /// deduplicated directory synchronization in multi-file batches.
-pub(crate) struct BatchPlan<'a> {
-    pub(crate) plan: Plan<'a>,
-    pub(crate) canonical_dir: PathBuf,
-    pub(crate) size: u64,
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct BatchPlan<'a> {
+    #[doc(hidden)]
+    pub plan: Plan<'a>,
+    #[doc(hidden)]
+    pub canonical_dir: PathBuf,
+    #[doc(hidden)]
+    pub size: u64,
 }
 
 /// A signed and verified temporary `.pqsig` file ready to be linked or renamed
@@ -377,7 +388,9 @@ fn sign_with_backend(
     Ok(())
 }
 
-struct SignedJsonEntry<'a> {
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct SignedJsonEntry<'a> {
     input: &'a Path,
     out: &'a Path,
     digest: String,
@@ -434,7 +447,8 @@ fn report_batch_failure(
 /// Parallel staging followed by sequential ordered publication and deduplicated
 /// directory synchronization on the main thread.
 #[allow(clippy::too_many_arguments)]
-fn sign_batch<'a>(
+#[doc(hidden)]
+pub fn sign_batch<'a>(
     plans: &'a [BatchPlan<'a>],
     key: &dyn SignerBackend,
     args: &SignArgs,
@@ -816,7 +830,12 @@ fn place_staged(p: &Plan<'_>, force: bool, tmp: &Path) -> Result<(), ToolError> 
 }
 
 /// Signs one input; returns its rendered Artifact_Digest.
-fn sign_one(p: &Plan<'_>, key: &dyn SignerBackend, args: &SignArgs) -> Result<String, ToolError> {
+#[doc(hidden)]
+pub fn sign_one(
+    p: &Plan<'_>,
+    key: &dyn SignerBackend,
+    args: &SignArgs,
+) -> Result<String, ToolError> {
     let mut input_file = open_regular_file(p.input)?;
     let (digest, length) =
         ArtifactDigest::of_reader(args.hash.into(), &mut BufReader::new(&mut input_file))
@@ -844,7 +863,8 @@ fn sign_one(p: &Plan<'_>, key: &dyn SignerBackend, args: &SignArgs) -> Result<St
 
 /// Writes `bytes` to `file`, the new temporary file `tmp`, verifies them,
 /// and moves them to `p.out`.
-fn write_and_place(
+#[doc(hidden)]
+pub fn write_and_place(
     p: &Plan<'_>,
     key: &dyn SignerBackend,
     args: &SignArgs,
@@ -887,27 +907,51 @@ fn write_and_place(
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(not(debug_assertions))]
 fn sync_dir_for_publish(dir: &Path) -> io::Result<()> {
     sync_dir(dir)
 }
 
-#[cfg(test)]
+#[cfg(debug_assertions)]
 fn sync_dir_for_publish(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    if let Some(fault) = backend_tests::take_dir_sync_fault(dir) {
+    if let Some(fault) = take_dir_sync_fault(dir) {
         return match fault {
-            backend_tests::DirSyncFault::Open => Err(io::Error::new(
+            DirSyncFault::Open => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "injected directory open failure",
             )),
-            backend_tests::DirSyncFault::Flush => {
-                Err(io::Error::other("injected directory flush failure"))
-            }
+            DirSyncFault::Flush => Err(io::Error::other("injected directory flush failure")),
         };
     }
     sync_dir(dir)
 }
 
-#[cfg(test)]
-mod backend_tests;
+#[cfg(all(debug_assertions, unix))]
+#[derive(Debug, Clone, Copy)]
+#[doc(hidden)]
+pub enum DirSyncFault {
+    Open,
+    Flush,
+}
+
+#[cfg(all(debug_assertions, unix))]
+std::thread_local! {
+    static DIR_SYNC_FAULTS: std::cell::RefCell<std::collections::VecDeque<(PathBuf, DirSyncFault)>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+#[cfg(all(debug_assertions, unix))]
+#[doc(hidden)]
+pub fn fail_next_dir_sync(dir: impl Into<PathBuf>, fault: DirSyncFault) {
+    DIR_SYNC_FAULTS.with(|faults| faults.borrow_mut().push_back((dir.into(), fault)));
+}
+
+#[cfg(all(debug_assertions, unix))]
+fn take_dir_sync_fault(dir: &Path) -> Option<DirSyncFault> {
+    DIR_SYNC_FAULTS.with(|faults| {
+        let mut faults = faults.borrow_mut();
+        let index = faults.iter().position(|(target, _)| target == dir)?;
+        faults.remove(index).map(|(_, fault)| fault)
+    })
+}

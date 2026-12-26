@@ -240,7 +240,7 @@ fn scan_linked_workspace_roots(repo: &Repo, idx: &OpIndex, items: &mut Vec<Orpha
 /// Detects cross-OS foreign path formats (M9b R12/R13):
 /// - On Windows (`is_windows == true`): WSL paths like `/mnt/c/...`
 /// - On Unix/Linux (`is_windows == false`): Windows drive paths like `C:\...` or `C:/...`
-fn detect_foreign_path(path: &str, is_windows: bool) -> Option<&'static str> {
+pub fn detect_foreign_path(path: &str, is_windows: bool) -> Option<&'static str> {
     if is_windows {
         let rest = path.strip_prefix("/mnt/")?;
         let mut chars = rest.chars();
@@ -262,39 +262,5 @@ fn detect_foreign_path(path: &str, is_windows: bool) -> Option<&'static str> {
             return Some("Windows drive path on Unix");
         }
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_foreign_wsl_and_windows_paths() {
-        assert!(detect_foreign_path("/mnt/c/Users/dev/repo", true).is_some());
-        assert!(detect_foreign_path("/mnt/d", true).is_some());
-        assert!(detect_foreign_path("C:\\Users\\dev\\repo", true).is_none());
-        assert!(detect_foreign_path("/mnt/c/Users/dev/repo", false).is_none());
-
-        assert!(detect_foreign_path("C:\\Users\\dev\\repo", false).is_some());
-        assert!(detect_foreign_path("D:/work/repo", false).is_some());
-        assert!(detect_foreign_path("/home/dev/repo", false).is_none());
-    }
-
-    #[test]
-    fn recovery_guidance_formats_commands_and_manual_steps_distinctly() {
-        let cmd = RecoveryGuidance::command("ord workspace forget secondary");
-        assert_eq!(
-            cmd.command.as_deref(),
-            Some("ord workspace forget secondary")
-        );
-        assert_eq!(cmd.next_line(), "run 'ord workspace forget secondary'");
-
-        let manual = RecoveryGuidance::manual("wait for the active ord process to finish");
-        assert_eq!(manual.command, None);
-        assert_eq!(
-            manual.next_line(),
-            "wait for the active ord process to finish"
-        );
     }
 }

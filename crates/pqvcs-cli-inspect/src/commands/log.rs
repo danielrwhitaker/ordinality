@@ -39,8 +39,6 @@ use pqvcs_kernel::KernelError;
 use pqvcs_keystore::{device_entry_name, KeyStore, KeyStoreError};
 
 use super::diff::PatchRenderMode;
-#[cfg(test)]
-use super::log_graph::GraphStyle;
 use super::log_graph::{self, GraphNode, RenderOptions};
 use super::tree_path::{self, TreeEntry};
 use super::RunContext;
@@ -59,7 +57,8 @@ use crate::trust::TrustStore;
 use crate::wc::state::Entry;
 use crate::wc::tree::{EmptyDirs, TreeCache};
 
-mod format;
+#[doc(hidden)]
+pub mod format;
 mod template;
 mod topo;
 
@@ -298,36 +297,40 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
     print_paged(&text, ctx)
 }
 
-struct RevisionQuery<'a> {
-    limit: usize,
-    revision: Option<&'a str>,
-    revset_aliases: Option<&'a BTreeMap<String, String>>,
-    all: bool,
-    no_graph: bool,
-    format: LogFormat,
-    render_options: RenderOptions,
-    grep: Option<&'a str>,
-    diff_filter: Option<&'a DiffFilter>,
-    author: Option<&'a str>,
-    template: Option<&'a LogTemplate>,
-    since_ms: Option<u64>,
-    until_ms: Option<u64>,
-    stat: bool,
-    name_status: bool,
-    patch: bool,
-    patch_mode: PatchRenderMode,
-    reverse: bool,
-    json: bool,
-    paths: &'a [Vec<Vec<u8>>],
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct RevisionQuery<'a> {
+    pub limit: usize,
+    pub revision: Option<&'a str>,
+    pub revset_aliases: Option<&'a BTreeMap<String, String>>,
+    pub all: bool,
+    pub no_graph: bool,
+    pub format: LogFormat,
+    pub render_options: RenderOptions,
+    pub grep: Option<&'a str>,
+    pub diff_filter: Option<&'a DiffFilter>,
+    pub author: Option<&'a str>,
+    pub template: Option<&'a LogTemplate>,
+    pub since_ms: Option<u64>,
+    pub until_ms: Option<u64>,
+    pub stat: bool,
+    pub name_status: bool,
+    pub patch: bool,
+    pub patch_mode: PatchRenderMode,
+    pub reverse: bool,
+    pub json: bool,
+    pub paths: &'a [Vec<Vec<u8>>],
 }
 
-pub(super) struct OpsQuery<'a> {
-    pub(super) limit: usize,
-    pub(super) op_type: Option<&'a str>,
-    pub(super) author: Option<&'a str>,
-    pub(super) since_ms: Option<u64>,
-    pub(super) until_ms: Option<u64>,
-    pub(super) reverse: bool,
+#[doc(hidden)]
+#[allow(missing_debug_implementations)]
+pub struct OpsQuery<'a> {
+    pub limit: usize,
+    pub op_type: Option<&'a str>,
+    pub author: Option<&'a str>,
+    pub since_ms: Option<u64>,
+    pub until_ms: Option<u64>,
+    pub reverse: bool,
 }
 
 mod op_names;
@@ -344,12 +347,12 @@ pub(crate) struct RowDecorations<'a> {
 
 /// The first `n` characters of `s`, all of it when it is shorter. `s` is
 /// ASCII (hex or Change_ID letters).
-pub(crate) fn prefix(s: &str, n: usize) -> &str {
+pub fn prefix(s: &str, n: usize) -> &str {
     s.get(..n).unwrap_or(s)
 }
 
 /// `bytes` as lowercase hex, cut to `n` digits.
-pub(crate) fn hex_prefix(bytes: &[u8], n: usize) -> String {
+pub fn hex_prefix(bytes: &[u8], n: usize) -> String {
     prefix(&hex::encode(bytes), n).to_owned()
 }
 
@@ -406,7 +409,8 @@ struct OperationDetails {
 
 /// A repository opened for listing: the replayed Operation_Log, plus lazily
 /// loaded per-operation details (Delegation and outputs) fetched on demand.
-pub(crate) struct Listing<'a, S: ObjectStore = FsStore> {
+#[allow(missing_debug_implementations)]
+pub struct Listing<'a, S: ObjectStore = FsStore> {
     repo: &'a Repo,
     store: &'a S,
     pub(crate) idx: &'a OpIndex,
@@ -439,7 +443,7 @@ pub(crate) struct Listing<'a, S: ObjectStore = FsStore> {
 impl<'a> Listing<'a, FsStore> {
     /// Reads each Operation's time and Delegation from the index's replay;
     /// `find_you` supplies the Device_Key's Key_ID. Uses plain UTC presentation.
-    pub(crate) fn open(
+    pub fn open(
         repo: &'a Repo,
         idx: &'a OpIndex,
         find_you: impl FnOnce(&Repo) -> Option<KeyId>,
@@ -461,7 +465,7 @@ impl<'a> Listing<'a, FsStore> {
 
 impl<'a, S: ObjectStore> Listing<'a, S> {
     /// Opens a listing backed by `store` without eagerly reading Git objects.
-    pub(crate) fn open_with_store(
+    pub fn open_with_store(
         repo: &'a Repo,
         store: &'a S,
         idx: &'a OpIndex,
@@ -675,7 +679,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
     /// Revisions matching `query` in deterministic topological DAG order,
     /// rendered with an ASCII DAG graph by default or flat lines with
     /// `--no-graph`.
-    fn revisions(&mut self, query: &RevisionQuery<'_>) -> Result<String, CliError> {
+    pub fn revisions(&mut self, query: &RevisionQuery<'_>) -> Result<String, CliError> {
         let view = self.view()?;
         if query.revision.is_none() && query.limit < usize::MAX {
             if query.limit == 0 {
@@ -1224,7 +1228,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
 
     /// Matching Operations, newest first (or oldest first with `--reverse`),
     /// at most `query.limit`.
-    pub(super) fn operations(&mut self, query: &OpsQuery<'_>) -> Result<String, CliError> {
+    pub fn operations(&mut self, query: &OpsQuery<'_>) -> Result<String, CliError> {
         let want_op_type = query.op_type.map(normalize_op_type);
         let author_needle = query.author.map(str::to_lowercase);
         let mut tree_cache = TreeCache::new(self.repo.store());
@@ -1322,11 +1326,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
     /// `<Change_ID prefix> <Revision prefix> <time> <signer>[ [tag]]  <description>`
     /// for a Revision.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn revision_row(
-        &mut self,
-        id: &ObjectId,
-        change: &Change,
-    ) -> Result<String, CliError> {
+    pub fn revision_row(&mut self, id: &ObjectId, change: &Change) -> Result<String, CliError> {
         self.revision_row_with_prefixes(
             id,
             change,
@@ -1511,7 +1511,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
     }
 
     /// The Change stored at `id`.
-    pub(crate) fn change(&self, id: &ObjectId) -> Result<Change, CliError> {
+    pub fn change(&self, id: &ObjectId) -> Result<Change, CliError> {
         let bytes = self.store.get(id)?;
         Ok(Change::decode(&bytes).map_err(KernelError::from)?)
     }
@@ -1781,14 +1781,9 @@ fn revision_file_details(
 
 /// A time in milliseconds since the Unix epoch as `YYYY-MM-DDTHH:MM:SSZ`
 /// (UTC), or `ms:<n>` when it is past the year 9999.
-pub(crate) fn format_time(ms: u64) -> String {
+pub fn format_time(ms: u64) -> String {
     format_utc_time(ms)
 }
 
 mod json_output;
 use json_output::{compute_stat_counts, StatCounts};
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod git_tests;

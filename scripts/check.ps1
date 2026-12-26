@@ -602,6 +602,7 @@ try {
         CliMldsaCfg = "static"
         FileSizeRatchet = "static"
         VisibilityRatchet = "static"
+        WorkspaceManifests = "static"
         BuildFirewall = "static"
         ClippyDefault = "static"
         ClippyFaultHostedClient = "static"
@@ -630,7 +631,7 @@ try {
     $isCiMode = $CiBuild -or $CiStatic -or $CiDoctests -or $CiPrCore -or $CiLane -ne "" -or $CiShard -ne 0
     function Test-StepEnabled([string]$name) {
         if ($Worker) {
-            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
+            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "WorkspaceManifests", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
         }
         if (-not $isCiMode) {
             if ($Quick -and ($name -eq "WireTables" -or $name -eq "ConformanceStatic" -or $name -eq "ConformanceBinary" -or $name -eq "M8Lab" -or $name -eq "SnapshotTests" -or $name -eq "SnapshotDrift" -or $name -eq "ArtifactSchemas" -or $name -eq "CheckFmtTests")) {
@@ -1925,6 +1926,10 @@ try {
                 $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix })
                 $workerExecSpecs.Add(@{ Weight = 9; Prefix = $prefix; Exe = $pythonCommand; Args = @("scripts/check-visibility-ratchet.py") })
 
+                $prefix = Join-Path $staticTmpDir "workspace_manifests"
+                $workerOrderedSteps.Add(@{ Name = "workspace manifest guard"; Prefix = $prefix })
+                $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = @("scripts/check-workspace-manifests.py") })
+
                 if (-not $workerScoped -or $wildcardArgs.Count -gt 0) {
                     $prefix = Join-Path $staticTmpDir "wildcard_reexports"
                     $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix })
@@ -2062,10 +2067,11 @@ try {
     $runCliMldsaCfg = Test-StepEnabled "CliMldsaCfg"
     $runFileSizeRatchet = Test-StepEnabled "FileSizeRatchet"
     $runVisibilityRatchet = Test-StepEnabled "VisibilityRatchet"
+    $runWorkspaceManifests = Test-StepEnabled "WorkspaceManifests"
     $runBuildFirewall = Test-StepEnabled "BuildFirewall"
     $runCargoDeny = Test-StepEnabled "CargoDeny"
     $needsLocalSharedMetadata = $runFormat -or $runBuildFirewall -or $runCargoDeny
-    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runBuildFirewall -or $runCargoDeny
+    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests -or $runBuildFirewall -or $runCargoDeny
 
     $localWorkspaceRoot = (Get-Location).Path
     $localPreClippyOrderedSteps = [System.Collections.Generic.List[object]]::new()
@@ -2146,7 +2152,7 @@ try {
         }
 
         $localPreClippyPython = $null
-        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet) {
+        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runWorkspaceManifests) {
             $localPreClippyPython = Resolve-PythonCommand "the static Python guard and formatting checks"
         }
 
@@ -2191,6 +2197,11 @@ try {
             $prefix = Join-Path $localPreClippyTmpDir "visibility_ratchet"
             $localPreClippyOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix })
             $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 9; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-visibility-ratchet.py") })
+        }
+        if ($runWorkspaceManifests) {
+            $prefix = Join-Path $localPreClippyTmpDir "workspace_manifests"
+            $localPreClippyOrderedSteps.Add(@{ Name = "workspace manifest guard"; Prefix = $prefix })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-workspace-manifests.py") })
         }
         if ($runBuildFirewall) {
             $prefix = Join-Path $localPreClippyTmpDir "firewall"
@@ -2237,9 +2248,7 @@ try {
                                 }
                             }
                         } *> $logPath
-                        if ($null -ne $LASTEXITCODE) {
-                            $rc = [int]$LASTEXITCODE
-                        }
+                        if ($null -ne $LASTEXITCODE) { $rc = [int]$LASTEXITCODE }
                     } catch {
                         $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
                         $rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
@@ -2252,16 +2261,11 @@ try {
                     $ErrorActionPreference = "Continue"
                     $PSNativeCommandUseErrorActionPreference = $false
                     Set-Location -LiteralPath $workRoot
-
-                    $logPath = "$prefix.log"
-                    $rcPath = "$prefix.rc"
-                    $rc = 0
+                    $logPath = "$prefix.log"; $rcPath = "$prefix.rc"; $rc = 0
                     try {
                         $global:LASTEXITCODE = 0
                         & $exe @cmdArgs *> $logPath
-                        if ($null -ne $LASTEXITCODE) {
-                            $rc = [int]$LASTEXITCODE
-                        }
+                        if ($null -ne $LASTEXITCODE) { $rc = [int]$LASTEXITCODE }
                     } catch {
                         $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
                         $rc = if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { [int]$LASTEXITCODE } else { 1 }
@@ -2322,22 +2326,12 @@ try {
         $localPreClippyBgExit = 0
         foreach ($stepItem in $localPreClippyOrderedSteps) {
             $stepExit = Write-BgStepResult $stepItem.Name $stepItem.Prefix
-            if ($stepExit -ne 0) {
-                $localPreClippyBgExit = $stepExit
-            }
+            if ($stepExit -ne 0) { $localPreClippyBgExit = $stepExit }
         }
-        if ($localClippyExit -ne 0) {
-            exit $localClippyExit
-        }
-        if ($localPreClippyBgExit -ne 0) {
-            exit $localPreClippyBgExit
-        }
-        if ($localPreClippyPoolFailed) {
-            exit 1
-        }
-    } elseif ($localClippyExit -ne 0) {
-        exit $localClippyExit
-    }
+        if ($localClippyExit -ne 0) { exit $localClippyExit }
+        if ($localPreClippyBgExit -ne 0) { exit $localPreClippyBgExit }
+        if ($localPreClippyPoolFailed) { exit 1 }
+    } elseif ($localClippyExit -ne 0) { exit $localClippyExit }
 
     function Invoke-BinaryConformanceSuites {
         $pythonCommand = Resolve-PythonCommand "the binary-dependent M8 conformance tests"

@@ -1175,6 +1175,3 @@ pub fn map_status_lane_error(error: &DomainError) -> LandingRoutingError {
         LandingRoutingError::StatusLane("domain")
     }
 }
-
-#[cfg(test)]
-mod tests;

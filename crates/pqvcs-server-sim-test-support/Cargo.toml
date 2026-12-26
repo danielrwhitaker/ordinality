@@ -9,6 +9,7 @@ license.workspace = true
 [lib]
 test = false
 doctest = false
+bench = false
 
 [dependencies]
 aws-lc-rs.workspace = true
