@@ -409,7 +409,7 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 self.assertEqual((out["rust"], out["linux_rust"], out["windows_rust"], out["macos_rust"], out["actions"], out["action_pins"], out["sign_action"]), ("false", "false", "false", "false", "true", exp_pins, "false"))
 
         for path in (
-            "scripts/automation/test_githooks.py",
+            "scripts/automation/test_githooks_pre_commit.py",
             ".githooks/pre-commit",
             ".githooks/pre-push",
             "scripts/ci-scope.sh",
@@ -419,6 +419,14 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 self.assertEqual(out["action_pins"], "false")
                 self.assertEqual(out["automation"], "true")
                 self.assertEqual(out["m8_lab"], "false")
+
+        automation_md = self.run_classify_stdin(
+            "scripts/automation/README.md\n", mode="check", include_metadata=True
+        )
+        self.assertEqual(automation_md["automation"], "false")
+        self.assertEqual(automation_md["docs_static"], "true")
+        self.assertEqual(automation_md["tier"], "docs")
+        self.assertEqual(automation_md["rust"], "false")
 
         for path, expected_check_rust, expected_static_scripts, expected_cache_pruning in (
             ("scripts/prune-gha-target-caches.py", "false", "false", "true"),
@@ -496,7 +504,7 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         self.assertEqual(workflow_only["m8_lab"], "false")
 
         automation_only = self.run_classify_stdin(
-            "scripts/automation/test_githooks.py\n", mode="check"
+            "scripts/automation/test_githooks_pre_commit.py\n", mode="check"
         )
         self.assertEqual(automation_only["rust"], "false")
         self.assertEqual(automation_only["linux_rust"], "false")

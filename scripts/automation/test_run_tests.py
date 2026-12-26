@@ -12,11 +12,10 @@ from pathlib import Path
 AUTOMATION_DIR = Path(__file__).resolve().parent
 
 try:
-    from scripts.automation import githooks_test_support, run_tests, test_githooks
+    from scripts.automation import githooks_test_support, run_tests
 except ModuleNotFoundError:
     import githooks_test_support
     import run_tests
-    import test_githooks
 
 
 class WeightedLptBatchingTest(unittest.TestCase):
@@ -37,10 +36,12 @@ class WeightedLptBatchingTest(unittest.TestCase):
             "test_ci_scope.CiScopeTest.test_b",
             "test_ci_scope.CiScopeTest.test_c",
             "test_ci_scope.CiScopeTest.test_d",
-            "test_githooks.GitHooksTest.test_a",
-            "test_githooks.GitHooksTest.test_b",
-            "test_githooks.GitHooksTest.test_c",
-            "test_githooks.GitHooksTest.test_d",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_a",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_b",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_c",
+            "test_githooks_pre_commit.PreCommitHooksTest.test_d",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_a",
+            "test_githooks_worker.CheckShWorkerHooksTest.test_b",
             "test_naming_guard.NamingTest.test_a",
             "test_naming_guard.NamingTest.test_b",
             "test_naming_guard.NamingTest.test_c",
@@ -79,7 +80,8 @@ class WeightedLptBatchingTest(unittest.TestCase):
         heavy_modules = {
             "test_ci_runner",
             "test_ci_scope",
-            "test_githooks",
+            "test_githooks_pre_commit",
+            "test_githooks_worker",
             "test_naming_guard",
             "test_check_static_workers",
             "test_cargo_env_windows_linker",
@@ -105,7 +107,7 @@ class WeightedLptBatchingTest(unittest.TestCase):
 
     def test_githooks_uses_balanced_chunks_instead_of_two_test_microbatches(self) -> None:
         githooks_ids = [
-            f"test_githooks.GitHooksTest.test_case_{idx:02d}" for idx in range(44)
+            f"test_githooks_pre_commit.PreCommitHooksTest.test_case_{idx:02d}" for idx in range(44)
         ]
         batches = run_tests._build_batches(githooks_ids, workers=4)
 
@@ -165,20 +167,20 @@ class WeightedLptBatchingTest(unittest.TestCase):
 )
 class GitHooksTemplateCacheTest(unittest.TestCase):
     def test_template_cache_reused_across_setupclass_and_remains_unmodified(self) -> None:
-        test_githooks.GitHooksTest.setUpClass()
-        first_rename = test_githooks.GitHooksTest._template_rename_repo
-        first_hook = test_githooks.GitHooksTest._template_hook_repo
+        githooks_test_support.GitHooksTestBase.setUpClass()
+        first_rename = githooks_test_support.GitHooksTestBase._template_rename_repo
+        first_hook = githooks_test_support.GitHooksTestBase._template_hook_repo
         self.assertTrue(first_rename.is_dir())
         self.assertTrue(first_hook.is_dir())
 
         # Second setUpClass in the same worker process reuses the exact same template dirs.
-        test_githooks.GitHooksTest.tearDownClass()
-        test_githooks.GitHooksTest.setUpClass()
-        self.assertEqual(test_githooks.GitHooksTest._template_rename_repo, first_rename)
-        self.assertEqual(test_githooks.GitHooksTest._template_hook_repo, first_hook)
+        githooks_test_support.GitHooksTestBase.tearDownClass()
+        githooks_test_support.GitHooksTestBase.setUpClass()
+        self.assertEqual(githooks_test_support.GitHooksTestBase._template_rename_repo, first_rename)
+        self.assertEqual(githooks_test_support.GitHooksTestBase._template_hook_repo, first_hook)
 
         # Copying into a per-test directory and mutating it never touches the template repos.
-        case = test_githooks.GitHooksTest("test_pre_commit_classifies_the_source_path_of_a_staged_rename")
+        case = githooks_test_support.GitHooksTestBase("setUp")
         case.setUp()
         try:
             case.init_rename_repo()
@@ -191,18 +193,18 @@ class GitHooksTemplateCacheTest(unittest.TestCase):
             case.doCleanups()
 
     def test_cleanup_template_cache_tolerates_missing_directory(self) -> None:
-        fixture = test_githooks._get_template_fixture()
+        fixture = githooks_test_support.get_default_template_fixture()
         tmp_dir = Path(fixture[0].name)
         self.assertTrue(tmp_dir.exists())
 
         # Simulate directory already removed before atexit cleanup runs.
         shutil.rmtree(tmp_dir)
         self.assertFalse(tmp_dir.exists())
-        test_githooks._cleanup_template_cache()
+        githooks_test_support.cleanup_template_cache()
         self.assertIsNone(githooks_test_support._TEMPLATE_CACHE)
 
         # Subsequent call re-initializes cleanly.
-        rebuilt = test_githooks._get_template_fixture()
+        rebuilt = githooks_test_support.get_default_template_fixture()
         self.assertTrue(rebuilt[1].exists())
         self.assertTrue(rebuilt[3].exists())
 

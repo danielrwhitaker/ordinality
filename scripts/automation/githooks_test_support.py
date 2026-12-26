@@ -1,12 +1,14 @@
-"""Shared filesystem, git, and hook-template helpers for test_githooks.py."""
+"""Shared filesystem, git, and hook-template helpers for test_githooks_*.py."""
 
 from __future__ import annotations
 
 import atexit
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import unittest
 from pathlib import Path
 
 try:
@@ -23,6 +25,15 @@ except ModuleNotFoundError:
     )
 
 ROOT = Path(__file__).resolve().parents[2]
+ZERO_OID = "0" * 40
+PINNED_SHA = "a" * 40
+NOREPLY_EMAIL = "12345+hook-test@users.noreply.github.com"
+BAD_EMAIL = "hook-test@example.invalid"
+BAD_LINUX_HOME = "/" + "home" + "/" + "jdoe/work"
+LEGACY_WORD = "s" + "or"
+LEGACY_DOT = "." + LEGACY_WORD
+LEGACY_BRAND = "successor-" + "ordinal"
+
 _TEMPLATE_CACHE: tuple[tempfile.TemporaryDirectory[str], Path, str, Path, str] | None = None
 _TEMPLATE_CACHE_PID: int | None = None
 _CLEANUP_REGISTERED_PID: int | None = None
@@ -205,3 +216,213 @@ def assert_shared_deps_metadata(test_case, log_text: str, expected_prefix: str) 
     test_case.assertEqual(fw_meta, deny_meta, f"firewall and deny must share metadata path: {lines}")
     test_case.assertIn(expected_prefix, Path(fw_meta).name)
     test_case.assertFalse(Path(fw_meta).exists(), f"temporary metadata file was not cleaned up: {fw_meta}")
+
+
+def get_default_template_fixture():
+    return get_template_fixture(NOREPLY_EMAIL, PINNED_SHA)
+
+
+@unittest.skipUnless(
+    shutil.which("git") and shutil.which("sh") and shutil.which("bash"),
+    "hook regression tests need git, sh, and bash",
+)
+class GitHooksTestBase(unittest.TestCase):
+    _copy_hook_support_into = staticmethod(copy_hook_support_into)
+
+    @classmethod
+    def setUpClass(cls):
+        (
+            cls._template_tmp,
+            cls._template_rename_repo,
+            cls._template_rename_old_sha,
+            cls._template_hook_repo,
+            cls._template_hook_head_sha,
+        ) = get_default_template_fixture()
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_root = Path(self.tmp.name)
+        self.repo = self.tmp_root / "repo"
+        self.repo.mkdir()
+        self.sh = shutil.which("sh")
+
+    def init_rename_repo(self):
+        shutil.copytree(self._template_rename_repo, self.repo, dirs_exist_ok=True)
+        return self._template_rename_old_sha
+
+    def copy_hook_support(
+        self,
+        *,
+        real_privacy_guard=False,
+        real_naming_guard=False,
+        real_action_pins=False,
+        real_automation_runner=False,
+        real_m8_lab=False,
+    ):
+        self._copy_hook_support_into(
+            self.repo,
+            real_privacy_guard=real_privacy_guard,
+            real_naming_guard=real_naming_guard,
+            real_action_pins=real_action_pins,
+            real_automation_runner=real_automation_runner,
+            real_m8_lab=real_m8_lab,
+        )
+
+    def make_cargo_stubs(self, include_rustfmt=True):
+        bin_dir = self.tmp_root / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        write_executable(
+            bin_dir / "cargo",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
+        )
+        write_executable(bin_dir / "cargo-deny", "#!/bin/sh\nexit 0\n")
+        if include_rustfmt:
+            write_executable(
+                bin_dir / "rustfmt",
+                "#!/bin/sh\n"
+                "if [ -n \"${HOOK_TEST_RUSTFMT_LOG:-}\" ]; then\n"
+                "  printf '%s\\n' \"$*\" >> \"$HOOK_TEST_RUSTFMT_LOG\"\n"
+                "fi\n"
+                "if [ -n \"${HOOK_TEST_RUSTFMT_FILES_LOG:-}\" ]; then\n"
+                "  while [ \"$#\" -gt 0 ]; do\n"
+                "    case \"$1\" in\n"
+                "      --edition|--config)\n"
+                "        shift\n"
+                "        [ \"$#\" -gt 0 ] && shift\n"
+                "        ;;\n"
+                "      --check)\n"
+                "        shift\n"
+                "        ;;\n"
+                "      -*)\n"
+                "        shift\n"
+                "        ;;\n"
+                "      *)\n"
+                "        cat \"$1\" >> \"$HOOK_TEST_RUSTFMT_FILES_LOG\"\n"
+                "        printf '\\n---END---\\n' >> \"$HOOK_TEST_RUSTFMT_FILES_LOG\"\n"
+                "        shift\n"
+                "        ;;\n"
+                "    esac\n"
+                "  done\n"
+                "fi\n"
+                "exit 0\n",
+            )
+        return bin_dir
+
+    def hook_env(self, bin_dir, **values):
+        env = os.environ.copy()
+        # The hooks treat OS=Windows_NT as a Windows host before they look at uname,
+        # which would defeat the tests' stubbed uname on a Windows runner.
+        env.pop("OS", None)
+        uname_value = self.tmp_root / "uname_value"
+        if os.name == "nt" and uname_value.exists():
+            # Git sh puts /usr/bin ahead of PATH, so a stub uname is never found there;
+            # an exported shell function takes priority over any executable.
+            env["BASH_FUNC_uname%%"] = f'() {{ cat "{shell_path(uname_value)}"; }}'
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        for key, value in values.items():
+            env[key] = shell_path(value)
+        return env
+
+    def run_hook(self, hook, env, input_text="", *hook_args):
+        return subprocess.run(
+            [self.sh, hook, *hook_args],
+            cwd=self.repo,
+            env=env,
+            input=input_text,
+            capture_output=True,
+            text=True,
+        )
+
+    def assert_rename_probe(self, *args):
+        renamed = git(self.repo, "diff", *args, "--name-only")
+        self.assertEqual(renamed, "docs/deny.md")
+        expanded = git(self.repo, "diff", *args, "--name-only", "--no-renames")
+        self.assertEqual(set(expanded.splitlines()), {"deny.toml", "docs/deny.md"})
+
+    def commit_staged_rename(self):
+        old_sha = self.init_rename_repo()
+        git(self.repo, "commit", "-m", "move policy into docs")
+        new_sha = git(self.repo, "rev-parse", "HEAD")
+        self.copy_hook_support()
+        write_executable(
+            self.repo / "scripts" / "check.sh",
+            "#!/usr/bin/env bash\n"
+            "if [ -n \"${GIT_DIR:-}\" ] || [ -n \"${GIT_WORK_TREE:-}\" ] || [ -n \"${GIT_INDEX_FILE:-}\" ]; then\n"
+            "  printf 'git environment leaked\\n' >&2\n"
+            "  exit 99\n"
+            "fi\n"
+            "printf 'ran\\n' >> \"$HOOK_TEST_CHECK_LOG\"\n",
+        )
+        return old_sha, new_sha
+
+    def run_pre_push_policy_only(self, input_line):
+        bin_dir = self.make_cargo_stubs()
+        write_executable(
+            bin_dir / "pwsh",
+            "#!/bin/sh\nprintf 'ran\\n' >> \"$HOOK_TEST_CHECK_LOG\"\nexit 0\n",
+        )
+        cargo_log = self.tmp_root / "cargo.log"
+        check_log = self.tmp_root / "check.log"
+        env = self.hook_env(
+            bin_dir,
+            HOOK_TEST_CARGO_LOG=cargo_log,
+            HOOK_TEST_CHECK_LOG=check_log,
+        )
+        result = self.run_hook(".githooks/pre-push", env, input_line, "origin")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("skipping full check suite", result.stdout)
+        self.assertFalse(check_log.exists())
+        log_text = cargo_log.read_text(encoding="utf-8")
+        assert_shared_deps_metadata(self, log_text, "ord-pre-push-metadata-")
+
+    def init_hook_repo(
+        self,
+        cargo_env_fails=False,
+        *,
+        real_privacy_guard=False,
+        real_naming_guard=False,
+        real_action_pins=False,
+        real_automation_runner=False,
+        real_m8_lab=False,
+    ):
+        shutil.copytree(self._template_hook_repo, self.repo, dirs_exist_ok=True)
+        if real_privacy_guard or real_naming_guard:
+            shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
+        for relative, use_real in (
+            ("scripts/privacy-guard.py", real_privacy_guard),
+            ("scripts/naming-guard.py", real_naming_guard),
+            ("scripts/check-action-pins.py", real_action_pins),
+            ("scripts/automation/run_tests.py", real_automation_runner),
+        ):
+            if use_real:
+                shutil.copy2(ROOT / relative, self.repo / relative)
+        if real_m8_lab:
+            write_text(
+                self.repo / "scripts" / "m8-lab" / "test_sample.py",
+                "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
+            )
+        if cargo_env_fails:
+            write_executable(
+                self.repo / "scripts" / "cargo-env.sh",
+                "#!/bin/sh\necho 'cargo-env should not be sourced' >&2\nexit 99\n",
+            )
+        return self._template_hook_head_sha
+
+    def make_minimal_path_without_python3(self, include_python=False):
+        bin_dir = self.tmp_root / ("minbin_py" if include_python else "minbin_nopy")
+        bin_dir.mkdir(exist_ok=True)
+        for tool in ("git", "bash", "sh", "tr", "cat", "uname"):
+            found = shutil.which(tool)
+            self.assertIsNotNone(found, f"missing required tool {tool}")
+            link_tool(found, bin_dir / tool)
+        if include_python:
+            write_executable(
+                bin_dir / "python",
+                f'#!/bin/sh\nexec "{shell_path(sys.executable)}" "$@"\n',
+            )
+        return bin_dir
+
+    def install_real_privacy_guard(self):
+        shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
+        shutil.copy2(ROOT / "scripts" / "privacy-guard.py", self.repo / "scripts" / "privacy-guard.py")
