@@ -272,8 +272,8 @@ cat "{caches_file.as_posix()}"
         self.assertNotIn("runner.environment != 'github-hosted' && steps.sccache.outputs.enabled", text)
         self.assertEqual(text.count("run: sccache --show-stats"), export_count)
         self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 1)
-        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 3)
-        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 3)
+        self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 4)
+        self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 4)
 
         self.assertGreaterEqual(
             text.count("Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue"),
@@ -384,11 +384,11 @@ cat "{caches_file.as_posix()}"
             ("linux_sentry_sidecar", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
             ("windows_sentry_sidecar", "Restore cargo-nextest cache", "Save cargo-nextest cache", "nextest_cache"),
             ("linux_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
-            ("linux_sentry_sidecar", "Restore sidecar target directory cache", "Save sidecar target directory cache", "sidecar_target_cache"),
+            ("linux_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
             ("windows_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
-            ("windows_sentry_sidecar", "Restore sidecar target directory cache", "Save sidecar target directory cache", "sidecar_target_cache"),
+            ("windows_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
         ]
-        for job in ("linux_build", "linux_static", "linux_secondary", "linux_verify_proof_action", "windows_build", "windows_static", "windows_e5", "windows_secondary_build", "windows_pr_core", "macos_build"):
+        for job in ("linux_build", "linux_static", "linux_secondary", "linux_verify_proof_action", "windows_build", "windows_static", "windows_e5", "windows_secondary_build", "windows_pr_core", "macos_build", "macos_clippy", "macos_secondary"):
             expected_pairs.append((job, "Restore sccache cache", "Save sccache cache", "sccache_cache"))
         for job in ("linux_build", "linux_static", "linux_secondary", "linux_sign_action", "linux_verify_proof_action"):
             expected_pairs.append((job, "Restore mold cache", "Save mold cache", "mold_cache"))
@@ -426,7 +426,7 @@ cat "{caches_file.as_posix()}"
                 self.assertIn(f"key: ${{{{ steps.{step_id}.outputs.cache-primary-key }}}}", save_body)
 
         mod = _load_prune_gha_module()
-        for family in ("sentry-sidecar-target", "sentry-sidecar-cargo-registry", "cargo-registry-packed", "aws-lc-prefix"):
+        for family in ("sentry-sidecar", "cargo-registry-packed", "aws-lc-prefix"):
             self.assertIn(family, mod.FAMILY_ORDER)
             self.assertNotIn(family, mod.AGE_ONLY_FAMILIES)
 

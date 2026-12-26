@@ -9,8 +9,8 @@ the target git ref (default: `refs/heads/main`) across managed cache families:
   - `action-build`: `ord-verify-proof-build-<os>-<arch>-*`, `pqvcs-sign-build-<os>-<arch>-*`,
     and `pqvcs-build-firewall-<os>-<arch>-*`
   - `cargo-deny-advisory-db-<os>-<arch>-*`
-  - `sentry-sidecar-target-<os>-<arch>-*`
-  - `sentry-sidecar-cargo-registry-<os>-<arch>-*`
+  - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
+    `sentry-sidecar-cargo-registry-<os>-<arch>-*`
   - `cargo-registry-packed-<os>-<arch>-*`
   - `aws-lc-prefix-[v<N>-]<os>-<arch>-*`
   - `sccache-gha-<os>-<arch>-*` (age-only expiration)
@@ -57,8 +57,9 @@ ACTION_BUILD_KEY_RE = re.compile(
     r"^((?:ord-verify-proof-build|pqvcs-sign-build|pqvcs-build-firewall)-[^-]+-[^-]+)-"
 )
 ADVISORY_DB_KEY_RE = re.compile(r"^(cargo-deny-advisory-db-[^-]+-[^-]+)-")
-SENTRY_SIDECAR_TARGET_KEY_RE = re.compile(r"^(sentry-sidecar-target-[^-]+-[^-]+)-")
-SENTRY_SIDECAR_REGISTRY_KEY_RE = re.compile(r"^(sentry-sidecar-cargo-registry-[^-]+-[^-]+)-")
+SENTRY_SIDECAR_KEY_RE = re.compile(
+    r"^(sentry-sidecar-(?:target|cargo-registry)-[^-]+-[^-]+)-"
+)
 CARGO_REGISTRY_PACKED_KEY_RE = re.compile(r"^(cargo-registry-packed-[^-]+-[^-]+)-")
 AWS_LC_PREFIX_KEY_RE = re.compile(
     r"^aws-lc-prefix-(?:v\d+-)?((?:Linux|Windows|macOS)-[^-]+)-",
@@ -77,8 +78,7 @@ FAMILY_ORDER = (
     "codeql-rust-target",
     "action-build",
     "cargo-deny-advisory-db",
-    "sentry-sidecar-target",
-    "sentry-sidecar-cargo-registry",
+    "sentry-sidecar",
     "cargo-registry-packed",
     "aws-lc-prefix",
     "sccache-gha",
@@ -136,12 +136,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith("cargo-deny-advisory-db-"):
         match = ADVISORY_DB_KEY_RE.match(cache_key)
         return ("cargo-deny-advisory-db", match.group(1)) if match else None
-    if cache_key.startswith("sentry-sidecar-target-"):
-        match = SENTRY_SIDECAR_TARGET_KEY_RE.match(cache_key)
-        return ("sentry-sidecar-target", match.group(1)) if match else None
-    if cache_key.startswith("sentry-sidecar-cargo-registry-"):
-        match = SENTRY_SIDECAR_REGISTRY_KEY_RE.match(cache_key)
-        return ("sentry-sidecar-cargo-registry", match.group(1)) if match else None
+    if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
+        match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
+        return ("sentry-sidecar", match.group(1)) if match else None
     if cache_key.startswith("cargo-registry-packed-"):
         match = CARGO_REGISTRY_PACKED_KEY_RE.match(cache_key)
         return ("cargo-registry-packed", match.group(1)) if match else None
