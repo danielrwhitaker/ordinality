@@ -1,12 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["crates/pqvcs-path-guard", "crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-sign-test-support", "crates/pqvcs-cli-core", "crates/pqvcs-cli-wc", "crates/pqvcs-cli-git", "crates/pqvcs-cli-runtime", "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate", "crates/pqvcs-cli", "crates/pqvcs-cli-test-support", "crates/pqvcs-hosted-client", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs", "crates/pqvcs-wire-test-support", "crates/pqvcs-proof-verifier", "crates/pqvcs-server-admission", "crates/pqvcs-server-concealment", "crates/pqvcs-server-foundation", "crates/pqvcs-server-governance", "crates/pqvcs-server-hosted", "crates/pqvcs-server-identity", "crates/pqvcs-server-ops", "crates/pqvcs-server-proofs", "crates/pqvcs-server-sim", "crates/pqvcs-server-sim-test-support", "crates/pqvcs-nextest-adapter-common", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service", "crates/pqvcs-m8-production-adapter", "crates/pqvcs-m8-production-service", "crates/pqvcs-test-git-shim"]
+members = ["crates/pqvcs-path-guard", "crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-sign-test-support", "crates/pqvcs-cli-core", "crates/pqvcs-cli-wc", "crates/pqvcs-cli-git", "crates/pqvcs-cli-runtime", "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate", "crates/pqvcs-cli", "crates/pqvcs-cli-test-support", "crates/pqvcs-hosted-client", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs", "crates/pqvcs-wire-test-support", "crates/pqvcs-proof-verifier", "crates/pqvcs-server-admission", "crates/pqvcs-server-concealment", "crates/pqvcs-server-foundation", "crates/pqvcs-server-governance", "crates/pqvcs-server-hosted", "crates/pqvcs-server-hosted-types", "crates/pqvcs-server-identity", "crates/pqvcs-server-ops", "crates/pqvcs-server-proofs", "crates/pqvcs-server-sim", "crates/pqvcs-server-sim-test-support", "crates/pqvcs-nextest-adapter-common", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service", "crates/pqvcs-m8-production-adapter", "crates/pqvcs-m8-production-service", "crates/pqvcs-test-git-shim"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
+
+[workspace.lints.clippy]
+wildcard_imports = "deny"
 
 # Exact pins. Chunk boundaries, encodings and signature formats are part of the
 # open file-format spec, so dependency upgrades must be deliberate.
@@ -34,9 +37,9 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"
 # Already in Cargo.lock through rustix/aws-lc-rs; pinned to that version for
 # the isolated Unix signal guard in pqvcs-cli.
 libc = "=0.2.191"
-# Already in Cargo.lock through anstyle; pinned to that version for the
-# isolated Windows ownership and console signal modules in pqvcs-cli.
-windows-sys = { version = "=0.101.0", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Threading"] }
+# Already in Cargo.lock through anstyle-query/anstyle-wincon/mio/socket2/tempfile/tokio;
+# pinned to that version for the isolated Windows ownership and console signal modules.
+windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Threading"] }
 postgres = "=0.19.15"
 postgres-native-tls = "=0.5.3"
 native-tls = "=0.2.18"
@@ -61,6 +64,7 @@ pqvcs-server-concealment = { path = "crates/pqvcs-server-concealment" }
 pqvcs-server-foundation = { path = "crates/pqvcs-server-foundation" }
 pqvcs-server-governance = { path = "crates/pqvcs-server-governance" }
 pqvcs-server-hosted = { path = "crates/pqvcs-server-hosted" }
+pqvcs-server-hosted-types = { path = "crates/pqvcs-server-hosted-types" }
 pqvcs-server-identity = { path = "crates/pqvcs-server-identity" }
 pqvcs-server-ops = { path = "crates/pqvcs-server-ops" }
 pqvcs-server-proofs = { path = "crates/pqvcs-server-proofs" }

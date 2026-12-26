@@ -35,26 +35,27 @@ use pqvcs_keystore::KeyStore;
 
 mod args;
 mod close;
+mod list;
 mod metadata;
 mod policy;
 pub use args::AgentArgs;
+pub(crate) use close::close_dead_runs_verified;
 #[cfg(test)]
 use close::end_run;
 use close::{
     agent_close, delegation_expired, end_unlaunched_run, finalize_after_child_exit,
     resolve_child_exit_after_end,
 };
-pub(crate) use close::{close_dead_runs_verified, AgentCloseArgs};
 use metadata::{
-    exit_code_for_metadata, format_list_summary, format_run_status_label, read_run_metadata,
-    write_metadata_json, write_metadata_lines, write_run_metadata, RunMetadata,
+    exit_code_for_metadata, format_run_status_label, read_run_metadata, write_metadata_json,
+    write_metadata_lines, write_run_metadata, RunMetadata,
 };
-pub(crate) use policy::AgentPolicyArgs;
 use policy::{agent_policy, check_args, resolve_agent_policy};
 pub(crate) use pqvcs_cli_engine::commands::agent_scope as scope;
 use scope::{
     build_delegation_patterns, delegation_scope_patterns, write_scope_json, write_scope_lines,
 };
+pub use {close::AgentCloseArgs, policy::AgentPolicyArgs};
 
 use super::file_diff::DEFAULT_CONTEXT_LINES;
 use super::save::paths_for_repo;
@@ -805,92 +806,11 @@ fn agent_list(args: &AgentListArgs, ctx: &RunContext) -> Result<(), CliError> {
         });
     }
 
-    let presentation = ctx.presentation();
-    let style = presentation.style();
-    let now_ms = SystemClock.now();
-    let run_unique = crate::term::shortest_unique_prefixes(
-        runs.iter().map(|r| r.run_id.as_str()),
-        crate::term::MIN_UNIQUE_PREFIX,
-    );
-    let status_labels: Vec<String> = runs
-        .iter()
-        .map(|run| format_run_status_label(run.status, run.exit_code))
-        .collect();
-    let status_w = status_labels
-        .iter()
-        .map(String::len)
-        .max()
-        .unwrap_or(6)
-        .max(6);
-    let started_strings: Vec<String> = runs
-        .iter()
-        .map(|run| crate::term::format_timestamp(run.started_at, presentation.time, now_ms))
-        .collect();
-    let ended_strings: Vec<String> = runs
-        .iter()
-        .map(|run| {
-            run.ended_at.map_or_else(
-                || "-".to_owned(),
-                |t| crate::term::format_timestamp(t, presentation.time, now_ms),
-            )
-        })
-        .collect();
-    let started_w = started_strings.iter().map(String::len).max().unwrap_or(0);
-    let ended_w = ended_strings
-        .iter()
-        .map(String::len)
-        .max()
-        .unwrap_or(0)
-        .max(20);
-
-    let mut out = String::new();
-    for (((run, status_plain), started_plain), ended_plain) in runs
-        .iter()
-        .zip(&status_labels)
-        .zip(&started_strings)
-        .zip(&ended_strings)
-    {
-        let displayed = super::log::prefix(&run.run_id, super::log::RUN_PREFIX);
-        let unique_len = run_unique
-            .get(&run.run_id)
-            .copied()
-            .unwrap_or(crate::term::MIN_UNIQUE_PREFIX);
-        let prefix_styled =
-            style.format_unique_prefix(displayed, unique_len, crate::term::Style::change_id_unique);
-        let status_padded = format!("{status_plain:<status_w$}");
-        let status_styled = style_run_status(run.status, run.exit_code, &status_padded, style);
-        let started_padded = format!("{started_plain:<started_w$}");
-        let started_styled = style.timestamp(&started_padded);
-        let ended_padded = format!("{ended_plain:<ended_w$}");
-        let ended_styled = if run.ended_at.is_some() {
-            style.timestamp(&ended_padded)
-        } else {
-            style.dim(&ended_padded)
-        };
-        let workload = run
-            .workload
-            .as_deref()
-            .map_or_else(|| style.dim("(workload unknown)"), escape);
-        let duration_padded = format!("{:<7}", format_duration(run.duration_secs));
-        let duration_styled = style.dim(&duration_padded);
-        let ops_word = if run.operations == 1 { "op" } else { "ops" };
-        let undone = if run.undone {
-            format!("  {}", style.warning("[undone]"))
-        } else {
-            String::new()
-        };
-        let summary_suffix =
-            match format_list_summary(run.description.as_deref(), run.command.as_deref()) {
-                Some((text, true)) => format!("  {}", style.dim(&text)),
-                Some((text, false)) => format!("  {text}"),
-                None => String::new(),
-            };
-        let _ = writeln!(
-            out,
-            "{prefix_styled}  {status_styled}  {started_styled}  {ended_styled}  {duration_styled}  {} {ops_word}  {workload}{undone}{summary_suffix}",
-            run.operations,
-        );
+    if runs.is_empty() {
+        return super::log::print_paged("", ctx);
     }
+
+    let out = list::render_agent_list_table(&runs, ctx);
     super::log::print_paged(&out, ctx)
 }
 
@@ -1124,7 +1044,7 @@ fn agent_show(args: &AgentShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         && !diffs.is_empty()
     {
         out.push('\n');
-        render_patches_styled(&mut out, diffs, style);
+        render_patches_styled(&mut out, diffs, style, PatchRenderMode::from_context(ctx));
     }
     let _ = writeln!(
         out,
@@ -1173,7 +1093,7 @@ mod diff;
 pub(crate) use diff::filter_changed_paths;
 use diff::{
     agent_diff, compute_run_diffs, render_patches_styled, render_stat_entries_styled,
-    render_stat_summary_styled, write_diff_files, write_diff_summary,
+    render_stat_summary_styled, write_diff_files, write_diff_summary, PatchRenderMode,
 };
 
 fn style_file_action(action: FileAction, style: crate::term::Style) -> String {

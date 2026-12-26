@@ -1,10 +1,12 @@
 //! Core CLI command and configuration integration tests for `pqvcs-cli`.
 
+mod cli_case_insensitive_read;
 mod cli_config_discovery;
 mod cli_context_and_config;
 mod cli_daily_vcs;
 mod cli_diff;
 mod cli_doctor_gc;
+mod cli_doctor_local_metadata;
 mod cli_dsl_diagnostics;
 mod cli_ergonomics;
 mod cli_file;

@@ -29,3 +29,6 @@ name = "filter_process"
 path = "src/filter_process.rs"
 test = false
 bench = false
+
+[lints]
+workspace = true
