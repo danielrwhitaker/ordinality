@@ -11,6 +11,7 @@ use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use pqvcs_cli_core::repo::LockHolderInfo;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::GitId;
 use pqvcs_kernel::hash::ObjectId;
@@ -126,6 +127,19 @@ impl OrphanItem {
             ("recovery_command", Json::text(&self.recovery_command)),
             ("blocks_gc", Json::Bool(self.blocks_gc)),
         ])
+    }
+
+    /// Formats the `next:` line for human terminal output.
+    ///
+    /// Concrete commands (`ord ...` or `rm ...`) are formatted as
+    /// `next: run '<cmd>'`, while advisory guidance is printed directly as
+    /// `next: <guidance>` without wrapping prose in `run '...'`.
+    pub(crate) fn format_next_action(&self) -> String {
+        if self.recovery_command.starts_with("ord ") || self.recovery_command.starts_with("rm ") {
+            format!("next: run '{}'", self.recovery_command)
+        } else {
+            format!("next: {}", self.recovery_command)
+        }
     }
 }
 
@@ -719,14 +733,39 @@ fn scan_stale_locks_and_roots(
     match lock_status {
         LockProbeStatus::Available => {}
         LockProbeStatus::WriterActive => {
+            let holder: LockHolderInfo = repo.read_lock_info();
+            let mut holder_parts = Vec::new();
+            if let Some(pid) = holder.pid {
+                holder_parts.push(format!("pid {pid}"));
+            }
+            if let Some(cmd) = holder.command.as_deref().filter(|c| !c.is_empty()) {
+                holder_parts.push(format!("command '{}'", escape(cmd.as_bytes())));
+            }
+            if let Some(ts) = holder.timestamp {
+                holder_parts.push(format!("since unix {ts}"));
+            }
+            let summary = if holder_parts.is_empty() {
+                "repository lock (.ord/lock) is currently held by another process".to_owned()
+            } else {
+                format!(
+                    "repository lock (.ord/lock) is currently held by another process ({})",
+                    holder_parts.join(", ")
+                )
+            };
+            let recovery_command = match holder.pid {
+                Some(pid) => format!(
+                    "wait for pid {pid} to finish, or retry with --lock-timeout (OS locks release automatically on exit; do not delete '.ord/lock')"
+                ),
+                None => "wait for the holding process to finish, or retry with --lock-timeout (OS locks release automatically on exit; do not delete '.ord/lock')"
+                    .to_owned(),
+            };
             items.push(OrphanItem {
                 class: OrphanClass::StaleLockOrRoot,
                 id: ".ord/lock".to_owned(),
-                summary: "repository lock (.ord/lock) is currently held by another process"
-                    .to_owned(),
+                summary,
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord doctor".to_owned(),
+                recovery_command,
                 blocks_gc: true,
             });
         }
@@ -734,10 +773,11 @@ fn scan_stale_locks_and_roots(
             items.push(OrphanItem {
                 class: OrphanClass::StaleLockOrRoot,
                 id: ".ord/lock".to_owned(),
-                summary: "repository lock file (.ord/lock) is missing".to_owned(),
+                summary: "repository lock file (.ord/lock) is missing (run 'ord status' or 'ord verify' to recreate it automatically)"
+                    .to_owned(),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord verify".to_owned(),
+                recovery_command: "ord status".to_owned(),
                 blocks_gc: true,
             });
         }

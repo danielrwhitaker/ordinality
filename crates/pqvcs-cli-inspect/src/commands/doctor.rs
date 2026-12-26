@@ -385,7 +385,7 @@ pub(crate) fn render(report: &OrphanReport) -> String {
             item.id,
             item.summary,
         );
-        let _ = writeln!(out, "    next: run '{}'", item.recovery_command);
+        let _ = writeln!(out, "    {}", item.format_next_action());
     }
     out
 }

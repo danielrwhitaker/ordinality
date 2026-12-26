@@ -47,11 +47,12 @@ const _: () = assert!(CONFIG_READ_CAP as u64 == MAX_CONFIG_LEN.saturating_add(1)
 /// Test-only: the lock wait in milliseconds, in place of 30 seconds.
 pub const LOCK_WAIT_ENV: &str = "ORD_TEST_LOCK_WAIT_MS";
 
-mod lock;
+pub(crate) mod lock;
 #[cfg(test)]
 use self::lock::lock_would_block_hook;
+pub use self::lock::LockHolderInfo;
 pub(crate) use self::lock::{lock_open_file, resolve_lock_wait, write_lock_info, LOCK_INFO_FILE};
-mod nonblocking;
+pub(crate) mod nonblocking;
 pub use nonblocking::{LockMode, LockProbeStatus};
 
 pub(crate) use crate::repo_workspace::{FileAccess, OpenedRepoFiles, OwnerCheckSubject};
@@ -213,7 +214,7 @@ impl Repo {
                 };
                 check_owner(&dir, &dir_subject)?;
                 check_owner(&config_path, &config_subject)?;
-                check_entry_owner(&dir.join("lock"), false, &mut check_owner)?;
+                check_entry_owner(&dir.join("lock"), true, &mut check_owner)?;
                 return Ok(Some(dir));
             }
         }
@@ -357,9 +358,8 @@ impl Repo {
             check_file_owner(&config_path, &config_file, &config_meta, &mut check_owner)?;
 
             let lock_path = dir.join("lock");
-            let (lock_file, lock_meta) = open_file_nofollow(&lock_path, lock_access)
-                .map_err(|e| CliError::io(lock_path.as_path(), e))?;
-            check_file_owner(&lock_path, &lock_file, &lock_meta, &mut check_owner)?;
+            let lock_file =
+                lock::open_or_create_lock_file(&dir, &lock_path, lock_access, &mut check_owner)?;
 
             if oplog_check == OplogCheck::Verify {
                 check_oplog_owner(&dir.join("oplog"), &mut check_owner)?;
@@ -400,8 +400,7 @@ impl Repo {
             LockMode::Write => FileAccess::ReadWrite,
             LockMode::Read => FileAccess::Read,
         };
-        let (lock_file, _) = open_file_nofollow(&lock_path, lock_access)
-            .map_err(|e| CliError::io(lock_path.as_path(), e))?;
+        let lock_file = lock::open_or_create_lock_file_current_owner(dir, &lock_path, lock_access)?;
         Self::finish_open(
             root,
             dir,
