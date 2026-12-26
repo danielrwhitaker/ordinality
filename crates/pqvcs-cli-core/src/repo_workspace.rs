@@ -462,10 +462,11 @@ impl Repo {
             .read_to_end(&mut bytes)
             .map_err(|e| io_err(&path, e))?;
         let text = std::str::from_utf8(&bytes)
-            .map_err(|_| CliError::Workspace("corrupt .ord/wc-rev".to_owned()))?
+            .map_err(|_| CliError::corrupt_local_metadata(&path, "corrupt .ord/wc-rev"))?
             .trim();
-        let id = ObjectId::parse(text)
-            .map_err(|_| CliError::Workspace(format!("corrupt .ord/wc-rev: '{text}'")))?;
+        let id = ObjectId::parse(text).map_err(|_| {
+            CliError::corrupt_local_metadata(&path, format!("corrupt .ord/wc-rev: '{text}'"))
+        })?;
         Ok(Some(id))
     }
 

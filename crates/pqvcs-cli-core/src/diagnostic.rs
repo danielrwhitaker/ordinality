@@ -418,6 +418,14 @@ pub(crate) fn format_cli_diagnostic(error: &CliError) -> CliDiagnostic {
             format!("hosted enrollment failed: {msg}"),
             "check the enrollment configuration and retry",
         ),
+        CliError::CorruptLocalMetadata { path, reason } => CliDiagnostic::with_hint(
+            format!(
+                "corrupt local metadata {}: {}",
+                escape_path(path),
+                escape_controls(reason)
+            ),
+            "run 'ord doctor' to inspect repository health, or 'ord verify --repair --dry-run' and 'ord verify --repair' to rebuild damaged local metadata",
+        ),
         CliError::Io { path, source } => CliDiagnostic::with_hint(
             format!("{}: {}", escape_path(path), format_io_summary(source)),
             io_recovery_hint(source),
