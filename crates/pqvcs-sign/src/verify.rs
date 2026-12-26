@@ -99,6 +99,9 @@ pub struct VerifyArgs {
     /// Signed revocation manifest (`pqvcs-sign key revoke` / `key rotate`) checked offline.
     #[arg(long = "revocation-file", value_name = "PATH")]
     pub revocation_file: Option<PathBuf>,
+    /// Pinned revocation authority Key_ID allowed to sign revocations for other keys (96 hex chars). Repeat for several.
+    #[arg(long = "revocation-authority", value_name = "KEY_ID", value_parser = parse_key_id)]
+    pub revocation_authorities: Vec<KeyId>,
     /// The signature file (default: FILE.pqsig; one input only).
     #[arg(long, value_name = "S", conflicts_with = "sig_dir")]
     pub sig: Option<PathBuf>,
@@ -689,7 +692,10 @@ pub fn verify_with_mode(args: &VerifyArgs, mode: OutputMode) -> Result<(), ToolE
         validate_sig_dir(dir)?;
     }
     let revocations = match &args.revocation_file {
-        Some(path) => Some(load_revocation_manifest(path)?),
+        Some(path) => Some(load_revocation_manifest(
+            path,
+            &args.revocation_authorities,
+        )?),
         None => None,
     };
     let oidc_jwks = if oidc_mode {
