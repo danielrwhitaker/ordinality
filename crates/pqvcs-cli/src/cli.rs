@@ -1,7 +1,7 @@
 //! Argument parsing and top-level command dispatch shared by the `ord` and
 //! `ord-fault` binaries.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -14,16 +14,22 @@ mod color;
 #[cfg(test)]
 mod color_tests;
 mod dispatch;
+mod fast_path;
+#[cfg(test)]
+mod fast_path_tests;
 mod help;
 mod in_process;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod version_tests;
 
 pub use in_process::{run_in_process, InProcessOutput};
 
 use alias::expand_cli_aliases_from;
 #[cfg(test)]
 use alias::scan_leading_for_alias;
+use fast_path::{match_fast_path, run_fast_path, FastPathCommand};
 
 use crate::commands::abandon::{self, AbandonArgs};
 use crate::commands::agent::{self, AgentArgs, AgentCommand};
@@ -32,7 +38,7 @@ use crate::commands::bisect::{self, BisectCommand};
 use crate::commands::branch::{self, BranchArgs, BranchCommand};
 use crate::commands::bugreport::{self, BugreportArgs};
 use crate::commands::completions::{self, CompletionsArgs};
-use crate::commands::config::{self, ConfigCommand, ConfigListArgs, ConfigPathArgs};
+use crate::commands::config::{self, ConfigCommand};
 use crate::commands::describe::{self, DescribeArgs};
 use crate::commands::diff::{self, DiffArgs};
 use crate::commands::doctor::{self, DoctorArgs};
@@ -259,123 +265,7 @@ enum Command {
 
 /// Builds the full top-level `clap::Command` definition for `ord`.
 pub(crate) fn build_cli_command() -> ClapCommand {
-    Cli::command()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FastPath {
-    Version { json: bool },
-    Status { json: bool },
-    ConfigList { json: bool },
-    ConfigPath { json: bool },
-}
-
-fn match_fast_path(args: &[OsString]) -> Option<FastPath> {
-    let is_json = |s: &OsString| s.as_os_str() == OsStr::new("--json");
-    match args {
-        [a] if a.as_os_str() == OsStr::new("version")
-            || a.as_os_str() == OsStr::new("--version")
-            || a.as_os_str() == OsStr::new("-V") =>
-        {
-            Some(FastPath::Version { json: false })
-        }
-        [a, b]
-            if (a.as_os_str() == OsStr::new("version") && is_json(b))
-                || (is_json(a) && b.as_os_str() == OsStr::new("version")) =>
-        {
-            Some(FastPath::Version { json: true })
-        }
-        [a] if a.as_os_str() == OsStr::new("status") => Some(FastPath::Status { json: false }),
-        [a, b]
-            if (a.as_os_str() == OsStr::new("status") && is_json(b))
-                || (is_json(a) && b.as_os_str() == OsStr::new("status")) =>
-        {
-            Some(FastPath::Status { json: true })
-        }
-        [a, b] if a.as_os_str() == OsStr::new("config") && b.as_os_str() == OsStr::new("list") => {
-            Some(FastPath::ConfigList { json: false })
-        }
-        [a, b, c]
-            if (a.as_os_str() == OsStr::new("config")
-                && b.as_os_str() == OsStr::new("list")
-                && is_json(c))
-                || (is_json(a)
-                    && b.as_os_str() == OsStr::new("config")
-                    && c.as_os_str() == OsStr::new("list"))
-                || (a.as_os_str() == OsStr::new("config")
-                    && is_json(b)
-                    && c.as_os_str() == OsStr::new("list")) =>
-        {
-            Some(FastPath::ConfigList { json: true })
-        }
-        [a, b] if a.as_os_str() == OsStr::new("config") && b.as_os_str() == OsStr::new("path") => {
-            Some(FastPath::ConfigPath { json: false })
-        }
-        [a, b, c]
-            if (a.as_os_str() == OsStr::new("config")
-                && b.as_os_str() == OsStr::new("path")
-                && is_json(c))
-                || (is_json(a)
-                    && b.as_os_str() == OsStr::new("config")
-                    && c.as_os_str() == OsStr::new("path"))
-                || (a.as_os_str() == OsStr::new("config")
-                    && is_json(b)
-                    && c.as_os_str() == OsStr::new("path")) =>
-        {
-            Some(FastPath::ConfigPath { json: true })
-        }
-        _ => None,
-    }
-}
-
-fn run_fast_path(fast: FastPath, ctx: &RunContext) -> (Result<(), CliError>, Option<&'static str>) {
-    match fast {
-        FastPath::Version { json } => (
-            version::version(&VersionArgs {}, &ctx.clone().with_json(json)),
-            json.then_some("version"),
-        ),
-        FastPath::Status { json } => (
-            status::status(
-                &StatusArgs::default(),
-                &ctx.clone().with_json(json).with_command_label("status"),
-            ),
-            json.then_some("status"),
-        ),
-        FastPath::ConfigList { json } => (
-            config::config(
-                &ConfigCommand::List(ConfigListArgs {
-                    global: false,
-                    local: false,
-                }),
-                &ctx.clone()
-                    .with_json(json)
-                    .with_command_label("config list"),
-            ),
-            json.then_some("config list"),
-        ),
-        FastPath::ConfigPath { json } => (
-            config::config(
-                &ConfigCommand::Path(ConfigPathArgs {
-                    global: false,
-                    local: false,
-                }),
-                &ctx.clone()
-                    .with_json(json)
-                    .with_command_label("config path"),
-            ),
-            json.then_some("config path"),
-        ),
-    }
-}
-
-fn fast_path_is_json(fast: FastPath) -> bool {
-    matches!(
-        fast,
-        FastPath::Version { json: true }
-            | FastPath::Status { json: true }
-            | FastPath::ConfigList { json: true }
-            | FastPath::ConfigPath { json: true }
-    )
+    help::with_categorized_help(Cli::command())
 }
 
 fn is_json_mode(cli: &Cli) -> bool {
@@ -819,10 +709,27 @@ pub fn run_binary() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         if let Some(fast) = match_fast_path(rest) {
-            let is_json = fast_path_is_json(fast);
+            if fast.command == FastPathCommand::Version
+                && fast.change_dir.is_empty()
+                && fast.repository.is_none()
+            {
+                let presentation = if fast.is_json() {
+                    Presentation::json()
+                } else {
+                    Presentation::plain()
+                };
+                let ctx = RunContext::without_directory(presentation);
+                let result = version::version(&VersionArgs {}, &ctx);
+                return ExitCode::from(finish_exit_code(result, fast.json_command(), false, &ctx));
+            }
+            let is_json = fast.is_json();
             let presentation =
                 Presentation::resolve(ColorChoice::Auto, false, None, is_json, Verbosity::Normal);
             let _stderr_guard = helpers::set_stderr_color_guard(presentation.stderr_color);
+            let result = run_fast_path(&fast, None, None, presentation);
+            if result.is_ok() {
+                return ExitCode::SUCCESS;
+            }
             let ctx = match RunContext::current() {
                 Ok(ctx) => ctx.with_presentation(presentation),
                 Err(e) => {
@@ -831,8 +738,7 @@ pub fn run_binary() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let (result, json_cmd) = run_fast_path(fast, &ctx);
-            return ExitCode::from(finish_exit_code(result, json_cmd, false, &ctx));
+            return ExitCode::from(finish_exit_code(result, fast.json_command(), false, &ctx));
         }
     }
 

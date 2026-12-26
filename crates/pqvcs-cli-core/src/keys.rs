@@ -600,7 +600,7 @@ pub fn existing_device_signer_verified(
     let profile = repo.config().profile;
     let alg = device_algorithm(profile);
     let entry = device_entry_name(alg);
-    let Some(key) = store.store().load_key_pair(entry)? else {
+    let Some(key) = store.store().load_confirmed_key_pair(entry)? else {
         return Ok(None);
     };
     if key.alg() != alg {
@@ -610,7 +610,6 @@ pub fn existing_device_signer_verified(
         }
         .into());
     }
-    store.store().confirm_durability_for(entry, key.key_id())?;
     Ok(Some(Signer::Device(key)))
 }
 
