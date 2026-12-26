@@ -128,7 +128,7 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                 expected_save_if = (
                     "if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'"
                 )
-                if job_name == "windows_build":
+                if job_name in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
                     expected_save_if += " && steps.prune_target_cache.outputs.should_save == 'true'"
                 self.assertEqual(save_if, expected_save_if)
 
