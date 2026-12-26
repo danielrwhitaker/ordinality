@@ -757,10 +757,7 @@ def build_snapshot(
         ord_cli = collect_ord_cli(repo_root, ord_bin=ord_bin)
         git = _assemble_git_state(status_proc, log_proc, log_args) if status_proc is not None else collect_git_state(repo_root, recent_commits=commit_limit)
         if isinstance(git, dict) and isinstance(git.get("recent_commits"), list):
-            commits = git["recent_commits"][:commit_limit]
-            if compact:
-                commits = [c[:77] + "..." if len(c) > 80 else c for c in commits]
-            git = {**git, "recent_commits": commits}
+            git = {**git, "recent_commits": [c if (not compact or len(c) <= 80) else c[:77] + "..." for c in git["recent_commits"][:commit_limit]]}
         dir_indexes: dict[str, dict[str, Any]] | None = None
         if ls_proc is not None:
             try:

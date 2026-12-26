@@ -1,4 +1,11 @@
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use super::{
+    convert, git_hex, git_object_id, load, parse_commit_body, AttributeScratch, AttributesLoader,
+    BuildError, Change, CliError, FilterReusePolicy, ForeignEntry, Git, GitCommitRecord, GitConfig,
+    GitId, GitObjectType, KernelError, LooseWriter, Mapping, ObjectId, Objects, ParentDir, Repo,
+    TreeBuilder,
+};
 
 /// Rehydrates missing Git commits named in `commit_records` (parents first)
 /// from their stored `GitCommitRecord`s and Ordinality `Change`s, verifying each

@@ -17,3 +17,6 @@ pqvcs-server-foundation.workspace = true
 pqvcs-server-identity.workspace = true
 pqvcs-server-ops.workspace = true
 pqvcs-server-proofs.workspace = true
+
+[lints]
+workspace = true
