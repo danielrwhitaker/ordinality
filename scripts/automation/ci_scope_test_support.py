@@ -503,3 +503,111 @@ elif "files" in payload:
         repo = self.tmp_root / f"workspace_repo_{len(list(self.tmp_root.iterdir()))}"
         shutil.copytree(self._workspace_template_repo, repo)
         return repo, self._workspace_base_sha
+
+
+def static_scripts_windows_gate_cases() -> tuple[tuple[str, dict[str, str], int], ...]:
+    return (
+        (
+            "static_scripts_only_with_windows_static_success_passes",
+            {
+                "SCOPE_RESULT": "success",
+                "SCOPE_SKIP": "false",
+                "SCOPE_WINDOWS_RUST": "false",
+                "SCOPE_STATIC_SCRIPTS": "true",
+                "SCOPE_FAULT": "false",
+                "SCOPE_NO_DEFAULT": "false",
+                "SCOPE_E5": "false",
+                "WINDOWS_SECONDARY_LANES": "[]",
+                "WINDOWS_BUILD_RESULT": "skipped",
+                "WINDOWS_STATIC_RESULT": "success",
+                "WINDOWS_SECONDARY_RESULT": "skipped",
+                "WINDOWS_SHARD_RESULT": "skipped",
+            },
+            0,
+        ),
+        (
+            "static_scripts_only_with_windows_static_skipped_passes",
+            {
+                "SCOPE_RESULT": "success",
+                "SCOPE_SKIP": "false",
+                "SCOPE_WINDOWS_RUST": "false",
+                "SCOPE_STATIC_SCRIPTS": "true",
+                "SCOPE_FAULT": "false",
+                "SCOPE_NO_DEFAULT": "false",
+                "SCOPE_E5": "false",
+                "WINDOWS_SECONDARY_LANES": "[]",
+                "WINDOWS_BUILD_RESULT": "skipped",
+                "WINDOWS_STATIC_RESULT": "skipped",
+                "WINDOWS_SECONDARY_RESULT": "skipped",
+                "WINDOWS_SHARD_RESULT": "skipped",
+            },
+            0,
+        ),
+        (
+            "static_scripts_only_with_windows_static_failure_fails",
+            {
+                "SCOPE_RESULT": "success",
+                "SCOPE_SKIP": "false",
+                "SCOPE_WINDOWS_RUST": "false",
+                "SCOPE_STATIC_SCRIPTS": "true",
+                "SCOPE_FAULT": "false",
+                "SCOPE_NO_DEFAULT": "false",
+                "SCOPE_E5": "false",
+                "WINDOWS_SECONDARY_LANES": "[]",
+                "WINDOWS_BUILD_RESULT": "skipped",
+                "WINDOWS_STATIC_RESULT": "failure",
+                "WINDOWS_SECONDARY_RESULT": "skipped",
+                "WINDOWS_SHARD_RESULT": "skipped",
+            },
+            1,
+        ),
+    )
+
+
+def assert_setup_rust_toolchain_action_unified_bash_contract(
+    test_case: unittest.TestCase, action_text: str
+) -> None:
+    test_case.assertNotIn("shell: pwsh", action_text)
+
+    steps = re.split(r"(?=^    - name: )", action_text, flags=re.MULTILINE)
+    steps_by_name = {block.splitlines()[0].split("- name: ", 1)[1].strip(): block for block in steps[1:]}
+    test_case.assertEqual(
+        list(steps_by_name.keys()),
+        [
+            "Resolve pinned Rust toolchain cache path",
+            "Restore pinned Rust toolchain cache",
+            "Install pinned Rust toolchain",
+            "Save pinned Rust toolchain cache",
+        ],
+    )
+
+    resolve_step = steps_by_name["Resolve pinned Rust toolchain cache path"]
+    test_case.assertNotIn("runner.os", resolve_step)
+    for token in (
+        "id: rust_toolchain", "if: runner.environment == 'github-hosted'", "shell: bash",
+        "RUSTUP_HOME", "USERPROFILE", "settings.toml", "default_host_triple", "RUNNER_OS", "RUNNER_ARCH",
+        "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin",
+        "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
+        "RUNNER_TEMP", "rustc -vV", "cygpath -w", "GITHUB_OUTPUT",
+    ):
+        test_case.assertIn(token, resolve_step)
+    test_case.assertLess(resolve_step.index("default_host_triple"), resolve_step.index("x86_64-pc-windows-msvc"))
+    test_case.assertLess(resolve_step.index("x86_64-pc-windows-msvc"), resolve_step.index("rustc -vV"))
+
+    cache_expr = "steps.rust_toolchain.outputs.toolchain_dir"
+    restore_step = steps_by_name["Restore pinned Rust toolchain cache"]
+    test_case.assertIn(f"{cache_expr} != ''", restore_step)
+    test_case.assertIn(f"path: ${{{{ {cache_expr} }}}}", restore_step)
+    test_case.assertIn("key: rust-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}", restore_step)
+
+    save_step = steps_by_name["Save pinned Rust toolchain cache"]
+    test_case.assertIn(f"{cache_expr} != ''", save_step)
+    test_case.assertIn(f"path: ${{{{ {cache_expr} }}}}", save_step)
+
+    install_step = steps_by_name["Install pinned Rust toolchain"]
+    for forbidden in ("if:", "runner.os", "runner.environment"):
+        test_case.assertNotIn(forbidden, install_step)
+    for token in ("shell: bash", 'rustc_version="$(rustc --version 2>/dev/null)"', "else", "rustup toolchain install", "cargo --version"):
+        test_case.assertIn(token, install_step)
+    test_case.assertLess(install_step.index('rustc_version="$(rustc --version 2>/dev/null)"'), install_step.index("else"))
+    test_case.assertLess(install_step.index("else"), install_step.index("rustup toolchain install"))
