@@ -45,9 +45,7 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
     def test_check_sh_ci_static_omits_duplicate_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")
         ci_static_block = _extract_block(
-            text,
-            'if [[ -n "$ci_static" ]]; then',
-            'if [[ -n "$ci_lane" ]]; then',
+            text, 'if [[ -n "$ci_static" ]]; then', 'if [[ -n "$ci_lane" ]]; then'
         )
 
         # Duplicate automation and M8 lab unittest discovery are owned by check (linux automation).
