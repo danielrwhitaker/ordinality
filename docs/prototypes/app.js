@@ -689,7 +689,8 @@
         if (line.diff) {
           if (sideType === 'base') {
             rowClass += ' is-base-diff';
-            prefix = '<span class="diff-marker-base" aria-label="Changed base line">~</span>';
+            prefix =
+              '<span class="diff-marker-base"><span class="sr-only">Changed base line </span><span aria-hidden="true">~</span></span>';
             if (displayText.charAt(0) === ' ') {
               displayText = displayText.slice(1);
             } else {
