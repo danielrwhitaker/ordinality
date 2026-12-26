@@ -76,10 +76,14 @@ class WorkerOverlapContractTests(unittest.TestCase):
     def test_pre_push_exports_skip_naming_guard_only_after_run_naming_guard(self) -> None:
         pre_push_text = PRE_PUSH.read_text(encoding="utf-8")
         unset_pos = pre_push_text.index("unset ORD_WORKER_SKIP_NAMING_GUARD")
-        run_pos = pre_push_text.index("run_naming_guard\n", unset_pos)
-        export_pos = pre_push_text.index("export ORD_WORKER_SKIP_NAMING_GUARD=1", run_pos)
+        run_pos = pre_push_text.index("run_naming_guard_cmd", unset_pos)
+        flush_pos = pre_push_text.index('flush_bg_step "naming hygiene guard"', run_pos)
+        exit_pos = pre_push_text.index('exit "$hygiene_rc"', flush_pos)
+        export_pos = pre_push_text.index("export ORD_WORKER_SKIP_NAMING_GUARD=1", exit_pos)
         self.assertLess(unset_pos, run_pos)
-        self.assertLess(run_pos, export_pos)
+        self.assertLess(run_pos, flush_pos)
+        self.assertLess(flush_pos, exit_pos)
+        self.assertLess(exit_pos, export_pos)
 
 
 class WorkerOverlapBehaviorTests(unittest.TestCase):
