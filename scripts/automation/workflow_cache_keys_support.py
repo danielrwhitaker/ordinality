@@ -155,6 +155,7 @@ def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
         "      - name: Save cargo-nextest cache\n"
         "        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest_cache.outputs.cache-hit != 'true'\n"
         f"        uses: actions/cache/save@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}\n"
+        "        continue-on-error: true\n"
         "        with:\n"
         "          path: |\n"
         "            ~/.cargo/bin/cargo-nextest*\n"

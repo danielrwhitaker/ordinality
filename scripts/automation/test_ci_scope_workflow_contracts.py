@@ -420,25 +420,21 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
     def test_static_jobs_check_preinstalled_cargo_deny_before_cache(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         linux_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
-        preinstalled_pos = linux_body.find("- name: Check preinstalled cargo-deny")
-        cache_pos = linux_body.find("- name: Cache cargo-deny")
-        install_pos = linux_body.find("- name: Install cargo-deny")
-        self.assertGreater(preinstalled_pos, -1)
-        self.assertGreater(cache_pos, preinstalled_pos)
-        self.assertGreater(install_pos, cache_pos)
-        cache_step = re.search(r"^      - name: Cache cargo-deny\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(cache_step)
-        assert cache_step is not None
-        cache_lines = {line.strip() for line in cache_step.group(1).splitlines()}
+        positions = [linux_body.find(f"- name: {s}") for s in ("Check preinstalled cargo-deny", "Restore cargo-deny cache", "Install cargo-deny", "Save cargo-deny cache")]
+        self.assertTrue(positions[0] > -1 and positions == sorted(positions) and len(set(positions)) == 4, positions)
+        def step_lines(name: str) -> set[str]:
+            m = re.search(rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(m, name)
+            assert m is not None
+            return {line.strip() for line in m.group(1).splitlines()}
+        cache_lines = step_lines("Restore cargo-deny cache")
         self.assertIn("id: cargo_deny_cache", cache_lines)
         self.assertIn("if: runner.environment == 'github-hosted' && steps.preinstalled.outputs.deny != 'true'", cache_lines)
-        install_step = re.search(r"^      - name: Install cargo-deny\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(install_step)
-        assert install_step is not None
-        install_lines = {line.strip() for line in install_step.group(1).splitlines()}
-        self.assertIn("if: steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", install_lines)
-        windows_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
-        self.assertNotIn("cargo-deny", windows_body)
+        self.assertIn("if: steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", step_lines("Install cargo-deny"))
+        save_lines = step_lines("Save cargo-deny cache")
+        self.assertIn("if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", save_lines)
+        self.assertIn("continue-on-error: true", save_lines)
+        self.assertNotIn("cargo-deny", self._extract_check_workflow_job_body(workflow_text, "windows_static"))
 
     def test_static_jobs_cache_cargo_deny_advisory_db(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
