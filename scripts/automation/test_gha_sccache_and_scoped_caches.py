@@ -334,7 +334,7 @@ cat "{caches_file.as_posix()}"
         self.assertEqual(text.count(expected_rw_expr), export_count)
         self.assertNotIn("runner.environment != 'github-hosted' && steps.sccache.outputs.enabled", text)
         self.assertEqual(text.count("run: sccache --show-stats"), export_count)
-        self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 1)
+        self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 2)
         self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 5)
         self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 5)
 

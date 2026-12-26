@@ -4428,6 +4428,14 @@ jobs:
         if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
         shell: cmd
         run: python scripts/prune-target-cache.py --restore-mtimes --target target
+      - name: Prepare target cache pruning
+        if: runner.environment == 'github-hosted' && (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true')
+        shell: pwsh
+        run: |
+          $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
+          Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
+          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -4448,15 +4456,22 @@ jobs:
           tool: nextest@0.9.152
       - name: Build Windows PR core nextest archive
         shell: pwsh
-        run: ./scripts/check.ps1 -CiBuild -CiPrCore -ArchiveFile "$env:RUNNER_TEMP\windows-pr-core-archive.tar.zst"
+        run: ./scripts/check.ps1 -CiPrCore -CiBuild -ArchiveFile "$env:RUNNER_TEMP\windows-pr-core-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\windows-pr-core-list.json" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"
       - name: Upload Windows PR core nextest archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-pr-core-archive
-          path: ${{ runner.temp }}/windows-pr-core-archive.tar.zst
+          path: |
+            ${{ runner.temp }}/windows-pr-core-archive.tar.zst
+            ${{ runner.temp }}/windows-pr-core-list.json
           retention-days: 1
           if-no-files-found: error
           compression-level: 0
+      - name: Prune stale target artifacts
+        if: runner.environment == 'github-hosted' && (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true')
+        shell: pwsh
+        run: |
+          python scripts/prune-target-cache.py --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json" --active-units "$env:RUNNER_TEMP\cargo-active-units.jsonl" --max-age-days 1 --dry-run
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
@@ -4475,6 +4490,7 @@ jobs:
         shard: [1, 2, 3]
     env:
       CARGO_INCREMENTAL: 0
+      RUSTC_WRAPPER: ""
       PROPTEST_CASES: 32
     steps:
       - name: Disable Defender real-time scanning
@@ -4535,7 +4551,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Run scripts/check.ps1 (-CiPrCore shard ${{ matrix.shard }}/3)
         shell: pwsh
-        run: ./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3 -ArchiveFile "$env:RUNNER_TEMP\windows-pr-core-archive.tar.zst"
+        run: ./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3 -ArchiveFile "$env:RUNNER_TEMP\windows-pr-core-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\windows-pr-core-list.json"
 
   windows:
     name: check (windows)

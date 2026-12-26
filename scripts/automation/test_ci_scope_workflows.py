@@ -35,8 +35,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         named = [line.strip() for line in invocations if "-ActiveUnitsFile" in line]
         self.assertEqual(
             len(named),
-            6,
-            f"expected six Windows check.ps1 invocations across five compile jobs to pass -ActiveUnitsFile (including doctests in windows_static, E5 in windows_e5, and split secondary builds), got: {invocations}",
+            7,
+            f"expected seven Windows check.ps1 invocations across six compile jobs to pass -ActiveUnitsFile (including doctests in windows_static, E5 in windows_e5, windows_pr_core_build, and split secondary builds), got: {invocations}",
         )
         for line in named:
             self.assertIn(
@@ -49,6 +49,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
+            "windows_pr_core_build",
             "windows_secondary_fault_build",
             "windows_secondary_no_default_build",
         )
