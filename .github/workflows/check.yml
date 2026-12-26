@@ -53,6 +53,7 @@ jobs:
       e5: ${{ steps.scope.outputs.e5 }}
       doctest: ${{ steps.scope.outputs.doctest }}
       linux_secondary_lanes: ${{ steps.scope.outputs.linux_secondary_lanes }}
+      macos_secondary_lanes: ${{ steps.scope.outputs.macos_secondary_lanes }}
       windows_secondary_lanes: ${{ steps.scope.outputs.windows_secondary_lanes }}
       windows_secondary_build_lanes: ${{ steps.scope.outputs.windows_secondary_build_lanes }}
       windows_secondary_shards: ${{ steps.scope.outputs.windows_secondary_shards }}
@@ -1859,24 +1860,36 @@ jobs:
           fetch-depth: 1
       - name: Setup pinned Rust toolchain
         uses: ./actions/setup-rust-toolchain
-      - name: Cache sidecar Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore sidecar Cargo registry cache
+        id: sidecar_registry_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+            ~/.cargo/registry/src
             ~/.cargo/git/db
-          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
+          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
           restore-keys: |
-            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Cache sidecar target directory
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore sidecar target cache
+        id: sidecar_target_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: sidecars/sentry-telemetry/target
-          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml', 'sidecars/sentry-telemetry/src/**/*.rs', 'sidecars/sentry-telemetry/tests/**/*.rs') }}
+          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
           restore-keys: |
+            sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore source mtimes from sidecar target cache
+        if: steps.sidecar_target_cache.outputs.cache-matched-key != ''
+        shell: bash
+        run: python3 scripts/prune-target-cache.py --restore-mtimes --target sidecars/sentry-telemetry/target --repo .
+      - name: Prepare sidecar target cache pruning
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 scripts/prune-target-cache.py --prepare --target sidecars/sentry-telemetry/target --marker "${RUNNER_TEMP}/sidecar-target-cache-marker.json"
       - name: Cache cargo-nextest
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1902,6 +1915,26 @@ jobs:
           cargo check --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
           cargo clippy --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml --all-targets -- -D warnings
           cargo nextest run --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
+      - name: Save sidecar Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+          key: ${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}
+      - name: Prune stale sidecar target artifacts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: python3 scripts/prune-target-cache.py --target sidecars/sentry-telemetry/target --repo . --marker "${RUNNER_TEMP}/sidecar-target-cache-marker.json"
+      - name: Save sidecar target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sidecars/sentry-telemetry/target
+          key: ${{ steps.sidecar_target_cache.outputs.cache-primary-key }}
 
   linux:
     name: check (linux)
@@ -3332,24 +3365,36 @@ jobs:
           fetch-depth: 1
       - name: Setup pinned Rust toolchain
         uses: ./actions/setup-rust-toolchain
-      - name: Cache sidecar Cargo registry
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore sidecar Cargo registry cache
+        id: sidecar_registry_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+            ~/.cargo/registry/src
             ~/.cargo/git/db
-          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
+          key: sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}
           restore-keys: |
-            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Cache sidecar target directory
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+            sentry-sidecar-cargo-registry-${{ runner.os }}-${{ runner.arch }}-src-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore sidecar target cache
+        id: sidecar_target_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: sidecars/sentry-telemetry/target
-          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml', 'sidecars/sentry-telemetry/src/**/*.rs', 'sidecars/sentry-telemetry/tests/**/*.rs') }}
+          key: sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
           restore-keys: |
+            sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('sidecars/sentry-telemetry/Cargo.lock') }}-
             sentry-sidecar-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore source mtimes from sidecar target cache
+        if: steps.sidecar_target_cache.outputs.cache-matched-key != ''
+        shell: cmd
+        run: python scripts/prune-target-cache.py --restore-mtimes --target sidecars/sentry-telemetry/target --repo .
+      - name: Prepare sidecar target cache pruning
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python scripts/prune-target-cache.py --prepare --target sidecars/sentry-telemetry/target --marker "$env:RUNNER_TEMP\sidecar-target-cache-marker.json"
       - name: Cache cargo-nextest
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -3375,6 +3420,26 @@ jobs:
           cargo check --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
           cargo clippy --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml --all-targets -- -D warnings
           cargo nextest run --locked --manifest-path sidecars/sentry-telemetry/Cargo.toml
+      - name: Save sidecar Cargo registry cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            ~/.cargo/git/db
+          key: ${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}
+      - name: Prune stale sidecar target artifacts
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: python scripts/prune-target-cache.py --target sidecars/sentry-telemetry/target --repo . --marker "$env:RUNNER_TEMP\sidecar-target-cache-marker.json" --max-age-days 1
+      - name: Save sidecar target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sidecars/sentry-telemetry/target
+          key: ${{ steps.sidecar_target_cache.outputs.cache-primary-key }}
 
   windows_pr_core:
     name: check (windows pr core shard ${{ matrix.shard }}/3)
@@ -3824,11 +3889,11 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: rust-target-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
+          key: rust-target-macosbuild-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
           restore-keys: |
-            rust-target-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
-            rust-target-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
-            rust-target-macos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+            rust-target-macosbuild-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
+            rust-target-macosbuild-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            rust-target-macosbuild-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Restore source mtimes from target cache
         if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
@@ -3881,45 +3946,9 @@ jobs:
           else
             cargo build --locked --workspace --all-targets
           fi
-      - name: Lint workspace with clippy on Apple Silicon macOS
+      - name: Package macOS default-feature nextest archive
         run: |
-          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
-          else
-            cargo clippy --locked --workspace --all-targets -- -D warnings
-          fi
-      - name: Build macOS nextest archives
-        run: |
-          set -euo pipefail
-          archive_env=()
-          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            real_cargo="$(command -v cargo)"
-            cargo_wrapper="${RUNNER_TEMP}/record-cargo-units.sh"
-            cat > "$cargo_wrapper" <<'SH'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          real_cargo="${REAL_CARGO:?}"
-          record=false
-          for arg in "$@"; do
-            if [[ "$arg" == "--message-format"* ]]; then
-              record=true
-              break
-            fi
-          done
-          if [[ "$record" == "true" && -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            "$real_cargo" "$@" | tee -a "$CARGO_ACTIVE_UNITS_FILE"
-            exit 0
-          fi
-          exec "$real_cargo" "$@"
-          SH
-            chmod +x "$cargo_wrapper"
-            archive_env=(env "REAL_CARGO=${real_cargo}" "CARGO=${cargo_wrapper}")
-          fi
-
-          "${archive_env[@]}" cargo nextest archive \
-            --archive-file "${RUNNER_TEMP}/macos-default-nextest-archive.tar.zst" \
-            --zstd-level 1 \
-            --locked \
+          cargo nextest archive --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" --zstd-level 1 --locked \
             -p pqvcs-kernel \
             -p pqvcs-keystore \
             -p pqvcs-sign \
@@ -3930,193 +3959,26 @@ jobs:
             -p pqvcs-wire \
             -p pqvcs-wire-proofs \
             -p pqvcs-proof-verifier \
-            -p pqvcs-hosted-client
-
-          "${archive_env[@]}" cargo nextest archive \
-            --archive-file "${RUNNER_TEMP}/macos-no-default-nextest-archive.tar.zst" \
-            --zstd-level 1 \
-            --locked \
-            -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore \
-            --no-default-features --lib --test integration --test integration_prop --test integration_unit_backend --test backend_integration
-
-          "${archive_env[@]}" cargo nextest archive \
-            --archive-file "${RUNNER_TEMP}/macos-fault-nextest-archive.tar.zst" \
-            --zstd-level 1 \
-            --locked \
-            -p pqvcs-cli --features fault-injection --test fault_integration
-      - name: Upload macOS default nextest archive
-        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-default-nextest-archive
-          path: ${{ runner.temp }}/macos-default-nextest-archive.tar.zst
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
-      - name: Upload macOS secondary nextest archives
-        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-secondary-nextest-archives
-          path: |
-            ${{ runner.temp }}/macos-no-default-nextest-archive.tar.zst
-            ${{ runner.temp }}/macos-fault-nextest-archive.tar.zst
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
-      - name: Upload macOS smoke binaries
-        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: macos-smoke-binaries
-          path: |
-            target/debug/ord
-            target/debug/pqvcs-sign
-          retention-days: 1
-          if-no-files-found: error
-      - name: Prune stale target artifacts
-        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          prune_args=(--target target --marker "${RUNNER_TEMP}/target-cache-marker.json" --active-units "${RUNNER_TEMP}/cargo-active-units.jsonl")
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            prune_args+=(--dry-run)
+            -p pqvcs-hosted-client \
+            -p pqvcs-test-git-shim
+          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
+            cargo test --locked --no-run --message-format=json-render-diagnostics \
+              -p pqvcs-kernel \
+              -p pqvcs-keystore \
+              -p pqvcs-sign \
+              -p pqvcs-cli-core \
+              -p pqvcs-cli-wc \
+              -p pqvcs-cli-git \
+              -p pqvcs-cli \
+              -p pqvcs-wire \
+              -p pqvcs-wire-proofs \
+              -p pqvcs-proof-verifier \
+              -p pqvcs-hosted-client \
+              -p pqvcs-test-git-shim >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
-          python3 scripts/prune-target-cache.py "${prune_args[@]}"
-      - name: Extract AWS-LC static prefix
-        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.aws_lc_prefix.outputs.valid != 'true'
-        run: python3 scripts/aws-lc-prefix.py extract --prefix ~/.cache/aws-lc-prefix --target-dir target --os "${{ runner.os }}" --arch "${{ runner.arch }}" --build
-      - name: Save AWS-LC static prefix cache
-        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.aws_lc_prefix.outputs.valid != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/aws-lc-prefix
-          key: ${{ steps.aws_lc_key.outputs.key }}
-      - name: Save target cache
-        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: ${{ steps.target_cache.outputs.cache-primary-key }}
-      - name: sccache stats
-        if: always() && steps.sccache.outputs.enabled == 'true'
-        continue-on-error: true
-        run: sccache --show-stats
-
-  macos_test_shard:
-    name: check (macos test shard ${{ matrix.shard }}/3)
-    needs: [scope, macos_build]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true')
-    runs-on: macos-15
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    env:
-      CARGO_INCREMENTAL: 0
-      PROPTEST_CASES: ${{ github.event_name == 'pull_request' && '32' || '100' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - name: Restore cargo-nextest cache
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-nextest*
-          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152
-      - name: Check preinstalled cargo-nextest
-        id: preinstalled
-        run: |
-          if [[ -x "$HOME/.cargo/bin/cargo-nextest" ]]; then
-            export PATH="$HOME/.cargo/bin:$PATH"
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
-          if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
-            echo "nextest=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install cargo-nextest
-        if: steps.preinstalled.outputs.nextest != 'true'
-        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: Download macOS default nextest archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-default-nextest-archive
-          path: ${{ runner.temp }}
-      - name: Test CLI, colocation, wire, and proof crates (default features, shard ${{ matrix.shard }}/3)
-        run: |
-          cargo-nextest nextest run \
-            --profile ci \
-            --archive-file "${RUNNER_TEMP}/macos-default-nextest-archive.tar.zst" \
-            --workspace-remap "$PWD" \
-            --partition "count:${{ matrix.shard }}/3"
-
-  macos_secondary_smoke:
-    name: check (macos secondary and smoke)
-    needs: [scope, macos_build]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true')
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: 0
-      PROPTEST_CASES: ${{ github.event_name == 'pull_request' && '32' || '100' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - name: Restore cargo-nextest cache
-        if: runner.environment == 'github-hosted'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-nextest*
-          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152
-      - name: Check preinstalled cargo-nextest
-        id: preinstalled
-        run: |
-          if [[ -x "$HOME/.cargo/bin/cargo-nextest" ]]; then
-            export PATH="$HOME/.cargo/bin:$PATH"
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
-          if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
-            echo "nextest=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install cargo-nextest
-        if: steps.preinstalled.outputs.nextest != 'true'
-        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
-        with:
-          tool: nextest@0.9.152
-      - name: Download macOS secondary nextest archives
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-secondary-nextest-archives
-          path: ${{ runner.temp }}
-      - name: Download macOS smoke binaries
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: macos-smoke-binaries
-          path: ${{ runner.temp }}/macos-smoke-bin
-      - name: Test interim backend (--no-default-features)
-        run: |
-          cargo-nextest nextest run \
-            --profile ci \
-            --archive-file "${RUNNER_TEMP}/macos-no-default-nextest-archive.tar.zst" \
-            --workspace-remap "$PWD" \
-            -E 'test(backend_)'
-      - name: Test fault injection (pqvcs-cli)
-        run: |
-          cargo-nextest nextest run \
-            --profile ci \
-            --archive-file "${RUNNER_TEMP}/macos-fault-nextest-archive.tar.zst" \
-            --workspace-remap "$PWD" \
-            -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
       - name: Ensure Bash 4+ and jq for macOS smoke tests
         run: |
           set -euo pipefail
-          chmod +x "${RUNNER_TEMP}/macos-smoke-bin/ord" "${RUNNER_TEMP}/macos-smoke-bin/pqvcs-sign"
           bash4=""
           for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash "$(command -v bash)"; do
             [[ -n "$candidate" && -x "$candidate" ]] || continue
@@ -4136,7 +3998,7 @@ jobs:
           fi
       - name: Smoke-test pqvcs-sign locally on macOS
         run: |
-          sign_bin="${RUNNER_TEMP}/macos-smoke-bin/pqvcs-sign"
+          sign_bin="$PWD/target/debug/pqvcs-sign"
           onramp_bash=""
           for candidate in /opt/homebrew/bin/bash /usr/local/bin/bash "$(command -v bash)"; do
             [[ -n "$candidate" && -x "$candidate" ]] || continue
@@ -4216,7 +4078,7 @@ jobs:
           fi
           command -v jq >/dev/null 2>&1 || { echo "jq is required to smoke-test actions/verify-proof on macOS." >&2; exit 1; }
 
-          ord_bin="${RUNNER_TEMP}/macos-smoke-bin/ord"
+          ord_bin="$PWD/target/debug/ord"
           tmp_verify="$(mktemp -d)"
           trap 'rm -rf "$tmp_verify"' EXIT
           smoke_home="$tmp_verify/home"
@@ -4319,10 +4181,390 @@ jobs:
           assert refuse_results[0]["exit_code"] == 1, refuse_results
           assert refuse_results[0]["result"]["schema"] == "pqvcs/proof-refusal/v1", refuse_results
           PY
+      - name: Upload macOS nextest archive
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-nextest-archive
+          path: ${{ runner.temp }}/macos-nextest-archive.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: Prune stale target artifacts
+        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          prune_args=(--target target --marker "${RUNNER_TEMP}/target-cache-marker.json" --active-units "${RUNNER_TEMP}/cargo-active-units.jsonl")
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            prune_args+=(--dry-run)
+          fi
+          python3 scripts/prune-target-cache.py "${prune_args[@]}"
+      - name: Extract AWS-LC static prefix
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.aws_lc_prefix.outputs.valid != 'true'
+        run: python3 scripts/aws-lc-prefix.py extract --prefix ~/.cache/aws-lc-prefix --target-dir target --os "${{ runner.os }}" --arch "${{ runner.arch }}" --build
+      - name: Save AWS-LC static prefix cache
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.aws_lc_prefix.outputs.valid != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/aws-lc-prefix
+          key: ${{ steps.aws_lc_key.outputs.key }}
+      - name: Save target cache
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.target_cache.outputs.cache-primary-key }}
+      - name: sccache stats
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        continue-on-error: true
+        run: sccache --show-stats
+
+  macos_clippy:
+    name: check (macos clippy)
+    needs: [scope]
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true')
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Setup pinned Rust toolchain
+        uses: ./actions/setup-rust-toolchain
+      - name: Cache Cargo registry and tools
+        uses: ./actions/cargo-registry-cache
+      - name: Cache sccache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sccache*
+            ~/.install-action/bin/sccache*
+          key: sccache-${{ runner.os }}-${{ runner.arch }}-0.21.0
+      - name: Check preinstalled sccache
+        id: preinstalled_sccache
+        if: runner.environment == 'github-hosted'
+        run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/sccache" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          if [[ "$(sccache --version 2>/dev/null)" == "sccache 0.21.0"* ]]; then
+            echo "sccache=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install sccache
+        if: runner.environment == 'github-hosted' && steps.preinstalled_sccache.outputs.sccache != 'true'
+        continue-on-error: true
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: sccache@0.21.0
+      - name: Export GitHub Actions cache env
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: ./actions/export-gha-cache-env
+      - name: Configure sccache
+        id: sccache
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
+          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+        run: scripts/sccache-probe.sh
+      - name: Compute AWS-LC prefix cache key
+        id: aws_lc_key
+        if: runner.environment == 'github-hosted'
+        run: python3 scripts/aws-lc-prefix.py cache-key --os "${{ runner.os }}" --arch "${{ runner.arch }}" --github-output "$GITHUB_OUTPUT"
+      - name: Restore AWS-LC static prefix cache
+        id: aws_lc_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/aws-lc-prefix
+          key: ${{ steps.aws_lc_key.outputs.key }}
+      - name: Activate AWS-LC static prefix
+        id: aws_lc_prefix
+        if: runner.environment == 'github-hosted' && steps.aws_lc_cache.outputs.cache-hit == 'true'
+        run: python3 scripts/aws-lc-prefix.py verify --prefix ~/.cache/aws-lc-prefix --os "${{ runner.os }}" --arch "${{ runner.arch }}" --allow-missing --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT"
+      - name: Restore target cache
+        id: target_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: rust-target-macosclippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
+          restore-keys: |
+            rust-target-macosclippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
+            rust-target-macosclippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            rust-target-macosclippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore source mtimes from target cache
+        if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
+        run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
+      - name: Prepare target cache pruning
+        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
+        run: |
+          active_units="${RUNNER_TEMP}/cargo-active-units.jsonl"
+          rm -f "$active_units"
+          python3 scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "${RUNNER_TEMP}/target-cache-marker.json"
+          echo "CARGO_ACTIVE_UNITS_FILE=${active_units}" >> "$GITHUB_ENV"
+      - name: Lint workspace with clippy on Apple Silicon macOS
+        run: |
+          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
+            cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
+          else
+            cargo clippy --locked --workspace --all-targets -- -D warnings
+          fi
+      - name: Prune stale target artifacts
+        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          prune_args=(--target target --marker "${RUNNER_TEMP}/target-cache-marker.json" --active-units "${RUNNER_TEMP}/cargo-active-units.jsonl")
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            prune_args+=(--dry-run)
+          fi
+          python3 scripts/prune-target-cache.py "${prune_args[@]}"
+      - name: Save target cache
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.target_cache.outputs.cache-primary-key }}
+      - name: sccache stats
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        continue-on-error: true
+        run: sccache --show-stats
+
+  macos_secondary:
+    name: check (macos ${{ matrix.lane }})
+    needs: [scope]
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true') && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.scope.outputs.macos_secondary_lanes || '[]') }}
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      PROPTEST_CASES: ${{ github.event_name == 'pull_request' && '32' || '100' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Setup pinned Rust toolchain
+        uses: ./actions/setup-rust-toolchain
+      - name: Cache Cargo registry and tools
+        uses: ./actions/cargo-registry-cache
+      - name: Cache sccache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sccache*
+            ~/.install-action/bin/sccache*
+          key: sccache-${{ runner.os }}-${{ runner.arch }}-0.21.0
+      - name: Check preinstalled sccache
+        id: preinstalled_sccache
+        if: runner.environment == 'github-hosted'
+        run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/sccache" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          if [[ "$(sccache --version 2>/dev/null)" == "sccache 0.21.0"* ]]; then
+            echo "sccache=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install sccache
+        if: runner.environment == 'github-hosted' && steps.preinstalled_sccache.outputs.sccache != 'true'
+        continue-on-error: true
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: sccache@0.21.0
+      - name: Export GitHub Actions cache env
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: ./actions/export-gha-cache-env
+      - name: Configure sccache
+        id: sccache
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
+          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+        run: scripts/sccache-probe.sh
+      - name: Compute AWS-LC prefix cache key
+        id: aws_lc_key
+        if: runner.environment == 'github-hosted'
+        run: python3 scripts/aws-lc-prefix.py cache-key --os "${{ runner.os }}" --arch "${{ runner.arch }}" --github-output "$GITHUB_OUTPUT"
+      - name: Restore AWS-LC static prefix cache
+        id: aws_lc_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/aws-lc-prefix
+          key: ${{ steps.aws_lc_key.outputs.key }}
+      - name: Activate AWS-LC static prefix
+        id: aws_lc_prefix
+        if: runner.environment == 'github-hosted' && steps.aws_lc_cache.outputs.cache-hit == 'true'
+        run: python3 scripts/aws-lc-prefix.py verify --prefix ~/.cache/aws-lc-prefix --os "${{ runner.os }}" --arch "${{ runner.arch }}" --allow-missing --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT"
+      - name: Compute lane target cache hash
+        id: lane_cache_key
+        if: runner.environment == 'github-hosted'
+        run: |
+          hash="$(python3 scripts/ci-scope-graph.py --repo-root . --lane-cache-hash "${{ matrix.lane }}")"
+          echo "source_hash=${hash}" >> "$GITHUB_OUTPUT"
+      - name: Restore target cache
+        id: target_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: rust-target-macos${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ steps.lane_cache_key.outputs.source_hash }}-${{ needs.scope.outputs.cache_bucket }}
+          restore-keys: |
+            rust-target-macos${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
+            rust-target-macos${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            rust-target-macos${{ matrix.lane }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Restore source mtimes from target cache
+        if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
+        run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
+      - name: Prepare target cache pruning
+        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
+        run: |
+          active_units="${RUNNER_TEMP}/cargo-active-units.jsonl"
+          rm -f "$active_units"
+          python3 scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "${RUNNER_TEMP}/target-cache-marker.json"
+          echo "CARGO_ACTIVE_UNITS_FILE=${active_units}" >> "$GITHUB_ENV"
+      - name: Restore cargo-nextest cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-nextest*
+            ~/.install-action/bin/cargo-nextest*
+          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152
+      - name: Check preinstalled cargo-nextest
+        id: preinstalled
+        run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/cargo-nextest" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          if [[ "$(cargo nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
+            echo "nextest=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install cargo-nextest
+        if: steps.preinstalled.outputs.nextest != 'true'
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: nextest@0.9.152
+      - name: Test interim backend (--no-default-features)
+        if: matrix.lane == 'NoDefaultBackend'
+        run: |
+          cargo nextest run --locked --profile ci -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test integration_prop --test integration_unit_backend --test backend_integration -E 'test(backend_)'
+          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
+            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test integration_prop --test integration_unit_backend --test backend_integration >> "$CARGO_ACTIVE_UNITS_FILE"
+          fi
+      - name: Test fault injection (pqvcs-cli)
+        if: matrix.lane == 'FaultInjection'
+        run: |
+          cargo nextest run --locked --profile ci -p pqvcs-cli --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
+          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
+            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli --features fault-injection --test fault_integration >> "$CARGO_ACTIVE_UNITS_FILE"
+          fi
+      - name: Prune stale target artifacts
+        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          prune_args=(--target target --marker "${RUNNER_TEMP}/target-cache-marker.json" --active-units "${RUNNER_TEMP}/cargo-active-units.jsonl")
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            prune_args+=(--dry-run)
+          fi
+          python3 scripts/prune-target-cache.py "${prune_args[@]}"
+      - name: Save target cache
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: ${{ steps.target_cache.outputs.cache-primary-key }}
+      - name: sccache stats
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        continue-on-error: true
+        run: sccache --show-stats
+
+  macos_shard:
+    name: check (macos shard ${{ matrix.shard }})
+    needs: [scope, macos_build]
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.macos_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.macos_specific == 'true')
+    runs-on: macos-15
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      CARGO_INCREMENTAL: 0
+      PROPTEST_CASES: ${{ github.event_name == 'pull_request' && '32' || '100' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - name: Restore cargo-nextest cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-nextest*
+            ~/.install-action/bin/cargo-nextest*
+          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152
+      - name: Check preinstalled cargo-nextest
+        id: preinstalled
+        run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/cargo-nextest" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
+            echo "nextest=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install cargo-nextest
+        if: steps.preinstalled.outputs.nextest != 'true'
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: nextest@0.9.152
+      - name: Download macOS nextest archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-nextest-archive
+          path: ${{ runner.temp }}
+      - name: Test CLI, colocation, wire, and proof crates (default features, shard ${{ matrix.shard }}/4)
+        run: |
+          cargo-nextest nextest run \
+            --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" \
+            --workspace-remap . \
+            --profile ci \
+            --partition "hash:${{ matrix.shard }}/4"
 
   macos:
     name: check (macos apple silicon)
-    needs: [scope, macos_build, macos_test_shard, macos_secondary_smoke]
+    needs: [scope, macos_build, macos_clippy, macos_shard, macos_secondary]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -4335,24 +4577,30 @@ jobs:
           SCOPE_MACOS_RUST: ${{ needs.scope.outputs.macos_rust }}
           SCOPE_MACOS_SPECIFIC: ${{ needs.scope.outputs.macos_specific }}
           SCOPE_CACHE_PRUNING: ${{ needs.scope.outputs.cache_pruning }}
+          SCOPE_FAULT: ${{ needs.scope.outputs.fault }}
+          SCOPE_NO_DEFAULT: ${{ needs.scope.outputs.no_default }}
+          MACOS_SECONDARY_LANES: ${{ needs.scope.outputs.macos_secondary_lanes }}
           EVENT_NAME: ${{ github.event_name }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           MACOS_BUILD_RESULT: ${{ needs.macos_build.result }}
-          MACOS_TEST_SHARD_RESULT: ${{ needs.macos_test_shard.result }}
-          MACOS_SECONDARY_SMOKE_RESULT: ${{ needs.macos_secondary_smoke.result }}
+          MACOS_CLIPPY_RESULT: ${{ needs.macos_clippy.result }}
+          MACOS_SHARD_RESULT: ${{ needs.macos_shard.result }}
+          MACOS_SECONDARY_RESULT: ${{ needs.macos_secondary.result }}
         run: |
-          echo "scope result: $SCOPE_RESULT (skip=$SCOPE_SKIP, macos_rust=$SCOPE_MACOS_RUST, macos_specific=$SCOPE_MACOS_SPECIFIC, cache_pruning=$SCOPE_CACHE_PRUNING, event=$EVENT_NAME, full_ci=$FULL_CI)"
+          echo "scope result: $SCOPE_RESULT (skip=$SCOPE_SKIP, macos_rust=$SCOPE_MACOS_RUST, macos_specific=$SCOPE_MACOS_SPECIFIC, cache_pruning=$SCOPE_CACHE_PRUNING, fault=$SCOPE_FAULT, no_default=$SCOPE_NO_DEFAULT, lanes=$MACOS_SECONDARY_LANES, event=$EVENT_NAME, full_ci=$FULL_CI)"
           echo "macos_build result: $MACOS_BUILD_RESULT"
-          echo "macos_test_shard result: $MACOS_TEST_SHARD_RESULT"
-          echo "macos_secondary_smoke result: $MACOS_SECONDARY_SMOKE_RESULT"
+          echo "macos_clippy result: $MACOS_CLIPPY_RESULT"
+          echo "macos_shard result: $MACOS_SHARD_RESULT"
+          echo "macos_secondary result: $MACOS_SECONDARY_RESULT"
           if [[ "$SCOPE_RESULT" != "success" ]]; then
             echo "Scope classification failed, was cancelled, or did not complete."
             exit 1
           fi
           if [[ "$SCOPE_SKIP" == "true" ]]; then
             if [[ ( "$MACOS_BUILD_RESULT" == "skipped" || "$MACOS_BUILD_RESULT" == "success" ) &&
-                  ( "$MACOS_TEST_SHARD_RESULT" == "skipped" || "$MACOS_TEST_SHARD_RESULT" == "success" ) &&
-                  ( "$MACOS_SECONDARY_SMOKE_RESULT" == "skipped" || "$MACOS_SECONDARY_SMOKE_RESULT" == "success" ) ]]; then
+                  ( "$MACOS_CLIPPY_RESULT" == "skipped" || "$MACOS_CLIPPY_RESULT" == "success" ) &&
+                  ( "$MACOS_SHARD_RESULT" == "skipped" || "$MACOS_SHARD_RESULT" == "success" ) &&
+                  ( "$MACOS_SECONDARY_RESULT" == "skipped" || "$MACOS_SECONDARY_RESULT" == "success" ) ]]; then
               echo "macOS checks were skipped for draft pull request."
               exit 0
             fi
@@ -4360,39 +4608,52 @@ jobs:
             exit 1
           elif [[ "$SCOPE_MACOS_RUST" != "true" ]]; then
             if [[ ( "$MACOS_BUILD_RESULT" == "skipped" || "$MACOS_BUILD_RESULT" == "success" ) &&
-                  ( "$MACOS_TEST_SHARD_RESULT" == "skipped" || "$MACOS_TEST_SHARD_RESULT" == "success" ) &&
-                  ( "$MACOS_SECONDARY_SMOKE_RESULT" == "skipped" || "$MACOS_SECONDARY_SMOKE_RESULT" == "success" ) ]]; then
+                  ( "$MACOS_CLIPPY_RESULT" == "skipped" || "$MACOS_CLIPPY_RESULT" == "success" ) &&
+                  ( "$MACOS_SHARD_RESULT" == "skipped" || "$MACOS_SHARD_RESULT" == "success" ) &&
+                  ( "$MACOS_SECONDARY_RESULT" == "skipped" || "$MACOS_SECONDARY_RESULT" == "success" ) ]]; then
               echo "macOS Rust checks were skipped because this run did not require macOS Rust checks."
               exit 0
             fi
-            echo "macOS job had unexpected result when macOS Rust checks were not required."
+            echo "macOS job had unexpected result when macOS Rust checks were not required (build=$MACOS_BUILD_RESULT, clippy=$MACOS_CLIPPY_RESULT, shard=$MACOS_SHARD_RESULT, secondary=$MACOS_SECONDARY_RESULT)."
             exit 1
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_MACOS_SPECIFIC" != "true" ]]; then
             if [[ "$SCOPE_CACHE_PRUNING" == "true" ]]; then
               if [[ "$MACOS_BUILD_RESULT" == "success" &&
-                    ( "$MACOS_TEST_SHARD_RESULT" == "skipped" || "$MACOS_TEST_SHARD_RESULT" == "success" ) &&
-                    ( "$MACOS_SECONDARY_SMOKE_RESULT" == "skipped" || "$MACOS_SECONDARY_SMOKE_RESULT" == "success" ) ]]; then
-                echo "macOS cache-pruning dry-run passed; test and smoke lanes skipped on non-full-ci pull request."
+                    ( "$MACOS_CLIPPY_RESULT" == "skipped" || "$MACOS_CLIPPY_RESULT" == "success" ) &&
+                    ( "$MACOS_SHARD_RESULT" == "skipped" || "$MACOS_SHARD_RESULT" == "success" ) &&
+                    ( "$MACOS_SECONDARY_RESULT" == "skipped" || "$MACOS_SECONDARY_RESULT" == "success" ) ]]; then
+                echo "macOS cache-pruning dry-run passed; clippy, shard, and secondary lanes skipped on non-full-ci pull request."
                 exit 0
               fi
               echo "macOS cache-pruning dry-run failed or had unexpected downstream job result."
               exit 1
             fi
             if [[ ( "$MACOS_BUILD_RESULT" == "skipped" || "$MACOS_BUILD_RESULT" == "success" ) &&
-                  ( "$MACOS_TEST_SHARD_RESULT" == "skipped" || "$MACOS_TEST_SHARD_RESULT" == "success" ) &&
-                  ( "$MACOS_SECONDARY_SMOKE_RESULT" == "skipped" || "$MACOS_SECONDARY_SMOKE_RESULT" == "success" ) ]]; then
+                  ( "$MACOS_CLIPPY_RESULT" == "skipped" || "$MACOS_CLIPPY_RESULT" == "success" ) &&
+                  ( "$MACOS_SHARD_RESULT" == "skipped" || "$MACOS_SHARD_RESULT" == "success" ) &&
+                  ( "$MACOS_SECONDARY_RESULT" == "skipped" || "$MACOS_SECONDARY_RESULT" == "success" ) ]]; then
               echo "macOS Rust checks were skipped on non-full-ci pull request."
               exit 0
             fi
             echo "Non-full-ci pull request had unexpected macOS job result."
             exit 1
           fi
+          for flag_pair in \
+            "fault:$SCOPE_FAULT" \
+            "no_default:$SCOPE_NO_DEFAULT"; do
+            flag_name="${flag_pair%%:*}"
+            flag_val="${flag_pair#*:}"
+            if [[ "$flag_val" != "true" && "$flag_val" != "false" ]]; then
+              echo "Invalid macOS scope flag $flag_name='$flag_val'."
+              exit 1
+            fi
+          done
           failed=0
           for pair in \
             "macos_build:$MACOS_BUILD_RESULT" \
-            "macos_test_shard:$MACOS_TEST_SHARD_RESULT" \
-            "macos_secondary_smoke:$MACOS_SECONDARY_SMOKE_RESULT"; do
+            "macos_clippy:$MACOS_CLIPPY_RESULT" \
+            "macos_shard:$MACOS_SHARD_RESULT"; do
             job="${pair%%:*}"
             result="${pair#*:}"
             if [[ "$result" != "success" ]]; then
@@ -4400,11 +4661,22 @@ jobs:
               failed=1
             fi
           done
+          if [[ "$SCOPE_FAULT" == "true" || "$SCOPE_NO_DEFAULT" == "true" ]]; then
+            if [[ "$MACOS_SECONDARY_RESULT" != "success" ]]; then
+              echo "macos_secondary failed, was cancelled, or was unexpectedly skipped (result=$MACOS_SECONDARY_RESULT)."
+              failed=1
+            fi
+          else
+            if [[ "$MACOS_SECONDARY_RESULT" != "skipped" && "$MACOS_SECONDARY_RESULT" != "success" ]]; then
+              echo "macos_secondary failed or was cancelled (result=$MACOS_SECONDARY_RESULT)."
+              failed=1
+            fi
+          fi
           exit "$failed"
 
   prune_target_caches:
     name: prune target caches
-    needs: [linux_build, linux_static, linux_secondary, linux_sign_action, linux_verify_proof_action, windows_build, windows_static, windows_e5, windows_secondary_build, macos_build]
+    needs: [linux_build, linux_static, linux_secondary, linux_sign_action, linux_verify_proof_action, windows_build, windows_static, windows_e5, windows_secondary_build, macos_build, macos_clippy, macos_secondary]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
