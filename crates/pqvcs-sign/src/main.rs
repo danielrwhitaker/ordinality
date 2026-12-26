@@ -18,13 +18,14 @@
 #![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use pqvcs_sign::git_signer::{self, GitSignerArgs};
 use pqvcs_sign::json;
-use pqvcs_sign::keys::{self, KeyArgs};
+use pqvcs_sign::keys::{self, KeyArgs, ProfileArg};
 use pqvcs_sign::output::{self, OutputMode};
 use pqvcs_sign::setup_ci::{self, KeygenArgs, SetupCiArgs};
 use pqvcs_sign::sign::{self, SignArgs};
@@ -124,6 +125,21 @@ fn run(command: &Command, mode: OutputMode) -> Result<(), ToolError> {
     }
 }
 
+/// Maximum number of CLI tokens (after `argv[0]`) that a fast-path
+/// invocation can contain: `key`, one of `--json`/`-q`/`--quiet`,
+/// `--key-file <F>`, and `--profile <P>` (6 tokens total).
+const MAX_FAST_PATH_ARGS: usize = 6;
+
+#[derive(Debug, PartialEq, Eq)]
+enum FastPath {
+    Version(OutputMode),
+    Key {
+        mode: OutputMode,
+        key_file: Option<PathBuf>,
+        profile: Option<ProfileArg>,
+    },
+}
+
 fn is_version_flag(arg: &OsStr) -> bool {
     arg == OsStr::new("--version") || arg == OsStr::new("-V")
 }
@@ -132,7 +148,15 @@ fn is_quiet_flag(arg: &OsStr) -> bool {
     arg == OsStr::new("-q") || arg == OsStr::new("--quiet")
 }
 
-fn match_fast_path(args: &[OsString]) -> Option<OutputMode> {
+fn parse_profile_arg(val: &str) -> Option<ProfileArg> {
+    match val {
+        "default" => Some(ProfileArg::Default),
+        "strict" => Some(ProfileArg::Strict),
+        _ => None,
+    }
+}
+
+fn match_version_fast_path(args: &[OsString]) -> Option<OutputMode> {
     match args {
         [a] if is_version_flag(a.as_os_str()) => Some(OutputMode::Human),
         [a, b]
@@ -149,6 +173,110 @@ fn match_fast_path(args: &[OsString]) -> Option<OutputMode> {
         }
         _ => None,
     }
+}
+
+fn match_key_fast_path(args: &[OsString]) -> Option<FastPath> {
+    let mut iter = args.iter();
+    let mut seen_key = false;
+    let mut seen_json = false;
+    let mut seen_quiet = false;
+    let mut key_file: Option<PathBuf> = None;
+    let mut profile: Option<ProfileArg> = None;
+
+    while let Some(raw) = iter.next() {
+        let arg = raw.to_str()?;
+        if !seen_key {
+            match arg {
+                "key" => seen_key = true,
+                "--json" => {
+                    if seen_json || seen_quiet {
+                        return None;
+                    }
+                    seen_json = true;
+                }
+                "-q" | "--quiet" => {
+                    if seen_quiet || seen_json {
+                        return None;
+                    }
+                    seen_quiet = true;
+                }
+                _ => return None,
+            }
+            continue;
+        }
+
+        match arg {
+            "--json" => {
+                if seen_json || seen_quiet {
+                    return None;
+                }
+                seen_json = true;
+            }
+            "-q" | "--quiet" => {
+                if seen_quiet || seen_json {
+                    return None;
+                }
+                seen_quiet = true;
+            }
+            "--key-file" => {
+                if key_file.is_some() {
+                    return None;
+                }
+                let val = iter.next()?.to_str()?;
+                if val.is_empty() || val.starts_with('-') {
+                    return None;
+                }
+                key_file = Some(PathBuf::from(val));
+            }
+            "--profile" => {
+                if profile.is_some() {
+                    return None;
+                }
+                let val = iter.next()?.to_str()?;
+                profile = Some(parse_profile_arg(val)?);
+            }
+            _ => {
+                if let Some(val) = arg.strip_prefix("--key-file=") {
+                    if key_file.is_some() || val.is_empty() || val.starts_with('-') {
+                        return None;
+                    }
+                    key_file = Some(PathBuf::from(val));
+                } else {
+                    let val = arg.strip_prefix("--profile=")?;
+                    if profile.is_some() {
+                        return None;
+                    }
+                    profile = Some(parse_profile_arg(val)?);
+                }
+            }
+        }
+    }
+
+    if !seen_key {
+        return None;
+    }
+    let mode = if seen_json {
+        OutputMode::Json
+    } else if seen_quiet {
+        OutputMode::Quiet
+    } else {
+        OutputMode::Human
+    };
+    Some(FastPath::Key {
+        mode,
+        key_file,
+        profile,
+    })
+}
+
+fn match_fast_path(args: &[OsString]) -> Option<FastPath> {
+    if args.len() > MAX_FAST_PATH_ARGS {
+        return None;
+    }
+    if let Some(mode) = match_version_fast_path(args) {
+        return Some(FastPath::Version(mode));
+    }
+    match_key_fast_path(args)
 }
 
 fn finish_exit(
@@ -187,9 +315,23 @@ fn finish_exit(
 }
 
 fn main() -> ExitCode {
-    let raw_args: Vec<OsString> = std::env::args_os().skip(1).take(3).collect();
-    if let Some(mode) = match_fast_path(&raw_args) {
-        return finish_exit(version::version_with_mode(mode), "version", mode, false);
+    let raw_args: Vec<OsString> = std::env::args_os()
+        .skip(1)
+        .take(MAX_FAST_PATH_ARGS.saturating_add(1))
+        .collect();
+    match match_fast_path(&raw_args) {
+        Some(FastPath::Version(mode)) => {
+            return finish_exit(version::version_with_mode(mode), "version", mode, false);
+        }
+        Some(FastPath::Key {
+            mode,
+            key_file,
+            profile,
+        }) => {
+            let args = KeyArgs::plain(key_file, profile);
+            return finish_exit(keys::key_with_mode(&args, mode), "key", mode, false);
+        }
+        None => {}
     }
 
     let mut cmd = Cli::command();
@@ -254,56 +396,136 @@ mod tests {
     fn fast_path_matches_version_variants_in_any_order() {
         assert_eq!(
             match_fast_path(&os_args(&["--version"])),
-            Some(OutputMode::Human)
+            Some(FastPath::Version(OutputMode::Human))
         );
-        assert_eq!(match_fast_path(&os_args(&["-V"])), Some(OutputMode::Human));
+        assert_eq!(
+            match_fast_path(&os_args(&["-V"])),
+            Some(FastPath::Version(OutputMode::Human))
+        );
         assert_eq!(
             match_fast_path(&os_args(&["--version", "--json"])),
-            Some(OutputMode::Json)
+            Some(FastPath::Version(OutputMode::Json))
         );
         assert_eq!(
             match_fast_path(&os_args(&["--json", "--version"])),
-            Some(OutputMode::Json)
+            Some(FastPath::Version(OutputMode::Json))
         );
         assert_eq!(
             match_fast_path(&os_args(&["-V", "--json"])),
-            Some(OutputMode::Json)
+            Some(FastPath::Version(OutputMode::Json))
         );
         assert_eq!(
             match_fast_path(&os_args(&["--json", "-V"])),
-            Some(OutputMode::Json)
+            Some(FastPath::Version(OutputMode::Json))
         );
         assert_eq!(
             match_fast_path(&os_args(&["--version", "-q"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["-q", "--version"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["--version", "--quiet"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["--quiet", "--version"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["-V", "-q"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["-q", "-V"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["-V", "--quiet"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
         );
         assert_eq!(
             match_fast_path(&os_args(&["--quiet", "-V"])),
-            Some(OutputMode::Quiet)
+            Some(FastPath::Version(OutputMode::Quiet))
+        );
+    }
+
+    #[test]
+    fn fast_path_matches_plain_key_variants_in_valid_positions() {
+        assert_eq!(
+            match_fast_path(&os_args(&["key"])),
+            Some(FastPath::Key {
+                mode: OutputMode::Human,
+                key_file: None,
+                profile: None,
+            })
+        );
+        for args in [&["key", "--json"][..], &["--json", "key"]] {
+            assert_eq!(
+                match_fast_path(&os_args(args)),
+                Some(FastPath::Key {
+                    mode: OutputMode::Json,
+                    key_file: None,
+                    profile: None,
+                }),
+                "args={args:?}"
+            );
+        }
+        for args in [
+            &["key", "-q"][..],
+            &["-q", "key"],
+            &["key", "--quiet"],
+            &["--quiet", "key"],
+        ] {
+            assert_eq!(
+                match_fast_path(&os_args(args)),
+                Some(FastPath::Key {
+                    mode: OutputMode::Quiet,
+                    key_file: None,
+                    profile: None,
+                }),
+                "args={args:?}"
+            );
+        }
+        for args in [
+            &["key", "--key-file", "/tmp/ci.key", "--json"][..],
+            &["--json", "key", "--key-file=/tmp/ci.key"],
+            &["key", "--json", "--key-file=/tmp/ci.key"],
+        ] {
+            assert_eq!(
+                match_fast_path(&os_args(args)),
+                Some(FastPath::Key {
+                    mode: OutputMode::Json,
+                    key_file: Some(PathBuf::from("/tmp/ci.key")),
+                    profile: None,
+                }),
+                "args={args:?}"
+            );
+        }
+        for args in [
+            &["key", "--profile", "strict", "--key-file", "k.txt", "-q"][..],
+            &["--quiet", "key", "--key-file=k.txt", "--profile=strict"],
+            &["key", "-q", "--profile=strict", "--key-file", "k.txt"],
+        ] {
+            assert_eq!(
+                match_fast_path(&os_args(args)),
+                Some(FastPath::Key {
+                    mode: OutputMode::Quiet,
+                    key_file: Some(PathBuf::from("k.txt")),
+                    profile: Some(ProfileArg::Strict),
+                }),
+                "args={args:?}"
+            );
+        }
+        assert_eq!(
+            match_fast_path(&os_args(&["key", "--profile=default"])),
+            Some(FastPath::Key {
+                mode: OutputMode::Human,
+                key_file: None,
+                profile: Some(ProfileArg::Default),
+            })
         );
     }
 
@@ -323,7 +545,52 @@ mod tests {
             &["--json"],
             &["--quiet"],
             &["--version", "key"],
-            &["key"],
+            &["key", "--version"],
+            &["key", "-h"],
+            &["key", "--help"],
+            &["--help", "key"],
+            &["key", "--json", "--quiet"],
+            &["--json", "key", "-q"],
+            &["-q", "key", "--json"],
+            &["--json", "key", "--json"],
+            &["-q", "key", "--quiet"],
+            &["key", "-q", "-q"],
+            &["--key-file", "k.txt", "key"],
+            &["--key-file=k.txt", "key"],
+            &["--profile", "strict", "key"],
+            &["--profile=strict", "key"],
+            &["key", "--key-file"],
+            &["key", "--key-file="],
+            &["key", "--key-file", "-h"],
+            &["key", "--key-file=-h"],
+            &["key", "--key-file", "a", "--key-file", "b"],
+            &["key", "--key-file=a", "--key-file=b"],
+            &["key", "--profile"],
+            &["key", "--profile="],
+            &["key", "--profile", "unknown"],
+            &["key", "--profile=STRICT"],
+            &["key", "--profile", "default", "--profile=strict"],
+            &["key", "--color", "never"],
+            &["--color=always", "key"],
+            &["key", "--signer-backend", "software"],
+            &["key", "--key-uri", "file:///tmp/k"],
+            &["key", "--ca-bundle", "/tmp/ca.pem"],
+            &["key", "--", "--json"],
+            &["key", "rotate"],
+            &["key", "revoke"],
+            &["key", "attest-oidc"],
+            &["--json", "key", "rotate"],
+            &["key", "--unknown"],
+            &["key", "extra"],
+            &[
+                "key",
+                "--json",
+                "--key-file",
+                "a",
+                "--profile",
+                "strict",
+                "--extra",
+            ],
             &["sign", "file.bin"],
         ] {
             assert_eq!(match_fast_path(&os_args(args)), None, "args={args:?}");
@@ -335,7 +602,15 @@ mod tests {
     fn fast_path_rejects_non_utf8_arg() {
         use std::os::unix::ffi::OsStrExt;
         let bad = OsStr::from_bytes(b"\xff").to_os_string();
-        assert_eq!(match_fast_path(&[OsString::from("--version"), bad]), None);
+        assert_eq!(
+            match_fast_path(&[OsString::from("--version"), bad.clone()]),
+            None
+        );
+        assert_eq!(match_fast_path(&[OsString::from("key"), bad.clone()]), None);
+        assert_eq!(
+            match_fast_path(&[OsString::from("key"), OsString::from("--key-file"), bad]),
+            None
+        );
     }
 
     #[test]
