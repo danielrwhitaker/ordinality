@@ -484,3 +484,133 @@ fn git_commit_s_and_verify_commit_succeed_for_default_and_strict_profiles() {
         );
     }
 }
+
+#[test]
+fn git_signer_unpinned_verify_uses_existing_laptop_key_and_is_read_only() {
+    let payload =
+        b"tree 0000000000000000000000000000000000000000\nauthor Dev <dev@example.com> 1750000000 +0000\n\nhello\n";
+
+    // Create a laptop key in tool_signer's key store and sign a payload.
+    let tool_signer = Tool::new("git-signer-unpinned-existing");
+    let mut sign_child = tool_signer
+        .command([
+            "git-signer",
+            "--status-fd=2",
+            "-bsau",
+            "Dev <dev@example.com>",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sign_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload)
+        .unwrap();
+    let sign_out = sign_child.wait_with_output().unwrap();
+    assert!(
+        sign_out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&sign_out.stderr)
+    );
+    let sig_file = tool_signer.dir().join("commit.asc");
+    fs::write(&sig_file, &sign_out.stdout).unwrap();
+
+    // 1. Unpinned --verify succeeds using the existing laptop key.
+    let mut ok_child = tool_signer
+        .command([
+            "git-signer",
+            "--status-fd=1",
+            "--verify",
+            sig_file.to_str().unwrap(),
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    ok_child.stdin.as_mut().unwrap().write_all(payload).unwrap();
+    let ok_out = ok_child.wait_with_output().unwrap();
+    assert!(
+        ok_out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+    let ok_status = String::from_utf8_lossy(&ok_out.stdout);
+    assert!(ok_status.contains("[GNUPG:] GOODSIG"), "stdout={ok_status}");
+    assert!(
+        ok_status.contains("[GNUPG:] VALIDSIG"),
+        "stdout={ok_status}"
+    );
+
+    // 2. Unpinned --verify with a mismatched --profile fails with BADSIG no-allowed-keys.
+    let mut mismatch_child = tool_signer
+        .command([
+            "git-signer",
+            "--profile",
+            "strict",
+            "--status-fd=1",
+            "--verify",
+            sig_file.to_str().unwrap(),
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    mismatch_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload)
+        .unwrap();
+    let mismatch_out = mismatch_child.wait_with_output().unwrap();
+    assert_eq!(mismatch_out.status.code(), Some(1));
+    let mismatch_status = String::from_utf8_lossy(&mismatch_out.stdout);
+    assert!(
+        mismatch_status.contains("[GNUPG:] BADSIG 0000000000000000 no-allowed-keys"),
+        "stdout={mismatch_status}"
+    );
+
+    // 3. Unpinned --verify with no existing laptop key fails with BADSIG no-allowed-keys
+    //    and never creates the keystore directory or key file.
+    let tool_empty = Tool::new("git-signer-unpinned-missing");
+    let key_dir = tool_empty.dir().join("empty-keys");
+    assert!(!key_dir.exists());
+    let mut missing_child = tool_empty
+        .command([
+            "git-signer",
+            "--status-fd=1",
+            "--verify",
+            sig_file.to_str().unwrap(),
+            "-",
+        ])
+        .env("PQVCS_SIGN_KEY_DIR", &key_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    missing_child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(payload)
+        .unwrap();
+    let missing_out = missing_child.wait_with_output().unwrap();
+    assert_eq!(missing_out.status.code(), Some(1));
+    let missing_status = String::from_utf8_lossy(&missing_out.stdout);
+    assert!(
+        missing_status.contains("[GNUPG:] BADSIG 0000000000000000 no-allowed-keys"),
+        "stdout={missing_status}"
+    );
+    assert!(
+        !key_dir.exists(),
+        "unpinned git-signer --verify must not create keystore directory"
+    );
+}
