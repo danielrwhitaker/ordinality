@@ -1426,6 +1426,11 @@ jobs:
             echo "Failed to verify pqvcs-sign keygen with release-dist binary." >&2
             exit 1
           fi
+      - name: Test pqvcs-sign (--features https-transport)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p pqvcs-sign --features https-transport --lib --test integration
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
@@ -5124,6 +5129,12 @@ jobs:
             key_id="$(env -u CI PQVCS_SIGN_KEY_DIR="$tmp_smoke/keys" "$sign_bin" key --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["key_id"])')"
             "$sign_bin" verify --key "$key_id" "$tmp_smoke/artifact.txt"
           fi
+      - name: Test pqvcs-sign (--features https-transport)
+        run: |
+          cargo nextest run --locked --profile ci -p pqvcs-sign --features https-transport --lib --test integration
+          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
+            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-sign --features https-transport --lib --test integration >> "$CARGO_ACTIVE_UNITS_FILE"
+          fi
       - name: Smoke-test actions/verify-proof locally on macOS
         run: |
           set -euo pipefail
@@ -5404,8 +5415,10 @@ jobs:
           read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
             cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo clippy --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
           else
             cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples -- -D warnings
+            cargo clippy --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration -- -D warnings
           fi
       - name: Prune stale target artifacts
         if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
