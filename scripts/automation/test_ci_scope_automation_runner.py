@@ -568,13 +568,32 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_ci_scope_workflow_contracts",
                     "test_ci_scope_workflows",
                     "test_docs_static_scope",
-                    "test_githooks",
+                    "test_githooks_guards",
                     "test_naming_guard",
                     "test_windows_secondary_sharding",
                 ],
             ),
-            ([".githooks/pre-commit"], ["test_githooks", "test_githooks_zero_diff"]),
-            (["scripts/cargo-env.sh"], ["test_cargo_env_windows_linker", "test_githooks"]),
+            (
+                [".githooks/pre-commit"],
+                [
+                    "test_githooks_guards",
+                    "test_githooks_launcher_env",
+                    "test_githooks_pre_commit",
+                ],
+            ),
+            (
+                [".githooks/pre-push"],
+                [
+                    "test_docs_static_scope",
+                    "test_githooks_guards",
+                    "test_githooks_launcher_env",
+                    "test_githooks_pre_push",
+                    "test_githooks_worker",
+                    "test_githooks_zero_diff",
+                    "test_naming_guard",
+                ],
+            ),
+            (["scripts/cargo-env.sh"], ["test_cargo_env_windows_linker", "test_githooks_launcher_env"]),
             (
                 ["scripts/check.sh"],
                 [
@@ -584,7 +603,7 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_ci_scope_push_doctest",
                     "test_generate_firewall_graph",
                     "test_gha_sccache_and_scoped_caches",
-                    "test_githooks",
+                    "test_githooks_worker",
                     "test_sparse_registry_config",
                 ],
             ),
@@ -600,15 +619,16 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_windows_secondary_sharding",
                 ],
             ),
-            (["scripts/check-action-pins.py"], ["test_check_action_pins", "test_githooks"]),
+            (["scripts/check-action-pins.py"], ["test_check_action_pins", "test_githooks_guards"]),
             (["scripts/check-cli-docs-coverage.py"], ["test_cli_docs_coverage"]),
             (["scripts/check-file-size-ratchet.py"], ["test_file_size_ratchet"]),
             (["scripts/file-size-ratchet-baseline.json"], ["test_file_size_ratchet"]),
             (
                 ["scripts/guard_git.py"],
-                ["test_githooks", "test_naming_guard", "test_privacy_guard"],
+                ["test_githooks_guards", "test_naming_guard", "test_privacy_guard"],
             ),
-            (["scripts/privacy-guard.py"], ["test_githooks", "test_privacy_guard"]),
+            (["scripts/privacy-guard.py"], ["test_githooks_guards", "test_privacy_guard"]),
+            (["scripts/naming-guard.py"], ["test_githooks_guards", "test_naming_guard"]),
             (["scripts/prune-target-cache.py"], ["test_check_ps1", "test_prune_target_cache"]),
             (["scripts/prune_target_cache_units.py"], ["test_check_ps1", "test_prune_target_cache"]),
             (["scripts/prune-gha-target-caches.py"], ["test_gha_sccache_and_scoped_caches", "test_prune_gha_target_caches"]),
@@ -633,7 +653,7 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
             (["actions/compare-repro-records/action.yml"], ["test_workflow_cache_keys"]),
             (["AGENTS.md"], ["test_agent_navigation_hygiene", "test_stitch_snapshot"]),
             (["docs/agent-context/README.md"], ["test_stitch_snapshot"]),
-            ([".cargo/config.toml"], ["test_githooks"]),
+            ([".cargo/config.toml"], ["test_githooks_launcher_env"]),
             (
                 ["Cargo.toml"],
                 [
@@ -647,6 +667,10 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
             (
                 ["README.md", ".github/workflows/privacy-guard.yml"],
                 ["test_required_checks", "test_workflow_concurrency"],
+            ),
+            (
+                ["scripts/automation/README.md", "scripts/check-action-pins.py"],
+                ["test_check_action_pins", "test_githooks_guards"],
             ),
         )
         for paths, expected in targeted_cases:
