@@ -191,12 +191,131 @@ def collect_doc_hashes(repo_root: Path) -> dict[str, dict[str, Any]]:
     return hashes
 
 
-def _import_doc_drift() -> Any:
-    try:
-        from scripts.automation import stitch_doc_drift
-    except ModuleNotFoundError:
-        import stitch_doc_drift
-    return stitch_doc_drift
+def _expand_braces(pattern: str, *, max_results: int = 256) -> list[str]:
+    """Expand shell-style `{a,b}` brace expressions in a repository path."""
+    match = _rx("brace_group").search(pattern)
+    if not match:
+        return [pattern]
+    prefix, suffix = pattern[: match.start()], pattern[match.end() :]
+    expanded: list[str] = []
+    for option in match.group(1).split(","):
+        for item in _expand_braces(f"{prefix}{option}{suffix}", max_results=max_results):
+            expanded.append(item)
+            if len(expanded) >= max_results:
+                return expanded
+    return expanded
+
+
+def _is_repo_path_token(token: str, repo_root: Path) -> bool:
+    if not token or any(ch.isspace() for ch in token):
+        return False
+    if any(ch in token for ch in ("<", ">", ":", "=")):
+        return False
+    if token.startswith(("http://", "https://", "mailto:", "/", "-", "~", "#")):
+        return False
+    normalized = token[2:] if token.startswith("./") else token
+    if "/" not in normalized:
+        return False
+    first_segment = normalized.split("/", 1)[0]
+    if not first_segment or first_segment in (".", ".."):
+        return False
+    return first_segment in REPO_PATH_ROOTS or (repo_root / first_segment).is_dir()
+
+
+def _check_context_doc_paths(
+    repo_root: Path,
+    workspace_crates: list[str] | None = None,
+) -> list[str]:
+    """Check relative Markdown links, backticked repo paths, and crate tokens in `docs/agent-context/*.md`."""
+    errors: list[str] = []
+    context_dir = repo_root / "docs" / "agent-context"
+    if not context_dir.is_dir():
+        return errors
+
+    crates = workspace_crates if workspace_crates is not None else parse_workspace_crates(repo_root)
+    crate_set = set(crates)
+    md_link_re, inline_code_re, crate_token_re = _rx("md_link"), _rx("inline_code"), _rx("crate_token")
+
+    for md_path in sorted(context_dir.glob("*.md")):
+        rel_md = md_path.relative_to(repo_root).as_posix()
+        in_fence = False
+        for line_no, line in enumerate(md_path.read_text(encoding="utf-8").splitlines(), start=1):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for match in md_link_re.finditer(line):
+                raw_target = match.group(1).strip()
+                if not raw_target:
+                    continue
+                target = raw_target.split()[0].strip("<>")
+                if target.startswith(("http://", "https://", "mailto:", "#")):
+                    continue
+                target_path = target.split("#", 1)[0].split("?", 1)[0]
+                if target_path and not (md_path.parent / target_path).resolve().exists():
+                    errors.append(f"{rel_md}:{line_no}: broken relative link '{raw_target}' (target does not exist)")
+            for match in inline_code_re.finditer(line):
+                token = match.group(1).strip()
+                if _is_repo_path_token(token, repo_root):
+                    normalized = token[2:] if token.startswith("./") else token
+                    for candidate in _expand_braces(normalized):
+                        if "*" in candidate or "?" in candidate:
+                            if not any(repo_root.glob(candidate)):
+                                errors.append(f"{rel_md}:{line_no}: broken path pattern '{candidate}' (no matching files or directories)")
+                        else:
+                            target = repo_root / candidate.rstrip("/")
+                            if not (target.is_dir() if candidate.endswith("/") else target.exists()):
+                                errors.append(f"{rel_md}:{line_no}: missing repository path '{candidate}'")
+                    continue
+                if crate_token_re.match(token):
+                    candidate = token.rstrip("/")
+                    if "*" in candidate or "?" in candidate:
+                        import fnmatch
+
+                        if not any(fnmatch.fnmatchcase(crate, candidate) for crate in crates):
+                            errors.append(f"{rel_md}:{line_no}: unknown workspace crate pattern '{candidate}' (matches no workspace crates)")
+                    elif candidate not in crate_set:
+                        errors.append(f"{rel_md}:{line_no}: unknown workspace crate '{candidate}'")
+    return errors
+
+
+def _extract_at_includes(path: Path) -> list[tuple[int, str]]:
+    """Extract normalized `@`-include targets outside fenced and inline code."""
+    inline_code_re, at_include_re = _rx("inline_code"), _rx("at_include")
+    includes: list[tuple[int, str]] = []
+    in_fence = False
+    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if line.lstrip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for match in at_include_re.finditer(inline_code_re.sub("", line)):
+            raw_target = match.group(1)
+            includes.append((line_no, raw_target[2:] if raw_target.startswith("./") else raw_target))
+    return includes
+
+
+def _check_duplicate_agent_includes(repo_root: Path) -> list[str]:
+    """Detect duplicate `@`-includes within or across `CLAUDE.md` and `AGENTS.md`."""
+    errors: list[str] = []
+    seen_by_file: dict[str, dict[str, int]] = {}
+    for rel_name in ("CLAUDE.md", "AGENTS.md"):
+        doc_path = repo_root / rel_name
+        if not doc_path.is_file():
+            continue
+        seen: dict[str, int] = {}
+        for line_no, target in _extract_at_includes(doc_path):
+            if target in seen:
+                errors.append(f"duplicate @-include '{target}' in {rel_name}:{line_no} (already included at {rel_name}:{seen[target]})")
+            else:
+                seen[target] = line_no
+        seen_by_file[rel_name] = seen
+    claude_includes, agents_includes = seen_by_file.get("CLAUDE.md", {}), seen_by_file.get("AGENTS.md", {})
+    for target in sorted(set(claude_includes) & set(agents_includes)):
+        errors.append(f"duplicate @-include '{target}' across CLAUDE.md:{claude_includes[target]} and AGENTS.md:{agents_includes[target]}")
+    return errors
 
 
 def check_context_doc_drift(
@@ -204,17 +323,44 @@ def check_context_doc_drift(
     workspace_crates: list[str] | None = None, actual_hashes: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
     """Verify `docs/agent-context/architecture.md` crate coverage, doc links/paths, and hashes."""
-    return _import_doc_drift().check_context_doc_drift(
-        repo_root,
-        expected_hashes=expected_hashes,
-        rx_fn=_rx,
-        repo_path_roots=REPO_PATH_ROOTS,
-        parse_crates_fn=parse_workspace_crates,
-        parse_arch_crates_fn=parse_architecture_doc_crates,
-        collect_hashes_fn=collect_doc_hashes,
-        workspace_crates=workspace_crates,
-        actual_hashes=actual_hashes,
-    )
+    errors: list[str] = []
+    if workspace_crates is None:
+        workspace_crates = parse_workspace_crates(repo_root)
+    arch_doc = repo_root / "docs" / "agent-context" / "architecture.md"
+    if not arch_doc.is_file():
+        errors.append("missing docs/agent-context/architecture.md")
+    else:
+        doc_crates = parse_architecture_doc_crates(arch_doc)
+        missing = sorted(set(workspace_crates) - set(doc_crates))
+        extra = sorted(set(doc_crates) - set(workspace_crates))
+        if missing:
+            errors.append("docs/agent-context/architecture.md is missing workspace crates: " + ", ".join(missing))
+        if extra:
+            errors.append("docs/agent-context/architecture.md lists unknown crates not in Cargo.toml: " + ", ".join(extra))
+    errors.extend(_check_context_doc_paths(repo_root, workspace_crates=workspace_crates))
+    errors.extend(_check_duplicate_agent_includes(repo_root))
+    if actual_hashes is None:
+        actual_hashes = collect_doc_hashes(repo_root)
+    if "AGENTS.md" not in actual_hashes:
+        errors.append("missing AGENTS.md")
+    if not any(path.startswith("docs/agent-context/") for path in actual_hashes):
+        errors.append("missing docs/agent-context/ files")
+    if expected_hashes is not None:
+        if not isinstance(expected_hashes, dict):
+            return [*errors, "docHashes must be an object mapping relative paths to byte/sha256"]
+        expected_paths, actual_paths = set(expected_hashes), set(actual_hashes)
+        errors.extend(f"context doc drift: expected {p} is missing from checkout" for p in sorted(expected_paths - actual_paths))
+        errors.extend(f"context doc drift: {p} is missing from snapshot docHashes" for p in sorted(actual_paths - expected_paths))
+        for rel in sorted(expected_paths & actual_paths):
+            exp, act = expected_hashes[rel], actual_hashes[rel]
+            if not isinstance(exp, dict):
+                errors.append(f"context doc drift: invalid hash entry for {rel}")
+            elif exp.get("bytes") != act["bytes"] or exp.get("sha256") != act["sha256"]:
+                errors.append(
+                    f"context doc drift in {rel}: snapshot has bytes={exp.get('bytes')} "
+                    f"sha256={exp.get('sha256')}, checkout has bytes={act['bytes']} sha256={act['sha256']}"
+                )
+    return errors
 
 
 def validate_spannercg_block(
@@ -739,9 +885,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         ),
         "validate": (
             {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
-            {"--repo-root": ("repo_root", Path)},
-            {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"},
-            "snapshot",
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
         ),
     }
     if cmd not in specs:
@@ -751,10 +895,14 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
     while idx < len(rest):
         tok = rest[idx]
         if tok in bool_flags:
-            ns[bool_flags[tok]] = True
-            idx += 1
-        elif "=" in tok and tok.startswith("--"):
-            flag, raw_val = tok.split("=", 1)
+            ns[bool_flags[tok]], idx = True, idx + 1
+        elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
+            if "=" in tok and tok.startswith("--"):
+                flag, raw_val, step = *tok.split("=", 1), 1
+            else:
+                if idx + 1 >= len(rest):
+                    return None
+                flag, raw_val, step = tok, rest[idx + 1], 2
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -762,19 +910,9 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
                 ns[dest] = conv(raw_val)
             except ValueError:
                 return None
-            idx += 1
-        elif tok in val_flags:
-            if idx + 1 >= len(rest):
-                return None
-            dest, conv = val_flags[tok]
-            try:
-                ns[dest] = conv(rest[idx + 1])
-            except ValueError:
-                return None
-            idx += 2
+            idx += step
         elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
-            ns[pos_key] = Path(tok)
-            idx += 1
+            ns[pos_key], idx = Path(tok), idx + 1
         else:
             return None
     return None if pos_key is not None and ns[pos_key] is None else _ParsedArgs(**ns)
@@ -823,9 +961,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "workspace-map":
-        return _import_workspace_map().run_workspace_map_cli(
-            args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates
-        )
+        return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
 
     if args.command == "build":
         import json
@@ -834,17 +970,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         rendered = (json.dumps(payload, separators=(",", ":")) if args.compact else json.dumps(payload, indent=2)) + "\n"
-        if args.output is not None:
-            args.output.write_text(rendered, encoding="utf-8")
-        else:
-            sys.stdout.write(rendered)
+        args.output.write_text(rendered, encoding="utf-8") if args.output is not None else sys.stdout.write(rendered)
         return 0
 
     if args.command == "validate":
@@ -852,10 +984,7 @@ def main(argv: list[str] | None = None) -> int:
 
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
-        errors = validate_snapshot(
-            payload, repo_root=repo_root,
-            require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-        )
+        errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
         if errors:
             for err in errors:
                 print(f"error: {err}", file=sys.stderr)
