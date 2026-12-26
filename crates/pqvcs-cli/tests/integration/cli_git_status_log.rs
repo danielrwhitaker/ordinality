@@ -480,15 +480,34 @@ mod tests {
         let real_git_path = pqvcs_cli_git::git::binary::find_on_path().unwrap();
         let bin_dir =
             pqvcs_cli_git::git::binary::test_support::TestDir::new_executable("status-zero-spawn");
+        #[cfg(not(windows))]
+        let unix = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&log_path),
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&real_git_path),
+        );
+        #[cfg(not(windows))]
+        let windows = String::new();
+        #[cfg(windows)]
+        let unix = String::new();
+        #[cfg(windows)]
+        let windows = {
+            let batch_path = |path: &std::path::Path| {
+                let text = path.to_string_lossy().into_owned();
+                text.strip_prefix(r"\\?\")
+                    .map_or_else(|| text.clone(), str::to_owned)
+            };
+            format!(
+                "@echo off\r\necho %* >> \"{}\"\r\n\"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+                batch_path(&log_path),
+                batch_path(&real_git_path),
+            )
+        };
         let wrapper = pqvcs_cli_git::git::binary::test_support::fake_git(
             bin_dir.path(),
             "git-status-log",
-            &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
-                pqvcs_cli_git::git::binary::test_support::shell_quote(&log_path),
-                pqvcs_cli_git::git::binary::test_support::shell_quote(&real_git_path),
-            ),
-            "",
+            &unix,
+            &windows,
         );
         let mut env = pqvcs_cli_git::git::binary::test_support::EnvGuard::new();
         env.set("ORD_GIT", &wrapper);

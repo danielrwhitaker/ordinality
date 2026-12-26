@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::Path;
 
+#[cfg(not(windows))]
+use pqvcs_cli_git::git::binary::test_support::shell_quote;
 use pqvcs_cli_git::git::binary::test_support::{
-    fake_git, isolate_git_env, real_git, shell_quote, EnvGuard, TestDir,
+    fake_git, isolate_git_env, real_git, EnvGuard, TestDir,
 };
 use pqvcs_cli_git::git::binary::{find_on_path, Git};
 use pqvcs_cli_git::git::config::{AutoCrlf, Eol, GitConfig, RefStorage};
@@ -113,19 +115,33 @@ fn rev_parse_id(root: &Path, rev: &str) -> GitId {
     GitId::new(ObjectFormat::Sha1, &bytes).unwrap()
 }
 
+#[cfg(windows)]
+fn batch_path(path: &Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\")
+        .map_or_else(|| text.clone(), str::to_owned)
+}
+
 fn make_logging_git(work: &Path, log_path: &Path) -> (TestDir, EnvGuard, Git) {
     let real_git_path = find_on_path().unwrap();
     let bin_dir = TestDir::new_executable("upstream-spawn-log");
-    let wrapper = fake_git(
-        bin_dir.path(),
-        "git-upstream-log",
-        &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
-            shell_quote(log_path),
-            shell_quote(&real_git_path),
-        ),
-        "",
+    #[cfg(not(windows))]
+    let unix = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+        shell_quote(log_path),
+        shell_quote(&real_git_path),
     );
+    #[cfg(not(windows))]
+    let windows = String::new();
+    #[cfg(windows)]
+    let unix = String::new();
+    #[cfg(windows)]
+    let windows = format!(
+        "@echo off\r\necho %* >> \"{}\"\r\n\"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+        batch_path(log_path),
+        batch_path(&real_git_path),
+    );
+    let wrapper = fake_git(bin_dir.path(), "git-upstream-log", &unix, &windows);
     let mut env = EnvGuard::new();
     isolate_git_env(&mut env, work);
     env.set("ORD_GIT", &wrapper);
