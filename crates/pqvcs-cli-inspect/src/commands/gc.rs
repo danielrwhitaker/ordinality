@@ -13,7 +13,9 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::log::OpLogFile;
 use pqvcs_kernel::object::{inspect_object, ChildExpect, ChildRef};
 use pqvcs_kernel::record::LocalOperationRecord;
-use pqvcs_kernel::store::{FsStore, PackFileInfo, PackIndexSnapshot, PreparedObject};
+use pqvcs_kernel::store::{
+    FsStore, PackConsolidationSummary, PackFileInfo, PackIndexSnapshot, PreparedObject,
+};
 use pqvcs_kernel::{DecodeError, KernelError};
 
 mod guard;
@@ -322,7 +324,8 @@ fn gc_repo_with_key_store(
     let mut loose_bytes_removed: u64 = 0;
 
     if should_consolidate {
-        let consolidation = store.consolidate_packs(retained_loose, &reachable_matching)?;
+        let consolidation: PackConsolidationSummary =
+            store.consolidate_packs(retained_loose, &reachable_matching)?;
         packed_objects = consolidation.pack.object_count;
         packed_uncompressed_bytes = consolidation.pack.uncompressed_bytes;
         pack_bytes_written = consolidation
