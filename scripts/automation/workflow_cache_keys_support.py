@@ -18,6 +18,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "linux_build",
         "linux_static",
         "linux_secondary",
+        "linux_verify_proof_action",
         "windows_build",
         "windows_static",
         "windows_e5",

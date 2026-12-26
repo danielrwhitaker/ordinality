@@ -582,7 +582,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         ]
         self.assertEqual(len(restore_steps), 1)
         target_key = restore_steps[0].with_inputs.get("key", "")
-        self.assertIn("hashFiles('scripts/prune-target-cache.py')", target_key)
+        self.assertIn(
+            "hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')",
+            target_key,
+        )
 
         restore_mtimes_idx = next(
             (
