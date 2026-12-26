@@ -901,10 +901,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 
@@ -913,17 +910,16 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         adapter_log = self.tmp_root / "e5-adapter.log"
         m8_log = self.tmp_root / "m8-replay.log"
 
+        def write_exec(path: Path, content: str) -> Path:
+            path.write_text(content, encoding="utf-8")
+            path.chmod(0o755)
+            return path
+
         # Fail immediately if `cargo` is invoked at all during archive-based E5.
-        cargo_fail = bin_dir / "cargo"
-        cargo_fail.write_text("#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n", encoding="utf-8")
-        cargo_fail.chmod(0o755)
-
-        nextest_stub = bin_dir / "cargo-nextest"
-        nextest_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nextest_stub.chmod(0o755)
-
-        adapter_bin = self.tmp_root / "pqvcs-e5-test-adapter"
-        adapter_bin.write_text(
+        write_exec(bin_dir / "cargo", "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n")
+        write_exec(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
+        adapter_bin = write_exec(
+            self.tmp_root / "pqvcs-e5-test-adapter",
             textwrap.dedent(
                 """\
                 #!/usr/bin/env bash
@@ -931,12 +927,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
                 printf '%s\\n' "$@" > "$E5_ADAPTER_LOG"
                 extract_dir=""
                 while [[ $# -gt 0 ]]; do
-                  if [[ "$1" == "--extract-to" ]]; then
-                    extract_dir="$2"
-                    shift 2
-                  else
-                    shift
-                  fi
+                  if [[ "$1" == "--extract-to" ]]; then extract_dir="$2"; shift 2; else shift; fi
                 done
                 mkdir -p "$extract_dir/target/debug"
                 printf '#!/bin/sh\\nexit 0\\n' > "$extract_dir/target/debug/ord"
@@ -944,23 +935,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
                 echo "E5 execution verified: stub"
                 """
             ),
-            encoding="utf-8",
         )
-        adapter_bin.chmod(0o755)
-
-        python_stub = bin_dir / "python3"
-        python_stub.write_text(
-            textwrap.dedent(
-                """\
-                #!/usr/bin/env bash
-                set -euo pipefail
-                printf '%s|%s\\n' "${ORD_M8_REPLAY_BIN:-}" "$*" > "$M8_REPLAY_LOG"
-                test -x "${ORD_M8_REPLAY_BIN:-}"
-                """
-            ),
-            encoding="utf-8",
+        write_exec(
+            bin_dir / "python3",
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            "printf '%s|%s\\n' \"${ORD_M8_REPLAY_BIN:-}\" \"$*\" > \"$M8_REPLAY_LOG\"\n"
+            "test -x \"${ORD_M8_REPLAY_BIN:-}\"\n",
         )
-        python_stub.chmod(0o755)
 
         env = os.environ.copy()
         env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
