@@ -686,26 +686,13 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                 out = self.run_classify_stdin(path, mode="check", include_metadata=True)
                 self.assertEqual(out["macos_specific"], exp_specific)
 
-        macos_build_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_build"
-        )
-        macos_clippy_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_clippy"
-        )
-        macos_secondary_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_secondary"
-        )
-        macos_shard_body = self._extract_check_workflow_job_body(
-            workflow_text, "macos_shard"
-        )
+        macos_build_body = self._extract_check_workflow_job_body(workflow_text, "macos_build")
+        macos_clippy_body = self._extract_check_workflow_job_body(workflow_text, "macos_clippy")
+        macos_secondary_body = self._extract_check_workflow_job_body(workflow_text, "macos_secondary")
+        macos_shard_body = self._extract_check_workflow_job_body(workflow_text, "macos_shard")
         macos_body = self._extract_check_workflow_job_body(workflow_text, "macos")
 
-        for macos_runner_body in (
-            macos_build_body,
-            macos_clippy_body,
-            macos_secondary_body,
-            macos_shard_body,
-        ):
+        for macos_runner_body in (macos_build_body, macos_clippy_body, macos_secondary_body, macos_shard_body):
             self.assertIn("runs-on: macos-15", macos_runner_body)
             self.assertNotIn("mold", macos_runner_body)
 
@@ -718,18 +705,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         self.assertIn("compression-level: 0", macos_build_body)
         self.assertIn("rust-target-macosbuild-", macos_build_body)
         for crate in (
-            "pqvcs-kernel",
-            "pqvcs-keystore",
-            "pqvcs-sign",
-            "pqvcs-cli-core",
-            "pqvcs-cli-wc",
-            "pqvcs-cli-git",
-            "pqvcs-cli",
-            "pqvcs-wire",
-            "pqvcs-wire-proofs",
-            "pqvcs-proof-verifier",
-            "pqvcs-hosted-client",
-            "pqvcs-test-git-shim",
+            "pqvcs-kernel", "pqvcs-keystore", "pqvcs-sign", "pqvcs-cli-core",
+            "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli", "pqvcs-wire",
+            "pqvcs-wire-proofs", "pqvcs-proof-verifier", "pqvcs-hosted-client", "pqvcs-test-git-shim",
         ):
             self.assertIn(f"-p {crate}", macos_build_body)
         self.assertIn("./actions/verify-proof/run.sh", macos_build_body)
@@ -856,19 +834,10 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
     def test_compile_jobs_disable_debuginfo(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         compile_jobs = (
-            "linux_build",
-            "linux_static",
-            "linux_secondary",
-            "linux_sentry_sidecar",
-            "windows_build",
-            "windows_static",
-            "windows_e5",
-            "windows_pr_core",
-            "windows_secondary_build",
-            "windows_sentry_sidecar",
-            "macos_build",
-            "macos_clippy",
-            "macos_secondary",
+            "linux_build", "linux_static", "linux_secondary", "linux_sentry_sidecar",
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_secondary_build", "windows_sentry_sidecar",
+            "macos_build", "macos_clippy", "macos_secondary",
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
