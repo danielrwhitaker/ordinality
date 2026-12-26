@@ -303,7 +303,7 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
     test_case.assertEqual(
         shared_action_counts,
         {
-            ".github/workflows/check.yml": 7,
+            ".github/workflows/check.yml": 9,
             ".github/workflows/codeql.yml": 1,
             ".github/workflows/preview-release.yml": 3,
             ".github/workflows/nightly.yml": 2,
@@ -320,6 +320,8 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
         "linux_secondary",
         "linux_sign_action",
         "linux_verify_proof_action",
+        "macos_clippy",
+        "macos_secondary",
     }
     for job_name in sorted(save_producers | readonly_consumers):
         with test_case.subTest(check_job=job_name):
@@ -413,7 +415,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"):
+        for job_name in (
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        ):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -700,15 +705,51 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
 
+    def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
+        self.assertNotIn("find Cargo.toml crates -type f", text)
+        for token in (
+            "crates/pqvcs-sign", "crates/pqvcs-keystore", "crates/pqvcs-kernel", "crates/pqvcs-path-guard",
+            "local-bin-hit=", "steps.cache_keys.outputs.local-bin-hit != 'true'",
+            "pqvcs-sign.cache-stamp", "key: pqvcs-sign-build-", "restore-keys: |\n          pqvcs-sign-build-",
+        ):
+            self.assertIn(token, text)
+
+    def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        action_path = by_rel["actions/verify-proof/action.yml"]
+        steps = {step.name: step for step in extract_steps(action_path.read_text(encoding="utf-8"))}
+
+        cache_keys_step = steps.get("Resolve cache keys and toolchain path")
+        self.assertIsNotNone(cache_keys_step)
+        assert cache_keys_step is not None and cache_keys_step.run is not None
+        self.assertIn('bin_name="ord"', cache_keys_step.run)
+        self.assertIn('if [[ "${RUNNER_OS:-}" == "Windows" ]]; then', cache_keys_step.run)
+        self.assertIn('bin_name="ord.exe"', cache_keys_step.run)
+        self.assertIn('bin="$target/release-dist/$bin_name"', cache_keys_step.run)
+        self.assertIn('echo "bin-name=$bin_name"', cache_keys_step.run)
+
+        expected_cache_path = (
+            "${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}"
+        )
+        for step_name in ("Restore pqvcs-cli build cache", "Save pqvcs-cli build cache"):
+            step = steps.get(step_name)
+            self.assertIsNotNone(step, f"missing step {step_name!r}")
+            assert step is not None
+            self.assertEqual(step.with_inputs.get("path"), expected_cache_path)
+            self.assertNotIn("*", step.with_inputs.get("path", ""))
+
+        build_step = steps.get("Build ord (pqvcs-cli, from source)")
+        self.assertIsNotNone(build_step)
+        assert build_step is not None and build_step.run is not None
+        self.assertIn('if [[ ! -x "$bin" && -x "${bin}.exe" ]]; then', build_step.run)
+
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
         for job_name in ("linux_sign_action", "linux_verify_proof_action"):
-            match = re.search(
-                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                check_text,
-                flags=re.MULTILINE | re.DOTALL,
-            )
+            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", check_text, flags=re.MULTILINE | re.DOTALL)
             self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             body = match.group(1)
@@ -718,12 +759,15 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
-            self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
-            self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
-            self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
+                self.assertNotIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertNotIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
+            else:
+                self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
+                self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
+                self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
 
         sign_action_text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
         cache_block = re.search(r"  cache:\n(?:    .*\n)+", sign_action_text)
@@ -734,11 +778,80 @@ class WorkflowCacheKeysTest(unittest.TestCase):
     def test_mtime_restore_steps_gated_on_cache_match_and_windows_cmd(self) -> None:
         assert_mtime_restore_contract(self)
 
+    def test_sentry_sidecar_jobs_restore_mtimes_cache_registry_src_and_gate_saves_to_main(
+        self,
+    ) -> None:
+        check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+        for job_name in ("linux_sentry_sidecar", "windows_sentry_sidecar"):
+            with self.subTest(job=job_name):
+                match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    check_text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
+                assert match is not None
+                body = match.group(1)
+                steps = extract_steps(body)
+
+                reg_restore = [s for s in steps if s.name == "Restore sidecar Cargo registry cache"]
+                reg_save = [s for s in steps if s.name == "Save sidecar Cargo registry cache"]
+                self.assertEqual(len(reg_restore), 1)
+                self.assertEqual(len(reg_save), 1)
+                self.assertTrue(reg_restore[0].uses_raw and reg_restore[0].uses_raw.startswith("actions/cache/restore@"))
+                self.assertTrue(reg_save[0].uses_raw and reg_save[0].uses_raw.startswith("actions/cache/save@"))
+                self.assertIn("~/.cargo/registry/src", reg_restore[0].with_inputs.get("path", ""))
+                self.assertIn("~/.cargo/registry/src", reg_save[0].with_inputs.get("path", ""))
+                self.assertIn("-src-${{ hashFiles('rust-toolchain.toml') }}", reg_restore[0].with_inputs.get("key", ""))
+                self.assertEqual(
+                    reg_save[0].with_inputs.get("key"),
+                    "${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}",
+                )
+
+                tgt_restore = [s for s in steps if s.name == "Restore sidecar target cache"]
+                tgt_save = [s for s in steps if s.name == "Save sidecar target cache"]
+                self.assertEqual(len(tgt_restore), 1)
+                self.assertEqual(len(tgt_save), 1)
+                self.assertTrue(tgt_restore[0].uses_raw and tgt_restore[0].uses_raw.startswith("actions/cache/restore@"))
+                self.assertTrue(tgt_save[0].uses_raw and tgt_save[0].uses_raw.startswith("actions/cache/save@"))
+                tgt_key = tgt_restore[0].with_inputs.get("key", "")
+                self.assertIn("hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')", tgt_key)
+                self.assertIn("hashFiles('sidecars/sentry-telemetry/Cargo.toml')", tgt_key)
+                self.assertIn("needs.scope.outputs.cache_bucket", tgt_key)
+                self.assertNotIn("src/**/*.rs", tgt_key)
+                self.assertEqual(
+                    tgt_save[0].with_inputs.get("key"),
+                    "${{ steps.sidecar_target_cache.outputs.cache-primary-key }}",
+                )
+
+                self.assertIn(
+                    "if: steps.sidecar_target_cache.outputs.cache-matched-key != ''",
+                    body,
+                )
+                self.assertIn(
+                    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'",
+                    body,
+                )
+                self.assertIn(
+                    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'",
+                    body,
+                )
+                self.assertIn("--restore-mtimes --target sidecars/sentry-telemetry/target --repo .", body)
+                self.assertIn("--prepare --target sidecars/sentry-telemetry/target --marker", body)
+                if job_name == "windows_sentry_sidecar":
+                    self.assertIn("--max-age-days 1", body)
+                    self.assertIn("shell: cmd", body)
+                else:
+                    self.assertNotIn("--max-age-days 1", body)
+
 
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"}
+    windows_jobs = {
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_secondary_fault_build", "windows_secondary_no_default_build",
+    }
     target_cache_jobs = (
         "linux_build",
         "linux_static",
@@ -747,8 +860,11 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_static",
         "windows_e5",
         "windows_pr_core",
-        "windows_secondary_build",
+        "windows_secondary_fault_build",
+        "windows_secondary_no_default_build",
         "macos_build",
+        "macos_clippy",
+        "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
@@ -816,7 +932,9 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
         "      - name: Check preinstalled cargo-nextest\n"
     )
-    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_build"):
+    for job_name in (
+        "linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build",
+    ):
         with test_case.subTest(nextest_restore_job=job_name):
             match = re.search(
                 rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",

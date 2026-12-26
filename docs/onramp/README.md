@@ -13,11 +13,11 @@ The byte formats are in [format.md](format.md). The GitHub Action is described i
 
 ## Install
 
-- **Preview binaries (Linux `x86_64` and Windows `x86_64`):** Download the platform archive and `SHA256SUMS.txt` from the latest `v0.1.0-preview.N` GitHub Prerelease on [`Ordinality-Labs/ordinality/releases`](https://github.com/Ordinality-Labs/ordinality/releases), verify the archive checksum with `sha256sum -c SHA256SUMS.txt --ignore-missing` (or `Get-FileHash` on Windows), and extract `pqvcs-sign` and `ord`.
+- **Preview binaries (Linux `x86_64`, Windows `x86_64`, and Apple Silicon macOS `aarch64-apple-darwin`):** Download the platform archive and `SHA256SUMS.txt` from the latest `v0.1.0-preview.N` GitHub Prerelease on [`Ordinality-Labs/ordinality/releases`](https://github.com/Ordinality-Labs/ordinality/releases), verify the archive checksum with `sha256sum -c SHA256SUMS.txt --ignore-missing` (or `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` on macOS, or `Get-FileHash` on Windows), and extract `pqvcs-sign` and `ord`.
 - **Evaluation container (GHCR):** Run `docker run --rm -it ghcr.io/ordinality-labs/ordinality:preview` (no repository clone or local Rust toolchain required).
 - **From source:** `cargo install --locked --path crates/pqvcs-sign`.
 
-Prebuilt macOS binaries are not published in this preview; macOS evaluators should use the Linux evaluation container.
+Apple Silicon macOS (`aarch64-apple-darwin`) preview binaries are ad-hoc signed and not Apple Developer notarized. Intel macOS (`x86_64-apple-darwin`) is not supported natively; Intel macOS evaluators should use the Linux evaluation container.
 
 ## Day one in GitHub Actions
 
@@ -231,7 +231,7 @@ A successful `verify` means: the holder of the pinned key signed a statement tha
 - **Online/offline OIDC verification and revocation.** `verify --oidc-repo` / `--oidc-issuer` supports bounded HTTPS OIDC discovery (`/.well-known/openid-configuration` -> `jwks_uri`) with atomic local caching and automatic refresh on `kid` rotation, as well as strictly offline verification (`--offline`, `--oidc-jwks`, `PQVCS_OIDC_JWKS_FILE`). Signed revocation and rotation manifests (`pqvcs-sign key revoke` / `key rotate`) can be checked offline with `--revocation-file`.
 - **File bytes only.** A signature says nothing about how a file was built (it is not build provenance), and nothing about the repository's Git history.
 - **Compliance.** Neither the default composite profile nor the strict ML-DSA-87 profile is represented as CNSA 2.0 compliant. The strict profile (ML-DSA-87 alone) is also out of line with BSI and ANSSI guidance, which asks for hybrid signatures. No FIPS-validated build or cryptographic certification is offered.
-- **Supported platforms and tested runners.** CI tests `pqvcs-sign` on Linux, Apple Silicon macOS (`macos-15`), and Windows, and tests the GitHub Action on Linux runners only. Preview prereleases (`v0.1.0-preview.N`) publish checksummed binaries for Linux (`x86_64-unknown-linux-gnu`) and Windows (`x86_64-pc-windows-msvc`), and Intel macOS (`x86_64-apple-darwin`) is not supported in this preview.
+- **Supported platforms and tested runners.** CI tests `pqvcs-sign` on Linux, Apple Silicon macOS (`macos-15`), and Windows, and tests the GitHub Action on Linux runners only. Preview prereleases (`v0.1.0-preview.N`) publish checksummed binaries for Linux (`x86_64-unknown-linux-gnu`), Windows (`x86_64-pc-windows-msvc`), and Apple Silicon macOS (`aarch64-apple-darwin`, ad-hoc signed and not Apple Developer notarized). Intel macOS (`x86_64-apple-darwin`) is not supported in this preview.
 - **Windows key file.** On Windows the laptop key file inherits the access rules of `%LOCALAPPDATA%`; the tool sets none of its own.
 
 ## Recording signatures in a transparency log

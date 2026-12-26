@@ -2,13 +2,16 @@
 """Prune superseded GitHub Actions cache entries on `main` and stale PR refs.
 
 Queries the GitHub Actions Caches API via `gh api`, groups managed entries on
-the target git ref (default: `refs/heads/main`) across five cache families:
+the target git ref (default: `refs/heads/main`) across managed cache families:
   - `rust-target-<lane>-<os>-<arch>-*`
   - `v0-rust-<prefix>-<os>[-<arch>]-*` (`cargo-registry`, `shard`, `codeql`, `bench`)
+  - `cargo-registry-packed-<os>-<arch>-*`
   - `codeql-rust-target-<os>-<arch>-*`
   - `action-build`: `ord-verify-proof-build-<os>-<arch>-*`, `pqvcs-sign-build-<os>-<arch>-*`,
     and `pqvcs-build-firewall-<os>-<arch>-*`
   - `cargo-deny-advisory-db-<os>-<arch>-*`
+  - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
+    `sentry-sidecar-cargo-registry-<os>-<arch>-*`
 
 Keeps the newest `--keep` entry/entries per lane or prefix (default: 1),
 deletes all older superseded entries, and expires retained managed entries on
@@ -46,11 +49,15 @@ V0_RUST_KEY_RE = re.compile(
     r"^(v0-rust-.+?-(?:Linux|Windows|macOS)(?:-(?:X64|X86|ARM64|ARM))?)-",
     re.IGNORECASE,
 )
+CARGO_REGISTRY_PACKED_KEY_RE = re.compile(r"^(cargo-registry-packed-[^-]+-[^-]+)-")
 CODEQL_TARGET_KEY_RE = re.compile(r"^(codeql-rust-target-[^-]+-[^-]+)-")
 ACTION_BUILD_KEY_RE = re.compile(
     r"^((?:ord-verify-proof-build|pqvcs-sign-build|pqvcs-build-firewall)-[^-]+-[^-]+)-"
 )
 ADVISORY_DB_KEY_RE = re.compile(r"^(cargo-deny-advisory-db-[^-]+-[^-]+)-")
+SENTRY_SIDECAR_KEY_RE = re.compile(
+    r"^(sentry-sidecar-(?:target|cargo-registry)-[^-]+-[^-]+)-"
+)
 SCCACHE_GHA_KEY_RE = re.compile(r"^(sccache-gha-[^-]+-[^-]+)-")
 PR_REF_RE = re.compile(r"^refs/pull/(\d+)/merge$")
 
@@ -61,9 +68,11 @@ AGE_ONLY_FAMILIES = frozenset({"sccache-gha"})
 FAMILY_ORDER = (
     "rust-target",
     "v0-rust",
+    "cargo-registry-packed",
     "codeql-rust-target",
     "action-build",
     "cargo-deny-advisory-db",
+    "sentry-sidecar",
     "sccache-gha",
     "stale-pr",
 )
@@ -110,6 +119,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith("v0-rust-"):
         match = V0_RUST_KEY_RE.match(cache_key)
         return ("v0-rust", match.group(1)) if match else None
+    if cache_key.startswith("cargo-registry-packed-"):
+        match = CARGO_REGISTRY_PACKED_KEY_RE.match(cache_key)
+        return ("cargo-registry-packed", match.group(1)) if match else None
     if cache_key.startswith("codeql-rust-target-"):
         match = CODEQL_TARGET_KEY_RE.match(cache_key)
         return ("codeql-rust-target", match.group(1)) if match else None
@@ -119,6 +131,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith("cargo-deny-advisory-db-"):
         match = ADVISORY_DB_KEY_RE.match(cache_key)
         return ("cargo-deny-advisory-db", match.group(1)) if match else None
+    if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
+        match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
+        return ("sentry-sidecar", match.group(1)) if match else None
     if cache_key.startswith("sccache-gha-"):
         match = SCCACHE_GHA_KEY_RE.match(cache_key)
         return ("sccache-gha", match.group(1)) if match else None
@@ -462,9 +477,10 @@ def _delete_cache_result(repo: str, cache_id: int) -> tuple[bool, str, str | Non
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Delete superseded or stale rust-target-*, v0-rust-*, codeql-rust-target-*, "
-            "ord-verify-proof-build-*, pqvcs-sign-build-*, pqvcs-build-firewall-*, and "
-            "cargo-deny-advisory-db-* GitHub Actions caches on main, plus all caches on stale PR refs."
+            "Delete superseded or stale rust-target-*, v0-rust-*, cargo-registry-packed-*, "
+            "codeql-rust-target-*, ord-verify-proof-build-*, pqvcs-sign-build-*, "
+            "pqvcs-build-firewall-*, and cargo-deny-advisory-db-* GitHub Actions caches on main, "
+            "plus all caches on stale PR refs."
         )
     )
     parser.add_argument(
