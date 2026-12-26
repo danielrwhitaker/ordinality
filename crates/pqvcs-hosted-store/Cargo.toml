@@ -37,3 +37,6 @@ required-features = ["postgres"]
 [[test]]
 name = "pg_pool_integration"
 required-features = ["postgres"]
+
+[lints]
+workspace = true

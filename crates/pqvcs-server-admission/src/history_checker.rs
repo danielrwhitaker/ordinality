@@ -27,7 +27,7 @@ use crate::real_process_recorder::{
 use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::HeadPosition;
+use pqvcs_server_hosted_types::prepare::HeadPosition;
 
 /// Conservative default maximum operations in one domain-specific search.
 pub const DEFAULT_HISTORY_CHECK_MAX_OPERATIONS: usize = 16;
@@ -1271,12 +1271,8 @@ pub fn check_real_process_history(
         if let Some(legal) = legal {
             domains.push(legal);
         }
-        if first_contradiction.is_none() {
-            first_contradiction = contradiction;
-        }
-        if first_inconclusive.is_none() {
-            first_inconclusive = inconclusive;
-        }
+        first_contradiction = first_contradiction.or(contradiction);
+        first_inconclusive = first_inconclusive.or(inconclusive);
     }
 
     if let Some(contradiction) = first_contradiction {
@@ -1285,26 +1281,22 @@ pub fn check_real_process_history(
     if let Some(inconclusive) = first_inconclusive {
         return Ok(HistoryCheckOutcome::Inconclusive(inconclusive));
     }
+    if operations.is_empty() {
+        return Ok(HistoryCheckOutcome::Inconclusive(HistoryInconclusive {
+            dimension: HistoryInconclusiveDimension::InsufficientEvidence,
+            domain: None,
+            detail: "history contains no operations",
+            events_checked: events.len(),
+            operations_checked: 0,
+            pending_unknowns: all_pending,
+        }));
+    }
     Ok(HistoryCheckOutcome::Legal(HistoryLinearization {
         schema: HISTORY_CHECKER_SCHEMA,
         domains,
         events_checked: events.len(),
         operations_checked: operations.len(),
     }))
-    .map(|outcome| {
-        if matches!(outcome, HistoryCheckOutcome::Legal(_)) && operations.is_empty() {
-            HistoryCheckOutcome::Inconclusive(HistoryInconclusive {
-                dimension: HistoryInconclusiveDimension::InsufficientEvidence,
-                domain: None,
-                detail: "history contains no operations",
-                events_checked: events.len(),
-                operations_checked: 0,
-                pending_unknowns: all_pending,
-            })
-        } else {
-            outcome
-        }
-    })
 }
 
 #[cfg(test)]

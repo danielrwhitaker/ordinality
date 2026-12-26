@@ -23,7 +23,7 @@ use pqvcs_server_foundation::storage::{
     PublishMode, StorageFs, StorageObjectMetadata, StoragePath,
 };
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::{HeadPosition, IfMatch};
+use pqvcs_server_hosted_types::prepare::{HeadPosition, IfMatch};
 use pqvcs_server_ops::envelope_v2::NativeHash;
 
 const TAG: &[u8] = b"pqvcs/real-process-history/v1\0";
@@ -2258,6 +2258,13 @@ impl RealProcessRecorder {
                 self.record.events.len(),
             ));
         }
+        let corrupt = |len| {
+            RealProcessRecorderError::new(
+                RealProcessRecorderErrorKind::CorruptRecord,
+                "completion",
+                len,
+            )
+        };
         if let Some(existing) = self.record.completion {
             if existing != completion {
                 return Err(RealProcessRecorderError::new(
@@ -2266,13 +2273,9 @@ impl RealProcessRecorder {
                     self.record.events.len(),
                 ));
             }
-            let witness = self.witness().ok_or_else(|| {
-                RealProcessRecorderError::new(
-                    RealProcessRecorderErrorKind::CorruptRecord,
-                    "completion",
-                    self.record.events.len(),
-                )
-            })?;
+            let witness = self
+                .witness()
+                .ok_or_else(|| corrupt(self.record.events.len()))?;
             return Ok(RealProcessSealOutcome {
                 witness,
                 reused_existing_seal: true,
@@ -2283,13 +2286,9 @@ impl RealProcessRecorder {
         let bytes = encode_record(&candidate)?;
         self.publish(storage, &bytes)?;
         self.record.completion = Some(completion);
-        let witness = self.witness().ok_or_else(|| {
-            RealProcessRecorderError::new(
-                RealProcessRecorderErrorKind::CorruptRecord,
-                "completion",
-                self.record.events.len(),
-            )
-        })?;
+        let witness = self
+            .witness()
+            .ok_or_else(|| corrupt(self.record.events.len()))?;
         Ok(RealProcessSealOutcome {
             witness,
             reused_existing_seal: false,
@@ -2305,26 +2304,23 @@ impl RealProcessRecorder {
         let mut reads = 0u64;
         let mut pins = BTreeSet::new();
         for event in &self.record.events {
-            match &event.kind {
+            let client_pin = match &event.kind {
                 RealProcessEventKind::Invocation { client_pin, .. } => {
                     invocations = invocations.checked_add(1)?;
-                    if let Some(pin) = client_pin {
-                        pins.insert(pin.pin_digest.clone());
-                    }
+                    client_pin.as_ref()
                 }
                 RealProcessEventKind::Response { client_pin, .. } => {
                     responses = responses.checked_add(1)?;
-                    if let Some(pin) = client_pin {
-                        pins.insert(pin.pin_digest.clone());
-                    }
+                    client_pin.as_ref()
                 }
-                RealProcessEventKind::Restart { .. } => {}
+                RealProcessEventKind::Restart { .. } => None,
                 RealProcessEventKind::PostRecoveryRead { client_pin, .. } => {
                     reads = reads.checked_add(1)?;
-                    if let Some(pin) = client_pin {
-                        pins.insert(pin.pin_digest.clone());
-                    }
+                    client_pin.as_ref()
                 }
+            };
+            if let Some(pin) = client_pin {
+                pins.insert(pin.pin_digest.clone());
             }
         }
         Some(RealProcessWitness {
