@@ -763,6 +763,72 @@ class WorkflowCacheKeysTest(unittest.TestCase):
     def test_mtime_restore_steps_gated_on_cache_match_and_windows_cmd(self) -> None:
         assert_mtime_restore_contract(self)
 
+    def test_sentry_sidecar_jobs_restore_mtimes_cache_registry_src_and_gate_saves_to_main(
+        self,
+    ) -> None:
+        check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+        for job_name in ("linux_sentry_sidecar", "windows_sentry_sidecar"):
+            with self.subTest(job=job_name):
+                match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    check_text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
+                assert match is not None
+                body = match.group(1)
+                steps = extract_steps(body)
+
+                reg_restore = [s for s in steps if s.name == "Restore sidecar Cargo registry cache"]
+                reg_save = [s for s in steps if s.name == "Save sidecar Cargo registry cache"]
+                self.assertEqual(len(reg_restore), 1)
+                self.assertEqual(len(reg_save), 1)
+                self.assertTrue(reg_restore[0].uses_raw and reg_restore[0].uses_raw.startswith("actions/cache/restore@"))
+                self.assertTrue(reg_save[0].uses_raw and reg_save[0].uses_raw.startswith("actions/cache/save@"))
+                self.assertIn("~/.cargo/registry/src", reg_restore[0].with_inputs.get("path", ""))
+                self.assertIn("~/.cargo/registry/src", reg_save[0].with_inputs.get("path", ""))
+                self.assertIn("-src-${{ hashFiles('rust-toolchain.toml') }}", reg_restore[0].with_inputs.get("key", ""))
+                self.assertEqual(
+                    reg_save[0].with_inputs.get("key"),
+                    "${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}",
+                )
+
+                tgt_restore = [s for s in steps if s.name == "Restore sidecar target cache"]
+                tgt_save = [s for s in steps if s.name == "Save sidecar target cache"]
+                self.assertEqual(len(tgt_restore), 1)
+                self.assertEqual(len(tgt_save), 1)
+                self.assertTrue(tgt_restore[0].uses_raw and tgt_restore[0].uses_raw.startswith("actions/cache/restore@"))
+                self.assertTrue(tgt_save[0].uses_raw and tgt_save[0].uses_raw.startswith("actions/cache/save@"))
+                tgt_key = tgt_restore[0].with_inputs.get("key", "")
+                self.assertIn("hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')", tgt_key)
+                self.assertIn("hashFiles('sidecars/sentry-telemetry/Cargo.toml')", tgt_key)
+                self.assertIn("needs.scope.outputs.cache_bucket", tgt_key)
+                self.assertNotIn("src/**/*.rs", tgt_key)
+                self.assertEqual(
+                    tgt_save[0].with_inputs.get("key"),
+                    "${{ steps.sidecar_target_cache.outputs.cache-primary-key }}",
+                )
+
+                self.assertIn(
+                    "if: steps.sidecar_target_cache.outputs.cache-matched-key != ''",
+                    body,
+                )
+                self.assertIn(
+                    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'",
+                    body,
+                )
+                self.assertIn(
+                    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'",
+                    body,
+                )
+                self.assertIn("--restore-mtimes --target sidecars/sentry-telemetry/target --repo .", body)
+                self.assertIn("--prepare --target sidecars/sentry-telemetry/target --marker", body)
+                if job_name == "windows_sentry_sidecar":
+                    self.assertIn("--max-age-days 1", body)
+                    self.assertIn("shell: cmd", body)
+                else:
+                    self.assertNotIn("--max-age-days 1", body)
+
 
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
