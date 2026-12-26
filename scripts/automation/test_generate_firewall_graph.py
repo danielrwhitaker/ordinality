@@ -196,6 +196,69 @@ class GenerateFirewallGraphTest(unittest.TestCase):
         self.assertIn("workspace", str(ctx.exception))
         self.assertIn("syn@3.0.10", str(ctx.exception))
 
+    def test_unix_only_packages_resolve_empty_on_windows_and_fail_closed_on_unix(
+        self,
+    ) -> None:
+        metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})
+
+        def fake_windows_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            if cmd[1] == "metadata":
+                return _completed(cmd, stdout=metadata_payload)
+            scope = _extract_tree_scope(cmd)
+            _, scope_packages = MOD.TREE_SCOPES[scope]
+            non_unix_packages = tuple(
+                pkg for pkg in scope_packages if pkg not in MOD.UNIX_ONLY_PACKAGES
+            )
+            return _completed(
+                cmd,
+                stdout=_fake_scope_tree_output(scope, non_unix_packages),
+            )
+
+        with (
+            mock.patch.object(MOD.os, "name", "nt"),
+            mock.patch.object(MOD.subprocess, "run", side_effect=fake_windows_run),
+        ):
+            bundle = MOD.generate_bundle(self.repo_root, [])
+
+        tree_features = bundle["tree_features"]
+        assert isinstance(tree_features, dict)
+        for scope_name, (_, scope_packages) in MOD.TREE_SCOPES.items():
+            for pkg in scope_packages:
+                if pkg in MOD.UNIX_ONLY_PACKAGES:
+                    self.assertEqual(tree_features[scope_name][pkg], [])
+                elif "@" in pkg:
+                    self.assertEqual(
+                        tree_features[scope_name][pkg],
+                        sorted({"alpha", f"{scope_name}-{pkg}", "zeta"}),
+                    )
+                else:
+                    self.assertEqual(tree_features[scope_name][pkg], [])
+
+        # On Windows, missing a cross-platform package still fails closed.
+        with (
+            mock.patch.object(MOD.os, "name", "nt"),
+            self.assertRaises(ValueError) as win_ctx,
+        ):
+            MOD.parse_scope_tree_features(
+                "workspace",
+                MOD.TREE_SCOPES["workspace"][1],
+                "rand v0.10.4\tstd\npqvcs-wire v0.1.0\t\npqvcs-wire-proofs v0.1.0\t\n",
+                optional_packages=MOD.UNIX_ONLY_PACKAGES,
+            )
+        self.assertIn("syn@3.0.10", str(win_ctx.exception))
+        self.assertNotIn("rustix@1.1.6", str(win_ctx.exception))
+
+        # On Unix, missing rustix@1.1.6 still fails closed.
+        with (
+            mock.patch.object(MOD.os, "name", "posix"),
+            mock.patch.object(MOD.subprocess, "run", side_effect=fake_windows_run),
+            self.assertRaises(ValueError) as unix_ctx,
+        ):
+            MOD.generate_bundle(self.repo_root, [])
+        self.assertIn("rustix@1.1.6", str(unix_ctx.exception))
+
     def test_locked_online_fallback_propagates_and_preserves_cargo_args(self) -> None:
         recorded_cmds: list[list[str]] = []
         metadata_payload = json.dumps({"workspace_root": str(self.repo_root)})

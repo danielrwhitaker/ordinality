@@ -60,6 +60,10 @@ TREE_SCOPES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
 }
 
+# Packages gated by #[cfg(unix)] in workspace dependencies and AT-C20 assertions;
+# on Windows they are absent from the resolved cargo tree graph and resolve to [].
+UNIX_ONLY_PACKAGES: frozenset[str] = frozenset({"rustix@1.1.6"})
+
 
 class CargoCommandError(RuntimeError):
     """Structured error raised when a Cargo subprocess exits non-zero."""
@@ -121,6 +125,8 @@ def parse_scope_tree_features(
     scope_name: str,
     scope_packages: tuple[str, ...],
     stdout: str,
+    *,
+    optional_packages: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, list[str]]:
     parsed_specs: list[tuple[str, str, str | None]] = []
     for spec in scope_packages:
@@ -159,7 +165,11 @@ def parse_scope_tree_features(
                 if cleaned_features:
                     features_by_spec[spec].add(cleaned_features)
 
-    missing = [spec for spec in scope_packages if matched_counts[spec] == 0]
+    missing = [
+        spec
+        for spec in scope_packages
+        if matched_counts[spec] == 0 and spec not in optional_packages
+    ]
     if missing:
         raise ValueError(
             f"generate-firewall-graph: scope '{scope_name}' matched zero nodes for package(s): "
@@ -189,6 +199,7 @@ def generate_bundle(repo_root: Path, cargo_args: list[str]) -> dict[str, object]
     if not isinstance(workspace_root, str) or not workspace_root:
         raise ValueError("cargo metadata output is missing a non-empty workspace_root")
 
+    optional_packages = UNIX_ONLY_PACKAGES if os.name == "nt" else frozenset()
     tree_features: dict[str, dict[str, list[str]]] = {}
     for scope_name, (scope_args, scope_packages) in TREE_SCOPES.items():
         cmd_args = [
@@ -210,6 +221,7 @@ def generate_bundle(repo_root: Path, cargo_args: list[str]) -> dict[str, object]
             scope_name,
             scope_packages,
             stdout,
+            optional_packages=optional_packages,
         )
 
     return {
