@@ -787,11 +787,11 @@ def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     match = re.search(
-        r"^  macos:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+        r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
         workflow_text,
         flags=re.MULTILINE | re.DOTALL,
     )
-    test_case.assertIsNotNone(match, "missing job macos in check.yml")
+    test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
     assert match is not None
     body = match.group(1)
 
