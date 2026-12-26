@@ -281,6 +281,19 @@ class PreviewReleaseContractTests(unittest.TestCase):
         self.assertIn("needs: [resolve, build_linux, build_macos, verify_windows_repro]", text)
         self.assertIn("ad-hoc signed / unsigned", text)
         self.assertNotIn("Prebuilt macOS binaries are not published", text)
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS", text)
+        self.assertIn("-C link-arg=-Wl,-z,pack-relative-relocs", text)
+        self.assertIn("readelf -d", text)
+        self.assertIn("(RELR)", text)
+        self.assertIn("(RELRSZ)", text)
+
+        dockerfile_text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS", dockerfile_text)
+        self.assertIn("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS", dockerfile_text)
+        self.assertIn("-C link-arg=-Wl,-z,pack-relative-relocs", dockerfile_text)
+        self.assertIn("readelf -d", dockerfile_text)
+        self.assertIn("(RELR)", dockerfile_text)
+        self.assertIn("(RELRSZ)", dockerfile_text)
 
     def test_cold_runner_jobs_omit_setup_rust_toolchain(self) -> None:
         text = CHECK_WORKFLOW.read_text(encoding="utf-8")
