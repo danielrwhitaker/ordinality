@@ -506,7 +506,7 @@ pub fn select_key_with_env(
 
 /// Like [`select_key_with_env`], controlling whether advisory and pre-error
 /// notices are written to standard error according to `mode`.
-pub fn select_key_with_env_and_mode(
+pub(crate) fn select_key_with_env_and_mode(
     key_file: Option<&Path>,
     profile: Option<Profile>,
     env: impl Fn(&str) -> Option<OsString>,
@@ -560,7 +560,7 @@ pub fn key(args: &KeyArgs) -> Result<(), ToolError> {
 }
 
 /// Like [`key`], formatting output according to `mode`.
-pub fn key_with_mode(args: &KeyArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn key_with_mode(args: &KeyArgs, mode: OutputMode) -> Result<(), ToolError> {
     key_with_env_and_mode(args, |name| std::env::var_os(name), mode)
 }
 

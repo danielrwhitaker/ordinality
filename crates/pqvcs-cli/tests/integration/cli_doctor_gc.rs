@@ -570,6 +570,71 @@ fn doctor_colocated_git_reports_reachability_for_exported_and_parked_commits() {
 }
 
 #[test]
+fn doctor_handles_outside_nested_and_corrupt_config_repositories() {
+    let ord = OrdHarness::new("doctor-outside-nested-corrupt");
+
+    // 1. Outside a repository: `in_repository: false`, `healthy: true`, info check.
+    let outside = ord.run(["doctor", "--json"]);
+    assert_ok(&outside, "doctor --json outside repo");
+    let outside_stdout = String::from_utf8(outside.stdout).unwrap();
+    assert!(
+        outside_stdout.contains("\"in_repository\":false")
+            && outside_stdout.contains("\"healthy\":true")
+            && outside_stdout.contains("\"name\":\"repository\",\"status\":\"info\",\"message\":\"not inside an ord repository\""),
+        "unexpected doctor output outside repo:\n{outside_stdout}"
+    );
+
+    // 2. Inside a 4-level nested subdirectory with repo-local preferences.
+    assert_ok(&ord.run(["init", "--no-git"]), "init");
+    assert_ok(
+        &ord.run(["config", "set", "--local", "user.name", "Doctor Tester"]),
+        "config set --local user.name",
+    );
+    let nested = ord.work().join("a").join("b").join("c").join("d");
+    fs::create_dir_all(&nested).unwrap();
+
+    let inside = ord
+        .command(["doctor", "--json"])
+        .current_dir(&nested)
+        .output()
+        .unwrap();
+    assert_ok(&inside, "doctor --json from nested subdir");
+    let inside_stdout = String::from_utf8(inside.stdout).unwrap();
+    assert!(
+        inside_stdout.contains("\"in_repository\":true")
+            && inside_stdout.contains("\"healthy\":true")
+            && inside_stdout.contains("\"name\":\"repository\",\"status\":\"ok\"")
+            && inside_stdout.contains("user.name configured"),
+        "unexpected doctor output from nested subdir:\n{inside_stdout}"
+    );
+
+    // 3. Corrupt `.ord/config`: reports `in_repository: true`, `healthy: false`, and error check.
+    fs::write(ord.work().join(".ord/config"), b"corrupt config payload\n").unwrap();
+
+    let corrupt_json = ord
+        .command(["doctor", "--json"])
+        .current_dir(&nested)
+        .output()
+        .unwrap();
+    assert_eq!(corrupt_json.status.code(), Some(1));
+    let corrupt_stdout = String::from_utf8(corrupt_json.stdout).unwrap();
+    assert!(
+        corrupt_stdout.contains("\"in_repository\":true")
+            && corrupt_stdout.contains("\"healthy\":false")
+            && corrupt_stdout.contains("\"name\":\"repository\",\"status\":\"error\""),
+        "unexpected doctor --json output on corrupt config:\n{corrupt_stdout}"
+    );
+
+    let corrupt_human = ord.run(["doctor"]);
+    assert_eq!(corrupt_human.status.code(), Some(1));
+    let corrupt_human_stdout = String::from_utf8(corrupt_human.stdout).unwrap();
+    assert!(
+        corrupt_human_stdout.contains("[error] repository:"),
+        "expected [error] repository in human output:\n{corrupt_human_stdout}"
+    );
+}
+
+#[test]
 fn doctor_exits_one_on_corrupt_config_and_preferences_without_mutating_ord() {
     // 1. Corrupt `.ord/config`: both human and JSON exit 1 with complete stdout and empty stderr.
     let ord_cfg = OrdHarness::new("doctor-corrupt-config");

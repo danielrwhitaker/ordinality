@@ -167,7 +167,7 @@ pub fn sign(args: &SignArgs) -> Result<(), ToolError> {
 }
 
 /// Like [`sign`], formatting output according to `mode`.
-pub fn sign_with_mode(args: &SignArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn sign_with_mode(args: &SignArgs, mode: OutputMode) -> Result<(), ToolError> {
     sign_with_signer_env_and_mode(args, |name| std::env::var_os(name), mode).map(|_| ())
 }
 

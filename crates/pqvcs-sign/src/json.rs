@@ -127,7 +127,7 @@ pub fn error(command: &str, error: &ToolError) -> String {
 
 /// Streams one runtime-error envelope directly into locked buffered standard
 /// error; write errors are ignored because there is nowhere left to report them.
-pub fn write_error_stream(command: &str, error: &ToolError) {
+pub(crate) fn write_error_stream(command: &str, error: &ToolError) {
     let message = error.to_string();
     let _ = pqvcs_kernel::json::write_error_envelope_stream(
         io::stderr().lock(),

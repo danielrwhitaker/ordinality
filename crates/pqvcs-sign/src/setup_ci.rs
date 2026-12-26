@@ -94,7 +94,7 @@ fn parse_secret_name(s: &str) -> Result<String, String> {
 
 /// `pqvcs-sign setup-ci`: creates a CI key and stores it as an Actions secret
 /// (Requirements 4.1 to 4.5, 4.9, 4.10), formatting output according to `mode`.
-pub fn setup_ci_with_mode(args: &SetupCiArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn setup_ci_with_mode(args: &SetupCiArgs, mode: OutputMode) -> Result<(), ToolError> {
     let name = args.secret_name.as_deref().unwrap_or(DEFAULT_SECRET_NAME);
     let profile = args.profile.map_or(Profile::Default, Profile::from);
 
@@ -182,7 +182,7 @@ pub fn setup_ci_with_mode(args: &SetupCiArgs, mode: OutputMode) -> Result<(), To
 
 /// `pqvcs-sign keygen`: writes a new CI key to a new file (Requirement 4.8),
 /// mode 0600 on Unix, formatting output according to `mode`. Never replaces a file.
-pub fn keygen_with_mode(args: &KeygenArgs, mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn keygen_with_mode(args: &KeygenArgs, mode: OutputMode) -> Result<(), ToolError> {
     let profile = args.profile.map_or(Profile::Default, Profile::from);
     let (pair, text) = generate(profile)?;
     let path = &args.out;

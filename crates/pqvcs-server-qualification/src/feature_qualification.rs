@@ -160,7 +160,7 @@ pub struct PinnedRefusalTest {
 /// unnecessary. Each test must pass in the dedicated exact production run.
 pub const PRODUCTION_REFUSAL_TESTS: &[PinnedRefusalTest] = &[
     PinnedRefusalTest {
-        test_id: "pqvcs-kernel::integration$unit::root_backend_tests::production_flag_is_refused",
+        test_id: "pqvcs-kernel::unit_backend$root_backend_tests::production_flag_is_refused",
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {

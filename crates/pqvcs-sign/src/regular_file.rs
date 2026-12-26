@@ -17,8 +17,7 @@ use crate::error::ToolError;
 /// Opens `path` read-only without blocking on Unix FIFOs and verifies that the
 /// opened descriptor refers to a regular file, returning both the descriptor
 /// and its metadata.
-#[doc(hidden)]
-pub fn open_regular_file_with_metadata(path: &Path) -> Result<(File, Metadata), ToolError> {
+pub(crate) fn open_regular_file_with_metadata(path: &Path) -> Result<(File, Metadata), ToolError> {
     let file = match pqvcs_kernel::regular_file::open_read_only_nonblock(path) {
         Ok(file) => file,
         Err(source) => {

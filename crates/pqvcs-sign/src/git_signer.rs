@@ -531,7 +531,10 @@ fn run_verify(args: &GitSignerArgs, status: &mut StatusSink) -> Result<(), ToolE
 }
 
 /// Runs `pqvcs-sign git-signer`.
-pub fn git_signer_with_mode(args: &GitSignerArgs, _mode: OutputMode) -> Result<(), ToolError> {
+pub(crate) fn git_signer_with_mode(
+    args: &GitSignerArgs,
+    _mode: OutputMode,
+) -> Result<(), ToolError> {
     let mut status = StatusSink::open(args.status_fd)?;
     if args.verify {
         run_verify(args, &mut status)
