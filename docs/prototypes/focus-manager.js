@@ -19,6 +19,15 @@
     'data-diff-file-path',
     'data-file',
     'data-ord-ref',
+    'data-json-key',
+    'data-check-key',
+    'data-rehearse-candidate',
+    'data-rehearse-cell',
+    'data-agent-run',
+    'data-oplog-id',
+    'data-toggle-key-trust',
+    'data-cli-entry-id',
+    'data-cli-action',
   ];
 
   var SINGLE_ATTR_PRIORITY = [
@@ -31,6 +40,14 @@
     'data-diff-file-path',
     'data-file',
     'data-ord-ref',
+    'data-json-key',
+    'data-check-key',
+    'data-rehearse-candidate',
+    'data-rehearse-cell',
+    'data-agent-run',
+    'data-oplog-id',
+    'data-toggle-key-trust',
+    'data-cli-entry-id',
   ];
 
   function escapeAttrValue(value) {
@@ -358,6 +375,19 @@
       var hunkActionMatch = findBestMatch(container, selector, snapshot);
       if (hunkActionMatch) {
         return hunkActionMatch;
+      }
+    }
+
+    if (attrs['data-cli-entry-id'] !== undefined && attrs['data-cli-action'] !== undefined) {
+      selector =
+        '[data-cli-entry-id="' +
+        escapeAttrValue(attrs['data-cli-entry-id']) +
+        '"][data-cli-action="' +
+        escapeAttrValue(attrs['data-cli-action']) +
+        '"]';
+      var cliActionMatch = findBestMatch(container, selector, snapshot);
+      if (cliActionMatch) {
+        return cliActionMatch;
       }
     }
 
