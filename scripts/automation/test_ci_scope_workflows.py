@@ -592,6 +592,114 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         ):
             self.assertIn(expected, config_lines)
 
+    def test_static_jobs_check_preinstalled_cargo_deny_before_cache(self) -> None:
+        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+        linux_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
+        preinstalled_pos = linux_body.find("- name: Check preinstalled cargo-deny")
+        cache_pos = linux_body.find("- name: Cache cargo-deny")
+        install_pos = linux_body.find("- name: Install cargo-deny")
+        self.assertGreater(preinstalled_pos, -1)
+        self.assertGreater(cache_pos, preinstalled_pos)
+        self.assertGreater(install_pos, cache_pos)
+        cache_step = re.search(r"^      - name: Cache cargo-deny\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(cache_step)
+        assert cache_step is not None
+        cache_lines = {line.strip() for line in cache_step.group(1).splitlines()}
+        self.assertIn("id: cargo_deny_cache", cache_lines)
+        self.assertIn("if: runner.environment == 'github-hosted' && steps.preinstalled.outputs.deny != 'true'", cache_lines)
+        install_step = re.search(r"^      - name: Install cargo-deny\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(install_step)
+        assert install_step is not None
+        install_lines = {line.strip() for line in install_step.group(1).splitlines()}
+        self.assertIn("if: steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", install_lines)
+        windows_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
+        self.assertNotIn("cargo-deny", windows_body)
+
+    def test_static_jobs_cache_cargo_deny_advisory_db(self) -> None:
+        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+        linux_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
+        restore_pos = linux_body.find("- name: Restore cargo-deny advisory-db cache")
+        run_pos = linux_body.find("- name: Run Linux static checks")
+        save_pos = linux_body.find("- name: Save cargo-deny advisory-db cache")
+        self.assertGreater(restore_pos, -1)
+        self.assertGreater(run_pos, restore_pos)
+        self.assertGreater(save_pos, run_pos)
+        restore_step = re.search(r"^      - name: Restore cargo-deny advisory-db cache\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+        assert restore_step is not None
+        restore_lines = {line.strip() for line in restore_step.group(1).splitlines()}
+        self.assertIn("id: cargo_deny_advisory_db_cache", restore_lines)
+        self.assertIn("if: runner.environment == 'github-hosted'", restore_lines)
+        self.assertIn("path: ~/.cargo/advisory-dbs", restore_lines)
+        self.assertIn("key: cargo-deny-advisory-db-${{ runner.os }}-${{ runner.arch }}-${{ needs.scope.outputs.cache_bucket }}", restore_lines)
+        self.assertIn("cargo-deny-advisory-db-${{ runner.os }}-${{ runner.arch }}-", restore_lines)
+        save_step = re.search(r"^      - name: Save cargo-deny advisory-db cache\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+        assert save_step is not None
+        save_lines = {line.strip() for line in save_step.group(1).splitlines()}
+        self.assertIn("if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo_deny_advisory_db_cache.outputs.cache-hit != 'true'", save_lines)
+        self.assertIn("path: ~/.cargo/advisory-dbs", save_lines)
+        self.assertIn("key: ${{ steps.cargo_deny_advisory_db_cache.outputs.cache-primary-key }}", save_lines)
+        windows_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
+        self.assertNotIn("advisory-db", windows_body)
+
+    def test_compile_jobs_disable_debuginfo(self) -> None:
+        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+        compile_jobs = (
+            "linux_build",
+            "linux_static",
+            "linux_secondary",
+            "linux_sentry_sidecar",
+            "windows_build",
+            "windows_static",
+            "windows_e5",
+            "windows_pr_core",
+            "windows_secondary_build",
+            "windows_sentry_sidecar",
+            "macos_build",
+            "macos_clippy",
+            "macos_secondary",
+        )
+        for job_name in compile_jobs:
+            with self.subTest(job=job_name):
+                job_match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    workflow_text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
+                assert job_match is not None
+                job_body = job_match.group(1)
+
+                env_match = re.search(
+                    r"^    env:\n((?:      [^\n]*\n)*)",
+                    job_body,
+                    flags=re.MULTILINE,
+                )
+                self.assertIsNotNone(env_match, f"missing env block in job {job_name}")
+                assert env_match is not None
+                env_lines = {line.strip() for line in env_match.group(1).splitlines()}
+                self.assertIn("CARGO_PROFILE_DEV_DEBUG: 0", env_lines)
+                self.assertIn("CARGO_PROFILE_TEST_DEBUG: 0", env_lines)
+
+    def test_prebuilt_shards_skip_toolchain_and_probe_cargo_nextest_directly(self) -> None:
+        workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
+        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_shard"):
+            with self.subTest(job=job_name):
+                job_match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    workflow_text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
+                assert job_match is not None
+                job_body = job_match.group(1)
+                self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
+                self.assertNotIn("Swatinem/rust-cache", job_body)
+                self.assertIn(
+                    'if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ',
+                    job_body,
+                )
+                self.assertNotIn("cargo nextest --version", job_body)
+
 
 if __name__ == "__main__":
     unittest.main()
