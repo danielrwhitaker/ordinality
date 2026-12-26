@@ -421,7 +421,7 @@ fn resolve_uses_configured_merge_tool_and_tool_flag_overrides() {
     assert_eq!(runs.status.code(), Some(0), "{}", stderr(&runs));
     let run_id = stdout(&runs)
         .lines()
-        .next()
+        .nth(1)
         .and_then(|line| line.split_whitespace().next())
         .expect("agent run id")
         .to_owned();
@@ -846,7 +846,7 @@ fn agent_runs_apply_layered_defaults_profiles_and_no_default_deny() {
     let list1 = ord.run_in_process(["agent", "list"]);
     let id1 = stdout(&list1)
         .lines()
-        .next()
+        .nth(1)
         .and_then(|l| l.split_whitespace().next())
         .expect("run1 id")
         .to_owned();
@@ -867,7 +867,7 @@ fn agent_runs_apply_layered_defaults_profiles_and_no_default_deny() {
     let list2 = ord.run_in_process(["agent", "list"]);
     let id2 = stdout(&list2)
         .lines()
-        .next()
+        .nth(1)
         .and_then(|l| l.split_whitespace().next())
         .expect("run2 id")
         .to_owned();
@@ -897,7 +897,7 @@ fn agent_runs_apply_layered_defaults_profiles_and_no_default_deny() {
     let list3 = ord.run_in_process(["agent", "list"]);
     let id3 = stdout(&list3)
         .lines()
-        .next()
+        .nth(1)
         .and_then(|l| l.split_whitespace().next())
         .expect("run3 id")
         .to_owned();
@@ -926,7 +926,7 @@ fn agent_runs_apply_layered_defaults_profiles_and_no_default_deny() {
     let list4 = ord.run_in_process(["agent", "list"]);
     let id4 = stdout(&list4)
         .lines()
-        .next()
+        .nth(1)
         .and_then(|l| l.split_whitespace().next())
         .expect("run4 id")
         .to_owned();

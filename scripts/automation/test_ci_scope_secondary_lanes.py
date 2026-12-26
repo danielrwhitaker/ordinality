@@ -18,6 +18,7 @@ from ci_scope_test_support import (
     LINUX_GATE_BASE_ENV,
     assert_docs_static_workflow_contract,
     docs_static_linux_gate_cases,
+    static_scripts_windows_gate_cases,
 )
 
 
@@ -422,7 +423,8 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             base_env={
                 "SCOPE_DOCTEST": "false",
                 "WINDOWS_E5_RESULT": "skipped",
-                "WINDOWS_PR_CORE_RESULT": "skipped",
+                "WINDOWS_PR_CORE_BUILD_RESULT": "skipped",
+                "WINDOWS_PR_CORE_SHARD_RESULT": "skipped",
                 "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
                 "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
                 "WINDOWS_SECONDARY_NO_DEFAULT_RESULT": "skipped",

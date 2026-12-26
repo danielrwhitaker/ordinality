@@ -364,3 +364,41 @@ fn proof_create_json_emits_refusal_json_for_warrant_window_and_delegation_failur
         );
     }
 }
+
+#[test]
+fn proof_create_clean_tree_exits_with_proof_specific_diagnostic() {
+    let ord = pqvcs_cli_test_support::OrdHarness::shared("proof-clean-tree");
+    assert!(ord.run_in_process(["init", "--no-git"]).status.success());
+
+    let create = ord.run_in_process(["proof", "create"]);
+    assert_eq!(create.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&create.stderr);
+    assert!(
+        stderr.contains("no uncommitted working-copy changes to include in proof"),
+        "expected proof-specific clean-tree diagnostic, got: {stderr}"
+    );
+    assert!(
+        stderr.contains("uncommitted working-copy edits rather than already-saved revisions")
+            && stderr.contains("ord status"),
+        "expected actionable proof hint, got: {stderr}"
+    );
+
+    // Same clear diagnostic when running `ord proof create` right after `ord save`.
+    fs::write(ord.work().join("saved.txt"), b"saved\n").unwrap();
+    assert!(ord
+        .run_in_process(["save", "-m", "already saved"])
+        .status
+        .success());
+    let after_save = ord.run_in_process(["proof", "create"]);
+    assert_eq!(after_save.status.code(), Some(1));
+    let after_save_stderr = String::from_utf8_lossy(&after_save.stderr);
+    assert!(
+        after_save_stderr.contains("no uncommitted working-copy changes to include in proof"),
+        "expected proof-specific diagnostic after save, got: {after_save_stderr}"
+    );
+    assert!(
+        after_save_stderr.contains("already-saved revisions")
+            && after_save_stderr.contains("ord status"),
+        "expected actionable proof hint after save, got: {after_save_stderr}"
+    );
+}

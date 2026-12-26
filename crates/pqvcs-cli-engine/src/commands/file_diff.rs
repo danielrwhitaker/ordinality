@@ -13,7 +13,7 @@ pub(crate) use hunks::diff_text_hunks;
 
 use std::fmt::Write as _;
 
-use crate::display::{escape, escape_preserving_tabs};
+use crate::display::escape;
 use crate::wc::merge::split_lines;
 use crate::wc::myers::collect_matches;
 
@@ -507,10 +507,10 @@ pub fn compute_similarity(before: &[u8], after: &[u8]) -> u8 {
 fn push_diff_line(out: &mut String, prefix: char, line: &[u8]) {
     out.push(prefix);
     if let Some(stripped) = line.strip_suffix(b"\n") {
-        out.push_str(&escape_preserving_tabs(stripped));
+        out.push_str(&String::from_utf8_lossy(stripped));
         out.push('\n');
     } else {
-        out.push_str(&escape_preserving_tabs(line));
+        out.push_str(&String::from_utf8_lossy(line));
         out.push('\n');
         out.push_str("\\ No newline at end of file\n");
     }
@@ -864,44 +864,36 @@ pub(crate) async fn compute(x: i32) -> i32 {
     }
 
     #[test]
-    fn diff_text_lines_escapes_ansi_bidi_crlf_and_invalid_utf8_while_preserving_tabs_and_utf8() {
+    fn diff_text_lines_preserves_raw_crlf_backslashes_and_control_bytes() {
         let before = "\told\x1b[31m\nkeep café 日本語\n".as_bytes();
-        let after = "new\t\u{202e}spoof\\path\r\nkeep café 日本語\n"
-            .as_bytes()
-            .iter()
-            .copied()
-            .chain(*b"raw\xff\xfe")
-            .collect::<Vec<u8>>();
+        let after = "new\t\u{202e}spoof\\path\r\nkeep café 日本語\nraw\\tail".as_bytes();
 
-        let diff = diff_text_lines(before, &after, DEFAULT_CONTEXT_LINES);
+        let diff = diff_text_lines(before, after, DEFAULT_CONTEXT_LINES);
         assert_eq!(diff.deletions, 1);
         assert_eq!(diff.insertions, 2);
-        assert!(!diff.hunks.contains('\x1b'));
-        assert!(!diff.hunks.contains('\u{202e}'));
-        assert!(!diff.hunks.contains('\r'));
         assert_eq!(
             diff.hunks,
             concat!(
                 "@@ -1,2 +1,3 @@\n",
-                "-\told\\x1b[31m\n",
-                "+new\t\\xe2\\x80\\xaespoof\\\\path\\x0d\n",
+                "-\told\x1b[31m\n",
+                "+new\t\u{202e}spoof\\path\r\n",
                 " keep café 日本語\n",
-                "+raw\\xff\\xfe\n",
+                "+raw\\tail\n",
                 "\\ No newline at end of file\n",
             )
         );
     }
 
     #[test]
-    fn render_patches_styled_does_not_double_escape_hunk_lines() {
+    fn render_patches_styled_sanitizes_terminal_output_without_double_escaping() {
         use crate::commands::diff::{
-            render_patches, render_patches_styled, DiffChangeKind, FileDiff,
+            render_patches, render_patches_styled, DiffChangeKind, FileDiff, PatchRenderMode,
         };
         use crate::term::Style;
         use pqvcs_kernel::history::EntryKind;
 
-        let before = b"\tctx\\dir\n\x1b[31mold\r\n";
-        let after = "\tctx\\dir\n\t\u{202e}new\\val\r\n".as_bytes();
+        let before = b"\tctx\\dir\r\n\x1b[31mold\r\n";
+        let after = "\tctx\\dir\r\n\t\u{202e}new\\val\r\n".as_bytes();
         let text_diff = diff_text_lines(before, after, DEFAULT_CONTEXT_LINES);
         let patch = format!(
             "diff --ord a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n{}",
@@ -923,27 +915,43 @@ pub(crate) async fn compute(x: i32) -> i32 {
         let mut plain_raw = String::new();
         render_patches(&mut plain_raw, &diffs);
 
-        let mut plain_styled = String::new();
-        render_patches_styled(&mut plain_styled, &diffs, Style::plain());
-        assert_eq!(plain_styled, plain_raw);
-        assert!(plain_styled.contains(" \tctx\\\\dir\n"), "{plain_styled}");
+        let mut rendered_raw = String::new();
+        render_patches_styled(
+            &mut rendered_raw,
+            &diffs,
+            Style::plain(),
+            PatchRenderMode::Raw,
+        );
+        assert_eq!(rendered_raw, plain_raw);
+        assert!(rendered_raw.contains(" \tctx\\dir\r\n"), "{rendered_raw}");
+
+        let mode = PatchRenderMode::TerminalSanitized;
+        let mut plain_sanitized = String::new();
+        render_patches_styled(&mut plain_sanitized, &diffs, Style::plain(), mode);
         assert!(
-            plain_styled.contains("-\\x1b[31mold\\x0d\n"),
-            "{plain_styled}"
+            plain_sanitized.contains(" \tctx\\\\dir\\x0d\n"),
+            "{plain_sanitized}"
         );
         assert!(
-            plain_styled.contains("+\t\\xe2\\x80\\xaenew\\\\val\\x0d\n"),
-            "{plain_styled}"
+            plain_sanitized.contains("-\\x1b[31mold\\x0d\n"),
+            "{plain_sanitized}"
         );
-        assert!(!plain_styled.contains("\\\\\\\\"));
-        assert!(!plain_styled.contains("\\\\x1b"));
+        assert!(
+            plain_sanitized.contains("+\t\\xe2\\x80\\xaenew\\\\val\\x0d\n"),
+            "{plain_sanitized}"
+        );
+        assert!(!plain_sanitized.contains("\\\\\\\\") && !plain_sanitized.contains("\\\\x1b"));
 
         let mut colored = String::new();
-        render_patches_styled(&mut colored, &diffs, Style::colored());
-        assert!(colored.contains("\x1b["), "{colored}");
-        assert!(colored.contains(" \tctx\\\\dir\n"), "{colored}");
-        assert!(!colored.contains("\\\\\\\\"), "{colored}");
-        assert!(!colored.contains("\\\\x1b"), "{colored}");
+        render_patches_styled(&mut colored, &diffs, Style::colored(), mode);
+        assert!(
+            colored.contains("\x1b[") && colored.contains(" \tctx\\\\dir\\x0d\n"),
+            "{colored}"
+        );
+        assert!(
+            !colored.contains("\\\\\\\\") && !colored.contains("\\\\x1b"),
+            "{colored}"
+        );
         let mut stripped = String::with_capacity(colored.len());
         let mut chars = colored.chars().peekable();
         while let Some(ch) = chars.next() {
@@ -958,12 +966,7 @@ pub(crate) async fn compute(x: i32) -> i32 {
                 stripped.push(ch);
             }
         }
-        assert_eq!(stripped, plain_styled);
-        assert!(stripped.contains("-\\x1b[31mold\\x0d\n"), "{stripped}");
-        assert!(
-            stripped.contains("+\t\\xe2\\x80\\xaenew\\\\val\\x0d\n"),
-            "{stripped}"
-        );
+        assert_eq!(stripped, plain_sanitized);
     }
 
     #[test]
