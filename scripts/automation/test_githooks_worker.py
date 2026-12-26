@@ -269,7 +269,7 @@ class CheckShWorkerHooksTest(GitHooksTestBase):
             f"fail-closed run must invoke all six static checks unscoped: {static_calls}",
         )
         self.assertTrue(any("pqvcs-build-firewall" in c for c in cargo_calls), cargo_calls)
-        self.assertTrue(any("clippy --locked --workspace --all-targets" in c for c in cargo_calls), cargo_calls)
+        self.assertTrue(any("clippy --locked --workspace --lib --bins --tests --examples" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("--features fault-injection" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("--no-default-features" in c for c in cargo_calls), cargo_calls)
 
@@ -286,7 +286,7 @@ class CheckShWorkerHooksTest(GitHooksTestBase):
         self.assertIn("across 1 Rust source files", proc.stdout)
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-server-ops --lib --bins --tests --examples -- -D warnings",
             calls,
         )
         self.assertFalse(any("--features fault-injection" in c for c in calls), calls)
@@ -297,7 +297,7 @@ class CheckShWorkerHooksTest(GitHooksTestBase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-kernel --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-kernel --lib --bins --tests --examples -- -D warnings",
             calls,
         )
         self.assertTrue(any("--features fault-injection" in c for c in calls), calls)
@@ -323,7 +323,7 @@ class CheckShWorkerHooksTest(GitHooksTestBase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("static checks (skipped; no existing changed files)", proc.stdout)
         self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-server-ops --lib --bins --tests --examples -- -D warnings",
             calls,
         )
 
