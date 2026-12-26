@@ -107,7 +107,16 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Test worker helpers
         if: needs.scope.outputs.automation == 'true'
-        run: python3 scripts/automation/run_tests.py
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            git diff --name-only HEAD^1 HEAD | python3 scripts/automation/run_tests.py --paths-stdin
+          else
+            python3 scripts/automation/run_tests.py
+          fi
       - name: Test M8 lab harness
         if: needs.scope.outputs.m8_lab == 'true'
         run: python3 -m unittest discover -s scripts/m8-lab -p 'test_*.py'

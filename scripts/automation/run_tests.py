@@ -352,6 +352,15 @@ _MODULE_TEST_WEIGHTS: dict[str, float] = {
 _SLOW_METHOD_WEIGHTS: dict[str, float] = {
     "test_idle_container_stops_for_refresh_while_busy_container_finishes": 60.0,
     "test_non_rust_paths_and_static_scripts_scope_and_allowlist": 40.0,
+    "test_rejects_mldsa_context_cfg_gates_in_all_cli_crates": 35.0,
+    "test_pre_push_scopes_naming_guard_to_rev_range_and_falls_back_when_required": 30.0,
+    "test_check_sh_active_units_capture_for_ci_build_static_and_lanes": 30.0,
+    "test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates": 28.0,
+    "test_lane_cache_hash_is_scoped_to_transitive_crate_closure": 25.0,
+    "test_check_sh_local_mode_shares_metadata_overlaps_checks_and_preserves_compile_only": 25.0,
+    "test_ci_static_scopes_secondary_clippy_and_fails_closed": 22.0,
+    "test_check_sh_debuginfo_defaults_overrides_and_opt_in_flag": 22.0,
+    "test_check_sh_worker_handles_deleted_and_mixed_changed_files": 22.0,
 }
 
 

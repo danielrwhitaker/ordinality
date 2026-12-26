@@ -114,6 +114,29 @@ class WeightedLptBatchingTest(unittest.TestCase):
         flattened = [tid for batch in batches for tid in batch]
         self.assertEqual(flattened, sorted(githooks_ids))
 
+    def test_slow_hook_and_worker_tests_run_as_high_priority_singletons(self) -> None:
+        slow_ids = [
+            "test_check_cli_mldsa_cfg.CheckCliMldsaCfgTest.test_rejects_mldsa_context_cfg_gates_in_all_cli_crates",
+            "test_naming_guard.PrePushNamingGuardHookTest.test_pre_push_scopes_naming_guard_to_rev_range_and_falls_back_when_required",
+            "test_check_static_workers.CheckShCiStaticBehaviorTest.test_check_sh_active_units_capture_for_ci_build_static_and_lanes",
+            "test_githooks.GitHooksTest.test_check_sh_worker_scopes_static_firewall_and_clippy_for_changed_crates",
+            "test_githooks.GitHooksTest.test_check_sh_worker_handles_deleted_and_mixed_changed_files",
+        ]
+        regular_githooks = [
+            f"test_githooks.GitHooksTest.test_regular_{idx:02d}" for idx in range(8)
+        ]
+        batches = run_tests._build_batches(slow_ids + regular_githooks, workers=4)
+
+        for tid in slow_ids:
+            self.assertIn([tid], batches, f"{tid} must be scheduled as a singleton")
+
+        slow_indices = [batches.index([tid]) for tid in slow_ids]
+        regular_indices = [
+            idx for idx, batch in enumerate(batches) if batch[0] in regular_githooks
+        ]
+        self.assertTrue(regular_indices)
+        self.assertLess(max(slow_indices), min(regular_indices))
+
     def test_single_worker_preserves_all_ids(self) -> None:
         test_ids = [
             "test_ci_runner.CiRunnerTest.test_idle_container_stops_for_refresh_while_busy_container_finishes",

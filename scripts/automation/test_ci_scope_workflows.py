@@ -316,7 +316,13 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
 
         worker_lines = auto_step_lines("Test worker helpers")
         self.assertIn("if: needs.scope.outputs.automation == 'true'", worker_lines)
-        self.assertIn("run: python3 scripts/automation/run_tests.py", worker_lines)
+        self.assertIn("EVENT_NAME: ${{ github.event_name }}", worker_lines)
+        self.assertIn('if [[ "$EVENT_NAME" == "pull_request" ]]; then', worker_lines)
+        self.assertIn(
+            "git diff --name-only HEAD^1 HEAD | python3 scripts/automation/run_tests.py --paths-stdin",
+            worker_lines,
+        )
+        self.assertIn("python3 scripts/automation/run_tests.py", worker_lines)
 
         m8_lab_lines = auto_step_lines("Test M8 lab harness")
         self.assertIn("if: needs.scope.outputs.m8_lab == 'true'", m8_lab_lines)

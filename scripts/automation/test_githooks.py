@@ -2196,6 +2196,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         ("scripts/naming-guard.py",),
         ("scripts/check-no-path-attrs.py",),
         ("scripts/check-file-size-ratchet.py", "--check-slack"),
+        ("scripts/check-visibility-ratchet.py",),
         ("scripts/check-wildcard-reexports.py",),
         ("scripts/check-cli-mldsa-cfg.py",),
     }
@@ -2224,9 +2225,9 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         write_executable(
             bin_dir / "python3",
             f"#!/usr/bin/env bash\n"
-            f"if [ -n \"${{WORKER_TEST_STATIC_LOG_DIR:-}}\" ]; then\n"
-            f"  case \"${{1:-}}\" in\n"
-            f"    scripts/check_fmt.py|scripts/naming-guard.py|scripts/check-no-path-attrs.py|scripts/check-file-size-ratchet.py|scripts/check-wildcard-reexports.py|scripts/check-cli-mldsa-cfg.py)\n"
+            f"if [ -n \"${{WORKER_TEST_STATIC_LOG_DIR:-}}\" ] && [ -n \"${{1:-}}\" ]; then\n"
+            f"  case \":${{WORKER_TEST_STATIC_STUBS:-}}:\" in\n"
+            f"    *\":${{1}}:\"*)\n"
             f"      out_file=\"$(mktemp \"$WORKER_TEST_STATIC_LOG_DIR/call-XXXXXX\")\"\n"
             f"      printf '%s\\0' \"$@\" > \"$out_file\"\n"
             f"      exit 0\n"
@@ -2241,6 +2242,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             needs_deps=None,
             missing_manifest=False,
             stub_static=False,
+            stub_visibility_ratchet=False,
         ):
             if cargo_log.exists():
                 cargo_log.unlink()
@@ -2250,9 +2252,16 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["WORKER_TEST_CARGO_LOG"] = str(cargo_log)
             env.pop("WORKER_TEST_STATIC_LOG_DIR", None)
-            if stub_static:
+            env.pop("WORKER_TEST_STATIC_STUBS", None)
+            stubs = (
+                ":".join(call[0] for call in self.WORKER_EXPECTED_UNSCOPED_STATIC_CALLS)
+                if stub_static
+                else ("scripts/check-visibility-ratchet.py" if stub_visibility_ratchet else "")
+            )
+            if stubs:
                 static_log_dir.mkdir(parents=True, exist_ok=True)
                 env["WORKER_TEST_STATIC_LOG_DIR"] = str(static_log_dir)
+                env["WORKER_TEST_STATIC_STUBS"] = stubs
             env.pop("ORD_WORKER_CHANGED_FILES_FILE", None)
             env.pop("ORD_WORKER_NEEDS_DEPS", None)
             if missing_manifest:
@@ -2265,17 +2274,13 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 env["ORD_WORKER_NEEDS_DEPS"] = needs_deps
             proc = subprocess.run(
                 [shutil.which("bash"), str(ROOT / "scripts" / "check.sh"), "--worker", "-p", "pqvcs-server-ops"],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
+                cwd=ROOT, env=env, capture_output=True, text=True,
             )
             cargo_calls = cargo_log.read_text(encoding="utf-8").splitlines() if cargo_log.exists() else []
             static_calls = []
             if static_log_dir.exists():
                 for entry in sorted(static_log_dir.iterdir()):
-                    raw = entry.read_text(encoding="utf-8")
-                    args = raw.split("\0")
+                    args = entry.read_text(encoding="utf-8").split("\0")
                     if args and args[-1] == "":
                         args = args[:-1]
                     static_calls.append(tuple(args))
@@ -2285,15 +2290,11 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
 
     def _assert_fail_closed_worker_run(self, proc, cargo_calls, static_calls):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(
-            len(static_calls),
-            len(self.WORKER_EXPECTED_UNSCOPED_STATIC_CALLS),
-            f"unexpected static check call count: {static_calls}",
-        )
+        self.assertEqual(len(static_calls), len(self.WORKER_EXPECTED_UNSCOPED_STATIC_CALLS), f"unexpected static check call count: {static_calls}")
         self.assertEqual(
             set(static_calls),
             self.WORKER_EXPECTED_UNSCOPED_STATIC_CALLS,
-            f"fail-closed run must invoke all six static checks unscoped: {static_calls}",
+            f"fail-closed run must invoke all seven static checks unscoped: {static_calls}",
         )
         self.assertTrue(any("pqvcs-build-firewall" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("clippy --locked --workspace --all-targets" in c for c in cargo_calls), cargo_calls)
@@ -2305,28 +2306,24 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         run_worker = self._make_check_sh_worker_runner()
 
         # 1. Single-crate edit outside fault & no_default closures.
-        proc, calls, _ = run_worker("crates/pqvcs-server-ops/src/lib.rs\n", needs_deps="0")
+        proc, calls, static_calls = run_worker("crates/pqvcs-server-ops/src/lib.rs\n", needs_deps="0", stub_visibility_ratchet=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Naming guard passed (1 specified files checked).", proc.stdout)
         self.assertIn("ok: scanned 1 Rust files", proc.stdout)
         self.assertIn("1 production files checked", proc.stdout)
         self.assertIn("across 1 Rust source files", proc.stdout)
+        self.assertEqual(static_calls, [("scripts/check-visibility-ratchet.py",)])
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
-        self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
-            calls,
-        )
+        self.assertIn("clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings", calls)
         self.assertFalse(any("--features fault-injection" in c for c in calls), calls)
         self.assertFalse(any("--no-default-features" in c for c in calls), calls)
 
         # 2. Edit to pqvcs-kernel (inside both fault and no_default_clippy closures).
-        proc, calls, _ = run_worker("crates/pqvcs-kernel/src/lib.rs\n", needs_deps="0")
+        proc, calls, static_calls = run_worker("crates/pqvcs-kernel/src/lib.rs\n", needs_deps="0", stub_visibility_ratchet=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(static_calls, [("scripts/check-visibility-ratchet.py",)])
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
-        self.assertIn(
-            "clippy --locked -p pqvcs-kernel --all-targets -- -D warnings",
-            calls,
-        )
+        self.assertIn("clippy --locked -p pqvcs-kernel --all-targets -- -D warnings", calls)
         self.assertTrue(any("--features fault-injection" in c for c in calls), calls)
         no_default_calls = [c for c in calls if "--no-default-features" in c]
         self.assertEqual(len(no_default_calls), 1, calls)
@@ -2336,8 +2333,9 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         )
 
         # 2b. Edit confined to pqvcs-cli skips Pass 3 Clippy (guarded by check-cli-mldsa-cfg.py).
-        proc, calls, _ = run_worker("crates/pqvcs-cli/src/main.rs\n", needs_deps="0")
+        proc, calls, static_calls = run_worker("crates/pqvcs-cli/src/main.rs\n", needs_deps="0", stub_visibility_ratchet=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(static_calls, [("scripts/check-visibility-ratchet.py",)])
         self.assertTrue(any("--features fault-injection" in c for c in calls), calls)
         self.assertFalse(any("--no-default-features" in c for c in calls), calls)
 
@@ -2346,22 +2344,24 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         run_worker = self._make_check_sh_worker_runner()
 
         # 1. Deleted .rs file only -> succeeds with no file-not-found errors.
-        proc, calls, _ = run_worker("crates/pqvcs-server-ops/src/deleted_file_does_not_exist.rs\n", needs_deps="0")
+        proc, calls, static_calls = run_worker(
+            "crates/pqvcs-server-ops/src/deleted_file_does_not_exist.rs\n", needs_deps="0", stub_visibility_ratchet=True
+        )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("static checks (skipped; no existing changed files)", proc.stdout)
-        self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
-            calls,
-        )
+        self.assertEqual(static_calls, [])
+        self.assertIn("clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings", calls)
 
         # 2. Mixed deleted + existing .rs file -> checks only the existing file.
-        proc, _, _ = run_worker(
+        proc, _, static_calls = run_worker(
             "crates/pqvcs-server-ops/src/deleted_file_does_not_exist.rs\ncrates/pqvcs-server-ops/src/lib.rs\n",
             needs_deps="0",
+            stub_visibility_ratchet=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Naming guard passed (1 specified files checked).", proc.stdout)
         self.assertIn("ok: scanned 1 Rust files", proc.stdout)
+        self.assertEqual(static_calls, [("scripts/check-visibility-ratchet.py",)])
 
     @unittest.skipIf(sys.platform == "win32", "check.sh worker execution test targets POSIX bash")
     def test_check_sh_worker_fail_closed_on_root_manifest(self):
