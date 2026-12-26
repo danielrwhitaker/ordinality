@@ -304,11 +304,20 @@ pub fn sign_entry_with_backend(
     })
 }
 
-fn verify_entry(entry: &RevocationEntry) -> Result<(), String> {
+fn verify_entry(entry: &RevocationEntry, trusted_authorities: &[KeyId]) -> Result<(), String> {
     let pk = PublicKey::from_encoded(entry.signer_algorithm, &entry.signer_public_key)
         .map_err(|_| "invalid signer public key in revocation entry".to_owned())?;
     if pk.key_id() != entry.signer_key_id {
         return Err("signer_key_id does not match signer_public_key".to_owned());
+    }
+    let is_authorized = entry.signer_key_id == entry.revoked_key_id
+        || trusted_authorities.contains(&entry.signer_key_id);
+    if !is_authorized {
+        return Err(format!(
+            "unauthorized revocation signer {}: must match revoked_key_id {} or a pinned --revocation-authority",
+            hex::encode(entry.signer_key_id.as_bytes()),
+            hex::encode(entry.revoked_key_id.as_bytes()),
+        ));
     }
     let payload = signing_payload(
         entry.kind,
@@ -324,7 +333,10 @@ fn verify_entry(entry: &RevocationEntry) -> Result<(), String> {
 }
 
 /// Loads and cryptographically verifies every entry in a revocation manifest file.
-pub fn load_revocation_manifest(path: &Path) -> Result<RevocationManifest, ToolError> {
+pub fn load_revocation_manifest(
+    path: &Path,
+    trusted_authorities: &[KeyId],
+) -> Result<RevocationManifest, ToolError> {
     let err = |reason: String| ToolError::RevocationManifest {
         path: path.to_path_buf(),
         reason,
@@ -343,11 +355,14 @@ pub fn load_revocation_manifest(path: &Path) -> Result<RevocationManifest, ToolE
     }
     let text =
         std::str::from_utf8(&bytes).map_err(|_| err("manifest is not valid UTF-8".to_owned()))?;
-    parse_and_verify_manifest(text).map_err(err)
+    parse_and_verify_manifest(text, trusted_authorities).map_err(err)
 }
 
 /// Parses and cryptographically verifies a revocation manifest from JSON text.
-pub fn parse_and_verify_manifest(text: &str) -> Result<RevocationManifest, String> {
+pub fn parse_and_verify_manifest(
+    text: &str,
+    trusted_authorities: &[KeyId],
+) -> Result<RevocationManifest, String> {
     let root = parse_json(text)?;
     let obj = root
         .as_object()
@@ -435,7 +450,7 @@ pub fn parse_and_verify_manifest(text: &str) -> Result<RevocationManifest, Strin
             signer_public_key,
             signature,
         };
-        verify_entry(&entry).map_err(|e| format!("entry {idx}: {e}"))?;
+        verify_entry(&entry, trusted_authorities).map_err(|e| format!("entry {idx}: {e}"))?;
         manifest.push_verified(entry);
     }
     Ok(manifest)
@@ -499,12 +514,14 @@ pub fn key_revoke_with_mode(args: &KeyRevokeArgs, mode: OutputMode) -> Result<()
         |name| std::env::var_os(name),
         mode,
     )?;
+    let signer_id = selected.signer.key_id();
+    let trusted_authorities = [signer_id];
     let mut manifest = if args.out.exists() {
-        load_revocation_manifest(&args.out)?
+        load_revocation_manifest(&args.out, &trusted_authorities)?
     } else {
         RevocationManifest::default()
     };
-    let revoked_key_id = args.target_key.unwrap_or_else(|| selected.signer.key_id());
+    let revoked_key_id = args.target_key.unwrap_or(signer_id);
     let now_ms = SystemClock.now();
     let entry = sign_entry_with_backend(
         selected.signer.as_ref(),
@@ -514,7 +531,7 @@ pub fn key_revoke_with_mode(args: &KeyRevokeArgs, mode: OutputMode) -> Result<()
         args.reason.clone(),
         now_ms,
     )?;
-    verify_entry(&entry).map_err(|reason| ToolError::RevocationManifest {
+    verify_entry(&entry, &trusted_authorities).map_err(|reason| ToolError::RevocationManifest {
         path: args.out.clone(),
         reason,
     })?;
@@ -566,8 +583,10 @@ pub fn key_rotate_with_mode(args: &KeyRotateArgs, mode: OutputMode) -> Result<()
     let new_profile = args
         .profile
         .map_or_else(|| selected.signer.profile(), Profile::from);
+    let signer_id = selected.signer.key_id();
+    let trusted_authorities = [signer_id];
     let mut manifest = if args.manifest_out.exists() {
-        load_revocation_manifest(&args.manifest_out)?
+        load_revocation_manifest(&args.manifest_out, &trusted_authorities)?
     } else {
         RevocationManifest::default()
     };
@@ -608,7 +627,7 @@ pub fn key_rotate_with_mode(args: &KeyRotateArgs, mode: OutputMode) -> Result<()
         args.reason.clone(),
         now_ms,
     )?;
-    verify_entry(&entry).map_err(|reason| ToolError::RevocationManifest {
+    verify_entry(&entry, &trusted_authorities).map_err(|reason| ToolError::RevocationManifest {
         path: args.manifest_out.clone(),
         reason,
     })?;
@@ -676,11 +695,105 @@ mod tests {
         manifest.push_verified(entry);
         let rendered = manifest.to_json().render();
 
-        let parsed = parse_and_verify_manifest(&rendered).unwrap();
+        let parsed = parse_and_verify_manifest(&rendered, &[]).unwrap();
         assert!(parsed.check_not_revoked(&old.key_id()).is_err());
         assert!(parsed.check_not_revoked(&new.key_id()).is_ok());
 
         let tampered = rendered.replace("superseded", "tampered!!");
-        assert!(parse_and_verify_manifest(&tampered).is_err());
+        assert!(parse_and_verify_manifest(&tampered, &[]).is_err());
+    }
+
+    #[test]
+    fn self_revocation_is_accepted_without_pinned_authorities() {
+        let key = KeyPair::generate(Profile::Default).unwrap();
+        let entry = sign_entry(
+            &key,
+            EntryKind::Revoke,
+            key.key_id(),
+            None,
+            "key_compromise".to_owned(),
+            1_750_000_000_000,
+        )
+        .unwrap();
+        let mut manifest = RevocationManifest::default();
+        manifest.push_verified(entry);
+        let rendered = manifest.to_json().render();
+
+        let parsed = parse_and_verify_manifest(&rendered, &[]).unwrap();
+        assert!(parsed.check_not_revoked(&key.key_id()).is_err());
+    }
+
+    #[test]
+    fn unauthorized_third_party_revocation_is_rejected_until_authority_is_pinned() {
+        let victim = KeyPair::generate(Profile::Default).unwrap();
+        let attacker = KeyPair::generate(Profile::Default).unwrap();
+        let other_authority = KeyPair::generate(Profile::Default).unwrap();
+        let entry = sign_entry(
+            &attacker,
+            EntryKind::Revoke,
+            victim.key_id(),
+            Some(attacker.key_id()),
+            "forged_revocation".to_owned(),
+            1_750_000_000_000,
+        )
+        .unwrap();
+        let mut manifest = RevocationManifest::default();
+        manifest.push_verified(entry);
+        let rendered = manifest.to_json().render();
+
+        // Rejected when no authorities are pinned.
+        let err = parse_and_verify_manifest(&rendered, &[]).unwrap_err();
+        assert!(err.contains("unauthorized revocation signer"), "err={err}");
+
+        // Rejected when a different authority is pinned.
+        let wrong_err =
+            parse_and_verify_manifest(&rendered, &[other_authority.key_id()]).unwrap_err();
+        assert!(
+            wrong_err.contains("unauthorized revocation signer"),
+            "err={wrong_err}"
+        );
+
+        // Accepted only when the entry signer is explicitly pinned as an authority.
+        let parsed = parse_and_verify_manifest(&rendered, &[attacker.key_id()]).unwrap();
+        assert!(parsed.check_not_revoked(&victim.key_id()).is_err());
+    }
+
+    #[test]
+    fn mixed_manifest_rejects_entire_manifest_if_any_entry_is_unauthorized() {
+        let self_key = KeyPair::generate(Profile::Default).unwrap();
+        let victim = KeyPair::generate(Profile::Default).unwrap();
+        let admin = KeyPair::generate(Profile::Default).unwrap();
+
+        let self_entry = sign_entry(
+            &self_key,
+            EntryKind::Revoke,
+            self_key.key_id(),
+            None,
+            "self_revoked".to_owned(),
+            1_750_000_000_000,
+        )
+        .unwrap();
+        let admin_entry = sign_entry(
+            &admin,
+            EntryKind::Revoke,
+            victim.key_id(),
+            None,
+            "admin_revoked".to_owned(),
+            1_750_000_000_001,
+        )
+        .unwrap();
+
+        let mut manifest = RevocationManifest::default();
+        manifest.push_verified(self_entry);
+        manifest.push_verified(admin_entry);
+        let rendered = manifest.to_json().render();
+
+        let err = parse_and_verify_manifest(&rendered, &[]).unwrap_err();
+        assert!(err.contains("entry 1"), "err={err}");
+        assert!(err.contains("unauthorized revocation signer"), "err={err}");
+
+        let parsed = parse_and_verify_manifest(&rendered, &[admin.key_id()]).unwrap();
+        assert!(parsed.check_not_revoked(&self_key.key_id()).is_err());
+        assert!(parsed.check_not_revoked(&victim.key_id()).is_err());
     }
 }

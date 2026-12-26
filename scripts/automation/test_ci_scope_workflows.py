@@ -183,19 +183,20 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             self._extract_check_workflow_job_body(workflow_text, "linux_static"),
         )
 
-        for job_name in (
-            "windows_build",
-            "windows_static",
-            "windows_e5",
-            "windows_secondary_fault_build",
-            "windows_secondary_fault_shard",
-            "windows_secondary_no_default_build",
-            "windows_secondary_no_default_shard",
-            "windows_shard",
-        ):
+        expected_windows_ifs = {
+            "windows_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_static": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_e5": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'",
+            "windows_secondary_fault_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_secondary_fault_shard": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
+            "windows_secondary_no_default_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_secondary_no_default_shard": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
+            "windows_shard": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
+        }
+        for job_name, expected_if in expected_windows_ifs.items():
             with self.subTest(windows_job=job_name):
                 self.assertIn(
-                    "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true'",
+                    expected_if,
                     self._extract_check_workflow_job_body(workflow_text, job_name),
                 )
         linux_static_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
@@ -286,7 +287,9 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             self.assertNotIn(omitted_step, scope_body, f"scope must not run {omitted_step!r}")
         self.assertIn("automation: ${{ steps.scope.outputs.automation }}", scope_body)
         self.assertIn("m8_lab: ${{ steps.scope.outputs.m8_lab }}", scope_body)
-        self.assertIn("fetch-depth: 1", scope_body)
+        self.assertIn("fetch-depth: 0", scope_body)
+        self.assertIn("filter: blob:none", scope_body)
+        self.assertNotIn("fetch-depth: 1", scope_body)
         self.assertNotIn(
             "fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}",
             scope_body,
@@ -481,6 +484,15 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         self.assertIn("uses: ./actions/verify-proof", verify_lines)
         self.assertIn("pqvcs/proof-verify-result/v1", verify_body)
         self.assertIn("pqvcs/proof-refusal/v1", verify_body)
+        self.assertNotIn("verify-proof-action-cold-fixtures", verify_body)
+
+        cold_body = self._extract_check_workflow_job_body(workflow_text, "linux_verify_proof_action_cold")
+        cold_lines = {line.strip() for line in cold_body.splitlines()}
+        self.assertIn("needs: [scope]", cold_lines)
+        self.assertNotIn("verify-proof-action-cold-fixtures", cold_body)
+        self.assertNotIn("actions/download-artifact", cold_body)
+        self.assertIn('rm -rf "$RUNNER_TEMP/ord-verify-proof-target"', cold_body)
+        self.assertIn('if [[ -e "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" ]]; then', cold_body)
 
     def test_codeql_workflow_scope_job_passes_push_env_inputs(self) -> None:
         workflow_text = CODEQL_WORKFLOW.read_text(encoding="utf-8")
@@ -506,6 +518,9 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             if line.strip()
         }
         self.assertEqual(perm_lines, {"actions: read", "contents: read"})
+        self.assertIn("fetch-depth: 0", job_body)
+        self.assertIn("filter: blob:none", job_body)
+        self.assertNotIn("fetch-depth: 1", job_body)
 
         step_match = re.search(
             r"^      - name: Classify changed paths\n(.*?)(?=^      - |\Z)",
