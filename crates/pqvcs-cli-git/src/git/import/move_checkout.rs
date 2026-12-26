@@ -39,22 +39,30 @@ pub(super) fn checkout_head_move(
     fallback_tree: &ObjectId,
     caches: &mut ImportCaches,
 ) -> Result<ObjectId, CliError> {
-    let new_commit_has_foreign = if let Some(foreign) = imported_foreign.get(new_commit) {
-        !foreign.is_empty()
-    } else if let Some(record_id) = mapping.commit_record(new_commit) {
-        !load::<GitCommitRecord>(object_store, record_id)?
-            .foreign_entries()
-            .is_empty()
-    } else {
-        true
-    };
+    let (new_commit_has_foreign, new_commit_observed) =
+        if let Some(foreign) = imported_foreign.get(new_commit) {
+            (!foreign.is_empty(), true)
+        } else if let Some(record_id) = mapping.commit_record(new_commit) {
+            let record = load::<GitCommitRecord>(object_store, record_id)?;
+            (
+                !record.foreign_entries().is_empty(),
+                record.origin == Origin::Observed,
+            )
+        } else {
+            (true, false)
+        };
     let target_reuse = if imported.contains_key(new_commit) {
         TargetTreeReuse::FreshInRun
-    } else {
+    } else if new_commit_observed {
         TargetTreeReuse::Verify {
             filter_state: &caches.filter_state,
             driver_fingerprints: &caches.driver_fingerprints,
         }
+    } else {
+        // An Origin::Exported commit's Ordinality tree holds the bytes saved in
+        // Ordinality rather than what `git checkout` produces after smudge/EOL
+        // conversion (for example under `core.autocrlf = true`).
+        TargetTreeReuse::Disabled
     };
     checkout_tree_for_move(
         repo,
