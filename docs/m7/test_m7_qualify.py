@@ -627,7 +627,7 @@ class ExecutableLaneTests(M7QualifyTestCase):
         self.assertRegex(result["manifestDigest"], r"^sha384:[0-9a-f]{96}$")
 
     def test_wrong_mode_is_refused(self) -> None:
-        rc, stdout, stderr = self.run_cli("fixtures", "--mode", "real")
+        rc, stdout, stderr = self.run_cli_in_process("fixtures", "--mode", "real")
         self.assertEqual(rc, 1)
         self.assertEqual(stdout, "")
         error = json.loads(stderr)

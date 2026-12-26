@@ -675,11 +675,35 @@ run_m8_static_conformance_suites() {
 }
 
 run_static_conformance_suites() {
-    local suite_dir
-    for suite_dir in docs/m4 docs/m5 docs/m6 docs/m7; do
-        step "conformance suites ($suite_dir)" "$python" -m unittest discover -s "$suite_dir" -p 'test_*.py'
-    done
-    step "conformance suites (docs/m8 static)" run_m8_static_conformance_suites
+    (
+        local conf_tmp_base conf_tmp conf_jobs rc=0
+        conf_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+        conf_tmp="$(mktemp -d "${conf_tmp_base%/}/ord-static-conformance-XXXXXX")"
+        bg_pool_pids=()
+        cleanup_static_conformance() {
+            bg_pool_cleanup
+            if [[ -n "${conf_tmp:-}" ]]; then
+                rm -rf "$conf_tmp"
+                conf_tmp=""
+            fi
+        }
+        trap cleanup_static_conformance EXIT INT TERM
+
+        conf_jobs="$(bg_job_limit)"
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m8_static" run_m8_static_conformance_suites
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m4" "$python" -m unittest discover -s docs/m4 -p 'test_*.py'
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m5" "$python" -m unittest discover -s docs/m5 -p 'test_*.py'
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
+        bg_pool_wait_all
+
+        flush_bg_step "conformance suites (docs/m4)" "$conf_tmp/conformance_m4" || rc=$?
+        flush_bg_step "conformance suites (docs/m5)" "$conf_tmp/conformance_m5" || rc=$?
+        flush_bg_step "conformance suites (docs/m6)" "$conf_tmp/conformance_m6" || rc=$?
+        flush_bg_step "conformance suites (docs/m7)" "$conf_tmp/conformance_m7" || rc=$?
+        flush_bg_step "conformance suites (docs/m8 static)" "$conf_tmp/conformance_m8_static" || rc=$?
+        exit "$rc"
+    )
 }
 
 run_m8_binary_conformance_suite() {
