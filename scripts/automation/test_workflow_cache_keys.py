@@ -853,18 +853,10 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_secondary_fault_build", "windows_secondary_no_default_build",
     }
     target_cache_jobs = (
-        "linux_build",
-        "linux_static",
-        "linux_secondary",
-        "windows_build",
-        "windows_static",
-        "windows_e5",
-        "windows_pr_core",
-        "windows_secondary_fault_build",
-        "windows_secondary_no_default_build",
-        "macos_build",
-        "macos_clippy",
-        "macos_secondary",
+        "linux_build", "linux_static", "linux_secondary",
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        "macos_build", "macos_clippy", "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
@@ -890,15 +882,9 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
             if job_name in windows_jobs:
                 test_case.assertIn("shell: cmd", step_body)
                 test_case.assertNotIn("shell: pwsh", step_body)
-                test_case.assertIn(
-                    "run: python scripts/prune-target-cache.py --restore-mtimes --target target",
-                    step_body,
-                )
+                test_case.assertIn("run: python scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
             else:
-                test_case.assertIn(
-                    "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
-                    step_body,
-                )
+                test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
 
     bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
     bencher_step = re.search(
