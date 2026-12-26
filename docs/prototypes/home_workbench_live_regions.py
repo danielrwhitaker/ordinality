@@ -135,7 +135,8 @@ def verify_other_prototypes_live_regions(browser, port: int) -> None:
     page.goto(f"http://127.0.0.1:{port}/TryIt.html", wait_until="domcontentloaded")
     assert_live_regions_mounted(page, "TryIt.html")
     assert_aria_state_api_mounted(page, "TryIt.html")
-    assert page.locator("#qs-copy-btn").get_attribute("aria-label") == "Copy commands"
+    assert page.locator("#qs-copy-btn").get_attribute("aria-label") is None
+    assert (page.locator("#qs-copy-btn").text_content() or "").strip() == "Copy"
 
     # Active desktop & mobile navigation links expose aria-current="page"
     assert (

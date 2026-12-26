@@ -13,6 +13,13 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from scripts.automation.agent_hook_hygiene_test import (
+        AgentHookHygieneMixin,
+        MAX_NON_CLAUDE_HOOK_TIMEOUT,
+        MAX_TOOL_HOOK_TIMEOUT,
+        MISSING_CLI_WARNING_MARKERS,
+        find_hook_hygiene_violations,
+    )
     from scripts.automation.agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
         DATA_PAYLOAD_EXTENSIONS,
@@ -46,6 +53,13 @@ try:
         parse_ignore_patterns,
     )
 except ModuleNotFoundError:
+    from agent_hook_hygiene_test import (
+        AgentHookHygieneMixin,
+        MAX_NON_CLAUDE_HOOK_TIMEOUT,
+        MAX_TOOL_HOOK_TIMEOUT,
+        MISSING_CLI_WARNING_MARKERS,
+        find_hook_hygiene_violations,
+    )
     from agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
         DATA_PAYLOAD_EXTENSIONS,
@@ -136,7 +150,7 @@ REQUIRED_IGNORE_ENTRIES = (
 )
 
 
-class AgentNavigationHygieneTest(unittest.TestCase):
+class AgentNavigationHygieneTest(AgentHookHygieneMixin, unittest.TestCase):
     def test_tracked_hook_configs_have_no_unscoped_tool_hooks(self) -> None:
         for rel_path, full_path in TRACKED_HOOK_FILES:
             with self.subTest(hook_config=rel_path):
