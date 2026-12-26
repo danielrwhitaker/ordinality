@@ -27,7 +27,7 @@ use crate::real_process_recorder::{
 use pqvcs_server_error::define_positioned_error;
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::HeadPosition;
+use pqvcs_server_hosted_types::prepare::HeadPosition;
 
 /// Conservative default maximum operations in one domain-specific search.
 pub const DEFAULT_HISTORY_CHECK_MAX_OPERATIONS: usize = 16;
@@ -1308,7 +1308,7 @@ mod tests {
     use super::*;
     use crate::real_process_recorder::{RealProcessIdentity, RealProcessRole, ResponseObservation};
     use pqvcs_server_foundation::rec_codec::HashAlg;
-    use pqvcs_server_hosted::prepare::IfMatch;
+    use pqvcs_server_hosted_types::prepare::IfMatch;
 
     fn token(value: u64) -> RequestToken {
         RequestToken::from_u64(value)

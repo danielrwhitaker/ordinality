@@ -508,7 +508,7 @@ pub trait LifecycleSignatureVerifier: fmt::Debug {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExternalVerificationRefusal;
 
-pub use pqvcs_wire_proofs::change_proof::SignatureVerificationRefusal;
+pub use pqvcs_wire::SignatureVerificationRefusal;
 
 /// Strict ML-DSA-87 verifier for detached authorization packages.
 #[derive(Debug, Clone, Copy, Default)]

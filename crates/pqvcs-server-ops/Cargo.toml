@@ -17,7 +17,6 @@ crc32c.workspace = true
 pqvcs-server-error.workspace = true
 pqvcs-server-foundation.workspace = true
 pqvcs-wire.workspace = true
-pqvcs-wire-proofs.workspace = true
 
 [dev-dependencies]
 pqvcs-wire-test-support.workspace = true

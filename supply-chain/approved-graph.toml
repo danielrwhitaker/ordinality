@@ -981,6 +981,13 @@ license = "Apache-2.0"
 features = []
 
 [[package]]
+name = "pqvcs-server-hosted-types"
+version = "0.1.0"
+kind = "workspace"
+license = "Apache-2.0"
+features = []
+
+[[package]]
 name = "pqvcs-server-identity"
 version = "0.1.0"
 kind = "workspace"

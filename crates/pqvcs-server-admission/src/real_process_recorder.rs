@@ -23,7 +23,7 @@ use pqvcs_server_foundation::storage::{
     PublishMode, StorageFs, StorageObjectMetadata, StoragePath,
 };
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::{HeadPosition, IfMatch};
+use pqvcs_server_hosted_types::prepare::{HeadPosition, IfMatch};
 use pqvcs_server_ops::envelope_v2::NativeHash;
 
 const TAG: &[u8] = b"pqvcs/real-process-history/v1\0";
