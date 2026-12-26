@@ -22,11 +22,11 @@ use pqvcs_server_proofs::offline_bundle::{
 };
 use pqvcs_server_sim::SimStorageFs;
 
-use crate::common::closure_backup::{
+use pqvcs_server_sim_test_support::closure_backup::{
     fixture, list, paths, receipt_verifier, verification_input, ClosureFixture, FixtureReceipts,
 };
 
-use crate::common::AcceptMarkers;
+use pqvcs_server_sim_test_support::AcceptMarkers;
 static ACCEPT_MARKERS: AcceptMarkers = AcceptMarkers;
 
 fn sha384(parts: &[&[u8]]) -> [u8; 48] {
@@ -605,7 +605,7 @@ impl ExportOperation for FileExportOperation {
     }
 }
 
-pub(crate) use crate::common::operations::export_floor;
+pub(crate) use pqvcs_server_sim_test_support::operations::export_floor;
 
 #[test]
 fn atc12_export_backoff_history_is_finite_and_dry_run_is_isolated() {
