@@ -1,1324 +1,1324 @@
 {
- "schema": "pqvcs/m8-integration-port-registration-map/v1",
- "task": "M8-0.3",
- "scrum": "SCRUM-289",
- "title": "dependency qualification and shared integration-port registration map",
- "status": "integrator-owned synthetic/local dependency and port baseline; not production qualification and not a freeze",
- "acceptanceCriteria": [
-  "AC-02",
-  "AC-03",
-  "AC-14"
- ],
- "base": {
-  "m8SpecRevision": "89d385f32606b03ce4b89ead1271b305632a2ffb"
- },
- "boundary": {
-  "syntheticOnly": true,
-  "externalTenantData": false,
-  "externalServiceDependency": false,
-  "g1ExternalApproval": "closed; not claimed",
-  "g2ApprovalClaimed": false,
-  "formatFreeze": false,
-  "productionQualification": false,
-  "publicRelease": false,
-  "statement": "This map records dependency and adapter-port custody for local synthetic M8 engineering. It does not open G1, claim external terms, qualify production, authorize rollout, or freeze 1.0 bytes.",
-  "selfReference": "The registration map does not pin itself or the git commit containing it; that evidence is not inside this artifact and belongs in the external run report."
- },
- "portMeaning": {
-  "kind": "hexagonal adapter contracts",
-  "networkSocketNumbers": "not reserved by this artifact",
-  "source": "docs/m7/design.md#22-adapter-contracts",
-  "statement": "Shared integration ports are typed adapter contracts, not TCP or UDP socket-number allocations."
- },
- "ownership": {
-  "integrator": "M8-0.3",
-  "sharedEditRule": "Queue shared edits through the integrator, never concurrently regenerate pins.",
-  "ownedFiles": [
-   {
-    "id": "workspace-manifest",
-    "path": "Cargo.toml",
-    "role": "shared-manifest",
-    "required": true,
-    "bytes": 8886,
-    "sha384": "sha384:9bbe6e2c676713f59860938d09a88b22fe55c1a32692c08b2f0482bccc2e9d0a0e5655f46b131da1bd3e0acd4eb3ae32",
-    "notes": "workspace dependency pins, feature requests and workspace membership"
-   },
-   {
-    "id": "lockfile",
-    "path": "Cargo.lock",
-    "role": "lockfile",
-    "required": true,
-    "bytes": 51132,
-    "sha384": "sha384:0c5d51fc5aa7473ccbf9f6d7db3f8a71765e9a9a003b9e16063fdaf75d37ef14c0d6c3b89c4f6c08455b23df1bdee317",
-    "notes": "locked dependency resolution; any mutation requires integrator review"
-   },
-   {
-    "id": "deny-policy",
-    "path": "deny.toml",
-    "role": "security-policy",
-    "required": true,
-    "bytes": 4612,
-    "sha384": "sha384:6ee6a683575f8a2f6af8148493d31d123f54d82aa9dcc4922d0436d23fa9158fcfb88eb8e79c949154bec810472a2b23",
-    "notes": "cargo-deny license, source, advisory and secondary-crypto policy"
-   },
-   {
-    "id": "approved-graph",
-    "path": "supply-chain/approved-graph.toml",
-    "role": "approved-graph",
-    "required": true,
-    "bytes": 46648,
-    "sha384": "sha384:bee01e2401731d05e86bb0839a307483adb21f4e85f7dd15d6c269d3bd2a39a02a36aa59487a67b5158e07dd034a2f34",
-    "notes": "approved package/version/checksum/license/feature universe"
-   },
-   {
-    "id": "manifest/pqvcs-kernel",
-    "path": "crates/pqvcs-kernel/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1336,
-    "sha384": "sha384:9816e9454e64bc7fd1a9d84cc4b77fa6f4648cdec3c2737bf1e1e584f6a2e77105adb94c2dc28d9ed1157178489737d1",
-    "notes": "integrator-owned manifest for pqvcs-kernel"
-   },
-   {
-    "id": "manifest/pqvcs-bench",
-    "path": "crates/pqvcs-bench/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 537,
-    "sha384": "sha384:32c9792bf9928c9cda797b84d97fdf60d02228cc14a81945b7e525790a1a395f3f40915b12bea7b03335fd098823dd19",
-    "notes": "integrator-owned manifest for pqvcs-bench"
-   },
-   {
-    "id": "manifest/pqvcs-sign",
-    "path": "crates/pqvcs-sign/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1208,
-    "sha384": "sha384:15c0b672d05a81c2265f1e3b61f21aacdd9059af71abfa14fe63ce04d54515645c6f850950ecbbf49e74f052da5556fd",
-    "notes": "integrator-owned manifest for pqvcs-sign"
-   },
-   {
-    "id": "manifest/pqvcs-cli",
-    "path": "crates/pqvcs-cli/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 5039,
-    "sha384": "sha384:e2938a735df0c8197e3c80f3bb41649e6b491a19f7370c338dca4e39d704e37f3d83ad81e32faafe6e63ebe63be8122d",
-    "notes": "integrator-owned manifest for pqvcs-cli"
-   },
-   {
-    "id": "manifest/pqvcs-cli-test-support",
-    "path": "crates/pqvcs-cli-test-support/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 666,
-    "sha384": "sha384:43b666368a285dcf7088ed115cb8117acd16709af4357cf9784a98b782f62c96b8a158aa0f888e47536607d26627eb14",
-    "notes": "integrator-owned manifest for pqvcs-cli-test-support"
-   },
-   {
-    "id": "manifest/pqvcs-keystore",
-    "path": "crates/pqvcs-keystore/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1074,
-    "sha384": "sha384:1d8e393bdc42db369c5984f0df2cc40de089649573affb4429bf07ee7acba73eecf87934f48b029b584711b0a592fa6e",
-    "notes": "integrator-owned manifest for pqvcs-keystore"
-   },
-   {
-    "id": "manifest/pqvcs-build-firewall",
-    "path": "crates/pqvcs-build-firewall/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 510,
-    "sha384": "sha384:faa630902070adbc295e41b23e5bc43501ff48291016c1ea4fdd94cc6d917876ad843badfbc6f40e5a95307324e79b0b",
-    "notes": "integrator-owned manifest for pqvcs-build-firewall"
-   },
-   {
-    "id": "manifest/pqvcs-server-error",
-    "path": "crates/pqvcs-server-error/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 257,
-    "sha384": "sha384:dec0ff9b199d7ca0064e53e601e4c937ebdf489273e7bae46ea2bc8690ab4704e98deccacfa5090b71401dce7f6ce960",
-    "notes": "integrator-owned manifest for pqvcs-server-error"
-   },
-   {
-    "id": "manifest/pqvcs-server-qualification",
-    "path": "crates/pqvcs-server-qualification/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 354,
-    "sha384": "sha384:3073af8f962472d319e435e8798da7b75ee3d340b78d7cba90185dd45cf49b3431f53626d19631b7155753f28fdb34c6",
-    "notes": "integrator-owned manifest for pqvcs-server-qualification"
-   },
-   {
-    "id": "manifest/pqvcs-server-sim",
-    "path": "crates/pqvcs-server-sim/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1299,
-    "sha384": "sha384:b194914b1f3e5abf315dba4fc153f4400c7cfe7d3953d61e11fd22b61cbdca12608fad1d5b27ad1fad8a889fdc599552",
-    "notes": "integrator-owned manifest for pqvcs-server-sim"
-   },
-   {
-    "id": "manifest/pqvcs-e5-test-adapter",
-    "path": "crates/pqvcs-e5-test-adapter/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 486,
-    "sha384": "sha384:13512d4a05a10870e5a5fa0e4aa4ec498b5c2ece2a247e8bed76de230df186581131feaca30a96806b0ae864c71a567b",
-    "notes": "integrator-owned manifest for pqvcs-e5-test-adapter"
-   },
-   {
-    "id": "manifest/pqvcs-feature-qualification-adapter",
-    "path": "crates/pqvcs-feature-qualification-adapter/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 543,
-    "sha384": "sha384:ffa34b7a388c2ff89c777107cf18b3049a8ce97fafd526654e2ed0a06fb4974b3af664d0f5640783a1ebf27b86d26710",
-    "notes": "integrator-owned manifest for pqvcs-feature-qualification-adapter"
-   },
-   {
-    "id": "manifest/pqvcs-evidence-gate-adapter",
-    "path": "crates/pqvcs-evidence-gate-adapter/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 606,
-    "sha384": "sha384:2695df5a9928ed00f075fa5282aa00f910e7f336849f6f2e8aaa2cbb2f466426b58431c3995d27a74ad65c32632ae282",
-    "notes": "integrator-owned manifest for pqvcs-evidence-gate-adapter"
-   },
-   {
-    "id": "manifest/pqvcs-hosted-store",
-    "path": "crates/pqvcs-hosted-store/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 979,
-    "sha384": "sha384:e9d17b7e9195bad375f0a1c798fef21c4107bee909014ac0977c18bd25970740bf0a7520bec4177a8158ee43ba059c78",
-    "notes": "integrator-owned manifest for pqvcs-hosted-store"
-   },
-   {
-    "id": "manifest/pqvcs-hosted-net",
-    "path": "crates/pqvcs-hosted-net/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 392,
-    "sha384": "sha384:878dd7f3bf627724e7d90ff44f0d774f47d8168520928fdc4a8e0b63ba26b9d49b586e04bc546ff5ff45978d10f94412",
-    "notes": "integrator-owned manifest for pqvcs-hosted-net"
-   },
-   {
-    "id": "manifest/pqvcs-hosted-service",
-    "path": "crates/pqvcs-hosted-service/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1507,
-    "sha384": "sha384:5654b3d3f4166ea786ac51c53d7bda93ed2c37ab6dea656575b5d38c34967effba727bacec35a164ea9d54b641f4bcd3",
-    "notes": "integrator-owned manifest for pqvcs-hosted-service"
-   },
-   {
-    "id": "manifest/pqvcs-m8-production-adapter",
-    "path": "crates/pqvcs-m8-production-adapter/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1764,
-    "sha384": "sha384:8cfffefe45029ac48aa524cf2c0d735afcf97ebba21be58627f0672c8f6eff78b030209c7ad7d48e369300ff7e8b24b2",
-    "notes": "integrator-owned manifest for pqvcs-m8-production-adapter"
-   },
-   {
-    "id": "manifest/pqvcs-m8-production-service",
-    "path": "crates/pqvcs-m8-production-service/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1799,
-    "sha384": "sha384:973ffe2b83df6788c52833c327938fc6159e8e07064de57a28733a9244eb4d3abc486cf1a2c4f62cbe5642f32309c691",
-    "notes": "integrator-owned manifest for pqvcs-m8-production-service"
-   },
-   {
-    "id": "manifest/pqvcs-nextest-adapter-common",
-    "path": "crates/pqvcs-nextest-adapter-common/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 349,
-    "sha384": "sha384:9d957aaa6653196c5605ea3177b4dc8039038f06e0d1fc779ae15bd093ab420a42b56c81e996eaddaac9ed7d85036588",
-    "notes": "integrator-owned manifest for pqvcs-nextest-adapter-common"
-   },
-   {
-    "id": "manifest/pqvcs-wire",
-    "path": "crates/pqvcs-wire/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 454,
-    "sha384": "sha384:3afdb6f30a682b806c4a173ec8ae95b65994f0f7876e84746fd87d1a25128bf4f8221a0e92658e837331fcffdc154990",
-    "notes": "integrator-owned manifest for pqvcs-wire"
-   },
-   {
-    "id": "manifest/pqvcs-wire-proofs",
-    "path": "crates/pqvcs-wire-proofs/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 520,
-    "sha384": "sha384:f37f7b30769f9a4d2957e81ff81a329da3ed741d06577a44fd43e40fe0adef62e5aff7e45003d33e62f2890182482c54",
-    "notes": "integrator-owned manifest for pqvcs-wire-proofs"
-   },
-   {
-    "id": "manifest/pqvcs-wire-test-support",
-    "path": "crates/pqvcs-wire-test-support/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 286,
-    "sha384": "sha384:1df3c95bca3bffaaa7e858889591b01f0428252789d367fa74453e9d8ed1d190019a59e987d9aeea6a53c31b88c4526d",
-    "notes": "integrator-owned manifest for pqvcs-wire-test-support"
-   },
-   {
-    "id": "manifest/pqvcs-server-admission",
-    "path": "crates/pqvcs-server-admission/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 784,
-    "sha384": "sha384:399ef878f557a47344a07e6959e67599b11656188d3b073956bd644e753249e86f55a108128acfc82762c6e6fc935f92",
-    "notes": "integrator-owned manifest for pqvcs-server-admission"
-   },
-   {
-    "id": "manifest/pqvcs-server-concealment",
-    "path": "crates/pqvcs-server-concealment/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 465,
-    "sha384": "sha384:6afb642c634b104b566af36118ba67e11aaa82106afbde4c3ab2914342610e5f74f150f8877fca866e8146e73255c679",
-    "notes": "integrator-owned manifest for pqvcs-server-concealment"
-   },
-   {
-    "id": "manifest/pqvcs-server-foundation",
-    "path": "crates/pqvcs-server-foundation/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 396,
-    "sha384": "sha384:5aa2a2537e369040cf7d3eb20a6c1f1ff118879b2d8343426bd95a8926fec59f7aeb8fbb5b0445fd46b017e8f935ddc5",
-    "notes": "integrator-owned manifest for pqvcs-server-foundation"
-   },
-   {
-    "id": "manifest/pqvcs-server-governance",
-    "path": "crates/pqvcs-server-governance/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 755,
-    "sha384": "sha384:5ceb1cc179a5184c4682b6ad6b90ca0cbc1825137e6a8a6f66248b83fde47963b3e6046c771c78cb99104a4a78e200e4",
-    "notes": "integrator-owned manifest for pqvcs-server-governance"
-   },
-   {
-    "id": "manifest/pqvcs-server-hosted",
-    "path": "crates/pqvcs-server-hosted/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 709,
-    "sha384": "sha384:85bf4ca335ecc93226939a82497661dc86d4b8dc6610b3844b7502ab15464a303849f92e0bb54aad9ca9a6e6096e42c2",
-    "notes": "integrator-owned manifest for pqvcs-server-hosted"
-   },
-   {
-    "id": "manifest/pqvcs-server-identity",
-    "path": "crates/pqvcs-server-identity/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 683,
-    "sha384": "sha384:e475197a702c67d9ac513f07297d90eec917aa60b2c5c3ddab731bbe312654e65dc7096bbac3cf820e6ce310f55f5812",
-    "notes": "integrator-owned manifest for pqvcs-server-identity"
-   },
-   {
-    "id": "manifest/pqvcs-server-ops",
-    "path": "crates/pqvcs-server-ops/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 664,
-    "sha384": "sha384:03022895413433b2f87674f34460537c05dc373550741379de80c345bb830fdc8e75ff7071d431bf8330802297029e11",
-    "notes": "integrator-owned manifest for pqvcs-server-ops"
-   },
-   {
-    "id": "manifest/pqvcs-server-proofs",
-    "path": "crates/pqvcs-server-proofs/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 780,
-    "sha384": "sha384:e1eb702359a5dfb6933db0b6b9fd8383a75f22bd714926e6bbbfa7b1fed9727f9f701feb768c0cba6a0c546e64240670",
-    "notes": "integrator-owned manifest for pqvcs-server-proofs"
-   },
-   {
-    "id": "manifest/pqvcs-test-git-shim",
-    "path": "crates/pqvcs-test-git-shim/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 567,
-    "sha384": "sha384:bf2eba4d7cae35e35c325028c5acef415a0ce850187f4fc84476b50192976ecbcf18fc1663066005b7111e699779a3be",
-    "notes": "integrator-owned manifest for pqvcs-test-git-shim"
-   },
-   {
-    "id": "manifest/pqvcs-cli-core",
-    "path": "crates/pqvcs-cli-core/Cargo.toml",
-    "bytes": 1440,
-    "sha384": "sha384:bfadd873545e40872352f3737c4eb681af362ca910ddd4f9b64694cb795b1b7ca33aecbbb2f4170aed4aea7fc2ca229b",
-    "notes": "integrator-owned manifest for pqvcs-cli-core"
-   },
-   {
-    "id": "manifest/pqvcs-cli-wc",
-    "path": "crates/pqvcs-cli-wc/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 985,
-    "sha384": "sha384:729192affcaaf8d9b478a1c6277e5d4ea377eedbfe1819c2e6a2165404cbce4817178ca867e30310b6d33a5b3259d3f5",
-    "notes": "integrator-owned manifest for pqvcs-cli-wc"
-   },
-   {
-    "id": "manifest/pqvcs-cli-git",
-    "path": "crates/pqvcs-cli-git/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1162,
-    "sha384": "sha384:3b346e67edba10a58fd734d5f14b96471662840518ed172bf168c9a1d0ed49683db5a9a2107ced04c26ff061698ae181",
-    "notes": "integrator-owned manifest for pqvcs-cli-git"
-   },
-   {
-    "id": "manifest/pqvcs-hosted-client",
-    "path": "crates/pqvcs-hosted-client/Cargo.toml",
-    "bytes": 476,
-    "sha384": "sha384:2cde95ee179a81609b9fec4da505f0a8b81f7604d5e1b99edccf21ec91ade6c52507c22c6b0eff96671abfd63076f539",
-    "notes": "integrator-owned manifest for pqvcs-hosted-client"
-   },
-   {
-    "id": "manifest/pqvcs-cli-runtime",
-    "path": "crates/pqvcs-cli-runtime/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1081,
-    "sha384": "sha384:b0e9fb3bbee9a45ef47f9e8819c6dac07d005f525ba03533a6d00dc90036d4340a2a2531b4037c9655d718af848cb2a9",
-    "notes": "integrator-owned manifest for pqvcs-cli-runtime"
-   },
-   {
-    "id": "manifest/pqvcs-cli-hosted",
-    "path": "crates/pqvcs-cli-hosted/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1557,
-    "sha384": "sha384:29eca98aae740d72259f9945398ccd81d35b4aa32b0e2404e6bdc1eaebb43abfe0850b59ed50291d8cd024c5f4ec401a",
-    "notes": "integrator-owned manifest for pqvcs-cli-hosted"
-   },
-   {
-    "id": "manifest/pqvcs-cli-engine",
-    "path": "crates/pqvcs-cli-engine/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1727,
-    "sha384": "sha384:494f94577d4bd6b28ac4337adffe270097e73bca7b3541033d7fa5abd1a501d441611ab51791f250dd755c75e36380b5",
-    "notes": "integrator-owned manifest for pqvcs-cli-engine"
-   },
-   {
-    "id": "manifest/pqvcs-cli-proof",
-    "path": "crates/pqvcs-cli-proof/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1769,
-    "sha384": "sha384:e366cad1f45a6ba195f8caadcfe7910500f37428232a104966b0a090a1f0fbcab7ec23fb2785b9b34823cb959d417176",
-    "notes": "integrator-owned manifest for pqvcs-cli-proof"
-   },
-   {
-    "id": "manifest/pqvcs-cli-rehearse",
-    "path": "crates/pqvcs-cli-rehearse/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1390,
-    "sha384": "sha384:3ba6e0c5eb2e227ee7eab7c3c2d12d6d6e748f8332894a0ecafdeace8dc071a4cde365bac970dd7070bc9bc7403baf53",
-    "notes": "integrator-owned manifest for pqvcs-cli-rehearse"
-   },
-   {
-    "id": "manifest/pqvcs-cli-agent",
-    "path": "crates/pqvcs-cli-agent/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1684,
-    "sha384": "sha384:4b9ce98e8d0f8a11e5bde505f47e5ac8e6ea2ffb16ec86fdae7cda210b01756e5ef123b6c4500588f5ab0c42fc5c3f51",
-    "notes": "integrator-owned manifest for pqvcs-cli-agent"
-   },
-   {
-    "id": "manifest/pqvcs-cli-inspect",
-    "path": "crates/pqvcs-cli-inspect/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1555,
-    "sha384": "sha384:88172dff9454b84a1286c5eca68c10f9d6d9a39d99d72ed71646edd5f80c931608e536d7087e86d69fe6a2830b7438e4",
-    "notes": "integrator-owned manifest for pqvcs-cli-inspect"
-   },
-   {
-    "id": "manifest/pqvcs-cli-mutate",
-    "path": "crates/pqvcs-cli-mutate/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 1675,
-    "sha384": "sha384:c2b2fb8197e89788dc43bb29b29d72c3620bc2378bba40e9a7128062d3a87c8d8e8d14b60a1911de61cc5f3906c74ffb",
-    "notes": "integrator-owned manifest for pqvcs-cli-mutate"
-   },
-   {
-    "id": "manifest/pqvcs-path-guard",
-    "path": "crates/pqvcs-path-guard/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 310,
-    "sha384": "sha384:d9fbcc6007474ce42011be3397ac7c64fb8bd3ffbf0c92fde150555db7ce2e1a3ca66abfd637296a0b932088b62f42ba",
-    "notes": "integrator-owned manifest for pqvcs-path-guard"
-   },
-   {
-    "id": "manifest/pqvcs-proof-verifier",
-    "path": "crates/pqvcs-proof-verifier/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 519,
-    "sha384": "sha384:723e0b1b6519c25718684302394d5cf30670445e96a3ea3f42dbd857d72fac090cfad9b83e17cb6050f987e894534c97",
-    "notes": "integrator-owned manifest for pqvcs-proof-verifier"
-   },
-   {
-    "id": "manifest/pqvcs-sign-test-support",
-    "path": "crates/pqvcs-sign-test-support/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 279,
-    "sha384": "sha384:85111065126af8ae6ec4e84662f2724ecd9135065ef278831c0ee5a21581b315e144b35b7252982d1c7c4e6589c62b5e",
-    "notes": "integrator-owned manifest for pqvcs-sign-test-support"
-   },
-   {
-    "id": "manifest/pqvcs-server-sim-test-support",
-    "path": "crates/pqvcs-server-sim-test-support/Cargo.toml",
-    "role": "workspace-member-manifest",
-    "required": true,
-    "bytes": 734,
-    "sha384": "sha384:9cbfd3e6eb63fcd8cc6182964509e337e288e52a6c0351c5ecdf901a1cadfc7be779f55a7736e2cf5123e6b0f78872d4",
-    "notes": "integrator-owned manifest for pqvcs-server-sim-test-support"
-   }
-  ]
- },
- "dependencyQualification": {
-  "review": {
-   "state": "qualified-for-synthetic-local-m8-development",
-   "integratorReview": "completed for the exact pinned manifests, lockfile, approved graph, cargo metadata feature resolution, licenses and cargo-deny wrappers in this change",
-   "independentReview": false,
-   "securityGateWeakening": false,
-   "notApprovedFor": [
-    "production deployment",
-    "external tenant data",
-    "1.0 freeze",
-    "public release"
-   ],
-   "reviewInputs": [
-    "Cargo.toml",
-    "Cargo.lock",
-    "crates/*/Cargo.toml",
-    "supply-chain/approved-graph.toml",
-    "deny.toml",
-    "cargo metadata --locked"
-   ]
-  },
-  "approvedGraph": {
-   "path": "supply-chain/approved-graph.toml",
-   "schemaVersion": 1,
-   "registry": "registry+https://github.com/rust-lang/crates.io-index",
-   "approvedLicenses": [
-    "Apache-2.0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
-    "MIT",
-    "Unicode-3.0"
-   ],
-   "packageCount": 225,
-   "pin": {
-    "path": "supply-chain/approved-graph.toml",
-    "bytes": 46648,
-    "sha384": "sha384:bee01e2401731d05e86bb0839a307483adb21f4e85f7dd15d6c269d3bd2a39a02a36aa59487a67b5158e07dd034a2f34"
-   }
-  },
-  "lockfile": {
-   "path": "Cargo.lock",
-   "formatVersion": 4,
-   "packageCount": 225,
-   "registryPackageCount": 178,
-   "pin": {
-    "path": "Cargo.lock",
-    "bytes": 51132,
-    "sha384": "sha384:0c5d51fc5aa7473ccbf9f6d7db3f8a71765e9a9a003b9e16063fdaf75d37ef14c0d6c3b89c4f6c08455b23df1bdee317"
-   }
-  },
-  "workspaceManifest": {
-   "path": "Cargo.toml",
-   "pin": {
-    "path": "Cargo.toml",
-    "bytes": 8886,
-    "sha384": "sha384:9bbe6e2c676713f59860938d09a88b22fe55c1a32692c08b2f0482bccc2e9d0a0e5655f46b131da1bd3e0acd4eb3ae32"
-   }
-  },
-  "denyPolicy": {
-   "path": "deny.toml",
-   "pin": {
-    "path": "deny.toml",
-    "bytes": 4612,
-    "sha384": "sha384:6ee6a683575f8a2f6af8148493d31d123f54d82aa9dcc4922d0436d23fa9158fcfb88eb8e79c949154bec810472a2b23"
-   }
-  },
-  "cryptoProviders": [
-   {
-    "name": "aws-lc-rs",
-    "version": "1.19.0",
-    "kind": "registry",
-    "license": "ISC AND (Apache-2.0 OR ISC)",
-    "approvedFeatures": [
-     "alloc",
-     "aws-lc-sys",
-     "prebuilt-nasm"
-    ],
-    "checksum": "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53",
-    "defaultFeatures": false,
-    "requestedFeatures": [
-     "alloc",
-     "aws-lc-sys",
-     "prebuilt-nasm"
-    ],
-    "role": "sole approved signing, key generation, hashing and verification provider",
-    "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-   },
-   {
-    "name": "aws-lc-sys",
-    "version": "0.47.0",
-    "kind": "registry",
-    "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
-    "approvedFeatures": [
-     "prebuilt-nasm"
-    ],
-    "checksum": "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52",
-    "defaultFeatures": false,
-    "requestedFeatures": [
-     "prebuilt-nasm"
-    ],
-    "role": "approved native sys crate for aws-lc-rs with pinned prebuilt assembler path",
-    "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-   }
+  "schema": "pqvcs/m8-integration-port-registration-map/v1",
+  "task": "M8-0.3",
+  "scrum": "SCRUM-289",
+  "title": "dependency qualification and shared integration-port registration map",
+  "status": "integrator-owned synthetic/local dependency and port baseline; not production qualification and not a freeze",
+  "acceptanceCriteria": [
+    "AC-02",
+    "AC-03",
+    "AC-14"
   ],
-  "transport": {
-   "crate": "pqvcs-hosted-net",
-   "status": "development authenticated bounded transport substrate only",
-   "productionTlsClaim": "reserved-not-implemented",
-   "directDependencies": [
-    {
-     "name": "aws-lc-rs",
-     "version": "1.19.0",
-     "kind": "registry",
-     "license": "ISC AND (Apache-2.0 OR ISC)",
-     "approvedFeatures": [
-      "alloc",
-      "aws-lc-sys",
-      "prebuilt-nasm"
-     ],
-     "checksum": "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53",
-     "defaultFeatures": false,
-     "requestedFeatures": [
-      "alloc",
-      "aws-lc-sys",
-      "prebuilt-nasm"
-     ],
-     "role": "authentication, challenge and digest cryptography",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "zeroize",
-     "version": "1.9.2",
-     "kind": "registry",
-     "license": "Apache-2.0 OR MIT",
-     "approvedFeatures": [
-      "alloc",
-      "default"
-     ],
-     "checksum": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",
-     "defaultFeatures": true,
-     "requestedFeatures": [],
-     "role": "secret-zeroizing memory hygiene for transport key material",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    }
-   ]
+  "base": {
+    "m8SpecRevision": "89d385f32606b03ce4b89ead1271b305632a2ffb"
   },
-  "storage": {
-   "crate": "pqvcs-hosted-store",
-   "status": "development PostgreSQL adapter; no live lane or production evidence claimed by this row",
-   "directDependencies": [
-    {
-     "name": "aws-lc-rs",
-     "version": "1.19.0",
-     "kind": "registry",
-     "license": "ISC AND (Apache-2.0 OR ISC)",
-     "approvedFeatures": [
-      "alloc",
-      "aws-lc-sys",
-      "prebuilt-nasm"
-     ],
-     "checksum": "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53",
-     "defaultFeatures": false,
-     "requestedFeatures": [
-      "alloc",
-      "aws-lc-sys",
-      "prebuilt-nasm"
-     ],
-     "role": "storage digest and custody cryptography",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "native-tls",
-     "version": "0.2.18",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "alpn",
-      "default"
-     ],
-     "checksum": "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2",
-     "defaultFeatures": true,
-     "requestedFeatures": [],
-     "role": "platform TLS abstraction used only for the pinned PostgreSQL transport",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "postgres",
-     "version": "0.19.15",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [],
-     "checksum": "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def",
-     "defaultFeatures": true,
-     "requestedFeatures": [],
-     "role": "synchronous PostgreSQL client facade",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "postgres-native-tls",
-     "version": "0.5.3",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "default",
-      "runtime"
-     ],
-     "checksum": "fef4de47bb81477e0c3deaf153a1b10ae176484713ff1640969f4cb96b653ebc",
-     "defaultFeatures": true,
-     "requestedFeatures": [],
-     "role": "PostgreSQL TLS connector binding native-tls to tokio-postgres",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    }
-   ],
-   "criticalTransitiveDependencies": [
-    {
-     "name": "postgres-protocol",
-     "version": "0.6.13",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "default"
-     ],
-     "checksum": "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0",
-     "role": "PostgreSQL wire protocol implementation; carries the narrow SCRAM secondary-crypto wrappers",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres"
-    },
-    {
-     "name": "postgres-types",
-     "version": "0.2.15",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [],
-     "checksum": "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08",
-     "role": "PostgreSQL type encoding support",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres"
-    },
-    {
-     "name": "tokio",
-     "version": "1.54.2",
-     "kind": "registry",
-     "license": "MIT",
-     "approvedFeatures": [
-      "bytes",
-      "default",
-      "io-util",
-      "libc",
-      "mio",
-      "net",
-      "rt",
-      "socket2",
-      "sync",
-      "time",
-      "windows-sys"
-     ],
-     "checksum": "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312",
-     "role": "asynchronous runtime used by the pinned PostgreSQL transport stack",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres"
-    },
-    {
-     "name": "tokio-postgres",
-     "version": "0.7.19",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "default",
-      "runtime"
-     ],
-     "checksum": "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69",
-     "role": "asynchronous PostgreSQL protocol implementation below the synchronous facade",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres"
-    },
-    {
-     "name": "tokio-native-tls",
-     "version": "0.3.1",
-     "kind": "registry",
-     "license": "MIT",
-     "approvedFeatures": [],
-     "checksum": "bbae76ab933c85776efabc971569dd6119c580d8f5d448769dec1764bf796ef2",
-     "role": "TLS adapter used by postgres-native-tls",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres-native-tls"
-    },
-    {
-     "name": "openssl",
-     "version": "0.10.82",
-     "kind": "registry",
-     "license": "Apache-2.0",
-     "approvedFeatures": [
-      "default"
-     ],
-     "checksum": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
-     "role": "Linux TLS backend reached only through native-tls",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "native-tls"
-    },
-    {
-     "name": "openssl-sys",
-     "version": "0.9.118",
-     "kind": "registry",
-     "license": "MIT",
-     "approvedFeatures": [],
-     "checksum": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
-     "role": "native bindings for the OpenSSL TLS backend",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "native-tls"
-    },
-    {
-     "name": "sha2",
-     "version": "0.11.3",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "alloc",
-      "default",
-      "oid"
-     ],
-     "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
-     "role": "PostgreSQL SCRAM protocol hash implementation only",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres-protocol"
-    },
-    {
-     "name": "md-5",
-     "version": "0.11.0",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "alloc",
-      "default",
-      "oid"
-     ],
-     "checksum": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
-     "role": "PostgreSQL password-protocol implementation only",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres-protocol"
-    },
-    {
-     "name": "hmac",
-     "version": "0.13.0",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [],
-     "checksum": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
-     "role": "PostgreSQL SCRAM HMAC implementation only",
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
-     "introducedBy": "postgres-protocol"
-    }
-   ],
-   "scopedSecondaryCrypto": [
-    {
-     "name": "sha2",
-     "version": "0.11.3",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "alloc",
-      "default",
-      "oid"
-     ],
-     "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
-     "role": "SCRAM message digest inside the pinned PostgreSQL protocol only",
-     "wrappers": [
-      "postgres-protocol"
-     ],
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "md-5",
-     "version": "0.11.0",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [
-      "alloc",
-      "default",
-      "oid"
-     ],
-     "checksum": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
-     "role": "PostgreSQL password-protocol compatibility inside the pinned client only",
-     "wrappers": [
-      "postgres-protocol"
-     ],
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "hmac",
-     "version": "0.13.0",
-     "kind": "registry",
-     "license": "MIT OR Apache-2.0",
-     "approvedFeatures": [],
-     "checksum": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
-     "role": "SCRAM authentication inside the pinned PostgreSQL protocol only",
-     "wrappers": [
-      "postgres-protocol"
-     ],
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "openssl",
-     "version": "0.10.82",
-     "kind": "registry",
-     "license": "Apache-2.0",
-     "approvedFeatures": [
-      "default"
-     ],
-     "checksum": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
-     "role": "TLS backend for the pinned PostgreSQL transport only",
-     "wrappers": [
-      "native-tls"
-     ],
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    },
-    {
-     "name": "openssl-sys",
-     "version": "0.9.118",
-     "kind": "registry",
-     "license": "MIT",
-     "approvedFeatures": [],
-     "checksum": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
-     "role": "native bindings for the pinned PostgreSQL TLS backend only",
-     "wrappers": [
-      "native-tls",
-      "openssl"
-     ],
-     "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
-    }
-   ]
+  "boundary": {
+    "syntheticOnly": true,
+    "externalTenantData": false,
+    "externalServiceDependency": false,
+    "g1ExternalApproval": "closed; not claimed",
+    "g2ApprovalClaimed": false,
+    "formatFreeze": false,
+    "productionQualification": false,
+    "publicRelease": false,
+    "statement": "This map records dependency and adapter-port custody for local synthetic M8 engineering. It does not open G1, claim external terms, qualify production, authorize rollout, or freeze 1.0 bytes.",
+    "selfReference": "The registration map does not pin itself or the git commit containing it; that evidence is not inside this artifact and belongs in the external run report."
   },
-  "cliHostedClient": {
-   "crate": "pqvcs-cli",
-   "declaredDefaultFeatures": [
-    "mldsa-context"
-   ],
-   "hostedClientActivation": [
-    "pqvcs-hosted-net"
-   ],
-   "forbiddenDefaultNormalDependencies": [
-    "pqvcs-hosted-net",
-    "pqvcs-hosted-store",
-    "pqvcs-hosted-service",
-    "postgres",
-    "postgres-native-tls",
-    "native-tls",
-    "tokio",
-    "tokio-postgres",
-    "postgres-protocol",
-    "postgres-types",
-    "tokio-native-tls",
-    "openssl",
-    "openssl-sys",
-    "sha2",
-    "md-5",
-    "hmac"
-   ],
-   "hostedClientCrate": "pqvcs-hosted-client"
+  "portMeaning": {
+    "kind": "hexagonal adapter contracts",
+    "networkSocketNumbers": "not reserved by this artifact",
+    "source": "docs/m7/design.md#22-adapter-contracts",
+    "statement": "Shared integration ports are typed adapter contracts, not TCP or UDP socket-number allocations."
+  },
+  "ownership": {
+    "integrator": "M8-0.3",
+    "sharedEditRule": "Queue shared edits through the integrator, never concurrently regenerate pins.",
+    "ownedFiles": [
+      {
+        "id": "workspace-manifest",
+        "path": "Cargo.toml",
+        "role": "shared-manifest",
+        "required": true,
+        "bytes": 8886,
+        "sha384": "sha384:9bbe6e2c676713f59860938d09a88b22fe55c1a32692c08b2f0482bccc2e9d0a0e5655f46b131da1bd3e0acd4eb3ae32",
+        "notes": "workspace dependency pins, feature requests and workspace membership"
+      },
+      {
+        "id": "lockfile",
+        "path": "Cargo.lock",
+        "role": "lockfile",
+        "required": true,
+        "bytes": 51164,
+        "sha384": "sha384:0a97da87ed448977a35205feef43528b8c82801e0b1e3623c5dc09b93443170d20f0bb2ec38ac58e72244c85511ebf83",
+        "notes": "locked dependency resolution; any mutation requires integrator review"
+      },
+      {
+        "id": "deny-policy",
+        "path": "deny.toml",
+        "role": "security-policy",
+        "required": true,
+        "bytes": 4612,
+        "sha384": "sha384:6ee6a683575f8a2f6af8148493d31d123f54d82aa9dcc4922d0436d23fa9158fcfb88eb8e79c949154bec810472a2b23",
+        "notes": "cargo-deny license, source, advisory and secondary-crypto policy"
+      },
+      {
+        "id": "approved-graph",
+        "path": "supply-chain/approved-graph.toml",
+        "role": "approved-graph",
+        "required": true,
+        "bytes": 46648,
+        "sha384": "sha384:bee01e2401731d05e86bb0839a307483adb21f4e85f7dd15d6c269d3bd2a39a02a36aa59487a67b5158e07dd034a2f34",
+        "notes": "approved package/version/checksum/license/feature universe"
+      },
+      {
+        "id": "manifest/pqvcs-kernel",
+        "path": "crates/pqvcs-kernel/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1336,
+        "sha384": "sha384:9816e9454e64bc7fd1a9d84cc4b77fa6f4648cdec3c2737bf1e1e584f6a2e77105adb94c2dc28d9ed1157178489737d1",
+        "notes": "integrator-owned manifest for pqvcs-kernel"
+      },
+      {
+        "id": "manifest/pqvcs-bench",
+        "path": "crates/pqvcs-bench/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 537,
+        "sha384": "sha384:32c9792bf9928c9cda797b84d97fdf60d02228cc14a81945b7e525790a1a395f3f40915b12bea7b03335fd098823dd19",
+        "notes": "integrator-owned manifest for pqvcs-bench"
+      },
+      {
+        "id": "manifest/pqvcs-sign",
+        "path": "crates/pqvcs-sign/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1208,
+        "sha384": "sha384:15c0b672d05a81c2265f1e3b61f21aacdd9059af71abfa14fe63ce04d54515645c6f850950ecbbf49e74f052da5556fd",
+        "notes": "integrator-owned manifest for pqvcs-sign"
+      },
+      {
+        "id": "manifest/pqvcs-cli",
+        "path": "crates/pqvcs-cli/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 5332,
+        "sha384": "sha384:615516090535eeff8af3648dba63817855bed11daa3b03e9857009d4b5c6bfeca8a0ecf8733bae563e5f9a7273248024",
+        "notes": "integrator-owned manifest for pqvcs-cli"
+      },
+      {
+        "id": "manifest/pqvcs-cli-test-support",
+        "path": "crates/pqvcs-cli-test-support/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 666,
+        "sha384": "sha384:43b666368a285dcf7088ed115cb8117acd16709af4357cf9784a98b782f62c96b8a158aa0f888e47536607d26627eb14",
+        "notes": "integrator-owned manifest for pqvcs-cli-test-support"
+      },
+      {
+        "id": "manifest/pqvcs-keystore",
+        "path": "crates/pqvcs-keystore/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1074,
+        "sha384": "sha384:1d8e393bdc42db369c5984f0df2cc40de089649573affb4429bf07ee7acba73eecf87934f48b029b584711b0a592fa6e",
+        "notes": "integrator-owned manifest for pqvcs-keystore"
+      },
+      {
+        "id": "manifest/pqvcs-build-firewall",
+        "path": "crates/pqvcs-build-firewall/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 510,
+        "sha384": "sha384:faa630902070adbc295e41b23e5bc43501ff48291016c1ea4fdd94cc6d917876ad843badfbc6f40e5a95307324e79b0b",
+        "notes": "integrator-owned manifest for pqvcs-build-firewall"
+      },
+      {
+        "id": "manifest/pqvcs-server-error",
+        "path": "crates/pqvcs-server-error/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 257,
+        "sha384": "sha384:dec0ff9b199d7ca0064e53e601e4c937ebdf489273e7bae46ea2bc8690ab4704e98deccacfa5090b71401dce7f6ce960",
+        "notes": "integrator-owned manifest for pqvcs-server-error"
+      },
+      {
+        "id": "manifest/pqvcs-server-qualification",
+        "path": "crates/pqvcs-server-qualification/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 354,
+        "sha384": "sha384:3073af8f962472d319e435e8798da7b75ee3d340b78d7cba90185dd45cf49b3431f53626d19631b7155753f28fdb34c6",
+        "notes": "integrator-owned manifest for pqvcs-server-qualification"
+      },
+      {
+        "id": "manifest/pqvcs-server-sim",
+        "path": "crates/pqvcs-server-sim/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1510,
+        "sha384": "sha384:399bdda6c3d9dbb429debae0f5b6a38d95963531761c55b2688ec9749ca3a15ec816ccb131e38ff4f3ff0df295a1ec0e",
+        "notes": "integrator-owned manifest for pqvcs-server-sim"
+      },
+      {
+        "id": "manifest/pqvcs-e5-test-adapter",
+        "path": "crates/pqvcs-e5-test-adapter/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 486,
+        "sha384": "sha384:13512d4a05a10870e5a5fa0e4aa4ec498b5c2ece2a247e8bed76de230df186581131feaca30a96806b0ae864c71a567b",
+        "notes": "integrator-owned manifest for pqvcs-e5-test-adapter"
+      },
+      {
+        "id": "manifest/pqvcs-feature-qualification-adapter",
+        "path": "crates/pqvcs-feature-qualification-adapter/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 543,
+        "sha384": "sha384:ffa34b7a388c2ff89c777107cf18b3049a8ce97fafd526654e2ed0a06fb4974b3af664d0f5640783a1ebf27b86d26710",
+        "notes": "integrator-owned manifest for pqvcs-feature-qualification-adapter"
+      },
+      {
+        "id": "manifest/pqvcs-evidence-gate-adapter",
+        "path": "crates/pqvcs-evidence-gate-adapter/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 606,
+        "sha384": "sha384:2695df5a9928ed00f075fa5282aa00f910e7f336849f6f2e8aaa2cbb2f466426b58431c3995d27a74ad65c32632ae282",
+        "notes": "integrator-owned manifest for pqvcs-evidence-gate-adapter"
+      },
+      {
+        "id": "manifest/pqvcs-hosted-store",
+        "path": "crates/pqvcs-hosted-store/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 979,
+        "sha384": "sha384:e9d17b7e9195bad375f0a1c798fef21c4107bee909014ac0977c18bd25970740bf0a7520bec4177a8158ee43ba059c78",
+        "notes": "integrator-owned manifest for pqvcs-hosted-store"
+      },
+      {
+        "id": "manifest/pqvcs-hosted-net",
+        "path": "crates/pqvcs-hosted-net/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 392,
+        "sha384": "sha384:878dd7f3bf627724e7d90ff44f0d774f47d8168520928fdc4a8e0b63ba26b9d49b586e04bc546ff5ff45978d10f94412",
+        "notes": "integrator-owned manifest for pqvcs-hosted-net"
+      },
+      {
+        "id": "manifest/pqvcs-hosted-service",
+        "path": "crates/pqvcs-hosted-service/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1507,
+        "sha384": "sha384:5654b3d3f4166ea786ac51c53d7bda93ed2c37ab6dea656575b5d38c34967effba727bacec35a164ea9d54b641f4bcd3",
+        "notes": "integrator-owned manifest for pqvcs-hosted-service"
+      },
+      {
+        "id": "manifest/pqvcs-m8-production-adapter",
+        "path": "crates/pqvcs-m8-production-adapter/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1764,
+        "sha384": "sha384:8cfffefe45029ac48aa524cf2c0d735afcf97ebba21be58627f0672c8f6eff78b030209c7ad7d48e369300ff7e8b24b2",
+        "notes": "integrator-owned manifest for pqvcs-m8-production-adapter"
+      },
+      {
+        "id": "manifest/pqvcs-m8-production-service",
+        "path": "crates/pqvcs-m8-production-service/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1799,
+        "sha384": "sha384:973ffe2b83df6788c52833c327938fc6159e8e07064de57a28733a9244eb4d3abc486cf1a2c4f62cbe5642f32309c691",
+        "notes": "integrator-owned manifest for pqvcs-m8-production-service"
+      },
+      {
+        "id": "manifest/pqvcs-nextest-adapter-common",
+        "path": "crates/pqvcs-nextest-adapter-common/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 349,
+        "sha384": "sha384:9d957aaa6653196c5605ea3177b4dc8039038f06e0d1fc779ae15bd093ab420a42b56c81e996eaddaac9ed7d85036588",
+        "notes": "integrator-owned manifest for pqvcs-nextest-adapter-common"
+      },
+      {
+        "id": "manifest/pqvcs-wire",
+        "path": "crates/pqvcs-wire/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 454,
+        "sha384": "sha384:3afdb6f30a682b806c4a173ec8ae95b65994f0f7876e84746fd87d1a25128bf4f8221a0e92658e837331fcffdc154990",
+        "notes": "integrator-owned manifest for pqvcs-wire"
+      },
+      {
+        "id": "manifest/pqvcs-wire-proofs",
+        "path": "crates/pqvcs-wire-proofs/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 520,
+        "sha384": "sha384:f37f7b30769f9a4d2957e81ff81a329da3ed741d06577a44fd43e40fe0adef62e5aff7e45003d33e62f2890182482c54",
+        "notes": "integrator-owned manifest for pqvcs-wire-proofs"
+      },
+      {
+        "id": "manifest/pqvcs-wire-test-support",
+        "path": "crates/pqvcs-wire-test-support/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 286,
+        "sha384": "sha384:1df3c95bca3bffaaa7e858889591b01f0428252789d367fa74453e9d8ed1d190019a59e987d9aeea6a53c31b88c4526d",
+        "notes": "integrator-owned manifest for pqvcs-wire-test-support"
+      },
+      {
+        "id": "manifest/pqvcs-server-admission",
+        "path": "crates/pqvcs-server-admission/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 784,
+        "sha384": "sha384:399ef878f557a47344a07e6959e67599b11656188d3b073956bd644e753249e86f55a108128acfc82762c6e6fc935f92",
+        "notes": "integrator-owned manifest for pqvcs-server-admission"
+      },
+      {
+        "id": "manifest/pqvcs-server-concealment",
+        "path": "crates/pqvcs-server-concealment/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 465,
+        "sha384": "sha384:6afb642c634b104b566af36118ba67e11aaa82106afbde4c3ab2914342610e5f74f150f8877fca866e8146e73255c679",
+        "notes": "integrator-owned manifest for pqvcs-server-concealment"
+      },
+      {
+        "id": "manifest/pqvcs-server-foundation",
+        "path": "crates/pqvcs-server-foundation/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 396,
+        "sha384": "sha384:5aa2a2537e369040cf7d3eb20a6c1f1ff118879b2d8343426bd95a8926fec59f7aeb8fbb5b0445fd46b017e8f935ddc5",
+        "notes": "integrator-owned manifest for pqvcs-server-foundation"
+      },
+      {
+        "id": "manifest/pqvcs-server-governance",
+        "path": "crates/pqvcs-server-governance/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 755,
+        "sha384": "sha384:5ceb1cc179a5184c4682b6ad6b90ca0cbc1825137e6a8a6f66248b83fde47963b3e6046c771c78cb99104a4a78e200e4",
+        "notes": "integrator-owned manifest for pqvcs-server-governance"
+      },
+      {
+        "id": "manifest/pqvcs-server-hosted",
+        "path": "crates/pqvcs-server-hosted/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 709,
+        "sha384": "sha384:85bf4ca335ecc93226939a82497661dc86d4b8dc6610b3844b7502ab15464a303849f92e0bb54aad9ca9a6e6096e42c2",
+        "notes": "integrator-owned manifest for pqvcs-server-hosted"
+      },
+      {
+        "id": "manifest/pqvcs-server-identity",
+        "path": "crates/pqvcs-server-identity/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 683,
+        "sha384": "sha384:e475197a702c67d9ac513f07297d90eec917aa60b2c5c3ddab731bbe312654e65dc7096bbac3cf820e6ce310f55f5812",
+        "notes": "integrator-owned manifest for pqvcs-server-identity"
+      },
+      {
+        "id": "manifest/pqvcs-server-ops",
+        "path": "crates/pqvcs-server-ops/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 664,
+        "sha384": "sha384:03022895413433b2f87674f34460537c05dc373550741379de80c345bb830fdc8e75ff7071d431bf8330802297029e11",
+        "notes": "integrator-owned manifest for pqvcs-server-ops"
+      },
+      {
+        "id": "manifest/pqvcs-server-proofs",
+        "path": "crates/pqvcs-server-proofs/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 780,
+        "sha384": "sha384:e1eb702359a5dfb6933db0b6b9fd8383a75f22bd714926e6bbbfa7b1fed9727f9f701feb768c0cba6a0c546e64240670",
+        "notes": "integrator-owned manifest for pqvcs-server-proofs"
+      },
+      {
+        "id": "manifest/pqvcs-test-git-shim",
+        "path": "crates/pqvcs-test-git-shim/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 567,
+        "sha384": "sha384:bf2eba4d7cae35e35c325028c5acef415a0ce850187f4fc84476b50192976ecbcf18fc1663066005b7111e699779a3be",
+        "notes": "integrator-owned manifest for pqvcs-test-git-shim"
+      },
+      {
+        "id": "manifest/pqvcs-cli-core",
+        "path": "crates/pqvcs-cli-core/Cargo.toml",
+        "bytes": 1440,
+        "sha384": "sha384:bfadd873545e40872352f3737c4eb681af362ca910ddd4f9b64694cb795b1b7ca33aecbbb2f4170aed4aea7fc2ca229b",
+        "notes": "integrator-owned manifest for pqvcs-cli-core"
+      },
+      {
+        "id": "manifest/pqvcs-cli-wc",
+        "path": "crates/pqvcs-cli-wc/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 985,
+        "sha384": "sha384:729192affcaaf8d9b478a1c6277e5d4ea377eedbfe1819c2e6a2165404cbce4817178ca867e30310b6d33a5b3259d3f5",
+        "notes": "integrator-owned manifest for pqvcs-cli-wc"
+      },
+      {
+        "id": "manifest/pqvcs-cli-git",
+        "path": "crates/pqvcs-cli-git/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1162,
+        "sha384": "sha384:3b346e67edba10a58fd734d5f14b96471662840518ed172bf168c9a1d0ed49683db5a9a2107ced04c26ff061698ae181",
+        "notes": "integrator-owned manifest for pqvcs-cli-git"
+      },
+      {
+        "id": "manifest/pqvcs-hosted-client",
+        "path": "crates/pqvcs-hosted-client/Cargo.toml",
+        "bytes": 476,
+        "sha384": "sha384:2cde95ee179a81609b9fec4da505f0a8b81f7604d5e1b99edccf21ec91ade6c52507c22c6b0eff96671abfd63076f539",
+        "notes": "integrator-owned manifest for pqvcs-hosted-client"
+      },
+      {
+        "id": "manifest/pqvcs-cli-runtime",
+        "path": "crates/pqvcs-cli-runtime/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1081,
+        "sha384": "sha384:b0e9fb3bbee9a45ef47f9e8819c6dac07d005f525ba03533a6d00dc90036d4340a2a2531b4037c9655d718af848cb2a9",
+        "notes": "integrator-owned manifest for pqvcs-cli-runtime"
+      },
+      {
+        "id": "manifest/pqvcs-cli-hosted",
+        "path": "crates/pqvcs-cli-hosted/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1557,
+        "sha384": "sha384:29eca98aae740d72259f9945398ccd81d35b4aa32b0e2404e6bdc1eaebb43abfe0850b59ed50291d8cd024c5f4ec401a",
+        "notes": "integrator-owned manifest for pqvcs-cli-hosted"
+      },
+      {
+        "id": "manifest/pqvcs-cli-engine",
+        "path": "crates/pqvcs-cli-engine/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1727,
+        "sha384": "sha384:494f94577d4bd6b28ac4337adffe270097e73bca7b3541033d7fa5abd1a501d441611ab51791f250dd755c75e36380b5",
+        "notes": "integrator-owned manifest for pqvcs-cli-engine"
+      },
+      {
+        "id": "manifest/pqvcs-cli-proof",
+        "path": "crates/pqvcs-cli-proof/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1769,
+        "sha384": "sha384:e366cad1f45a6ba195f8caadcfe7910500f37428232a104966b0a090a1f0fbcab7ec23fb2785b9b34823cb959d417176",
+        "notes": "integrator-owned manifest for pqvcs-cli-proof"
+      },
+      {
+        "id": "manifest/pqvcs-cli-rehearse",
+        "path": "crates/pqvcs-cli-rehearse/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1390,
+        "sha384": "sha384:3ba6e0c5eb2e227ee7eab7c3c2d12d6d6e748f8332894a0ecafdeace8dc071a4cde365bac970dd7070bc9bc7403baf53",
+        "notes": "integrator-owned manifest for pqvcs-cli-rehearse"
+      },
+      {
+        "id": "manifest/pqvcs-cli-agent",
+        "path": "crates/pqvcs-cli-agent/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1684,
+        "sha384": "sha384:4b9ce98e8d0f8a11e5bde505f47e5ac8e6ea2ffb16ec86fdae7cda210b01756e5ef123b6c4500588f5ab0c42fc5c3f51",
+        "notes": "integrator-owned manifest for pqvcs-cli-agent"
+      },
+      {
+        "id": "manifest/pqvcs-cli-inspect",
+        "path": "crates/pqvcs-cli-inspect/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1555,
+        "sha384": "sha384:88172dff9454b84a1286c5eca68c10f9d6d9a39d99d72ed71646edd5f80c931608e536d7087e86d69fe6a2830b7438e4",
+        "notes": "integrator-owned manifest for pqvcs-cli-inspect"
+      },
+      {
+        "id": "manifest/pqvcs-cli-mutate",
+        "path": "crates/pqvcs-cli-mutate/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 1675,
+        "sha384": "sha384:c2b2fb8197e89788dc43bb29b29d72c3620bc2378bba40e9a7128062d3a87c8d8e8d14b60a1911de61cc5f3906c74ffb",
+        "notes": "integrator-owned manifest for pqvcs-cli-mutate"
+      },
+      {
+        "id": "manifest/pqvcs-path-guard",
+        "path": "crates/pqvcs-path-guard/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 310,
+        "sha384": "sha384:d9fbcc6007474ce42011be3397ac7c64fb8bd3ffbf0c92fde150555db7ce2e1a3ca66abfd637296a0b932088b62f42ba",
+        "notes": "integrator-owned manifest for pqvcs-path-guard"
+      },
+      {
+        "id": "manifest/pqvcs-proof-verifier",
+        "path": "crates/pqvcs-proof-verifier/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 519,
+        "sha384": "sha384:723e0b1b6519c25718684302394d5cf30670445e96a3ea3f42dbd857d72fac090cfad9b83e17cb6050f987e894534c97",
+        "notes": "integrator-owned manifest for pqvcs-proof-verifier"
+      },
+      {
+        "id": "manifest/pqvcs-sign-test-support",
+        "path": "crates/pqvcs-sign-test-support/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 279,
+        "sha384": "sha384:85111065126af8ae6ec4e84662f2724ecd9135065ef278831c0ee5a21581b315e144b35b7252982d1c7c4e6589c62b5e",
+        "notes": "integrator-owned manifest for pqvcs-sign-test-support"
+      },
+      {
+        "id": "manifest/pqvcs-server-sim-test-support",
+        "path": "crates/pqvcs-server-sim-test-support/Cargo.toml",
+        "role": "workspace-member-manifest",
+        "required": true,
+        "bytes": 965,
+        "sha384": "sha384:0820c6bb88a968335c9f92d158e58261824dfe233b8e935e72bef63f307452c02a708220123a157209b8ffeebfd0bb6e",
+        "notes": "integrator-owned manifest for pqvcs-server-sim-test-support"
+      }
+    ]
+  },
+  "dependencyQualification": {
+    "review": {
+      "state": "qualified-for-synthetic-local-m8-development",
+      "integratorReview": "completed for the exact pinned manifests, lockfile, approved graph, cargo metadata feature resolution, licenses and cargo-deny wrappers in this change",
+      "independentReview": false,
+      "securityGateWeakening": false,
+      "notApprovedFor": [
+        "production deployment",
+        "external tenant data",
+        "1.0 freeze",
+        "public release"
+      ],
+      "reviewInputs": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/*/Cargo.toml",
+        "supply-chain/approved-graph.toml",
+        "deny.toml",
+        "cargo metadata --locked"
+      ]
+    },
+    "approvedGraph": {
+      "path": "supply-chain/approved-graph.toml",
+      "schemaVersion": 1,
+      "registry": "registry+https://github.com/rust-lang/crates.io-index",
+      "approvedLicenses": [
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "ISC",
+        "MIT",
+        "Unicode-3.0"
+      ],
+      "packageCount": 225,
+      "pin": {
+        "path": "supply-chain/approved-graph.toml",
+        "bytes": 46648,
+        "sha384": "sha384:bee01e2401731d05e86bb0839a307483adb21f4e85f7dd15d6c269d3bd2a39a02a36aa59487a67b5158e07dd034a2f34"
+      }
+    },
+    "lockfile": {
+      "path": "Cargo.lock",
+      "formatVersion": 4,
+      "packageCount": 225,
+      "registryPackageCount": 178,
+      "pin": {
+        "path": "Cargo.lock",
+        "bytes": 51164,
+        "sha384": "sha384:0a97da87ed448977a35205feef43528b8c82801e0b1e3623c5dc09b93443170d20f0bb2ec38ac58e72244c85511ebf83"
+      }
+    },
+    "workspaceManifest": {
+      "path": "Cargo.toml",
+      "pin": {
+        "path": "Cargo.toml",
+        "bytes": 8886,
+        "sha384": "sha384:9bbe6e2c676713f59860938d09a88b22fe55c1a32692c08b2f0482bccc2e9d0a0e5655f46b131da1bd3e0acd4eb3ae32"
+      }
+    },
+    "denyPolicy": {
+      "path": "deny.toml",
+      "pin": {
+        "path": "deny.toml",
+        "bytes": 4612,
+        "sha384": "sha384:6ee6a683575f8a2f6af8148493d31d123f54d82aa9dcc4922d0436d23fa9158fcfb88eb8e79c949154bec810472a2b23"
+      }
+    },
+    "cryptoProviders": [
+      {
+        "name": "aws-lc-rs",
+        "version": "1.19.0",
+        "kind": "registry",
+        "license": "ISC AND (Apache-2.0 OR ISC)",
+        "approvedFeatures": [
+          "alloc",
+          "aws-lc-sys",
+          "prebuilt-nasm"
+        ],
+        "checksum": "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53",
+        "defaultFeatures": false,
+        "requestedFeatures": [
+          "alloc",
+          "aws-lc-sys",
+          "prebuilt-nasm"
+        ],
+        "role": "sole approved signing, key generation, hashing and verification provider",
+        "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+      },
+      {
+        "name": "aws-lc-sys",
+        "version": "0.47.0",
+        "kind": "registry",
+        "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
+        "approvedFeatures": [
+          "prebuilt-nasm"
+        ],
+        "checksum": "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52",
+        "defaultFeatures": false,
+        "requestedFeatures": [
+          "prebuilt-nasm"
+        ],
+        "role": "approved native sys crate for aws-lc-rs with pinned prebuilt assembler path",
+        "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+      }
+    ],
+    "transport": {
+      "crate": "pqvcs-hosted-net",
+      "status": "development authenticated bounded transport substrate only",
+      "productionTlsClaim": "reserved-not-implemented",
+      "directDependencies": [
+        {
+          "name": "aws-lc-rs",
+          "version": "1.19.0",
+          "kind": "registry",
+          "license": "ISC AND (Apache-2.0 OR ISC)",
+          "approvedFeatures": [
+            "alloc",
+            "aws-lc-sys",
+            "prebuilt-nasm"
+          ],
+          "checksum": "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53",
+          "defaultFeatures": false,
+          "requestedFeatures": [
+            "alloc",
+            "aws-lc-sys",
+            "prebuilt-nasm"
+          ],
+          "role": "authentication, challenge and digest cryptography",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "zeroize",
+          "version": "1.9.2",
+          "kind": "registry",
+          "license": "Apache-2.0 OR MIT",
+          "approvedFeatures": [
+            "alloc",
+            "default"
+          ],
+          "checksum": "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa",
+          "defaultFeatures": true,
+          "requestedFeatures": [],
+          "role": "secret-zeroizing memory hygiene for transport key material",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        }
+      ]
+    },
+    "storage": {
+      "crate": "pqvcs-hosted-store",
+      "status": "development PostgreSQL adapter; no live lane or production evidence claimed by this row",
+      "directDependencies": [
+        {
+          "name": "aws-lc-rs",
+          "version": "1.19.0",
+          "kind": "registry",
+          "license": "ISC AND (Apache-2.0 OR ISC)",
+          "approvedFeatures": [
+            "alloc",
+            "aws-lc-sys",
+            "prebuilt-nasm"
+          ],
+          "checksum": "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53",
+          "defaultFeatures": false,
+          "requestedFeatures": [
+            "alloc",
+            "aws-lc-sys",
+            "prebuilt-nasm"
+          ],
+          "role": "storage digest and custody cryptography",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "native-tls",
+          "version": "0.2.18",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "alpn",
+            "default"
+          ],
+          "checksum": "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2",
+          "defaultFeatures": true,
+          "requestedFeatures": [],
+          "role": "platform TLS abstraction used only for the pinned PostgreSQL transport",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "postgres",
+          "version": "0.19.15",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [],
+          "checksum": "e1a55372887678206509240ec3c7dccea84d15752ed5a08a5c39ab7c73726def",
+          "defaultFeatures": true,
+          "requestedFeatures": [],
+          "role": "synchronous PostgreSQL client facade",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "postgres-native-tls",
+          "version": "0.5.3",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "default",
+            "runtime"
+          ],
+          "checksum": "fef4de47bb81477e0c3deaf153a1b10ae176484713ff1640969f4cb96b653ebc",
+          "defaultFeatures": true,
+          "requestedFeatures": [],
+          "role": "PostgreSQL TLS connector binding native-tls to tokio-postgres",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        }
+      ],
+      "criticalTransitiveDependencies": [
+        {
+          "name": "postgres-protocol",
+          "version": "0.6.13",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "default"
+          ],
+          "checksum": "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0",
+          "role": "PostgreSQL wire protocol implementation; carries the narrow SCRAM secondary-crypto wrappers",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres"
+        },
+        {
+          "name": "postgres-types",
+          "version": "0.2.15",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [],
+          "checksum": "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08",
+          "role": "PostgreSQL type encoding support",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres"
+        },
+        {
+          "name": "tokio",
+          "version": "1.54.2",
+          "kind": "registry",
+          "license": "MIT",
+          "approvedFeatures": [
+            "bytes",
+            "default",
+            "io-util",
+            "libc",
+            "mio",
+            "net",
+            "rt",
+            "socket2",
+            "sync",
+            "time",
+            "windows-sys"
+          ],
+          "checksum": "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312",
+          "role": "asynchronous runtime used by the pinned PostgreSQL transport stack",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres"
+        },
+        {
+          "name": "tokio-postgres",
+          "version": "0.7.19",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "default",
+            "runtime"
+          ],
+          "checksum": "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69",
+          "role": "asynchronous PostgreSQL protocol implementation below the synchronous facade",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres"
+        },
+        {
+          "name": "tokio-native-tls",
+          "version": "0.3.1",
+          "kind": "registry",
+          "license": "MIT",
+          "approvedFeatures": [],
+          "checksum": "bbae76ab933c85776efabc971569dd6119c580d8f5d448769dec1764bf796ef2",
+          "role": "TLS adapter used by postgres-native-tls",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres-native-tls"
+        },
+        {
+          "name": "openssl",
+          "version": "0.10.82",
+          "kind": "registry",
+          "license": "Apache-2.0",
+          "approvedFeatures": [
+            "default"
+          ],
+          "checksum": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
+          "role": "Linux TLS backend reached only through native-tls",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "native-tls"
+        },
+        {
+          "name": "openssl-sys",
+          "version": "0.9.118",
+          "kind": "registry",
+          "license": "MIT",
+          "approvedFeatures": [],
+          "checksum": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
+          "role": "native bindings for the OpenSSL TLS backend",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "native-tls"
+        },
+        {
+          "name": "sha2",
+          "version": "0.11.3",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "alloc",
+            "default",
+            "oid"
+          ],
+          "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+          "role": "PostgreSQL SCRAM protocol hash implementation only",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres-protocol"
+        },
+        {
+          "name": "md-5",
+          "version": "0.11.0",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "alloc",
+            "default",
+            "oid"
+          ],
+          "checksum": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
+          "role": "PostgreSQL password-protocol implementation only",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres-protocol"
+        },
+        {
+          "name": "hmac",
+          "version": "0.13.0",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [],
+          "checksum": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
+          "role": "PostgreSQL SCRAM HMAC implementation only",
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy",
+          "introducedBy": "postgres-protocol"
+        }
+      ],
+      "scopedSecondaryCrypto": [
+        {
+          "name": "sha2",
+          "version": "0.11.3",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "alloc",
+            "default",
+            "oid"
+          ],
+          "checksum": "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c",
+          "role": "SCRAM message digest inside the pinned PostgreSQL protocol only",
+          "wrappers": [
+            "postgres-protocol"
+          ],
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "md-5",
+          "version": "0.11.0",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [
+            "alloc",
+            "default",
+            "oid"
+          ],
+          "checksum": "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98",
+          "role": "PostgreSQL password-protocol compatibility inside the pinned client only",
+          "wrappers": [
+            "postgres-protocol"
+          ],
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "hmac",
+          "version": "0.13.0",
+          "kind": "registry",
+          "license": "MIT OR Apache-2.0",
+          "approvedFeatures": [],
+          "checksum": "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f",
+          "role": "SCRAM authentication inside the pinned PostgreSQL protocol only",
+          "wrappers": [
+            "postgres-protocol"
+          ],
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "openssl",
+          "version": "0.10.82",
+          "kind": "registry",
+          "license": "Apache-2.0",
+          "approvedFeatures": [
+            "default"
+          ],
+          "checksum": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
+          "role": "TLS backend for the pinned PostgreSQL transport only",
+          "wrappers": [
+            "native-tls"
+          ],
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        },
+        {
+          "name": "openssl-sys",
+          "version": "0.9.118",
+          "kind": "registry",
+          "license": "MIT",
+          "approvedFeatures": [],
+          "checksum": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
+          "role": "native bindings for the pinned PostgreSQL TLS backend only",
+          "wrappers": [
+            "native-tls",
+            "openssl"
+          ],
+          "licenseReview": "license and feature universe exactly match the approved graph and cargo-deny policy"
+        }
+      ]
+    },
+    "cliHostedClient": {
+      "crate": "pqvcs-cli",
+      "declaredDefaultFeatures": [
+        "mldsa-context"
+      ],
+      "hostedClientActivation": [
+        "pqvcs-hosted-net"
+      ],
+      "forbiddenDefaultNormalDependencies": [
+        "pqvcs-hosted-net",
+        "pqvcs-hosted-store",
+        "pqvcs-hosted-service",
+        "postgres",
+        "postgres-native-tls",
+        "native-tls",
+        "tokio",
+        "tokio-postgres",
+        "postgres-protocol",
+        "postgres-types",
+        "tokio-native-tls",
+        "openssl",
+        "openssl-sys",
+        "sha2",
+        "md-5",
+        "hmac"
+      ],
+      "hostedClientCrate": "pqvcs-hosted-client"
+    }
+  },
+  "graphProofs": {
+    "defaultVerifier": {
+      "subject": "pqvcs-cli default verifier",
+      "cargoMetadataCommand": "cargo metadata --format-version 1 --locked",
+      "hostedClientFeatureAbsent": true,
+      "normalBuildHostedEdges": [],
+      "forbiddenDependencies": [
+        "pqvcs-hosted-net",
+        "pqvcs-hosted-store",
+        "pqvcs-hosted-service",
+        "postgres",
+        "postgres-native-tls",
+        "native-tls",
+        "tokio",
+        "tokio-postgres",
+        "postgres-protocol",
+        "postgres-types",
+        "tokio-native-tls",
+        "openssl",
+        "openssl-sys",
+        "sha2",
+        "md-5",
+        "hmac"
+      ],
+      "forbiddenNormalDependencyClosure": [],
+      "positiveControl": {
+        "cargoMetadataCommand": "cargo metadata --format-version 1 --locked --all-features",
+        "hostedClientCratePresent": true,
+        "hostedClientHostedNetNormalEdge": true
+      }
+    },
+    "noSimulatorInProduction": {
+      "simulator": "pqvcs-server-sim",
+      "productionPackages": [
+        "pqvcs-cli-core",
+        "pqvcs-cli",
+        "pqvcs-hosted-client",
+        "pqvcs-hosted-net",
+        "pqvcs-hosted-store",
+        "pqvcs-hosted-service",
+        "pqvcs-server-error",
+        "pqvcs-server-qualification",
+        "pqvcs-kernel",
+        "pqvcs-keystore",
+        "pqvcs-sign"
+      ],
+      "normalBuildSimulatorEdges": [],
+      "productionClosureContainsSimulator": false,
+      "permittedUse": "dev-dependencies and deterministic tests only",
+      "firewallViolation": "ERR_SERVER_SIM_IN_PRODUCTION",
+      "releaseCompileRefusal": {
+        "path": "crates/pqvcs-server-sim/src/lib.rs",
+        "mechanism": "#[cfg(not(debug_assertions))] compile_error!",
+        "pin": {
+          "path": "crates/pqvcs-server-sim/src/lib.rs",
+          "bytes": 1750,
+          "sha384": "sha384:8f81e5285f2899ebb95344b9e2893edd38ee8743d75481b6d2ac2667151015f79d303ff5fffcde7ad5f4bdc06e2281e5"
+        }
+      },
+      "runtimeAdapterRefusal": {
+        "path": "crates/pqvcs-server-foundation/src/seams.rs",
+        "adapterKind": "AdapterKind::Simulation",
+        "productionGuard": "ensure_adapter_profile",
+        "error": "ERR_SIMULATION_ADAPTER_IN_PRODUCTION",
+        "pin": {
+          "path": "crates/pqvcs-server-foundation/src/seams.rs",
+          "bytes": 10814,
+          "sha384": "sha384:4e503a921d2f859d049422f14e7166ce0e059e4b90d03d0b20847fedd0423d5715bfbcb3e1a500926deb72bfb42ba23e"
+        }
+      }
+    },
+    "unapprovedGraphChanges": {
+      "enforcement": "pqvcs-build-firewall locked dependency qualification",
+      "inputs": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "crates/*/Cargo.toml",
+        "supply-chain/approved-graph.toml",
+        "deny.toml"
+      ],
+      "rejections": [
+        "missing approved package",
+        "version or checksum mutation",
+        "non-registry source",
+        "unapproved license",
+        "feature outside approved universe",
+        "non-exact dependency pin"
+      ],
+      "integratorOwnedPinDigestsEnforced": true
+    }
+  },
+  "integrationPorts": [
+    {
+      "id": "storage-fs-floor",
+      "contract": "StorageFs + FloorStorageFs",
+      "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
+      "registrationOwner": "M8-0.3",
+      "ownerTasks": [
+        "M8-1.4"
+      ],
+      "consumerTasks": [
+        "M8-1.4",
+        "M8-1.7",
+        "M8-2.3",
+        "M8-2.7"
+      ],
+      "reservationKind": "existing-contract",
+      "implementationStatus": "implemented in the development PostgreSQL adapter; fenced transaction completion remains owned by M8-1.4 and is not production qualification",
+      "simulationAllowedInProduction": false,
+      "rules": [
+        "scoped relative paths only; bounded read/stat/list/create/publish/sync/object-metadata operations",
+        "no-replace, generation and fence enforcement belong inside the store transaction, never a client-side check-then-write",
+        "fresh authoritative rereads are required before acknowledgement in the live lanes"
+      ],
+      "definitionPins": [
+        {
+          "path": "crates/pqvcs-server-foundation/src/storage.rs",
+          "bytes": 30787,
+          "sha384": "sha384:055c93c18d350518e870ab095c435db65753ce30917847e00aa58187e9a4d248b1e0f3ebb5231f9ae59740b364e0d50c"
+        }
+      ],
+      "implementationPins": [
+        {
+          "path": "crates/pqvcs-hosted-store/src/lib.rs",
+          "bytes": 76838,
+          "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
+        }
+      ],
+      "absentSymbols": []
+    },
+    {
+      "id": "hosted-archive-store",
+      "contract": "HostedArchiveStore",
+      "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
+      "registrationOwner": "M8-0.3",
+      "ownerTasks": [
+        "M8-1.4"
+      ],
+      "consumerTasks": [
+        "M8-1.4",
+        "M8-2.6",
+        "M8-3.4"
+      ],
+      "reservationKind": "existing-contract",
+      "implementationStatus": "implemented in the development PostgreSQL adapter; lifecycle evidence remains synthetic/local-only until the owning live lanes pass",
+      "simulationAllowedInProduction": false,
+      "rules": [
+        "stage, sync, reread, publish-no-replace, sync parent, read published package and delete through explicit durable barriers",
+        "an empty or unverified sync success is invalid",
+        "foreign copies have zero state delta and unsafe export names are refused"
+      ],
+      "definitionPins": [
+        {
+          "path": "crates/pqvcs-server-foundation/src/storage.rs",
+          "bytes": 30787,
+          "sha384": "sha384:055c93c18d350518e870ab095c435db65753ce30917847e00aa58187e9a4d248b1e0f3ebb5231f9ae59740b364e0d50c"
+        }
+      ],
+      "implementationPins": [
+        {
+          "path": "crates/pqvcs-hosted-store/src/lib.rs",
+          "bytes": 76838,
+          "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
+        }
+      ],
+      "absentSymbols": []
+    },
+    {
+      "id": "hosted-state-store",
+      "contract": "HostedStateStore",
+      "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
+      "registrationOwner": "M8-0.3",
+      "ownerTasks": [
+        "M8-1.4"
+      ],
+      "consumerTasks": [
+        "M8-1.4",
+        "M8-2.3",
+        "M8-2.4",
+        "M8-2.6",
+        "M8-2.7"
+      ],
+      "reservationKind": "existing-contract",
+      "implementationStatus": "implemented in the development PostgreSQL adapter; the exact M8 transaction module completion remains owned by M8-1.4",
+      "simulationAllowedInProduction": false,
+      "rules": [
+        "load returns snapshot, revision and fence for an exact subject",
+        "commit atomically persists state revision, mandatory audit and outbox rows or a classified conflict",
+        "reserve/complete/resolve binds operation, request ID, canonical request digest and exact result without repeating effects"
+      ],
+      "definitionPins": [
+        {
+          "path": "crates/pqvcs-hosted-store/src/lib.rs",
+          "bytes": 76838,
+          "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
+        }
+      ],
+      "implementationPins": [
+        {
+          "path": "crates/pqvcs-hosted-store/src/lib.rs",
+          "bytes": 76838,
+          "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
+        }
+      ],
+      "absentSymbols": []
+    },
+    {
+      "id": "hosted-transport-operator",
+      "contract": "HostedTransport / OperatorTransport",
+      "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
+      "registrationOwner": "M8-0.3",
+      "ownerTasks": [
+        "M8-1.3"
+      ],
+      "consumerTasks": [
+        "M8-1.3",
+        "M8-1.6",
+        "M8-2.3",
+        "M8-2.5",
+        "M8-3.2",
+        "M8-3.3"
+      ],
+      "reservationKind": "existing-contract",
+      "implementationStatus": "implemented as a development authenticated bounded transport substrate; TLS 1.3 production transport is reserved for M8-1.3 and is not claimed here",
+      "simulationAllowedInProduction": false,
+      "rules": [
+        "exchange is bounded by peer pin, authenticated frame, deadline and budget and returns a classified failure",
+        "the operator variant returns exact note components, strict items and links rather than a vote",
+        "downgrade, redirect, replay, changed body and excess frame cases must fail before dispatch"
+      ],
+      "definitionPins": [
+        {
+          "path": "crates/pqvcs-hosted-net/src/lib.rs",
+          "bytes": 130054,
+          "sha384": "sha384:0a590d27532b2dabaff6149c300b964a414889a9643afcfe016493a7b0754dc0b785226eba0f9236fca9044de6c36b3e"
+        }
+      ],
+      "implementationPins": [
+        {
+          "path": "crates/pqvcs-hosted-net/src/lib.rs",
+          "bytes": 130054,
+          "sha384": "sha384:0a590d27532b2dabaff6149c300b964a414889a9643afcfe016493a7b0754dc0b785226eba0f9236fca9044de6c36b3e"
+        }
+      ],
+      "absentSymbols": []
+    },
+    {
+      "id": "service-clock-terms-source",
+      "contract": "ServiceClock / TermsSource",
+      "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
+      "registrationOwner": "M8-0.3",
+      "ownerTasks": [
+        "M8-1.5"
+      ],
+      "consumerTasks": [
+        "M8-1.5",
+        "M8-1.6",
+        "M8-2.3",
+        "M8-2.6"
+      ],
+      "reservationKind": "reserved-future",
+      "implementationStatus": "reserved; no production implementation at this baseline",
+      "simulationAllowedInProduction": false,
+      "rules": [
+        "supply a checked UTC millisecond interval, last trusted floor and signed effective terms or revocations as immutable facts",
+        "unknown time or terms is never zero, approval or external admission",
+        "synthetic credentials and missing checklist items deny before payload access on an external-path profile"
+      ],
+      "definitionPins": [],
+      "implementationPins": [],
+      "absentSymbols": [
+        {
+          "path": "crates/pqvcs-server-foundation/src/seams.rs",
+          "symbols": [
+            "pub trait ServiceClock"
+          ],
+          "pin": {
+            "path": "crates/pqvcs-server-foundation/src/seams.rs",
+            "bytes": 10814,
+            "sha384": "sha384:4e503a921d2f859d049422f14e7166ce0e059e4b90d03d0b20847fedd0423d5715bfbcb3e1a500926deb72bfb42ba23e"
+          }
+        },
+        {
+          "path": "crates/pqvcs-server-ops/src/hosted_terms.rs",
+          "symbols": [
+            "pub trait TermsSource"
+          ],
+          "pin": {
+            "path": "crates/pqvcs-server-ops/src/hosted_terms.rs",
+            "bytes": 31757,
+            "sha384": "sha384:291727173f87f2afb44085a10017f641f9bbaec9a23463cef0b043a23bad90632da7af333e097ab37d71f7a2aa9219e5"
+          }
+        }
+      ]
+    },
+    {
+      "id": "recovery-store-operations-sink",
+      "contract": "RecoveryStore / OperationsSink",
+      "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
+      "registrationOwner": "M8-0.3",
+      "ownerTasks": [
+        "M8-1.7",
+        "M8-1.8"
+      ],
+      "consumerTasks": [
+        "M8-1.7",
+        "M8-1.8",
+        "M8-2.7",
+        "M8-3.5",
+        "M8-3.6"
+      ],
+      "reservationKind": "existing-contract",
+      "implementationStatus": "recovery store implemented in the development PostgreSQL adapter; operations sink contract is defined and its production adapter remains reserved for M8-1.8",
+      "simulationAllowedInProduction": false,
+      "rules": [
+        "seal and reread snapshot manifests, replay bounded contiguous journals and compare independent safety floors before acknowledgement",
+        "mandatory transactional audit is separate from optional allowlisted operations telemetry",
+        "audit loss stops writes while telemetry absence is an explicit unknown, never fabricated success"
+      ],
+      "definitionPins": [
+        {
+          "path": "crates/pqvcs-hosted-store/src/recovery.rs",
+          "bytes": 107700,
+          "sha384": "sha384:4769f5993c16fcbd0e544b75598da8c05f541e5c56109f92a5b9f54eb6f89f03be63195a126a14bda420cd554c3d9b52"
+        },
+        {
+          "path": "crates/pqvcs-server-ops/src/hosted_operations.rs",
+          "bytes": 84122,
+          "sha384": "sha384:7e42b9abaae9a95d8ddeb5d5825e63fa39eb1ca5476464a6fca3796a421fa6bac22188cef9d77ebbf71879d643ce1a5f"
+        }
+      ],
+      "implementationPins": [
+        {
+          "path": "crates/pqvcs-hosted-store/src/recovery.rs",
+          "bytes": 107700,
+          "sha384": "sha384:4769f5993c16fcbd0e544b75598da8c05f541e5c56109f92a5b9f54eb6f89f03be63195a126a14bda420cd554c3d9b52"
+        }
+      ],
+      "absentSymbols": []
+    }
+  ],
+  "verification": {
+    "BUILD": [
+      "cargo build --locked -p pqvcs-hosted-service",
+      "cargo build --locked -p pqvcs-hosted-client --target-dir target/m8-client",
+      "cargo build --locked -p pqvcs-cli"
+    ],
+    "FIREWALL": [
+      "cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- .",
+      "cargo deny --locked --all-features check",
+      "cargo build --locked -p pqvcs-cli --no-default-features --target-dir target/m8-interim"
+    ],
+    "GUARDS": [
+      "python scripts/check-action-pins.py",
+      "python -m unittest discover -s scripts/automation",
+      "git log -1 --format=\"%H %ae\""
+    ],
+    "registration": [
+      "python -m unittest docs/m8/test_integration_port_registration.py"
+    ],
+    "firewallMutationTests": [
+      "cargo test --locked -p pqvcs-build-firewall"
+    ],
+    "additional": [
+      "cargo fmt --all -- --check",
+      "git diff --check"
+    ],
+    "workspaceCheckIntentionallyNotRun": "M8-0.3 tasks.md scopes verification to BUILD, FIREWALL and GUARDS plus explicit formatting/diff checks; scripts/check.sh is not a substitute in this wave-0 task"
   }
- },
- "graphProofs": {
-  "defaultVerifier": {
-   "subject": "pqvcs-cli default verifier",
-   "cargoMetadataCommand": "cargo metadata --format-version 1 --locked",
-   "hostedClientFeatureAbsent": true,
-   "normalBuildHostedEdges": [],
-   "forbiddenDependencies": [
-    "pqvcs-hosted-net",
-    "pqvcs-hosted-store",
-    "pqvcs-hosted-service",
-    "postgres",
-    "postgres-native-tls",
-    "native-tls",
-    "tokio",
-    "tokio-postgres",
-    "postgres-protocol",
-    "postgres-types",
-    "tokio-native-tls",
-    "openssl",
-    "openssl-sys",
-    "sha2",
-    "md-5",
-    "hmac"
-   ],
-   "forbiddenNormalDependencyClosure": [],
-   "positiveControl": {
-    "cargoMetadataCommand": "cargo metadata --format-version 1 --locked --all-features",
-    "hostedClientCratePresent": true,
-    "hostedClientHostedNetNormalEdge": true
-   }
-  },
-  "noSimulatorInProduction": {
-   "simulator": "pqvcs-server-sim",
-   "productionPackages": [
-    "pqvcs-cli-core",
-    "pqvcs-cli",
-    "pqvcs-hosted-client",
-    "pqvcs-hosted-net",
-    "pqvcs-hosted-store",
-    "pqvcs-hosted-service",
-    "pqvcs-server-error",
-    "pqvcs-server-qualification",
-    "pqvcs-kernel",
-    "pqvcs-keystore",
-    "pqvcs-sign"
-   ],
-   "normalBuildSimulatorEdges": [],
-   "productionClosureContainsSimulator": false,
-   "permittedUse": "dev-dependencies and deterministic tests only",
-   "firewallViolation": "ERR_SERVER_SIM_IN_PRODUCTION",
-   "releaseCompileRefusal": {
-    "path": "crates/pqvcs-server-sim/src/lib.rs",
-    "mechanism": "#[cfg(not(debug_assertions))] compile_error!",
-    "pin": {
-     "path": "crates/pqvcs-server-sim/src/lib.rs",
-     "bytes": 1750,
-     "sha384": "sha384:8f81e5285f2899ebb95344b9e2893edd38ee8743d75481b6d2ac2667151015f79d303ff5fffcde7ad5f4bdc06e2281e5"
-    }
-   },
-   "runtimeAdapterRefusal": {
-    "path": "crates/pqvcs-server-foundation/src/seams.rs",
-    "adapterKind": "AdapterKind::Simulation",
-    "productionGuard": "ensure_adapter_profile",
-    "error": "ERR_SIMULATION_ADAPTER_IN_PRODUCTION",
-    "pin": {
-     "path": "crates/pqvcs-server-foundation/src/seams.rs",
-     "bytes": 10814,
-     "sha384": "sha384:4e503a921d2f859d049422f14e7166ce0e059e4b90d03d0b20847fedd0423d5715bfbcb3e1a500926deb72bfb42ba23e"
-    }
-   }
-  },
-  "unapprovedGraphChanges": {
-   "enforcement": "pqvcs-build-firewall locked dependency qualification",
-   "inputs": [
-    "Cargo.toml",
-    "Cargo.lock",
-    "crates/*/Cargo.toml",
-    "supply-chain/approved-graph.toml",
-    "deny.toml"
-   ],
-   "rejections": [
-    "missing approved package",
-    "version or checksum mutation",
-    "non-registry source",
-    "unapproved license",
-    "feature outside approved universe",
-    "non-exact dependency pin"
-   ],
-   "integratorOwnedPinDigestsEnforced": true
-  }
- },
- "integrationPorts": [
-  {
-   "id": "storage-fs-floor",
-   "contract": "StorageFs + FloorStorageFs",
-   "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
-   "registrationOwner": "M8-0.3",
-   "ownerTasks": [
-    "M8-1.4"
-   ],
-   "consumerTasks": [
-    "M8-1.4",
-    "M8-1.7",
-    "M8-2.3",
-    "M8-2.7"
-   ],
-   "reservationKind": "existing-contract",
-   "implementationStatus": "implemented in the development PostgreSQL adapter; fenced transaction completion remains owned by M8-1.4 and is not production qualification",
-   "simulationAllowedInProduction": false,
-   "rules": [
-    "scoped relative paths only; bounded read/stat/list/create/publish/sync/object-metadata operations",
-    "no-replace, generation and fence enforcement belong inside the store transaction, never a client-side check-then-write",
-    "fresh authoritative rereads are required before acknowledgement in the live lanes"
-   ],
-   "definitionPins": [
-    {
-     "path": "crates/pqvcs-server-foundation/src/storage.rs",
-     "bytes": 30787,
-     "sha384": "sha384:055c93c18d350518e870ab095c435db65753ce30917847e00aa58187e9a4d248b1e0f3ebb5231f9ae59740b364e0d50c"
-    }
-   ],
-   "implementationPins": [
-    {
-     "path": "crates/pqvcs-hosted-store/src/lib.rs",
-     "bytes": 76838,
-     "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
-    }
-   ],
-   "absentSymbols": []
-  },
-  {
-   "id": "hosted-archive-store",
-   "contract": "HostedArchiveStore",
-   "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
-   "registrationOwner": "M8-0.3",
-   "ownerTasks": [
-    "M8-1.4"
-   ],
-   "consumerTasks": [
-    "M8-1.4",
-    "M8-2.6",
-    "M8-3.4"
-   ],
-   "reservationKind": "existing-contract",
-   "implementationStatus": "implemented in the development PostgreSQL adapter; lifecycle evidence remains synthetic/local-only until the owning live lanes pass",
-   "simulationAllowedInProduction": false,
-   "rules": [
-    "stage, sync, reread, publish-no-replace, sync parent, read published package and delete through explicit durable barriers",
-    "an empty or unverified sync success is invalid",
-    "foreign copies have zero state delta and unsafe export names are refused"
-   ],
-   "definitionPins": [
-    {
-     "path": "crates/pqvcs-server-foundation/src/storage.rs",
-     "bytes": 30787,
-     "sha384": "sha384:055c93c18d350518e870ab095c435db65753ce30917847e00aa58187e9a4d248b1e0f3ebb5231f9ae59740b364e0d50c"
-    }
-   ],
-   "implementationPins": [
-    {
-     "path": "crates/pqvcs-hosted-store/src/lib.rs",
-     "bytes": 76838,
-     "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
-    }
-   ],
-   "absentSymbols": []
-  },
-  {
-   "id": "hosted-state-store",
-   "contract": "HostedStateStore",
-   "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
-   "registrationOwner": "M8-0.3",
-   "ownerTasks": [
-    "M8-1.4"
-   ],
-   "consumerTasks": [
-    "M8-1.4",
-    "M8-2.3",
-    "M8-2.4",
-    "M8-2.6",
-    "M8-2.7"
-   ],
-   "reservationKind": "existing-contract",
-   "implementationStatus": "implemented in the development PostgreSQL adapter; the exact M8 transaction module completion remains owned by M8-1.4",
-   "simulationAllowedInProduction": false,
-   "rules": [
-    "load returns snapshot, revision and fence for an exact subject",
-    "commit atomically persists state revision, mandatory audit and outbox rows or a classified conflict",
-    "reserve/complete/resolve binds operation, request ID, canonical request digest and exact result without repeating effects"
-   ],
-   "definitionPins": [
-    {
-     "path": "crates/pqvcs-hosted-store/src/lib.rs",
-     "bytes": 76838,
-     "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
-    }
-   ],
-   "implementationPins": [
-    {
-     "path": "crates/pqvcs-hosted-store/src/lib.rs",
-     "bytes": 76838,
-     "sha384": "sha384:58ad5a0aa10294e72ec0254a86232fae2097094ad25adeb45b0b02cfd23c5d2b9a0a20b39320c64be53f441ef5cccd49"
-    }
-   ],
-   "absentSymbols": []
-  },
-  {
-   "id": "hosted-transport-operator",
-   "contract": "HostedTransport / OperatorTransport",
-   "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
-   "registrationOwner": "M8-0.3",
-   "ownerTasks": [
-    "M8-1.3"
-   ],
-   "consumerTasks": [
-    "M8-1.3",
-    "M8-1.6",
-    "M8-2.3",
-    "M8-2.5",
-    "M8-3.2",
-    "M8-3.3"
-   ],
-   "reservationKind": "existing-contract",
-   "implementationStatus": "implemented as a development authenticated bounded transport substrate; TLS 1.3 production transport is reserved for M8-1.3 and is not claimed here",
-   "simulationAllowedInProduction": false,
-   "rules": [
-    "exchange is bounded by peer pin, authenticated frame, deadline and budget and returns a classified failure",
-    "the operator variant returns exact note components, strict items and links rather than a vote",
-    "downgrade, redirect, replay, changed body and excess frame cases must fail before dispatch"
-   ],
-   "definitionPins": [
-    {
-     "path": "crates/pqvcs-hosted-net/src/lib.rs",
-     "bytes": 130054,
-     "sha384": "sha384:0a590d27532b2dabaff6149c300b964a414889a9643afcfe016493a7b0754dc0b785226eba0f9236fca9044de6c36b3e"
-    }
-   ],
-   "implementationPins": [
-    {
-     "path": "crates/pqvcs-hosted-net/src/lib.rs",
-     "bytes": 130054,
-     "sha384": "sha384:0a590d27532b2dabaff6149c300b964a414889a9643afcfe016493a7b0754dc0b785226eba0f9236fca9044de6c36b3e"
-    }
-   ],
-   "absentSymbols": []
-  },
-  {
-   "id": "service-clock-terms-source",
-   "contract": "ServiceClock / TermsSource",
-   "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
-   "registrationOwner": "M8-0.3",
-   "ownerTasks": [
-    "M8-1.5"
-   ],
-   "consumerTasks": [
-    "M8-1.5",
-    "M8-1.6",
-    "M8-2.3",
-    "M8-2.6"
-   ],
-   "reservationKind": "reserved-future",
-   "implementationStatus": "reserved; no production implementation at this baseline",
-   "simulationAllowedInProduction": false,
-   "rules": [
-    "supply a checked UTC millisecond interval, last trusted floor and signed effective terms or revocations as immutable facts",
-    "unknown time or terms is never zero, approval or external admission",
-    "synthetic credentials and missing checklist items deny before payload access on an external-path profile"
-   ],
-   "definitionPins": [],
-   "implementationPins": [],
-   "absentSymbols": [
-    {
-     "path": "crates/pqvcs-server-foundation/src/seams.rs",
-     "symbols": [
-      "pub trait ServiceClock"
-     ],
-     "pin": {
-      "path": "crates/pqvcs-server-foundation/src/seams.rs",
-      "bytes": 10814,
-      "sha384": "sha384:4e503a921d2f859d049422f14e7166ce0e059e4b90d03d0b20847fedd0423d5715bfbcb3e1a500926deb72bfb42ba23e"
-     }
-    },
-    {
-     "path": "crates/pqvcs-server-ops/src/hosted_terms.rs",
-     "symbols": [
-      "pub trait TermsSource"
-     ],
-     "pin": {
-      "path": "crates/pqvcs-server-ops/src/hosted_terms.rs",
-      "bytes": 31757,
-      "sha384": "sha384:291727173f87f2afb44085a10017f641f9bbaec9a23463cef0b043a23bad90632da7af333e097ab37d71f7a2aa9219e5"
-     }
-    }
-   ]
-  },
-  {
-   "id": "recovery-store-operations-sink",
-   "contract": "RecoveryStore / OperationsSink",
-   "definitionsSource": "docs/m7/design.md#22-adapter-contracts",
-   "registrationOwner": "M8-0.3",
-   "ownerTasks": [
-    "M8-1.7",
-    "M8-1.8"
-   ],
-   "consumerTasks": [
-    "M8-1.7",
-    "M8-1.8",
-    "M8-2.7",
-    "M8-3.5",
-    "M8-3.6"
-   ],
-   "reservationKind": "existing-contract",
-   "implementationStatus": "recovery store implemented in the development PostgreSQL adapter; operations sink contract is defined and its production adapter remains reserved for M8-1.8",
-   "simulationAllowedInProduction": false,
-   "rules": [
-    "seal and reread snapshot manifests, replay bounded contiguous journals and compare independent safety floors before acknowledgement",
-    "mandatory transactional audit is separate from optional allowlisted operations telemetry",
-    "audit loss stops writes while telemetry absence is an explicit unknown, never fabricated success"
-   ],
-   "definitionPins": [
-    {
-     "path": "crates/pqvcs-hosted-store/src/recovery.rs",
-     "bytes": 107700,
-     "sha384": "sha384:4769f5993c16fcbd0e544b75598da8c05f541e5c56109f92a5b9f54eb6f89f03be63195a126a14bda420cd554c3d9b52"
-    },
-    {
-     "path": "crates/pqvcs-server-ops/src/hosted_operations.rs",
-     "bytes": 84122,
-     "sha384": "sha384:7e42b9abaae9a95d8ddeb5d5825e63fa39eb1ca5476464a6fca3796a421fa6bac22188cef9d77ebbf71879d643ce1a5f"
-    }
-   ],
-   "implementationPins": [
-    {
-     "path": "crates/pqvcs-hosted-store/src/recovery.rs",
-     "bytes": 107700,
-     "sha384": "sha384:4769f5993c16fcbd0e544b75598da8c05f541e5c56109f92a5b9f54eb6f89f03be63195a126a14bda420cd554c3d9b52"
-    }
-   ],
-   "absentSymbols": []
-  }
- ],
- "verification": {
-  "BUILD": [
-   "cargo build --locked -p pqvcs-hosted-service",
-   "cargo build --locked -p pqvcs-hosted-client --target-dir target/m8-client",
-   "cargo build --locked -p pqvcs-cli"
-  ],
-  "FIREWALL": [
-   "cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- .",
-   "cargo deny --locked --all-features check",
-   "cargo build --locked -p pqvcs-cli --no-default-features --target-dir target/m8-interim"
-  ],
-  "GUARDS": [
-   "python scripts/check-action-pins.py",
-   "python -m unittest discover -s scripts/automation",
-   "git log -1 --format=\"%H %ae\""
-  ],
-  "registration": [
-   "python -m unittest docs/m8/test_integration_port_registration.py"
-  ],
-  "firewallMutationTests": [
-   "cargo test --locked -p pqvcs-build-firewall"
-  ],
-  "additional": [
-   "cargo fmt --all -- --check",
-   "git diff --check"
-  ],
-  "workspaceCheckIntentionallyNotRun": "M8-0.3 tasks.md scopes verification to BUILD, FIREWALL and GUARDS plus explicit formatting/diff checks; scripts/check.sh is not a substitute in this wave-0 task"
- }
 }

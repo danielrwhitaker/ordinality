@@ -15,6 +15,18 @@ doctest = false
 name = "integration"
 path = "tests/integration/main.rs"
 
+[[test]]
+name = "sim_atc"
+path = "tests/integration/sim_atc.rs"
+
+[[test]]
+name = "sim_kernel"
+path = "tests/integration/sim_kernel.rs"
+
+[[test]]
+name = "sim_recovery"
+path = "tests/integration/sim_recovery.rs"
+
 [[bin]]
 name = "real_os_sim_helper"
 path = "src/bin/real_os_sim_helper.rs"

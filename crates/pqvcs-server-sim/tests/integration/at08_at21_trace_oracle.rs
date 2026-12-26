@@ -1,4 +1,3 @@
-use crate::common::prepare::{fixture, input, position, sha384, tuple, Sha384};
 use pqvcs_server_admission::trace_oracle::{
     AdmissionGate, AdvancementBasis, Disclosure, DisclosureKind, ExactBytesPin,
     FinalityObservation, HwmObservation, NetworkDeliveryOutcome, NetworkObservation,
@@ -10,6 +9,7 @@ use pqvcs_server_foundation::id::Digest48;
 use pqvcs_server_governance::request_index::{RequestScope, RequestToken};
 use pqvcs_server_hosted::prepare::{PreconditionDimension, PreparePrestate, PrepareScheduler};
 use pqvcs_server_sim::SimStorageFs;
+use pqvcs_server_sim_test_support::prepare::{fixture, input, position, sha384, tuple, Sha384};
 
 const DOMAIN: [u8; 16] = [0xd0; 16];
 
