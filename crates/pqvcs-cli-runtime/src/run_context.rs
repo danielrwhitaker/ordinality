@@ -155,6 +155,28 @@ impl RunContext {
         Self::resolve(&[], None)
     }
 
+    /// Builds a lightweight context with the given [`Presentation`] and
+    /// standard output/error sinks without querying the process working
+    /// directory (`std::env::current_dir`).
+    ///
+    /// Intended only for commands (such as `ord version`) that never read
+    /// [`Self::repo_dir`] or [`Self::external_dir`].
+    pub fn without_directory(presentation: Presentation) -> Self {
+        Self {
+            repo_dir: PathBuf::new(),
+            external_dir: PathBuf::new(),
+            child_dir: None,
+            presentation,
+            stdout: OutputSink::Stdout,
+            stderr: OutputSink::Stderr,
+            lock_timeout: None,
+            command_label: None,
+            key_store_dir: None,
+            agent_credentials: None,
+            git_executable: None,
+        }
+    }
+
     /// Resolves a context from global `-C` directories and/or `-R`/`--repository`
     /// without calling `std::env::set_current_dir`.
     pub fn resolve(directories: &[PathBuf], repository: Option<&Path>) -> Result<Self, CliError> {
