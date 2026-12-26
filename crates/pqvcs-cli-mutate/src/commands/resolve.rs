@@ -641,8 +641,7 @@ fn apply_resolution(
     };
 
     // Run recovery, dead-run cleanup, and Git import before inspecting conflicts.
-    let mut bridge =
-        super::prepare_before_snapshot(&repo, &mut idx, &signer, signer.verified_key_store())?;
+    let mut bridge = super::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
 
     let pre_target = load_target_revision(&repo, &idx, rev_expr)?;
     if !pre_target.is_wc && matches!(mode, ResolutionMode::MarkResolved { .. }) {

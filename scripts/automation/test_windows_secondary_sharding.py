@@ -102,7 +102,7 @@ class CheckPs1SecondaryShardingTest(unittest.TestCase):
         )
         self.assertIn('} elseif ($CiLane -eq "NoDefaultTests") {', text)
         self.assertIn(
-            'Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }',
+            'Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test unit_backend --test backend_integration }',
             text,
         )
         self.assertIn(
@@ -419,6 +419,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             'run: ./scripts/check.ps1 -CiBuild -CiLane FaultTests -ArchiveFile "$env:RUNNER_TEMP\\windows-FaultTests-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
             fault_build,
         )
+        self.assertIn("steps.prune_target_cache.outputs.should_save == 'true'", fault_build)
         fault_upload_match = re.search(
             r"^      - name: Upload Windows FaultTests nextest archive\n(.*?)(?=^      - |\Z)",
             fault_build,
@@ -466,6 +467,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             'run: ./scripts/check.ps1 -CiBuild -CiLane NoDefaultTests -ArchiveFile "$env:RUNNER_TEMP\\windows-NoDefaultTests-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
             no_default_build,
         )
+        self.assertIn("steps.prune_target_cache.outputs.should_save == 'true'", no_default_build)
         no_default_upload_match = re.search(
             r"^      - name: Upload Windows NoDefaultTests nextest archive\n(.*?)(?=^      - |\Z)",
             no_default_build,

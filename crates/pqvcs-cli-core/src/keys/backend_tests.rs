@@ -905,22 +905,33 @@ fn refusal_escapes_control_characters_and_quotes_special_paths() {
 }
 
 #[test]
-fn lazy_signer_validates_eagerly_and_defers_key_creation_until_resolve() {
+fn lazy_signer_defers_keystore_validation_and_key_creation_until_resolve() {
     let dir = TestDir::new();
     let root = dir.0.join("wc");
     fs::create_dir(&root).unwrap();
     let repo = Repo::init(&root, HashAlgorithm::Sha384, Profile::Default).unwrap();
 
-    // Keystore inside repo is rejected eagerly at construction.
+    // Keystore inside repo is deferred at construction and rejected on first resolve().
+    reset_key_store_check_count();
     let inside_store = KeyStore::file(root.join(".keys"));
-    let err = LazySigner::from_env(&repo, &inside_store, NOW, no_env).unwrap_err();
+    let lazy_inside = LazySigner::from_env(&repo, &inside_store, NOW, no_env).unwrap();
+    assert_eq!(
+        key_store_check_count(),
+        0,
+        "LazySigner construction must not canonicalize keystore"
+    );
+    let err = lazy_inside
+        .resolve_with_notice(&mut Vec::new())
+        .unwrap_err();
     assert!(
         matches!(err, CliError::KeyStoreInWorkingCopy { .. }),
         "{err:?}"
     );
+    assert_eq!(key_store_check_count(), 1);
     assert!(!root.join(".keys").exists());
 
-    // Mismatched agent env vars are rejected eagerly at construction.
+    // Mismatched agent env vars are still rejected eagerly in memory at construction.
+    reset_key_store_check_count();
     let store = KeyStore::file(dir.0.join("keys"));
     let err = LazySigner::from_env(
         &repo,
@@ -930,11 +941,14 @@ fn lazy_signer_validates_eagerly_and_defers_key_creation_until_resolve() {
     )
     .unwrap_err();
     assert!(matches!(err, CliError::AgentEnv(_)), "{err:?}");
+    assert_eq!(key_store_check_count(), 0);
     assert!(!store.dir().exists());
 
-    // Valid LazySigner does NOT create or touch the keystore until resolve().
+    // Valid LazySigner does NOT validate or touch the keystore until resolve().
+    reset_key_store_check_count();
     let lazy = LazySigner::from_env(&repo, &store, NOW, no_env).unwrap();
     assert!(!lazy.is_agent());
+    assert_eq!(key_store_check_count(), 0);
     assert!(
         !store.dir().exists(),
         "LazySigner::new must not touch keystore"
@@ -946,6 +960,7 @@ fn lazy_signer_validates_eagerly_and_defers_key_creation_until_resolve() {
         .unwrap()
         .key()
         .key_id();
+    assert_eq!(key_store_check_count(), 1);
     assert!(!notice.is_empty());
     assert!(store.dir().is_dir());
 
@@ -955,37 +970,10 @@ fn lazy_signer_validates_eagerly_and_defers_key_creation_until_resolve() {
         .unwrap()
         .key()
         .key_id();
+    assert_eq!(key_store_check_count(), 1);
     assert!(notice2.is_empty());
     assert_eq!(first_id, second_id);
 }
 
 mod credentials_tests;
 mod verified_store_tests;
-
-#[test]
-fn lazy_signer_verified_key_store_witness_matches_only_verified_pair() {
-    let dir = TestDir::new();
-    let root_a = dir.0.join("wc-a");
-    let root_b = dir.0.join("wc-b");
-    fs::create_dir(&root_a).unwrap();
-    fs::create_dir(&root_b).unwrap();
-    let repo_a = Repo::init(&root_a, HashAlgorithm::Sha384, Profile::Default).unwrap();
-    let repo_b = Repo::init(&root_b, HashAlgorithm::Sha384, Profile::Default).unwrap();
-    let store_a = KeyStore::file(dir.0.join("keys-a"));
-    let store_b = KeyStore::file(dir.0.join("keys-b"));
-
-    let lazy = LazySigner::from_env(&repo_a, &store_a, NOW, no_env).unwrap();
-    let witness = SignerProvider::verified_key_store(&lazy)
-        .expect("LazySigner must carry a VerifiedKeyStore witness");
-    assert!(witness.matches(repo_a.root(), &store_a));
-    assert!(!witness.matches(repo_b.root(), &store_a));
-    assert!(!witness.matches(repo_a.root(), &store_b));
-    assert!(!witness.matches(repo_b.root(), &store_b));
-
-    let mut notice = Vec::new();
-    let signer = lazy.resolve_with_notice(&mut notice).unwrap();
-    assert!(
-        SignerProvider::verified_key_store(signer).is_none(),
-        "raw Signer must not attest keystore location"
-    );
-}

@@ -36,7 +36,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
-use crate::protected_proof::EvidenceKind;
 use pqvcs_server_foundation::config::Profile;
 use pqvcs_server_foundation::rec_codec::HashAlg;
 use pqvcs_server_foundation::wire::{ALG_COMPOSITE_RFC, ALG_STRICT};
@@ -47,6 +46,7 @@ use pqvcs_wire::roster_transition::{
 };
 use pqvcs_wire::sha384;
 use pqvcs_wire::signer_roster::{Roster, MAX_ORIGIN_BYTES};
+use pqvcs_wire::EvidenceKind;
 
 /// One qualification shadow window is at most thirty minutes.
 #[doc(hidden)]

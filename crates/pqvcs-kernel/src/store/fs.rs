@@ -22,6 +22,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod batch;
+#[cfg(debug_assertions)]
+mod batch_hooks;
 mod sync_pool;
 
 pub use batch::FsStoreBatch;
@@ -33,15 +35,15 @@ pub use batch::BATCH_CHUNK_SIZE;
 pub use batch::LINUX_SYNCFS_THRESHOLD;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
-pub use batch::{batch_get_hook, stage_write_hook};
+pub use batch_hooks::{batch_get_hook, stage_write_hook};
 #[cfg(all(debug_assertions, target_os = "linux"))]
 #[doc(hidden)]
-pub use batch::{sync_data_hook, syncfs_hook};
+pub use batch_hooks::{sync_data_hook, syncfs_hook};
 use sync_pool::{run_fs_sync_tasks, FsSyncTask};
 #[cfg(debug_assertions)]
 use sync_pool::{MAX_SYNC_WORKERS, SYNC_INLINE_THRESHOLD};
 
-use super::pack::{self, PackSummary};
+use super::pack::{self, PackFileInfo, PackSummary};
 use super::pack_cache::{PackCache, PackIndexSnapshot, PackReadSnapshot};
 use super::{try_map_parallel, verified, ObjectStore, PreparedObject};
 use crate::atomic_rename;
@@ -136,6 +138,18 @@ pub struct CleanupStats {
     pub bytes_removed: u64,
 }
 
+/// Summary returned after consolidating reachable objects into a single v2
+/// packfile and deleting superseded `.pack` and `.idx` pairs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackConsolidationSummary {
+    /// Summary of the newly published consolidated v2 packfile.
+    pub pack: PackSummary,
+    /// Number of superseded `.pack` / `.idx` pairs removed.
+    pub packs_removed: u64,
+    /// Total bytes of superseded `.pack` and `.idx` files removed.
+    pub pack_bytes_removed: u64,
+}
+
 /// An object store in a directory tree. IDs are computed with the store's hash algorithm.
 #[derive(Debug, Clone)]
 pub struct FsStore {
@@ -212,6 +226,23 @@ impl FsStore {
                 Some(bytes) => Ok(bytes),
                 None => self.get(id),
             },
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    pub(super) fn get_with_index_snapshot(
+        &self,
+        id: &ObjectId,
+        snapshot: &PackIndexSnapshot,
+    ) -> Result<Vec<u8>, KernelError> {
+        match read_object(&self.object_path(id)) {
+            Ok(bytes) => verified(id, bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                match self.pack_cache.get_with_index_snapshot(id, snapshot)? {
+                    Some(bytes) => Ok(bytes),
+                    None => self.get(id),
+                }
+            }
             Err(e) => Err(e.into()),
         }
     }
@@ -382,6 +413,72 @@ impl FsStore {
         })?;
         self.pack_cache.notify_pack_published();
         Ok(summary)
+    }
+
+    /// Lists metadata for all published `.pack` / `.idx` pairs under `objects/packs/`.
+    pub fn list_packs(&self) -> Result<Vec<PackFileInfo>, KernelError> {
+        Ok(pack::list_pack_infos(&self.packs_dir())?)
+    }
+
+    /// Streams all reachable loose and packed objects into a new v2 delta
+    /// packfile, publishes `.pack` and `.idx` atomically, updates `PackCache`,
+    /// and then deletes superseded `.pack` / `.idx` pairs matching `self.alg`.
+    ///
+    /// A crash before the new `.idx` is published leaves all previous `.pack`
+    /// and `.idx` pairs intact and readable.
+    pub fn consolidate_packs(
+        &self,
+        prepared: Vec<PreparedObject>,
+        reachable_ids: &[ObjectId],
+    ) -> Result<PackConsolidationSummary, KernelError> {
+        let old_packs: Vec<PackFileInfo> = self
+            .list_packs()?
+            .into_iter()
+            .filter(|info| info.alg == self.alg)
+            .collect();
+
+        // Publish the new consolidated v2 `.pack` and `.idx` durably before
+        // unlinking any superseded packfile.
+        let pack = self.pack_prepared_objects(prepared, reachable_ids)?;
+
+        let mut superseded_idxs: Vec<PathBuf> = Vec::new();
+        let mut superseded_packs: Vec<PathBuf> = Vec::new();
+        let mut packs_removed: u64 = 0;
+
+        for old in old_packs {
+            if old.pack_path == pack.pack_path || old.idx_path == pack.idx_path {
+                continue;
+            }
+            superseded_idxs.push(old.idx_path);
+            superseded_packs.push(old.pack_path);
+            packs_removed = packs_removed.saturating_add(1);
+        }
+
+        let mut pack_bytes_removed: u64 = 0;
+        if !superseded_idxs.is_empty() {
+            // Unlink `.idx` files first so readers stop discovering old packs.
+            let idx_stats = self.remove_files(&superseded_idxs)?;
+            pack_bytes_removed = pack_bytes_removed.saturating_add(idx_stats.bytes_removed);
+
+            // Drop cached handles to superseded `.pack` files and refresh
+            // `PackCache` to the new `.idx` before unlinking `.pack` files
+            // (required on Windows where open handles block deletion).
+            self.pack_cache.evict_pack_handles(&superseded_packs);
+            let _ = self.pack_cache.snapshot()?;
+
+            let pack_stats = self.remove_files(&superseded_packs)?;
+            pack_bytes_removed = pack_bytes_removed.saturating_add(pack_stats.bytes_removed);
+
+            sync_dir(&self.packs_dir())?;
+            self.pack_cache.notify_pack_published();
+            let _ = self.pack_cache.snapshot()?;
+        }
+
+        Ok(PackConsolidationSummary {
+            pack,
+            packs_removed,
+            pack_bytes_removed,
+        })
     }
 
     /// Packs the specified objects into a new compressed packfile and sorted
