@@ -13,9 +13,8 @@ use pqvcs_evidence_gate_adapter::portable::{
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::config::ProfileSet;
 use pqvcs_server_foundation::rec_codec::HashAlg;
-use pqvcs_server_foundation::storage::StoragePath;
 use pqvcs_server_foundation::storage::{
-    PublishMode, PublishReceipt, StorageFs, StorageObjectMetadata,
+    PublishMode, PublishReceipt, StorageFs, StorageObjectMetadata, StoragePath,
 };
 use pqvcs_server_identity::checkpoint_v2::{self, CheckpointKind, CheckpointPin};
 use pqvcs_server_identity::identity_replay::KeyIdDerivation;
@@ -31,6 +30,7 @@ use pqvcs_server_proofs::witness_quorum::{
     WitnessQuorumVerifiers,
 };
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
+use pqvcs_server_sim_test_support as common;
 use pqvcs_wire::signer_roster::Roster;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -57,31 +57,31 @@ use pqvcs_wire::hosted_enrollment::{
     RetentionTerms, TransferChoices, TransferKind,
 };
 
-use crate::common::encoding::{base64_encode, sha384_array};
-use crate::common::publication::{
+use common::encoding::{base64_encode, sha384_array};
+use common::publication::{
     checkpoint as pub_checkpoint, cut, quorum_input as input, quorum_paths, sh_strict_key,
     WitnessFixture as Fixture,
 };
-use crate::common::{b, RingNativeHasher as Hasher};
+use common::{b, RingNativeHasher as Hasher};
 
 fn publication_pins() -> PublicationPins {
-    crate::common::publication::publication_pins(DOMAIN, IDENTITY_LOG, JOURNAL_LOG, ORIGIN)
+    common::publication::publication_pins(DOMAIN, IDENTITY_LOG, JOURNAL_LOG, ORIGIN)
 }
 
 fn roster() -> Roster {
-    crate::common::publication::roster(PUBLICATION_LOG, ORIGIN)
+    common::publication::roster(PUBLICATION_LOG, ORIGIN)
 }
 
 fn quorum_pins() -> WitnessQuorumPins {
-    crate::common::publication::quorum_pins(publication_pins(), roster(), PUBLISHER)
+    common::publication::quorum_pins(publication_pins(), roster(), PUBLISHER)
 }
 
 fn fixture() -> Fixture {
-    crate::common::publication::witness_fixture(DOMAIN, ORIGIN, IDENTITY_LOG, JOURNAL_LOG)
+    common::publication::witness_fixture(DOMAIN, ORIGIN, IDENTITY_LOG, JOURNAL_LOG)
 }
 
 fn verifiers<'a>(notes: &'a Notes) -> WitnessQuorumVerifiers<'a> {
-    crate::common::publication::verifiers(notes, &StrictSignatures, &Hasher, &TestKeys)
+    common::publication::verifiers(notes, &StrictSignatures, &Hasher, &TestKeys)
 }
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
