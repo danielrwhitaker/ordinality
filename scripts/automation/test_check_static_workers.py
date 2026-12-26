@@ -20,10 +20,7 @@ CHECK_PS1 = ROOT / "scripts" / "check.ps1"
 
 
 def _write_stub_binary(
-    bin_dir: Path,
-    name: str,
-    python_body: str,
-    posix_sh_body: str | None = None,
+    bin_dir: Path, name: str, python_body: str, posix_sh_body: str | None = None
 ) -> None:
     if os.name != "nt" and posix_sh_body is not None:
         wrapper = bin_dir / name
