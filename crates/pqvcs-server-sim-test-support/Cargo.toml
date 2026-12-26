@@ -25,3 +25,4 @@ pqvcs-server-ops.workspace = true
 pqvcs-server-proofs.workspace = true
 pqvcs-server-sim.workspace = true
 pqvcs-wire.workspace = true
+serde_json.workspace = true

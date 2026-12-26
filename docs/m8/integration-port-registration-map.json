@@ -48,8 +48,8 @@
         "path": "Cargo.lock",
         "role": "lockfile",
         "required": true,
-        "bytes": 51149,
-        "sha384": "sha384:0bf4b9f2c5571f4d72f6a921186a47260698640dc47dd81274f3e7ae78f8ba8db489656e2be0721dd3d85111acce43cc",
+        "bytes": 51164,
+        "sha384": "sha384:0a97da87ed448977a35205feef43528b8c82801e0b1e3623c5dc09b93443170d20f0bb2ec38ac58e72244c85511ebf83",
         "notes": "locked dependency resolution; any mutation requires integrator review"
       },
       {
@@ -485,8 +485,8 @@
         "path": "crates/pqvcs-server-sim-test-support/Cargo.toml",
         "role": "workspace-member-manifest",
         "required": true,
-        "bytes": 911,
-        "sha384": "sha384:f8dfb91e49b5efbd26bd2347fc8073197007ecda79ccf02dc528defbb19d8de21441ef5e35399e63db89c8abcf3e4842",
+        "bytes": 939,
+        "sha384": "sha384:f0d5cc8a000dbc1c4e4b1c37c0b2a2491db34f98719c4ef8d562a66fd3c63d6a2cf27c76e4ddff33126e401fe41f5678",
         "notes": "integrator-owned manifest for pqvcs-server-sim-test-support"
       }
     ]
@@ -538,8 +538,8 @@
       "registryPackageCount": 178,
       "pin": {
         "path": "Cargo.lock",
-        "bytes": 51149,
-        "sha384": "sha384:0bf4b9f2c5571f4d72f6a921186a47260698640dc47dd81274f3e7ae78f8ba8db489656e2be0721dd3d85111acce43cc"
+        "bytes": 51164,
+        "sha384": "sha384:0a97da87ed448977a35205feef43528b8c82801e0b1e3623c5dc09b93443170d20f0bb2ec38ac58e72244c85511ebf83"
       }
     },
     "workspaceManifest": {
@@ -1069,8 +1069,8 @@
       "definitionPins": [
         {
           "path": "crates/pqvcs-server-foundation/src/storage.rs",
-          "bytes": 30029,
-          "sha384": "sha384:10bf2fc8a06692e1fe50ed9a7374d43a3a4e9fb8a3c35d1f10efcd53b3646faa492d20a0f8c0ed9a92cb8387618cad32"
+          "bytes": 30787,
+          "sha384": "sha384:055c93c18d350518e870ab095c435db65753ce30917847e00aa58187e9a4d248b1e0f3ebb5231f9ae59740b364e0d50c"
         }
       ],
       "implementationPins": [
@@ -1106,8 +1106,8 @@
       "definitionPins": [
         {
           "path": "crates/pqvcs-server-foundation/src/storage.rs",
-          "bytes": 30029,
-          "sha384": "sha384:10bf2fc8a06692e1fe50ed9a7374d43a3a4e9fb8a3c35d1f10efcd53b3646faa492d20a0f8c0ed9a92cb8387618cad32"
+          "bytes": 30787,
+          "sha384": "sha384:055c93c18d350518e870ab095c435db65753ce30917847e00aa58187e9a4d248b1e0f3ebb5231f9ae59740b364e0d50c"
         }
       ],
       "implementationPins": [

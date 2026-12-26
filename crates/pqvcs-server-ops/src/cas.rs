@@ -29,6 +29,8 @@ pub const CAS_NONCE_LEN: usize = 16;
 pub const DEFAULT_CAS_MAX_OBJECT_BYTES: usize = DEFAULT_MAX_OBJECT_BYTES;
 /// Default maximum bytes requested in one read while re-verifying an object.
 pub const DEFAULT_CAS_READ_CHUNK_BYTES: usize = DEFAULT_CAS_MAX_OBJECT_BYTES;
+/// Initial probe chunk size for `CasStore::get` before escalating to `read_chunk_bytes`.
+const CAS_GET_INITIAL_PROBE_BYTES: usize = 64 * 1024;
 
 /// Hashing boundary injected by the caller.
 ///
@@ -323,14 +325,18 @@ where
     S: StorageFs,
     H: ObjectHasher,
 {
-    fn read_object(&mut self, path: &StoragePath) -> Result<Vec<u8>, CasError> {
+    fn read_object_with_chunks(
+        &mut self,
+        path: &StoragePath,
+        chunk_bytes: usize,
+        initial_chunk_bytes: Option<usize>,
+    ) -> Result<Vec<u8>, CasError> {
         use pqvcs_server_foundation::storage::{
             read_bounded_object, BoundedReadError, BoundedReadOptions,
         };
-        let mut options = BoundedReadOptions::new(
-            self.limits.read_chunk_bytes(),
-            Some(self.limits.max_object_bytes()),
-        );
+        let mut options =
+            BoundedReadOptions::new(chunk_bytes, Some(self.limits.max_object_bytes()));
+        options.initial_chunk_bytes = initial_chunk_bytes;
         options.clamp_to_adapter_max = true;
         options.stop_on_short_read = true;
         match read_bounded_object(&mut self.storage, path, options) {
@@ -348,11 +354,18 @@ where
         }
     }
 
+    fn verify_chunk_bytes(&self, expected_len: usize) -> usize {
+        expected_len
+            .saturating_add(1)
+            .min(self.limits.read_chunk_bytes())
+    }
+
     fn ensure_staged(&mut self, path: &StoragePath, bytes: &[u8]) -> Result<(), CasError> {
         match self.storage.create_exclusive(path, bytes) {
             Ok(()) => Ok(()),
             Err(StorageFailure::AlreadyExists) => {
-                let staged = self.read_object(path)?;
+                let verify_chunk = self.verify_chunk_bytes(bytes.len());
+                let staged = self.read_object_with_chunks(path, verify_chunk, None)?;
                 if staged == bytes {
                     Ok(())
                 } else {
@@ -397,7 +410,8 @@ where
             Err(failure) => return Err(CasError::Storage(failure)),
         }
 
-        let winner = self.read_object(&object_path)?;
+        let verify_chunk = self.verify_chunk_bytes(bytes.len());
+        let winner = self.read_object_with_chunks(&object_path, verify_chunk, None)?;
         if winner != bytes {
             return Err(CasError::CorruptWinner);
         }
@@ -411,7 +425,9 @@ where
     /// present bytes with the wrong digest fail closed as [`CasError::CorruptWinner`].
     pub fn get(&mut self, digest: Digest48) -> Result<Vec<u8>, CasError> {
         let path = object_path(digest)?;
-        let bytes = self.read_object(&path)?;
+        let max_chunk = self.limits.read_chunk_bytes();
+        let initial_chunk = CAS_GET_INITIAL_PROBE_BYTES.min(max_chunk);
+        let bytes = self.read_object_with_chunks(&path, max_chunk, Some(initial_chunk))?;
         if self.hasher.digest(&bytes) == digest {
             Ok(bytes)
         } else {

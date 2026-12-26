@@ -118,6 +118,7 @@ pub mod git_closure_privacy;
 pub mod helpers;
 pub mod hosted;
 pub mod m6_signed_proof;
+pub mod m6_signed_proof_cache;
 pub mod monitor_f3;
 pub mod operations;
 pub mod prepare;

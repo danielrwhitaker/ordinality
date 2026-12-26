@@ -107,7 +107,7 @@
     "crates/pqvcs-server-qualification/src/m4_experiment2.rs": 1508,
     "crates/pqvcs-server-qualification/src/m5_handoff.rs": 1022,
     "crates/pqvcs-server-qualification/src/public_release_gate.rs": 1639,
-    "crates/pqvcs-server-qualification/src/storage_performance.rs": 1936,
+    "crates/pqvcs-server-qualification/src/storage_performance.rs": 1586,
     "crates/pqvcs-wire-proofs/src/change_proof_verify.rs": 1066,
     "crates/pqvcs-wire-proofs/src/offline_bundle.rs": 1422,
     "crates/pqvcs-wire-proofs/src/protected_proof.rs": 2096,

@@ -180,12 +180,29 @@ pub fn scope_from_proof(team_id: [u8; 16], proof_bytes: &[u8]) -> HostedScope {
 
 /// Builds a cryptographically valid ML-DSA-87 signed agent proof bound to `scope`
 /// and validity window `[not_before, expiry]`, together with matching closure objects
-/// and enrolled trust anchors.
+/// and enrolled trust anchors. Results are cached across test processes under
+/// `m6_cache_dir()`.
 pub fn signed_agent_proof_for_scope(
     scope: &HostedScope,
     not_before: u64,
     expiry: u64,
 ) -> SignedM6Proof {
+    let cache_key = crate::m6_signed_proof_cache::signed_proof_cache_key(scope, not_before, expiry);
+    crate::m6_signed_proof_cache::load_or_build_signed_proof_in(
+        &crate::m6_signed_proof_cache::m6_cache_dir(),
+        &cache_key,
+        scope,
+        not_before,
+        expiry,
+        || build_signed_agent_proof_for_scope(scope, not_before, expiry),
+    )
+}
+
+pub fn build_signed_agent_proof_for_scope(
+    scope: &HostedScope,
+    not_before: u64,
+    expiry: u64,
+) -> (SignedM6Proof, crate::m6_signed_proof_cache::SignerKeyPairs) {
     static DEVICE_KP: LazyLock<KeyPair> =
         LazyLock::new(|| load_key_pair(TEST_ONLY_STRICT_M6_DEVICE_KEY));
     static AGENT_KP: LazyLock<KeyPair> =
@@ -549,14 +566,18 @@ pub fn signed_agent_proof_for_scope(
         "closure objects must exactly match object_closure_roots"
     );
 
-    SignedM6Proof {
-        proof_bytes,
-        trust_anchors,
-        scope: scope.clone(),
-        closure_objects,
-        not_before,
-        expiry,
-    }
+    let signer_keys = vec![(device_pk.alg().id().to_vec(), device_pk.encode())];
+    (
+        SignedM6Proof {
+            proof_bytes,
+            trust_anchors,
+            scope: scope.clone(),
+            closure_objects,
+            not_before,
+            expiry,
+        },
+        signer_keys,
+    )
 }
 
 /// Produces a forged proof by zeroing warrant/action/delegation signature fields,

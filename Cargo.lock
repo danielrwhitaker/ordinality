@@ -1375,6 +1375,7 @@ dependencies = [
  "pqvcs-server-proofs",
  "pqvcs-server-sim",
  "pqvcs-wire",
+ "serde_json",
 ]
 
 [[package]]

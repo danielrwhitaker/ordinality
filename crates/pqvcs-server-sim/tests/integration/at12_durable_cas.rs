@@ -495,3 +495,138 @@ fn at12_default_cas_rereads_large_objects_in_at_most_two_calls_and_clamps_to_sma
         small_payload
     );
 }
+
+#[test]
+fn at12_corrupt_winner_and_staging_conflict_longer_than_bytes_still_fail_closed() {
+    // 1. Corrupt winner longer than `bytes` by 1 byte on CasStore::put -> CorruptWinner.
+    let payload = b"expected-cas-payload";
+    let digest = FoldHasher.digest(payload);
+    let mut longer_one = payload.to_vec();
+    longer_one.push(b'!');
+    let mut sim = SimStorageFs::new();
+    sim.create_exclusive(&object_path(digest), &longer_one)
+        .expect("seed 1-byte-longer corrupt winner");
+    let mut store = CasStore::new(sim, FoldHasher);
+    assert_eq!(
+        store.put(payload, CasNonce::from_u64(91)),
+        Err(CasError::CorruptWinner)
+    );
+    assert_eq!(
+        store.storage().file_bytes(&object_path(digest)),
+        Some(longer_one.as_slice())
+    );
+
+    // 2. Corrupt winner much longer than `bytes` (multi-chunk) on CasStore::put -> CorruptWinner.
+    let mut much_longer = payload.to_vec();
+    much_longer.extend_from_slice(&[0xEEu8; 256]);
+    let mut sim_long = SimStorageFs::new();
+    sim_long
+        .create_exclusive(&object_path(digest), &much_longer)
+        .expect("seed multi-chunk longer corrupt winner");
+    let mut store_long = CasStore::new(sim_long, FoldHasher);
+    assert_eq!(
+        store_long.put(payload, CasNonce::from_u64(92)),
+        Err(CasError::CorruptWinner)
+    );
+
+    // 3. Empty `bytes` with a 1-byte corrupt winner -> CorruptWinner.
+    let empty_digest = FoldHasher.digest(b"");
+    let mut sim_empty = SimStorageFs::new();
+    sim_empty
+        .create_exclusive(&object_path(empty_digest), b"x")
+        .expect("seed non-empty winner for empty payload");
+    let mut store_empty = CasStore::new(sim_empty, FoldHasher);
+    assert_eq!(
+        store_empty.put(b"", CasNonce::from_u64(93)),
+        Err(CasError::CorruptWinner)
+    );
+
+    // 4. Pre-existing staged object longer than `bytes` on ensure_staged -> StagingConflict.
+    let conflict_nonce = CasNonce::from_u64(94);
+    let mut sim_staged = SimStorageFs::new();
+    sim_staged
+        .create_exclusive(&staging_path(conflict_nonce), &longer_one)
+        .expect("seed longer staged artifact");
+    let mut store_staged = CasStore::new(sim_staged, FoldHasher);
+    assert_eq!(
+        store_staged.put(payload, conflict_nonce),
+        Err(CasError::StagingConflict)
+    );
+    assert_eq!(
+        store_staged.storage().file_bytes(&object_path(digest)),
+        None
+    );
+}
+
+#[test]
+fn at12_small_cas_reads_complete_in_one_call_with_bounded_buffer() {
+    use pqvcs_server_foundation::storage::{
+        CreateExclusiveOutcome, PublishMode, PublishReceipt, StorageObjectMetadata,
+    };
+
+    struct RecordingStorage {
+        inner: SimStorageFs,
+        read_buf_lens: Vec<usize>,
+    }
+
+    impl StorageFs for RecordingStorage {
+        fn max_read_bytes(&self) -> usize {
+            self.inner.max_read_bytes()
+        }
+        fn max_object_bytes(&self) -> usize {
+            self.inner.max_object_bytes()
+        }
+        fn read_at(
+            &mut self,
+            path: &StoragePath,
+            offset: u64,
+            buf: &mut [u8],
+        ) -> Result<usize, StorageFailure> {
+            self.read_buf_lens.push(buf.len());
+            self.inner.read_at(path, offset, buf)
+        }
+        fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
+            self.inner.stat(path)
+        }
+        fn create_exclusive(
+            &mut self,
+            path: &StoragePath,
+            bytes: &[u8],
+        ) -> Result<(), StorageFailure> {
+            self.inner.create_exclusive(path, bytes)
+        }
+        fn create_exclusive_batch(
+            &mut self,
+            items: &[(&StoragePath, &[u8])],
+        ) -> Result<Vec<CreateExclusiveOutcome>, StorageFailure> {
+            self.inner.create_exclusive_batch(items)
+        }
+        fn publish(
+            &mut self,
+            path: &StoragePath,
+            bytes: &[u8],
+            mode: PublishMode,
+        ) -> Result<PublishReceipt, StorageFailure> {
+            self.inner.publish(path, bytes, mode)
+        }
+        fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
+            self.inner.sync_dir(path)
+        }
+    }
+
+    let storage = RecordingStorage {
+        inner: SimStorageFs::new(),
+        read_buf_lens: Vec::new(),
+    };
+    let mut store = CasStore::new(storage, FoldHasher);
+    let payload = b"small-cas-object-under-64k";
+    let reference = store
+        .put(payload, CasNonce::from_u64(95))
+        .expect("put small payload");
+    assert_eq!(store.storage().read_buf_lens, vec![payload.len() + 1]);
+
+    store.storage_mut().read_buf_lens.clear();
+    let got = store.get(reference.digest()).expect("get small payload");
+    assert_eq!(got, payload);
+    assert_eq!(store.storage().read_buf_lens, vec![64 * 1024]);
+}
