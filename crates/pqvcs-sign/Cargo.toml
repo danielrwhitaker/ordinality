@@ -37,3 +37,6 @@ aws-lc-rs.workspace = true
 pqvcs-sign-test-support.workspace = true
 proptest.workspace = true
 rcgen.workspace = true
+
+[lints]
+workspace = true
