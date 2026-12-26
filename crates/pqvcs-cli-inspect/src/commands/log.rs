@@ -25,11 +25,12 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use clap::Args;
+use pqvcs_cli_git::git::colocate;
 use pqvcs_cli_git::git::mapping::{self, Mapping};
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::{default_composite_algorithm, KeyId, Profile, SigAlgorithm};
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::git::{parse_commit_body, GitCommitRecord, GitSyncRecord, Origin};
+use pqvcs_kernel::git::{parse_commit_body, GitCommitRecord, GitSyncRecord, ObjectFormat, Origin};
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{Change, EntryKind, View};
 use pqvcs_kernel::record::{op_type, DelegationRecord, StoredRecord};
@@ -213,9 +214,18 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         })
         .transpose()?;
     let idx = super::open_index_read_only(&repo)?;
-    crate::git::import::warn_if_git_stale(&repo, &idx);
     let warn = |r: &Repo| warn_unreadable_key(r, ctx);
     let mut listing = Listing::open_with_presentation(&repo, &idx, warn, ctx.presentation())?;
+    if let Ok(Some(bridge)) = colocate::read_config(&repo) {
+        if !args.ops && !idx.git_sync_entries().is_empty() {
+            let mapping = listing.ensure_git_mapping_with_format(Some(bridge.object_format))?;
+            crate::git::import::warn_if_git_stale_with_mapping_and_bridge(
+                &repo, &idx, mapping, bridge,
+            );
+        } else {
+            crate::git::import::warn_if_git_stale_with_bridge(&repo, &idx, bridge);
+        }
+    }
     let limit = args
         .count
         .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -235,14 +245,18 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
     } else {
         let prefs = LayeredPreferences::load(Some(repo.dir()))?;
-        let is_terminal = ctx.stdout_is_terminal();
-        let no_color_unset = crate::env::var_os("NO_COLOR").is_none();
-        let render_options = resolve_render_options(
-            args.graph_style,
-            ctx.presentation().color,
-            is_terminal,
-            no_color_unset,
-        );
+        let render_options = if ctx.is_json() {
+            RenderOptions::ascii_plain()
+        } else {
+            let is_terminal = ctx.stdout_is_terminal();
+            let no_color_unset = crate::env::var_os("NO_COLOR").is_none();
+            resolve_render_options(
+                args.graph_style,
+                ctx.presentation().color,
+                is_terminal,
+                no_color_unset,
+            )
+        };
         let configured_revset = prefs
             .configured_get(&PrefKey::LogDefaultRevset)
             .map(|(v, _)| v.to_owned());
@@ -543,6 +557,27 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         if self.git_mapping.is_none() {
             let cached_store = CachedReadStore::new(self.store, &mut self.git_object_cache);
             let loaded = mapping::load_read_only_with_store(self.repo, &cached_store, self.idx)?;
+            self.git_mapping = Some(loaded);
+        }
+        self.git_mapping
+            .as_ref()
+            .ok_or(CliError::GitData("git mapping not loaded"))
+    }
+
+    /// Like [`Self::ensure_git_mapping`], reusing a pre-read `.ord/git/config`
+    /// [`ObjectFormat`] so `.ord/git/config` is not read again.
+    fn ensure_git_mapping_with_format(
+        &mut self,
+        config_format: Option<ObjectFormat>,
+    ) -> Result<&Mapping, CliError> {
+        if self.git_mapping.is_none() {
+            let cached_store = CachedReadStore::new(self.store, &mut self.git_object_cache);
+            let loaded = mapping::load_read_only_with_store_and_format(
+                self.repo,
+                &cached_store,
+                self.idx,
+                config_format,
+            )?;
             self.git_mapping = Some(loaded);
         }
         self.git_mapping
