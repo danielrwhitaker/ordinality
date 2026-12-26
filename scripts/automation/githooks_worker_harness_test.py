@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 
 try:
-    from scripts.automation.githooks_test_support import shell_path, write_executable
+    from scripts.automation.githooks_test_support import cargo_stub_script, shell_path, write_executable
 except ModuleNotFoundError:
-    from githooks_test_support import shell_path, write_executable
+    from githooks_test_support import cargo_stub_script, shell_path, write_executable
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,15 +34,11 @@ class CheckShWorkerHarnessMixin:
         static_log_dir = self.tmp_root / "worker_static_logs"
         write_executable(
             bin_dir / "cargo",
-            f"#!/usr/bin/env bash\n"
-            f"if [ \"${{1:-}}\" = \"metadata\" ]; then\n"
-            f"  exec \"{shell_path(real_cargo)}\" \"$@\"\n"
-            f"fi\n"
-            f"printf '%s\\n' \"$*\" >> \"$WORKER_TEST_CARGO_LOG\"\n"
-            f"if [ \"${{1:-}}\" = \"nextest\" ]; then\n"
-            f"  printf '1 passed\\n'\n"
-            f"fi\n"
-            f"exit 0\n",
+            cargo_stub_script(
+                log_env="WORKER_TEST_CARGO_LOG",
+                real_cargo_metadata=real_cargo,
+                nextest_ok=True,
+            ),
         )
         write_executable(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
         write_executable(
@@ -80,6 +76,7 @@ class CheckShWorkerHarnessMixin:
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["WORKER_TEST_CARGO_LOG"] = str(cargo_log)
+            env["CARGO_TARGET_DIR"] = str(self.tmp_root / "worker_target")
             env.pop("WORKER_TEST_STATIC_LOG_DIR", None)
             env.pop("WORKER_TEST_STUB_STATIC", None)
             env.pop("WORKER_TEST_STUB_VISIBILITY_RATCHET", None)
