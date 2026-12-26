@@ -34,8 +34,8 @@ use pqvcs_kernel::object::Blob;
 use pqvcs_kernel::record::{op_type, LocalOperationRecord, Payload, SignedHeader, StoredRecord};
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::git_common::{git_executable, init_git, isolate_git, test_git_shim};
 use pqvcs_cli_test_support::fixture;
+use pqvcs_cli_test_support::git::{git_executable, init_git, isolate_git, test_git_shim};
 use pqvcs_cli_test_support::git::{
     git_ok, init_default_in_process, status_in_process, try_status_with_git_shim_in_process,
 };

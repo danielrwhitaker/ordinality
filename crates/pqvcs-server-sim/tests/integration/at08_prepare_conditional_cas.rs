@@ -1,12 +1,12 @@
-use crate::common::prepare::{
-    fixture, head_path, input, path, position, sha384, tuple, PrepareFixture, Sha384,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::storage::{FenceToken, PublishMode, StorageFs};
 use pqvcs_server_hosted::prepare::{
     PreconditionDimension, PrepareError, PrepareScheduler, PRECONDITION_FAILED_HTTP_STATUS,
 };
 use pqvcs_server_sim::SimStorageFs;
+use pqvcs_server_sim_test_support::prepare::{
+    fixture, head_path, input, path, position, sha384, tuple, PrepareFixture, Sha384,
+};
 
 fn scheduler() -> PrepareScheduler<SimStorageFs, Sha384> {
     PrepareScheduler::new(SimStorageFs::new(), Sha384)
@@ -44,7 +44,7 @@ fn prepare_one() -> (
     (scheduler, fixture, prepared)
 }
 
-use crate::common::storage::zero_counts;
+use pqvcs_server_sim_test_support::storage::zero_counts;
 
 // Feature: m4-server-core, Property AT-08: prepare produces immutable candidate plus exact conditional inputs, not durable success
 #[test]

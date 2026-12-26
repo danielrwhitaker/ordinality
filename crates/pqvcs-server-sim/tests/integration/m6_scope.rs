@@ -28,7 +28,7 @@ fn digest(fill: u8) -> [u8; 48] {
     [fill; 48]
 }
 
-use crate::common::hosted::{admin_grants, scope};
+use pqvcs_server_sim_test_support::hosted::{admin_grants, scope};
 
 fn preview(scope: &HostedScope) -> EnrollmentPreview {
     EnrollmentPreview::new(
