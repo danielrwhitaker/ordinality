@@ -58,7 +58,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "scope must expose cache_pruning output",
         )
 
-        # All seven compile jobs plus macos must run Prepare & Prune with active-units,
+        # All six compile jobs plus macos must run Prepare & Prune with active-units,
         # while keeping Save target cache strictly main-push-only.
         for job_name in (
             "linux_build",
@@ -66,7 +66,6 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "linux_secondary",
             "windows_build",
             "windows_static",
-            "windows_e5",
             "windows_secondary_build",
             "macos",
         ):

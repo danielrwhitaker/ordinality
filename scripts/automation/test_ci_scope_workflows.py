@@ -35,8 +35,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         named = [line.strip() for line in invocations if "-ActiveUnitsFile" in line]
         self.assertEqual(
             len(named),
-            5,
-            f"expected five Windows check.ps1 invocations across four compile jobs to pass -ActiveUnitsFile (including doctests in windows_static and E5 in windows_e5), got: {invocations}",
+            4,
+            f"expected four Windows check.ps1 invocations across three compile jobs to pass -ActiveUnitsFile (including doctests in windows_static), got: {invocations}",
         )
         for line in named:
             self.assertIn(
@@ -48,7 +48,6 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         compile_jobs = (
             "windows_build",
             "windows_static",
-            "windows_e5",
             "windows_secondary_build",
         )
         for job_name in compile_jobs:
@@ -185,7 +184,6 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         for job_name in (
             "windows_build",
             "windows_static",
-            "windows_e5",
             "windows_secondary_build",
             "windows_secondary_shard",
             "windows_shard",
@@ -195,6 +193,10 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
                     "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true'",
                     self._extract_check_workflow_job_body(workflow_text, job_name),
                 )
+        self.assertIn(
+            "if: always() && needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true' && (needs.windows_build.result == 'success' || needs.windows_build.result == 'skipped')",
+            self._extract_check_workflow_job_body(workflow_text, "windows_e5"),
+        )
         linux_static_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
         self.assertIn('scripts/check.sh --ci-static --scope-fault "${SCOPE_FAULT}" --scope-no-default "${SCOPE_NO_DEFAULT}"', linux_static_body)
         windows_static_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")

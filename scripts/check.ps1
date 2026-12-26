@@ -35,7 +35,10 @@
 #                 NoDefaultTests, or E5). FaultTests and NoDefaultTests may also
 #                 be combined with -CiBuild and -ArchiveFile to build a shared
 #                 lane archive, or with -CiShard, -CiShardCount, and optional
-#                 -ArchiveFile to run a partitioned shard.
+#                 -ArchiveFile to run a partitioned shard. E5 may be combined
+#                 with -ArchiveFile (and optional PQVCS_E5_TEST_ADAPTER_BIN) to
+#                 run E5 and M8 binary conformance checks from a prebuilt
+#                 workspace archive without invoking Cargo.
 #   -CiShard      run this Windows CI shard's balanced partition of the main
 #                 nextest suite (plus EvidenceGate on shard 1 when configured),
 #                 or of FaultTests / NoDefaultTests when combined with -CiLane.
@@ -43,8 +46,8 @@
 #   -CiShardCount total number of Windows CI shards (default 4, minimum 1).
 #   -ArchiveFile  path to the nextest .tar.zst archive to write (with -CiBuild)
 #                 or execute via --archive-file and --workspace-remap (with
-#                 -CiShard, optionally combined with -CiLane FaultTests or
-#                 NoDefaultTests).
+#                 -CiLane E5, or with -CiShard optionally combined with -CiLane
+#                 FaultTests or NoDefaultTests).
 #   -TestListJson optional path to the precomputed nextest list JSON to write
 #                 (with -CiBuild) or read (with -CiShard) so shards skip
 #                 re-running `cargo-nextest nextest list`.
@@ -82,9 +85,10 @@ param(
     [string[]]$WorkerArgs = @()
 )
 
-$isArchiveCapableLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")
-$isLaneArchiveBuild = ($CiBuild -and $isArchiveCapableLane)
-$isShardedLane = (($isArchiveCapableLane -or $CiPrCore) -and $CiShard -ne 0)
+$isSecondaryShardedLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")
+$isArchiveCapableLane = ($isSecondaryShardedLane -or $CiLane -eq "E5")
+$isLaneArchiveBuild = ($CiBuild -and $isSecondaryShardedLane)
+$isShardedLane = (($isSecondaryShardedLane -or $CiPrCore) -and $CiShard -ne 0)
 if ($CiBuild -and $CiShard -ne 0) {
     throw "-CiBuild cannot be combined with -CiShard."
 }
@@ -114,8 +118,8 @@ if ($Worker -and ($WorkerArgs.Count -eq 0 -or -not (Get-Command cargo-nextest -E
     [Console]::Error.WriteLine("Worker checks require cargo-nextest and explicit test arguments (e.g. -p pqvcs-cli -E 'test(prop_verify)').")
     exit 2
 }
-if ($ArchiveFile -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
-    throw "-ArchiveFile requires -CiBuild (optionally with -CiLane FaultTests or NoDefaultTests) or -CiShard <1-N> (optionally with -CiLane FaultTests or NoDefaultTests and -CiShardCount <N>)."
+if ($ArchiveFile -ne "" -and -not $CiBuild -and $CiShard -eq 0 -and $CiLane -ne "E5") {
+    throw "-ArchiveFile requires -CiBuild (optionally with -CiLane FaultTests or NoDefaultTests), -CiLane E5, or -CiShard <1-N> (optionally with -CiLane FaultTests or NoDefaultTests and -CiShardCount <N>)."
 }
 if ($ArchiveFile -ne "" -and $CiLane -ne "" -and -not $isArchiveCapableLane) {
     throw "-ArchiveFile cannot be combined with -CiLane $CiLane."
@@ -123,8 +127,8 @@ if ($ArchiveFile -ne "" -and $CiLane -ne "" -and -not $isArchiveCapableLane) {
 if ($CiBuild -and $ArchiveFile -eq "") {
     throw "-CiBuild requires -ArchiveFile <path>."
 }
-if ($ArchiveFile -ne "" -and $CiShard -ne 0 -and $Features -ne "") {
-    throw "-Features cannot be combined with -ArchiveFile when running a shard; pass -Features to -CiBuild instead."
+if ($ArchiveFile -ne "" -and ($CiShard -ne 0 -or $CiLane -eq "E5") -and $Features -ne "") {
+    throw "-Features cannot be combined with -ArchiveFile when running a shard or E5 lane; pass -Features to -CiBuild instead."
 }
 if ($ArchiveFile -ne "" -and -not [IO.Path]::IsPathRooted($ArchiveFile)) {
     $ArchiveFile = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $ArchiveFile))
@@ -2119,6 +2123,18 @@ try {
         exit $localClippyExit
     }
 
+    function Invoke-E5TestAdapter([string[]]$AdapterArgs) {
+        $adapterBin = $env:PQVCS_E5_TEST_ADAPTER_BIN
+        if (-not [string]::IsNullOrEmpty($adapterBin)) {
+            if (-not (Test-Path -LiteralPath $adapterBin -PathType Leaf)) {
+                throw "PQVCS_E5_TEST_ADAPTER_BIN not found: $adapterBin"
+            }
+            & $adapterBin @AdapterArgs
+        } else {
+            cargo run @cargoWrapperArgs -q --locked -p pqvcs-e5-test-adapter -- @AdapterArgs
+        }
+    }
+
     function Invoke-BinaryConformanceSuites {
         $pythonCommand = Resolve-PythonCommand "the binary-dependent M8 conformance tests"
         $hadReplayBin = Test-Path Env:ORD_M8_REPLAY_BIN
@@ -2284,6 +2300,10 @@ try {
                 Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test backend_integration }
             }
         } else {
+            $archiveExcludeArgs = @(
+                "--exclude", "pqvcs-e5-test-adapter",
+                "--exclude", "pqvcs-feature-qualification-adapter"
+            )
             $e5ExcludeArgs = @(
                 "--exclude", "pqvcs-server-admission",
                 "--exclude", "pqvcs-server-concealment",
@@ -2293,10 +2313,8 @@ try {
                 "--exclude", "pqvcs-server-identity",
                 "--exclude", "pqvcs-server-ops",
                 "--exclude", "pqvcs-server-proofs",
-                "--exclude", "pqvcs-server-qualification",
-                "--exclude", "pqvcs-e5-test-adapter",
-                "--exclude", "pqvcs-feature-qualification-adapter"
-            )
+                "--exclude", "pqvcs-server-qualification"
+            ) + $archiveExcludeArgs
             $firewallGraphTmpDir = $null
             $firewallGraphPrefix = $null
             $firewallGraphPs = $null
@@ -2359,7 +2377,7 @@ try {
                     }).AddArgument((Get-Location).Path).AddArgument($firewallGraphPrefix).AddArgument($pythonSource).AddArgument([string[]]$genArgs).AddArgument($firewallGraphState).AddArgument([bool]$IsWindows)
                     $firewallGraphHandle = $firewallGraphPs.BeginInvoke()
                 }
-                Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs }
+                Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @archiveExcludeArgs @featureArgs }
                 if ($TestListJson -ne "") {
                     $testListParent = Split-Path -Parent $TestListJson
                     if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
@@ -2401,7 +2419,10 @@ try {
                 }
             }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @featureArgs }
+                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @archiveExcludeArgs @featureArgs }
+                Record-CargoJsonUnits "cargo build (pqvcs-e5-test-adapter)" { cargo build @cargoWrapperArgs --locked --message-format=json -p pqvcs-e5-test-adapter }
+            } else {
+                Step "cargo build (pqvcs-e5-test-adapter)" { cargo build @cargoWrapperArgs --locked -p pqvcs-e5-test-adapter }
             }
         }
     } elseif ($CiStatic) {
@@ -2435,17 +2456,62 @@ try {
             Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
         }
     } elseif ($CiLane -ne "") {
-        if (Test-StepEnabled "E5") {
+        if ($CiLane -eq "E5") {
             $e5AdapterArgs = @()
             $e5AdapterArgs += $nextestProfileArgs
-            Step "E5 qualified-test execution comparison" { cargo run @cargoWrapperArgs -q --locked -p pqvcs-e5-test-adapter -- @e5AdapterArgs @cargoWrapperArgs @featureArgs }
-            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (E5 adapter)" { cargo build @cargoWrapperArgs --locked --message-format=json -p pqvcs-e5-test-adapter }
-                Record-CargoJsonUnits "record active Cargo units (E5)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-server-admission -p pqvcs-server-concealment -p pqvcs-server-foundation -p pqvcs-server-governance -p pqvcs-server-hosted -p pqvcs-server-identity -p pqvcs-server-ops -p pqvcs-server-proofs -p pqvcs-server-qualification @featureArgs }
+            if ($featureArgs.Count -eq 0) {
+                $e5AdapterArgs += "--e5-only"
             }
-        }
-        if (Test-StepEnabled "ConformanceBinary") {
-            Invoke-BinaryConformanceSuites
+            if ($ArchiveFile -ne "") {
+                if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) {
+                    throw "Nextest archive not found: $ArchiveFile"
+                }
+                $extractBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+                $extractDir = Join-Path $extractBase ("nextest-extract-{0}" -f [guid]::NewGuid().ToString("N"))
+                New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+                $hadReplayBin = Test-Path Env:ORD_M8_REPLAY_BIN
+                $originalReplayBin = $env:ORD_M8_REPLAY_BIN
+                try {
+                    if (Test-StepEnabled "E5") {
+                        $archiveAdapterArgs = @($e5AdapterArgs + @("--archive-file", $ArchiveFile, "--extract-to", $extractDir))
+                        Step "E5 qualified-test execution comparison" { Invoke-E5TestAdapter $archiveAdapterArgs }
+                    }
+                    if (Test-StepEnabled "ConformanceBinary") {
+                        $ordExeName = if ($IsLinux -or $IsMacOS) { "ord" } else { "ord.exe" }
+                        $extractedOrdBin = if (-not [string]::IsNullOrEmpty($env:ORD_M8_REPLAY_BIN)) {
+                            $env:ORD_M8_REPLAY_BIN
+                        } else {
+                            Join-Path (Join-Path (Join-Path $extractDir "target") "debug") $ordExeName
+                        }
+                        if (-not (Test-Path -LiteralPath $extractedOrdBin -PathType Leaf)) {
+                            throw "Extracted ord binary not found: $extractedOrdBin"
+                        }
+                        $env:ORD_M8_REPLAY_BIN = $extractedOrdBin
+                        Invoke-BinaryConformanceSuites
+                    }
+                } finally {
+                    if ($hadReplayBin) {
+                        $env:ORD_M8_REPLAY_BIN = $originalReplayBin
+                    } else {
+                        Remove-Item Env:ORD_M8_REPLAY_BIN -ErrorAction SilentlyContinue
+                    }
+                    Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            } else {
+                if (Test-StepEnabled "E5") {
+                    $fallbackAdapterArgs = @($e5AdapterArgs + $cargoWrapperArgs + $featureArgs)
+                    Step "E5 qualified-test execution comparison" { Invoke-E5TestAdapter $fallbackAdapterArgs }
+                    if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
+                        if ([string]::IsNullOrEmpty($env:PQVCS_E5_TEST_ADAPTER_BIN)) {
+                            Record-CargoJsonUnits "record active Cargo units (E5 adapter)" { cargo build @cargoWrapperArgs --locked --message-format=json -p pqvcs-e5-test-adapter }
+                        }
+                        Record-CargoJsonUnits "record active Cargo units (E5)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-server-admission -p pqvcs-server-concealment -p pqvcs-server-foundation -p pqvcs-server-governance -p pqvcs-server-hosted -p pqvcs-server-identity -p pqvcs-server-ops -p pqvcs-server-proofs -p pqvcs-server-qualification @featureArgs }
+                    }
+                }
+                if (Test-StepEnabled "ConformanceBinary") {
+                    Invoke-BinaryConformanceSuites
+                }
+            }
         }
         if (Test-StepEnabled "NoDefaultTests") {
             $noDefaultPartitionArgs = @()

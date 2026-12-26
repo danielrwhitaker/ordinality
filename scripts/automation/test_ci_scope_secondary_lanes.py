@@ -85,20 +85,28 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
         )
         self.assertNotIn("-CiLane E5", windows_static)
         self.assertNotIn("cargo-nextest", windows_static)
+        windows_build = self._extract_check_workflow_job_body(
+            workflow_text, "windows_build"
+        )
+        self.assertIn("name: windows-e5-test-adapter", windows_build)
+        self.assertIn("path: target/debug/pqvcs-e5-test-adapter.exe", windows_build)
         windows_e5 = self._extract_check_workflow_job_body(
             workflow_text, "windows_e5"
         )
         for expected in (
             "name: check (windows E5)",
-            "needs: [scope]",
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'",
-            "python scripts/ci-scope-graph.py --repo-root . --lane-cache-hash E5",
-            "key: rust-target-E5-${{ runner.os }}-${{ runner.arch }}-",
-            "      - name: Run Windows E5 checks\n"
-            "        shell: pwsh\n"
-            '        run: ./scripts/check.ps1 -CiLane E5 -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
+            "needs: [scope, windows_build]",
+            "if: always() && needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true' && (needs.windows_build.result == 'success' || needs.windows_build.result == 'skipped')",
+            "key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-",
+            "name: windows-nextest-archive",
+            "name: windows-e5-test-adapter",
+            "PQVCS_E5_TEST_ADAPTER_BIN: ${{ runner.temp }}\\adapter\\pqvcs-e5-test-adapter.exe",
+            'run: ./scripts/check.ps1 -CiLane E5 -ArchiveFile "$env:RUNNER_TEMP\\windows-nextest-archive.tar.zst"',
+            "run: ./scripts/check.ps1 -CiLane E5",
         ):
             self.assertIn(expected, windows_e5)
+        self.assertNotIn("rust-target-E5-", windows_e5)
+        self.assertNotIn("Save target cache", windows_e5)
         for removed_job in ("windows_fault_build", "windows_fault", "windows_secondary"):
             self.assertNotIn(f"\n  {removed_job}:\n", workflow_text)
 

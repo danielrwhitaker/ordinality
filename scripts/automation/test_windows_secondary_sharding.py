@@ -92,7 +92,11 @@ class CheckPs1SecondaryShardingTest(unittest.TestCase):
     def test_check_ps1_declares_secondary_lane_archive_build_and_sharding_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
         self.assertIn(
-            '$isArchiveCapableLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")',
+            '$isSecondaryShardedLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")',
+            text,
+        )
+        self.assertIn(
+            '$isArchiveCapableLane = ($isSecondaryShardedLane -or $CiLane -eq "E5")',
             text,
         )
         self.assertIn('} elseif ($CiLane -eq "NoDefaultTests") {', text)
@@ -234,6 +238,76 @@ class CheckPs1SecondaryShardingTest(unittest.TestCase):
         self.assertIn("count:2/2", invocations[0])
         self.assertIn("test(backend_)", invocations[0])
 
+    @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
+    def test_ci_lane_e5_archive_runs_adapter_and_binary_conformance_without_cargo(self) -> None:
+        bin_dir = self.tmp_root / "e5-bin"
+        bin_dir.mkdir()
+        cargo_log = self.tmp_root / "e5-cargo.jsonl"
+        adapter_log = self.tmp_root / "e5-adapter.json"
+        py_log = self.tmp_root / "e5-python.txt"
+        archive_path = self.tmp_root / "windows-nextest-archive.tar.zst"
+        archive_path.write_bytes(b"stub-archive")
+        ord_name = "ord.exe" if os.name == "nt" else "ord"
+        _write_stub_binary(
+            bin_dir,
+            "cargo",
+            'import json, os, sys; from pathlib import Path\nPath(os.environ["STUB_CARGO_LOG"]).write_text(json.dumps(sys.argv[1:]), encoding="utf-8")\nraise SystemExit(1)\n',
+        )
+        _write_stub_binary(bin_dir, "cargo-nextest", "raise SystemExit(0)\n")
+        adapter_stub = _write_stub_binary(
+            bin_dir,
+            "pqvcs-e5-test-adapter",
+            textwrap.dedent(
+                f"""\
+                import json, os, sys
+                from pathlib import Path
+                args = sys.argv[1:]
+                Path(os.environ["STUB_ADAPTER_LOG"]).write_text(json.dumps(args), encoding="utf-8")
+                extract_dir = Path(args[args.index("--extract-to") + 1])
+                ord_bin = extract_dir / "target" / "debug" / {ord_name!r}
+                ord_bin.parent.mkdir(parents=True, exist_ok=True)
+                ord_bin.write_bytes(b"stub-ord")
+                raise SystemExit(0)
+                """
+            ),
+        )
+        _write_stub_binary(
+            bin_dir,
+            "python3",
+            textwrap.dedent(
+                """\
+                import os, sys
+                from pathlib import Path
+                Path(os.environ["STUB_PY_LOG"]).write_text(
+                    os.environ.get("ORD_M8_REPLAY_BIN", "") + "\\n" + " ".join(sys.argv[1:]),
+                    encoding="utf-8",
+                )
+                raise SystemExit(0)
+                """
+            ),
+        )
+        env = os.environ.copy()
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        env["STUB_CARGO_LOG"] = str(cargo_log)
+        env["STUB_ADAPTER_LOG"] = str(adapter_log)
+        env["STUB_PY_LOG"] = str(py_log)
+        env["PQVCS_E5_TEST_ADAPTER_BIN"] = str(adapter_stub)
+        env["RUSTC_WRAPPER"] = ""
+        env.pop("CI", None)
+        proc = subprocess.run(
+            ["pwsh", "-NoProfile", "-File", str(CHECK_PS1), "-CiLane", "E5", "-ArchiveFile", str(archive_path)],
+            cwd=ROOT, env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse(cargo_log.exists(), "archive E5 lane must not invoke cargo")
+        adapter_args = json.loads(adapter_log.read_text(encoding="utf-8"))
+        self.assertIn("--e5-only", adapter_args)
+        self.assertIn("--archive-file", adapter_args)
+        self.assertIn("--extract-to", adapter_args)
+        replay_lines = py_log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(replay_lines[0].endswith(ord_name), replay_lines)
+        self.assertIn("docs/m8/test_qualification_cases.py", replay_lines[1])
+
 
 @unittest.skipUnless(
     shutil.which("git") and shutil.which("bash"),
@@ -351,7 +425,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
         self.assertNotIn("./actions/setup-rust-toolchain", shard_body)
 
         prune_body = _job_body(workflow_text, "prune_target_caches")
-        self.assertIn("windows_e5", prune_body)
+        self.assertNotIn("windows_e5", prune_body)
         self.assertIn("windows_secondary_build", prune_body)
 
         gate_body = _job_body(workflow_text, "windows")
