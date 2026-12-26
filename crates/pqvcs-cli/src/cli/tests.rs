@@ -6,7 +6,8 @@ use super::dispatch::{
     build_scoped_command, parse_cli_from, scan_stage_one, NestedChild, TopCommand,
 };
 use super::{
-    expand_cli_aliases_from, help_topic_text, parse_lock_timeout, scan_leading_for_alias, Cli,
+    build_cli_command, expand_cli_aliases_from, help_topic_text, parse_lock_timeout,
+    scan_leading_for_alias, Cli,
 };
 
 fn os_args(items: &[&str]) -> Vec<OsString> {
@@ -99,7 +100,7 @@ fn assert_parse_matches_full_cli(cmd: &mut ClapCommand, args: &[&str]) {
 
 #[test]
 fn two_stage_registry_covers_every_top_and_nested_subcommand() {
-    let full = Cli::command();
+    let full = build_cli_command();
     let total = count_subcommands(&full);
     assert!(
         total >= 70,
@@ -160,7 +161,7 @@ fn two_stage_registry_covers_every_top_and_nested_subcommand() {
 
 #[test]
 fn differential_all_top_and_nested_help_and_errors() {
-    let mut full = Cli::command();
+    let mut full = build_cli_command();
     full.build();
 
     let subcommands: Vec<(String, Vec<String>, bool, Vec<String>)> = full
@@ -217,7 +218,7 @@ fn differential_all_top_and_nested_help_and_errors() {
 
 #[test]
 fn differential_global_flags_conflicts_fallbacks_and_valid_commands() {
-    let mut full = Cli::command();
+    let mut full = build_cli_command();
     full.build();
 
     for args in [

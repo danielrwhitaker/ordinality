@@ -11,8 +11,9 @@ function Disable-Sccache([string]$Reason) {
     if ($env:GITHUB_ENV) {
         "RUSTC_WRAPPER=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         "CARGO_BUILD_RUSTC_WRAPPER=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-        if ($env:SCCACHE_GHA_ENABLED -eq "true") {
+        if ($env:SCCACHE_GHA_ENABLED -eq "true" -or -not [string]::IsNullOrEmpty($env:SCCACHE_GHA_RW_MODE)) {
             "SCCACHE_GHA_ENABLED=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "SCCACHE_GHA_RW_MODE=" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         }
     }
     if ($env:GITHUB_OUTPUT) {
@@ -38,7 +39,7 @@ function Test-SccacheLive([string]$ExePath) {
 }
 
 # Remove empty GHA cache variables so sccache sees them as unset rather than empty strings.
-foreach ($varName in @("SCCACHE_GHA_ENABLED", "SCCACHE_GHA_CACHE_FROM", "SCCACHE_GHA_CACHE_TO")) {
+foreach ($varName in @("SCCACHE_GHA_ENABLED", "SCCACHE_GHA_RW_MODE")) {
     $val = [Environment]::GetEnvironmentVariable($varName)
     if ([string]::IsNullOrEmpty($val)) {
         Remove-Item "Env:$varName" -ErrorAction SilentlyContinue
@@ -97,11 +98,8 @@ if ($live) {
         "RUSTC_WRAPPER=$sccacheExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
         if ($env:SCCACHE_GHA_ENABLED -eq "true") {
             "SCCACHE_GHA_ENABLED=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            if (-not [string]::IsNullOrEmpty($env:SCCACHE_GHA_CACHE_FROM)) {
-                "SCCACHE_GHA_CACHE_FROM=$($env:SCCACHE_GHA_CACHE_FROM)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            }
-            if (-not [string]::IsNullOrEmpty($env:SCCACHE_GHA_CACHE_TO)) {
-                "SCCACHE_GHA_CACHE_TO=$($env:SCCACHE_GHA_CACHE_TO)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            if (-not [string]::IsNullOrEmpty($env:SCCACHE_GHA_RW_MODE)) {
+                "SCCACHE_GHA_RW_MODE=$($env:SCCACHE_GHA_RW_MODE)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             }
         }
     }

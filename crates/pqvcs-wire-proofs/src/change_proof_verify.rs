@@ -38,16 +38,7 @@ const MAX_PUBLIC_KEY_BYTES: usize = 65_536;
 const COMPOSITE_PREFIX: &[u8; 32] = b"CompositeAlgorithmSignatures2025";
 const COMPOSITE_LABEL: &[u8] = b"COMPSIG-MLDSA87-ECDSA-P384-SHA512";
 
-/// A signature-verification refusal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignatureVerificationRefusal {
-    /// The verifier does not implement this algorithm.
-    UnsupportedAlgorithm,
-    /// The key or signature encoding is malformed.
-    Malformed,
-    /// The signature does not verify.
-    Invalid,
-}
+pub use pqvcs_wire::SignatureVerificationRefusal;
 
 fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), ()> {
     let len = u32::try_from(bytes.len()).map_err(|_| ())?;

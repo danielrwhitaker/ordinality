@@ -192,10 +192,19 @@ fn platform_hook_candidates(base_path: &Path) -> Vec<PathBuf> {
 
 #[cfg(windows)]
 fn platform_hook_candidates(base_path: &Path) -> Vec<PathBuf> {
+    windows_hook_candidates(base_path)
+}
+
+/// Returns candidate hook file paths probed on Windows for `base_path`,
+/// including `.cmd`, `.bat`, `.exe`, and `.ps1` when `base_path` has no
+/// extension.
+#[cfg(any(windows, debug_assertions))]
+#[doc(hidden)]
+pub fn windows_hook_candidates(base_path: &Path) -> Vec<PathBuf> {
     let mut candidates = vec![base_path.to_path_buf()];
     if base_path.extension().is_none() {
         let base_os = base_path.as_os_str();
-        for ext in [".cmd", ".bat", ".exe"] {
+        for ext in [".cmd", ".bat", ".exe", ".ps1"] {
             let mut candidate = base_os.to_os_string();
             candidate.push(ext);
             candidates.push(PathBuf::from(candidate));
@@ -371,6 +380,20 @@ fn build_hook_file_command(
     Ok(Command::new(hook_path))
 }
 
+/// Builds a [`Command`] to execute a `.ps1` hook via the shared PowerShell
+/// interpreter helper (`pwsh` with `powershell` fallback), mapping a missing
+/// interpreter to [`CliError::HookFailed`].
+#[cfg(any(windows, debug_assertions))]
+#[doc(hidden)]
+pub fn build_powershell_hook_command(
+    hook_path: &Path,
+    stage: &str,
+    label: &str,
+) -> Result<Command, CliError> {
+    pqvcs_cli_core::executable::powershell_command(hook_path)
+        .map_err(|err| hook_failed(stage, label, err.to_string()))
+}
+
 #[cfg(windows)]
 fn build_hook_file_command(
     hook_path: &Path,
@@ -388,6 +411,7 @@ fn build_hook_file_command(
             Ok(cmd)
         }
         Some("exe" | "com") => Ok(Command::new(hook_path)),
+        Some("ps1") => build_powershell_hook_command(hook_path, stage, label),
         _ => match super::shebang::read_shebang_line(hook_path, stage, label)? {
             Some(line) => {
                 let target = super::shebang::parse_shebang(&line, stage, label)?;

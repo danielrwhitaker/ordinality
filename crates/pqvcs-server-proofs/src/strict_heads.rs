@@ -27,7 +27,7 @@ use std::fmt;
 
 use crate::native_role_paths::{NativeHeadRole, VerifiedNativeHead, VerifiedNativeRolePaths};
 use crate::note_time::VerifiedNoteTime;
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::config::ProfileSet;
 use pqvcs_server_foundation::rec_codec::{HashAlg, RecordError, RecordErrorKind, TypedId};
 use pqvcs_server_foundation::wire::{Reader, WireError, WireErrorKind, ALG_STRICT};
@@ -82,23 +82,27 @@ impl StrictHeadErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A strict-head refusal. Byte offsets are item-relative for byte-backed
-    /// failures and zero for cross-record semantic bindings; errors never carry
-    /// signature or checkpoint payload bytes.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct StrictHeadError {
-        /// Refusal label.
-        pub kind: StrictHeadErrorKind,
-        /// Byte offset for byte-backed failures, zero for state errors.
-        pub offset: usize,
-        /// Stable field or predicate name.
-        pub field: &'static str,
-    }
-    format: "{} in {} at byte {}",
+/// A strict-head refusal. Byte offsets are item-relative for byte-backed
+/// failures and zero for cross-record semantic bindings; errors never carry
+/// signature or checkpoint payload bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrictHeadError {
+    /// Refusal label.
+    pub kind: StrictHeadErrorKind,
+    /// Byte offset for byte-backed failures, zero for state errors.
+    pub offset: usize,
+    /// Stable field or predicate name.
+    pub field: &'static str,
 }
 
+impl_positioned_error!(StrictHeadError, offset, "{} in {} at byte {}");
+
 impl StrictHeadError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     fn new(kind: StrictHeadErrorKind, field: &'static str) -> Self {
         Self {
             kind,
