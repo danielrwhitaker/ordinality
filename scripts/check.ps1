@@ -1852,7 +1852,7 @@ try {
                     New-Item -ItemType Directory -Force -Path $activeUnitsParent | Out-Null
                 }
                 Write-Host "==> build and record active Cargo units (build firewall)" -ForegroundColor Cyan
-                $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features)
+                $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall)
                 $fwBuildExit = $LASTEXITCODE
                 if ($fwBuildLines.Count -gt 0) {
                     [IO.File]::AppendAllLines($ActiveUnitsFile, [string[]]$fwBuildLines, [Text.UTF8Encoding]::new($false))
@@ -1877,7 +1877,7 @@ try {
                     exit 1
                 }
             } else {
-                Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall --no-default-features }
+                Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall }
                 $workerTargetDir = if ($env:CARGO_TARGET_DIR) {
                     if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path $workerWorkspaceRoot $env:CARGO_TARGET_DIR)) }
                 } else {
@@ -2103,7 +2103,7 @@ try {
                 New-Item -ItemType Directory -Force -Path $activeUnitsParent | Out-Null
             }
             Write-Host "==> build and record active Cargo units (build firewall)" -ForegroundColor Cyan
-            $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features)
+            $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall)
             $fwBuildExit = $LASTEXITCODE
             if ($fwBuildLines.Count -gt 0) {
                 [IO.File]::AppendAllLines($ActiveUnitsFile, [string[]]$fwBuildLines, [Text.UTF8Encoding]::new($false))
@@ -2128,7 +2128,7 @@ try {
                 exit 1
             }
         } else {
-            Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall --no-default-features }
+            Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall }
             $localTargetDir = if ($env:CARGO_TARGET_DIR) {
                 if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $env:CARGO_TARGET_DIR)) }
             } else {
@@ -2302,6 +2302,10 @@ try {
     }
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyNoDefault")) {
         Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
+        if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
+    }
+    if ($localClippyExit -eq 0 -and (Test-StepEnabled "BuildFirewall")) {
+        Record-CargoJsonUnits "cargo clippy (pqvcs-build-firewall provenance)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-build-firewall --all-targets --features provenance @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
 
@@ -2888,13 +2892,10 @@ try {
                     Remove-Item -LiteralPath $evidenceDir -Recurse -Force -ErrorAction SilentlyContinue
                 }
             }
-            if (Test-StepEnabled "DocTests") {
-                Step "cargo test --doc" { Invoke-DocTests }
-            }
+            if (Test-StepEnabled "DocTests") { Step "cargo test --doc" { Invoke-DocTests } }
+            Step-TestRun "cargo nextest run (pqvcs-build-firewall provenance)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)' }
         }
-        if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) {
-            Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS }
-        }
+        if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) { Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS } }
     } else {
         Write-Host "==> cargo-nextest not found; falling back to cargo test" -ForegroundColor Yellow
         Step-TestRun "cargo test" { cargo test @cargoWrapperArgs --locked --workspace @featureArgs }
@@ -2903,11 +2904,10 @@ try {
         } else {
             Step-TestRun "cargo test (no default features, backend_ tests)" { cargo test @cargoWrapperArgs --locked @interim --lib --test integration --test backend_integration backend_ }
             Step-TestRun "cargo test (checkout, bridge and export fault injection)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env }
+            Step-TestRun "cargo test (pqvcs-build-firewall provenance)" { cargo test @cargoWrapperArgs --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads }
         }
     }
-    if (-not $isCiMode -and (Test-StepEnabled "ConformanceBinary")) {
-        Invoke-BinaryConformanceSuites
-    }
+    if (-not $isCiMode -and (Test-StepEnabled "ConformanceBinary")) { Invoke-BinaryConformanceSuites }
 
     if ($CiBuild) {
         Write-Host "Windows CI build checks passed." -ForegroundColor Green
