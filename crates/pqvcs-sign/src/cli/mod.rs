@@ -10,6 +10,7 @@
 //! flags, `--`, or non-UTF-8 flag tokens are encountered.
 
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
@@ -20,7 +21,7 @@ use clap::{
 use crate::error::ToolError;
 use crate::git_signer::{self, GitSignerArgs};
 use crate::json;
-use crate::keys::{self, KeyArgs, KeyBaseArgs, KeyCommand};
+use crate::keys::{self, KeyArgs, KeyBaseArgs, KeyCommand, ProfileArg};
 use crate::oidc::AttestOidcArgs;
 use crate::output::{self, OutputMode};
 use crate::revocation::{KeyRevokeArgs, KeyRotateArgs};
@@ -134,6 +135,21 @@ impl Command {
     }
 }
 
+/// Maximum number of CLI tokens (after `argv[0]`) that a fast-path
+/// invocation can contain: `key`, one of `--json`/`-q`/`--quiet`,
+/// `--key-file <F>`, and `--profile <P>` (6 tokens total).
+const MAX_FAST_PATH_ARGS: usize = 6;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FastPath {
+    Version(OutputMode),
+    Key {
+        mode: OutputMode,
+        key_file: Option<PathBuf>,
+        profile: Option<ProfileArg>,
+    },
+}
+
 fn is_version_flag(arg: &OsStr) -> bool {
     arg == OsStr::new("--version") || arg == OsStr::new("-V")
 }
@@ -142,9 +158,15 @@ fn is_quiet_flag(arg: &OsStr) -> bool {
     arg == OsStr::new("-q") || arg == OsStr::new("--quiet")
 }
 
-/// Fast path for bare `--version` / `-V` (optionally combined with `--json`,
-/// `-q`, or `--quiet`), bypassing `clap` completely.
-pub(crate) fn match_fast_path(args: &[OsString]) -> Option<OutputMode> {
+fn parse_profile_arg(val: &str) -> Option<ProfileArg> {
+    match val {
+        "default" => Some(ProfileArg::Default),
+        "strict" => Some(ProfileArg::Strict),
+        _ => None,
+    }
+}
+
+fn match_version_fast_path(args: &[OsString]) -> Option<OutputMode> {
     match args {
         [a] if is_version_flag(a.as_os_str()) => Some(OutputMode::Human),
         [a, b]
@@ -161,6 +183,113 @@ pub(crate) fn match_fast_path(args: &[OsString]) -> Option<OutputMode> {
         }
         _ => None,
     }
+}
+
+fn match_key_fast_path(args: &[OsString]) -> Option<FastPath> {
+    let mut iter = args.iter();
+    let mut seen_key = false;
+    let mut seen_json = false;
+    let mut seen_quiet = false;
+    let mut key_file: Option<PathBuf> = None;
+    let mut profile: Option<ProfileArg> = None;
+
+    while let Some(raw) = iter.next() {
+        let arg = raw.to_str()?;
+        if !seen_key {
+            match arg {
+                "key" => seen_key = true,
+                "--json" => {
+                    if seen_json || seen_quiet {
+                        return None;
+                    }
+                    seen_json = true;
+                }
+                "-q" | "--quiet" => {
+                    if seen_quiet || seen_json {
+                        return None;
+                    }
+                    seen_quiet = true;
+                }
+                _ => return None,
+            }
+            continue;
+        }
+
+        match arg {
+            "--json" => {
+                if seen_json || seen_quiet {
+                    return None;
+                }
+                seen_json = true;
+            }
+            "-q" | "--quiet" => {
+                if seen_quiet || seen_json {
+                    return None;
+                }
+                seen_quiet = true;
+            }
+            "--key-file" => {
+                if key_file.is_some() {
+                    return None;
+                }
+                let val = iter.next()?.to_str()?;
+                if val.is_empty() || val.starts_with('-') {
+                    return None;
+                }
+                key_file = Some(PathBuf::from(val));
+            }
+            "--profile" => {
+                if profile.is_some() {
+                    return None;
+                }
+                let val = iter.next()?.to_str()?;
+                profile = Some(parse_profile_arg(val)?);
+            }
+            _ => {
+                if let Some(val) = arg.strip_prefix("--key-file=") {
+                    if key_file.is_some() || val.is_empty() || val.starts_with('-') {
+                        return None;
+                    }
+                    key_file = Some(PathBuf::from(val));
+                } else {
+                    let val = arg.strip_prefix("--profile=")?;
+                    if profile.is_some() {
+                        return None;
+                    }
+                    profile = Some(parse_profile_arg(val)?);
+                }
+            }
+        }
+    }
+
+    if !seen_key {
+        return None;
+    }
+    let mode = if seen_json {
+        OutputMode::Json
+    } else if seen_quiet {
+        OutputMode::Quiet
+    } else {
+        OutputMode::Human
+    };
+    Some(FastPath::Key {
+        mode,
+        key_file,
+        profile,
+    })
+}
+
+/// Fast path for bare `--version` / `-V` and plain `key` invocations
+/// (optionally combined with `--json`, `-q`, `--quiet`, `--key-file`, or
+/// `--profile`), bypassing `clap` completely.
+pub(crate) fn match_fast_path(args: &[OsString]) -> Option<FastPath> {
+    if args.len() > MAX_FAST_PATH_ARGS {
+        return None;
+    }
+    if let Some(mode) = match_version_fast_path(args) {
+        return Some(FastPath::Version(mode));
+    }
+    match_key_fast_path(args)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -582,8 +711,19 @@ fn finish_exit(
 /// Entrypoint for the `pqvcs-sign` binary.
 pub(crate) fn run_binary() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
-    if let Some(mode) = match_fast_path(args.get(1..).unwrap_or_default()) {
-        return finish_exit(version::version_with_mode(mode), "version", mode, false);
+    match match_fast_path(args.get(1..).unwrap_or_default()) {
+        Some(FastPath::Version(mode)) => {
+            return finish_exit(version::version_with_mode(mode), "version", mode, false);
+        }
+        Some(FastPath::Key {
+            mode,
+            key_file,
+            profile,
+        }) => {
+            let args = KeyArgs::plain(key_file, profile);
+            return finish_exit(keys::key_with_mode(&args, mode), "key", mode, false);
+        }
+        None => {}
     }
 
     let parsed = match parse_cli_from(&args) {

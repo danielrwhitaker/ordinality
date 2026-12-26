@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
+use pqvcs_cli_core::repo::LockHolderInfo;
+
 use super::{short_hex, OrphanClass, OrphanItem, RecoveryGuidance};
 use crate::display::{escape, shell_quote};
 use crate::error::CliError;
@@ -25,16 +27,39 @@ pub(super) fn scan_stale_locks_and_roots(
     match lock_status {
         LockProbeStatus::Available => {}
         LockProbeStatus::WriterActive => {
+            let holder: LockHolderInfo = repo.read_lock_info();
+            let mut holder_parts = Vec::new();
+            if let Some(pid) = holder.pid {
+                holder_parts.push(format!("pid {pid}"));
+            }
+            if let Some(cmd) = holder.command.as_deref().filter(|c| !c.is_empty()) {
+                holder_parts.push(format!("command '{}'", escape(cmd.as_bytes())));
+            }
+            if let Some(ts) = holder.timestamp {
+                holder_parts.push(format!("since unix {ts}"));
+            }
+            let summary = if holder_parts.is_empty() {
+                "repository lock (.ord/lock) is currently held by another process".to_owned()
+            } else {
+                format!(
+                    "repository lock (.ord/lock) is currently held by another process ({})",
+                    holder_parts.join(", ")
+                )
+            };
+            let guidance = match holder.pid {
+                Some(pid) => format!(
+                    "wait for pid {pid} to finish, or retry with --lock-timeout (OS locks release automatically on exit; do not delete '.ord/lock')"
+                ),
+                None => "wait for the holding process to finish, or retry with --lock-timeout (OS locks release automatically on exit; do not delete '.ord/lock')"
+                    .to_owned(),
+            };
             items.push(OrphanItem {
                 class: OrphanClass::StaleLockOrRoot,
                 id: ".ord/lock".to_owned(),
-                summary: "repository lock (.ord/lock) is currently held by another process"
-                    .to_owned(),
+                summary,
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery: RecoveryGuidance::manual(
-                    "wait for the active ord process to finish, then retry",
-                ),
+                recovery: RecoveryGuidance::manual(guidance),
                 blocks_gc: true,
             });
         }
@@ -42,12 +67,11 @@ pub(super) fn scan_stale_locks_and_roots(
             items.push(OrphanItem {
                 class: OrphanClass::StaleLockOrRoot,
                 id: ".ord/lock".to_owned(),
-                summary: "repository lock file (.ord/lock) is missing".to_owned(),
+                summary: "repository lock file (.ord/lock) is missing (run 'ord status' or 'ord verify' to recreate it automatically)"
+                    .to_owned(),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery: RecoveryGuidance::manual(
-                    "confirm no ord process is initializing this repository, then recreate the empty '.ord/lock' file",
-                ),
+                recovery: RecoveryGuidance::command("ord status"),
                 blocks_gc: true,
             });
         }

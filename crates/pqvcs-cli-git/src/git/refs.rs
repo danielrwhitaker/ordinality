@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::git::{
@@ -1377,7 +1377,7 @@ pub(crate) fn transaction_reporting_atomic_with_barrier(
     if updates.is_empty() && head.is_none() {
         return Ok(true);
     }
-    let snapshot = (!defer_barrier).then(|| BarrierSnapshot::capture(cfg, git.git_dir(), updates));
+    let snapshot = (!defer_barrier).then(|| BarrierSnapshot::capture(cfg, git, updates));
     let reason = format!("ord: {message}");
 
     if let files_txn::FilesTxnOutcome::Applied =

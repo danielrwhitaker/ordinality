@@ -1,5 +1,9 @@
 #![cfg(unix)]
 
+use super::dir_cache::{
+    checkout_probe, configured_dir_fd_cache_cap, dir_fd_cache_cap_for_nofile, DirFdCache,
+    DirLookup, DEFAULT_DIR_FD_CACHE_CAP, MAX_DIR_FD_CACHE_CAP, MIN_DIR_FD_CACHE_CAP,
+};
 use super::*;
 use crate::wc::portable::Normalization;
 use crate::wc::test_support::{current_tree, root, setup};

@@ -6,7 +6,7 @@ use crate::unit::test_dir::TestDir;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::object::{Blob, Chunk};
-use pqvcs_kernel::store::{try_map_parallel, PreparedObject};
+use pqvcs_kernel::store::{try_map_parallel, BatchWorkerPool, PreparedObject};
 
 fn random_id(alg: HashAlgorithm) -> ObjectId {
     let mut d = vec![0u8; alg.len()];
@@ -348,4 +348,105 @@ fn prepared_object_prepare_validates_and_hashes_once() {
     let prepared = PreparedObject::prepare(HashAlgorithm::Sha384, bytes.clone()).unwrap();
     assert_eq!(prepared.id(), &expected_id);
     assert_eq!(prepared.as_bytes(), bytes.as_slice());
+}
+
+#[test]
+fn batch_worker_pool_preserves_order_and_reuses_workers() {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    use std::thread::ThreadId;
+
+    let pool = BatchWorkerPool::new(4);
+    assert_eq!(pool.active_workers(), 0, "pool must initialize lazily");
+
+    let seen_threads = Arc::new(Mutex::new(HashSet::<ThreadId>::new()));
+    let mut expected_active = 0;
+
+    for round in 0..4usize {
+        let items: Vec<usize> = (0..64).map(|i| round * 100 + i).collect();
+        let threads = Arc::clone(&seen_threads);
+        let out = pool
+            .try_map_owned(items.clone(), move |&v| {
+                threads.lock().unwrap().insert(std::thread::current().id());
+                Ok(v * 3 + 1)
+            })
+            .unwrap();
+        let expected: Vec<usize> = items.iter().map(|&v| v * 3 + 1).collect();
+        assert_eq!(out, expected);
+
+        if round == 0 {
+            expected_active = pool.active_workers();
+            assert!(expected_active < pool.max_workers());
+        } else {
+            assert_eq!(
+                pool.active_workers(),
+                expected_active,
+                "pool must reuse workers without spawning extra threads on subsequent batches"
+            );
+        }
+    }
+
+    assert!(
+        seen_threads.lock().unwrap().len() <= pool.max_workers(),
+        "total distinct thread IDs must not exceed bounded max_workers"
+    );
+
+    pool.shutdown();
+    assert_eq!(pool.active_workers(), 0);
+}
+
+#[test]
+fn batch_worker_pool_reports_lowest_index_error_deterministically() {
+    let pool = BatchWorkerPool::new(4);
+    for _ in 0..8 {
+        let items: Vec<usize> = (0..64).collect();
+        let err = pool
+            .try_map_owned(items, |&i| {
+                if i == 11 || i == 23 || i == 47 {
+                    let id = ObjectId::of_encoded(HashAlgorithm::Sha384, &i.to_be_bytes());
+                    return Err(KernelError::NotFound(id));
+                }
+                Ok(i * 2)
+            })
+            .unwrap_err();
+        let expected = ObjectId::of_encoded(HashAlgorithm::Sha384, &11usize.to_be_bytes());
+        assert!(matches!(err, KernelError::NotFound(ref id) if *id == expected));
+    }
+}
+
+#[test]
+fn batch_worker_pool_handles_worker_panic_without_hanging() {
+    let pool = BatchWorkerPool::new(4);
+
+    let items: Vec<usize> = (0..32).collect();
+    let err = pool
+        .try_map_owned(items.clone(), |&i| {
+            if i == 13 {
+                panic!("synthetic try_map worker panic");
+            }
+            Ok(i)
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err, KernelError::Io(ref e) if e.to_string().contains("panicked")),
+        "expected panic Io error, got {err:?}"
+    );
+
+    let map_err = pool
+        .map_owned(items, |&i| {
+            if i == 7 {
+                panic!("synthetic map worker panic");
+            }
+            i + 1
+        })
+        .unwrap_err();
+    assert!(
+        matches!(map_err, KernelError::Io(ref e) if e.to_string().contains("panicked")),
+        "expected panic Io error, got {map_err:?}"
+    );
+
+    // Pool remains usable and shuts down cleanly on Drop after worker panics.
+    let ok = pool.map_owned((0..16usize).collect(), |&i| i * 2).unwrap();
+    assert_eq!(ok, (0..16usize).map(|i| i * 2).collect::<Vec<_>>());
+    drop(pool);
 }
