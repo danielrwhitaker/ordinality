@@ -867,12 +867,62 @@ generate_deps_cargo_metadata() {
     cargo metadata --locked --format-version 1 --all-features > "$_out_path"
 }
 
+step_rc() {
+    _name="$1"
+    shift
+    printf '==> [pre-commit] %s\n' "$_name"
+    _rc=0
+    "$@" || _rc=$?
+    if [ "$_rc" -ne 0 ]; then
+        printf 'FAILED [pre-commit]: %s\n' "$_name" >&2
+        return "$_rc"
+    fi
+    return 0
+}
+
+pid_firewall=""
+pid_deny=""
 if [ "$deps" = "true" ]; then
-    deps_metadata_json="$("$python_bin" -c 'import tempfile; f = tempfile.NamedTemporaryFile(prefix="ord-pre-commit-metadata-", suffix=".json", delete=False); f.close(); print(f.name)' | tr -d '\r')"
-    step "cargo metadata (shared dependency graph)" generate_deps_cargo_metadata "$deps_metadata_json"
-    step "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- --metadata-path "$deps_metadata_json" .
+    if ! command -v cargo-deny >/dev/null 2>&1; then
+        printf 'FAILED [pre-commit]: cargo-deny is required for dependency policy checks but was not found on PATH.\n' >&2
+        printf 'Install the pinned version with:\n' >&2
+        printf '  cargo install --locked cargo-deny --version 0.22.3\n' >&2
+        exit 1
+    fi
+
+    ensure_pre_commit_tmp
+    deps_metadata_json="$pre_commit_tmp/ord-pre-commit-metadata-$$.json"
+    run_bg_step "$pre_commit_tmp/deps_metadata" generate_deps_cargo_metadata "$deps_metadata_json" &
+    pid_deps_metadata=$!
+    pre_commit_bg_pids="$pid_deps_metadata"
+
+    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+
+    rc_deps_metadata=0
+    wait "$pid_deps_metadata" || rc_deps_metadata=$?
+    pre_commit_bg_pids=""
+    flush_bg_step "cargo metadata (shared dependency graph)" "$pre_commit_tmp/deps_metadata" "$rc_deps_metadata" || exit $?
+
+    deps_target_dir="${CARGO_TARGET_DIR:-target}"
+    case "$deps_target_dir" in
+        /*|[A-Za-z]:/*|[A-Za-z]:\\*) ;;
+        *) deps_target_dir="$repo_root/$deps_target_dir" ;;
+    esac
+    deps_target_dir="${deps_target_dir%/}"
+    if is_windows_host; then
+        deps_firewall_bin="$deps_target_dir/debug/pqvcs-build-firewall.exe"
+    else
+        deps_firewall_bin="$deps_target_dir/debug/pqvcs-build-firewall"
+    fi
+
+    run_bg_step "$pre_commit_tmp/firewall" "$deps_firewall_bin" --metadata-path "$deps_metadata_json" . &
+    pid_firewall=$!
+    run_bg_step "$pre_commit_tmp/deny" cargo deny --metadata-path "$deps_metadata_json" --locked --all-features check &
+    pid_deny=$!
+    pre_commit_bg_pids="$pid_firewall $pid_deny"
 fi
 
+clippy_rc=0
 if [ "$rust" = "true" ]; then
     clippy_crates="$(printf '%s\n' "$staged_files" | while IFS= read -r path; do
         case "$path" in
@@ -890,19 +940,38 @@ if [ "$rust" = "true" ]; then
         for crate in $clippy_crates; do
             set -- "$@" -p "$crate"
         done
-        step "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings
+        if [ "$deps" = "true" ]; then
+            step_rc "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings || clippy_rc=$?
+        else
+            step "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings
+        fi
     else
-        step "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+        if [ "$deps" = "true" ]; then
+            step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings || clippy_rc=$?
+        else
+            step "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+        fi
     fi
 fi
 
 if [ "$deps" = "true" ]; then
-    if ! command -v cargo-deny >/dev/null 2>&1; then
-        printf 'FAILED [pre-commit]: cargo-deny is required for dependency policy checks but was not found on PATH.\n' >&2
-        printf 'Install the pinned version with:\n' >&2
-        printf '  cargo install --locked cargo-deny --version 0.22.3\n' >&2
-        exit 1
-    fi
+    rc_firewall=0
+    wait "$pid_firewall" || rc_firewall=$?
+    rc_deny=0
+    wait "$pid_deny" || rc_deny=$?
+    pre_commit_bg_pids=""
 
-    step "cargo deny check" cargo deny --metadata-path "$deps_metadata_json" --locked --all-features check
+    deps_rc=0
+    flush_bg_step "locked dependency qualification and build firewall" "$pre_commit_tmp/firewall" "$rc_firewall" || deps_rc=$?
+    deny_flush_rc=0
+    flush_bg_step "cargo deny check" "$pre_commit_tmp/deny" "$rc_deny" || deny_flush_rc=$?
+    if [ "$deps_rc" -eq 0 ] && [ "$deny_flush_rc" -ne 0 ]; then
+        deps_rc="$deny_flush_rc"
+    fi
+    if [ "$clippy_rc" -ne 0 ]; then
+        exit "$clippy_rc"
+    fi
+    if [ "$deps_rc" -ne 0 ]; then
+        exit "$deps_rc"
+    fi
 fi
