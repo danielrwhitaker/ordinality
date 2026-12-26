@@ -6,51 +6,91 @@ and `scripts/check.ps1` run identically without `rg` or third-party dependencies
 
 from __future__ import annotations
 
-import fnmatch
 import json
-import re
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 try:
+    from scripts.automation.agent_hook_hygiene_test import (
+        AgentHookHygieneMixin,
+        MAX_NON_CLAUDE_HOOK_TIMEOUT,
+        MAX_TOOL_HOOK_TIMEOUT,
+        MISSING_CLI_WARNING_MARKERS,
+        find_hook_hygiene_violations,
+    )
     from scripts.automation.agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
+        DATA_PAYLOAD_EXTENSIONS,
         FORBIDDEN_AGENT_GUIDE_PHRASES,
         FORBIDDEN_STREAM_GUIDE_PHRASES,
         HOOK_COMMAND_KEYS,
+        HYGIENE_SCAN_DIRS,
         MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
         MAX_CLAUDE_EDIT_HOOK_TIMEOUT,
         MAX_CLAUDE_SESSION_START_TIMEOUT,
+        MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
+        MAX_UNIGNORED_DOCS_BYTES,
+        MAX_UNIGNORED_DOCS_DIR_BYTES,
         REQUIRED_CLAUDE_LIFECYCLE_HOOKS,
         REQUIRED_COPILOT_LIFECYCLE_HOOKS,
+        SPANNERCG_IGNORE_FILE_RE,
         TOOL_HOOK_EVENTS,
         UNSCOPED_MATCHERS,
         WINDOWS_ONLY_SHELL_TOKENS,
         find_claude_hook_hygiene_violations,
         find_entire_guide_hygiene_violations,
+        find_large_unignored_data_files,
+        find_large_unignored_docs,
+        find_large_unignored_docs_dirs,
+        find_missing_spannercg_patterns,
         find_unscoped_tool_hooks,
         find_windows_only_hook_commands,
+        find_zero_download_orientation_violations,
+        is_ignored_by_patterns,
+        parse_esc_spannercg_ignore_file,
+        parse_ignore_patterns,
     )
 except ModuleNotFoundError:
+    from agent_hook_hygiene_test import (
+        AgentHookHygieneMixin,
+        MAX_NON_CLAUDE_HOOK_TIMEOUT,
+        MAX_TOOL_HOOK_TIMEOUT,
+        MISSING_CLI_WARNING_MARKERS,
+        find_hook_hygiene_violations,
+    )
     from agent_navigation_hygiene_support import (
         CLAUDE_EDIT_MATCHER_TOKENS,
+        DATA_PAYLOAD_EXTENSIONS,
         FORBIDDEN_AGENT_GUIDE_PHRASES,
         FORBIDDEN_STREAM_GUIDE_PHRASES,
         HOOK_COMMAND_KEYS,
+        HYGIENE_SCAN_DIRS,
         MAX_CLAUDE_COMMAND_HOOK_TIMEOUT,
         MAX_CLAUDE_EDIT_HOOK_TIMEOUT,
         MAX_CLAUDE_SESSION_START_TIMEOUT,
+        MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
+        MAX_UNIGNORED_DOCS_BYTES,
+        MAX_UNIGNORED_DOCS_DIR_BYTES,
         REQUIRED_CLAUDE_LIFECYCLE_HOOKS,
         REQUIRED_COPILOT_LIFECYCLE_HOOKS,
+        SPANNERCG_IGNORE_FILE_RE,
         TOOL_HOOK_EVENTS,
         UNSCOPED_MATCHERS,
         WINDOWS_ONLY_SHELL_TOKENS,
         find_claude_hook_hygiene_violations,
         find_entire_guide_hygiene_violations,
+        find_large_unignored_data_files,
+        find_large_unignored_docs,
+        find_large_unignored_docs_dirs,
+        find_missing_spannercg_patterns,
         find_unscoped_tool_hooks,
         find_windows_only_hook_commands,
+        find_zero_download_orientation_violations,
+        is_ignored_by_patterns,
+        parse_esc_spannercg_ignore_file,
+        parse_ignore_patterns,
     )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,9 +103,6 @@ IGNORE_PATH = ROOT / ".ignore"
 SPANNERCG_IGNORE_PATH = ROOT / ".spannercgignore"
 PULUMI_ESC_DEV_PATH = ROOT / "infra" / "pulumi" / "esc" / "ordinality-dev.yaml"
 DOCS_DIR = ROOT / "docs"
-HYGIENE_SCAN_DIRS: tuple[str, ...] = ("docs", "artifacts", "supply-chain")
-DATA_PAYLOAD_EXTENSIONS = frozenset({".json", ".toml"})
-SPANNERCG_IGNORE_FILE_RE = re.compile(r"^\s*SPANNERCG_IGNORE_FILE\s*:\s*(.*?)\s*$")
 AGENTS_MD_PATH = ROOT / "AGENTS.md"
 CLAUDE_MD_PATH = ROOT / "CLAUDE.md"
 ENTIRE_STREAM_GUIDE_PATH = ROOT / ".entire" / "stream-guide.md"
@@ -78,10 +115,6 @@ TRACKED_HOOK_FILES: tuple[tuple[str, Path], ...] = (
     (".factory/settings.json", FACTORY_SETTINGS_PATH),
     (".cursor/hooks.json", CURSOR_HOOKS_PATH),
 )
-
-MAX_UNIGNORED_DOCS_BYTES = 200 * 1024
-MAX_UNIGNORED_DOCS_DIR_BYTES = 640 * 1024
-MAX_UNIGNORED_DATA_PAYLOAD_BYTES = 16 * 1024
 
 ENTIRE_STREAM_GUIDE_FILES: tuple[tuple[str, Path], ...] = (
     ("AGENTS.md", AGENTS_MD_PATH),
@@ -117,178 +150,7 @@ REQUIRED_IGNORE_ENTRIES = (
 )
 
 
-def parse_ignore_patterns(text: str) -> list[str]:
-    """Parse non-empty, non-comment patterns from a .ignore file."""
-    patterns: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        patterns.append(line)
-    return patterns
-
-
-def _glob_to_regex(pattern: str) -> re.Pattern[str]:
-    """Translate a gitignore/ripgrep glob pattern to an anchored regex."""
-    parts: list[str] = ["^"]
-    idx = 0
-    length = len(pattern)
-    while idx < length:
-        if pattern.startswith("**/", idx):
-            parts.append("(?:.*/)?")
-            idx += 3
-        elif pattern.startswith("**", idx):
-            parts.append(".*")
-            idx += 2
-        elif pattern[idx] == "*":
-            parts.append("[^/]*")
-            idx += 1
-        elif pattern[idx] == "?":
-            parts.append("[^/]")
-            idx += 1
-        else:
-            parts.append(re.escape(pattern[idx]))
-            idx += 1
-    parts.append("$")
-    return re.compile("".join(parts))
-
-
-def _match_single_pattern(rel_path: str, pattern: str) -> bool:
-    normalized_path = rel_path.replace("\\", "/").lstrip("/")
-    pat = pattern.strip().lstrip("/")
-    if not pat:
-        return False
-
-    if pat.endswith("/**"):
-        prefix = pat[:-3].rstrip("/")
-        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
-
-    if pat.endswith("/"):
-        prefix = pat.rstrip("/")
-        return normalized_path == prefix or normalized_path.startswith(prefix + "/")
-
-    if "/" not in pat:
-        basename = normalized_path.rsplit("/", 1)[-1]
-        return fnmatch.fnmatchcase(normalized_path, pat) or fnmatch.fnmatchcase(basename, pat)
-
-    return _glob_to_regex(pat).match(normalized_path) is not None
-
-
-def is_ignored_by_patterns(rel_path: str, patterns: Sequence[str]) -> bool:
-    """Evaluate .ignore patterns in order (gitignore/ripgrep last-match-wins semantics)."""
-    ignored = False
-    for raw_pattern in patterns:
-        negated = raw_pattern.startswith("!")
-        pattern = raw_pattern[1:] if negated else raw_pattern
-        if _match_single_pattern(rel_path, pattern):
-            ignored = not negated
-    return ignored
-
-
-def find_missing_spannercg_patterns(
-    ignore_patterns: Sequence[str],
-    spannercg_patterns: Sequence[str],
-) -> list[str]:
-    """Return patterns from .ignore that are absent from the SpannerCG exclusion file."""
-    spannercg_set = set(spannercg_patterns)
-    return [pattern for pattern in ignore_patterns if pattern not in spannercg_set]
-
-
-def parse_esc_spannercg_ignore_file(esc_text: str) -> str | None:
-    """Extract SPANNERCG_IGNORE_FILE from Pulumi ESC YAML without external dependencies."""
-    for raw_line in esc_text.splitlines():
-        stripped = raw_line.lstrip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        match = SPANNERCG_IGNORE_FILE_RE.match(raw_line)
-        if match:
-            value = match.group(1).strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-                value = value[1:-1].strip()
-            else:
-                value = value.split("#", 1)[0].strip()
-            return value
-    return None
-
-
-def find_large_unignored_data_files(
-    repo_root: Path,
-    patterns: Sequence[str],
-    *,
-    scan_dirs: Sequence[str] = HYGIENE_SCAN_DIRS,
-    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
-    max_data_bytes: int = MAX_UNIGNORED_DATA_PAYLOAD_BYTES,
-) -> list[tuple[str, int]]:
-    """Return sorted (rel_path, size_bytes) for unignored files exceeding size thresholds.
-
-    Files under scan_dirs with .json or .toml extensions are checked against
-    max_data_bytes; all other files are checked against max_bytes.
-    """
-    offenders: list[tuple[str, int]] = []
-    for scan_dir in scan_dirs:
-        root_dir = repo_root / scan_dir
-        if not root_dir.is_dir():
-            continue
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file():
-                continue
-            rel_path = path.relative_to(repo_root).as_posix()
-            if is_ignored_by_patterns(rel_path, patterns):
-                continue
-            size = path.stat().st_size
-            limit = max_data_bytes if path.suffix.lower() in DATA_PAYLOAD_EXTENSIONS else max_bytes
-            if size > limit:
-                offenders.append((rel_path, size))
-    return sorted(offenders)
-
-
-def find_large_unignored_docs(
-    repo_root: Path,
-    patterns: Sequence[str],
-    max_bytes: int = MAX_UNIGNORED_DOCS_BYTES,
-) -> list[tuple[str, int]]:
-    """Return sorted (rel_path, size_bytes) pairs for docs/ files exceeding max_bytes."""
-    return find_large_unignored_data_files(
-        repo_root,
-        patterns,
-        scan_dirs=("docs",),
-        max_bytes=max_bytes,
-        max_data_bytes=max_bytes,
-    )
-
-
-def find_large_unignored_docs_dirs(
-    repo_root: Path,
-    patterns: Sequence[str],
-    max_dir_bytes: int = MAX_UNIGNORED_DOCS_DIR_BYTES,
-) -> list[tuple[str, int]]:
-    """Return sorted (dir_rel_path, total_bytes) for docs/ subtrees exceeding max_dir_bytes.
-
-    Aggregates all unignored files under each immediate docs/<subdir> subtree (and
-    files directly under docs/) so static asset trees cannot slip past the per-file
-    threshold by splitting across many files under MAX_UNIGNORED_DOCS_BYTES.
-    """
-    docs_dir = repo_root / "docs"
-    if not docs_dir.is_dir():
-        return []
-    dir_totals: dict[str, int] = {}
-    for path in sorted(docs_dir.rglob("*")):
-        if not path.is_file():
-            continue
-        rel_path = path.relative_to(repo_root).as_posix()
-        if is_ignored_by_patterns(rel_path, patterns):
-            continue
-        parts = rel_path.split("/")
-        bucket = "/".join(parts[:2]) if len(parts) > 2 else "docs"
-        dir_totals[bucket] = dir_totals.get(bucket, 0) + path.stat().st_size
-    return sorted(
-        (dir_path, total)
-        for dir_path, total in dir_totals.items()
-        if total > max_dir_bytes
-    )
-
-
-class AgentNavigationHygieneTest(unittest.TestCase):
+class AgentNavigationHygieneTest(AgentHookHygieneMixin, unittest.TestCase):
     def test_tracked_hook_configs_have_no_unscoped_tool_hooks(self) -> None:
         for rel_path, full_path in TRACKED_HOOK_FILES:
             with self.subTest(hook_config=rel_path):
@@ -927,6 +789,55 @@ class AgentNavigationHygieneTest(unittest.TestCase):
             ),
             [],
         )
+
+    def test_agents_md_retains_zero_download_orientation_rule(self) -> None:
+        violations = find_zero_download_orientation_violations(
+            AGENTS_MD_PATH.read_text(encoding="utf-8")
+        )
+        self.assertEqual(violations, [], "\n".join(violations))
+
+    def test_zero_download_orientation_detector_catches_regressions(self) -> None:
+        valid_agents = (
+            "## Hard rules\n\n"
+            "- **Zero-download orientation:** avoid bare `cargo` during read-only orientation "
+            "because `rust-toolchain.toml` pins a toolchain. Read `Cargo.toml` and "
+            "`docs/agent-context/architecture.md`, run "
+            "`python3 scripts/automation/stitch_snapshot.py workspace-map`, or run "
+            "`RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1`.\n\n"
+            "## Checks & hooks\n"
+        )
+        self.assertEqual(find_zero_download_orientation_violations(valid_agents), [])
+
+        regressions = (
+            ("missing Hard rules heading", "# Agents\nNo hard rules section.\n"),
+            (
+                "missing bare cargo warning",
+                valid_agents.replace("bare `cargo`", "slow commands"),
+            ),
+            (
+                "missing workspace-map fast path",
+                valid_agents.replace("scripts/automation/stitch_snapshot.py workspace-map", "ls crates"),
+            ),
+            (
+                "missing architecture.md reference",
+                valid_agents.replace("docs/agent-context/architecture.md", "README.md"),
+            ),
+            (
+                "missing RUSTUP_TOOLCHAIN=stable fallback",
+                valid_agents.replace(
+                    "RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1",
+                    "cargo metadata",
+                ),
+            ),
+            (
+                "rule moved outside Hard rules",
+                "## Hard rules\n\n- Local hygiene.\n\n## Notes\n\n" + valid_agents.split("\n\n", 1)[1],
+            ),
+        )
+        for label, synthetic_text in regressions:
+            with self.subTest(regression=label):
+                violations = find_zero_download_orientation_violations(synthetic_text)
+                self.assertTrue(violations, f"expected violation for {label}")
 
 
 if __name__ == "__main__":

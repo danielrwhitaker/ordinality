@@ -35,6 +35,60 @@ def _write_stub_binary(
     _write_python_stub_binary(bin_dir, name, python_body)
 
 
+_POSIX_SH_JSON_ESCAPE = textwrap.dedent(
+    """\
+    json_escape() {
+      _s="$1"
+      _out=""
+      while :; do
+        case "$_s" in
+          *\\\\*)
+            _out="${_out}${_s%%\\\\*}\\\\\\\\"
+            _s="${_s#*\\\\}"
+            ;;
+          *)
+            _out="${_out}${_s}"
+            break
+            ;;
+        esac
+      done
+      _s="$_out"
+      _out=""
+      while :; do
+        case "$_s" in
+          *\\"*)
+            _out="${_out}${_s%%\\"*}\\\\\\""
+            _s="${_s#*\\"}"
+            ;;
+          *)
+            _out="${_out}${_s}"
+            break
+            ;;
+        esac
+      done
+      _escaped="$_out"
+    }
+
+    has_arg() {
+      _needle="$1"
+      shift
+      for _a in "$@"; do
+        [ "$_a" = "$_needle" ] && return 0
+      done
+      return 1
+    }
+
+    args_json=""
+    sep=""
+    for arg in "$@"; do
+      json_escape "$arg"
+      args_json="${args_json}${sep}\\"${_escaped}\\""
+      sep=", "
+    done
+    """
+)
+
+
 class CheckStaticWorkersContractTest(CheckStaticWorkersContractMixin, unittest.TestCase):
     pass
 
@@ -163,48 +217,8 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             """
         )
 
-        python_sh_stub = textwrap.dedent(
+        python_sh_stub = _POSIX_SH_JSON_ESCAPE + textwrap.dedent(
             """\
-            json_escape() {
-              _s="$1"
-              _out=""
-              while :; do
-                case "$_s" in
-                  *\\\\*)
-                    _out="${_out}${_s%%\\\\*}\\\\\\\\"
-                    _s="${_s#*\\\\}"
-                    ;;
-                  *)
-                    _out="${_out}${_s}"
-                    break
-                    ;;
-                esac
-              done
-              _s="$_out"
-              _out=""
-              while :; do
-                case "$_s" in
-                  *\\"*)
-                    _out="${_out}${_s%%\\"*}\\\\\\""
-                    _s="${_s#*\\"}"
-                    ;;
-                  *)
-                    _out="${_out}${_s}"
-                    break
-                    ;;
-                esac
-              done
-              _escaped="$_out"
-            }
-
-            args_json=""
-            sep=""
-            for arg in "$@"; do
-              json_escape "$arg"
-              args_json="${args_json}${sep}\\"${_escaped}\\""
-              sep=", "
-            done
-
             json_escape "${PYTHONDONTWRITEBYTECODE:-}"
             dwb="$_escaped"
             json_escape "${ORD_CARGO_METADATA_PATH:-}"
@@ -470,7 +484,49 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             raise SystemExit(0)
             """
         )
-        _write_stub_binary(bin_dir, "cargo", cargo_stub)
+        cargo_sh_stub = _POSIX_SH_JSON_ESCAPE + textwrap.dedent(
+            """\
+            printf '%s\\n' "[${args_json}]" >> "$STUB_CARGO_LOG"
+
+            debug_dir="${CARGO_TARGET_DIR}/debug"
+            mkdir -p "$debug_dir"
+
+            if [ "${1:-}" = "build" ]; then
+              if has_arg "pqvcs-build-firewall" "$@"; then
+                cat <<'EOF' > "$debug_dir/pqvcs-build-firewall"
+            #!/bin/sh
+            printf "%s\\n" "$*" >> "$STUB_FW_LOG"
+            echo "firewall ok"
+            EOF
+                chmod 755 "$debug_dir/pqvcs-build-firewall"
+                exit 0
+              fi
+              if has_arg "pqvcs-cli" "$@"; then
+                printf '#!/bin/sh\\nexit 0\\n' > "$debug_dir/ord"
+                chmod 755 "$debug_dir/ord"
+                exit 0
+              fi
+              if has_arg "pqvcs-sign" "$@"; then
+                printf '#!/bin/sh\\nexit 0\\n' > "$debug_dir/pqvcs-sign"
+                chmod 755 "$debug_dir/pqvcs-sign"
+                exit 0
+              fi
+            fi
+
+            if [ "${1:-}" = "metadata" ]; then
+              printf '%s\\n' '{"packages": [{"name": "pqvcs-kernel", "targets": [{"doctest": true}]}]}'
+              exit 0
+            fi
+
+            if [ "${1:-}" = "test" ] || [ "${1:-}" = "nextest" ]; then
+              printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\\n'
+              exit 0
+            fi
+
+            exit 0
+            """
+        )
+        _write_stub_binary(bin_dir, "cargo", cargo_stub, posix_sh_body=cargo_sh_stub)
 
         python_stub = textwrap.dedent(
             """\
@@ -498,7 +554,36 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             raise SystemExit(0)
             """
         )
-        _write_stub_binary(bin_dir, "python3", python_stub)
+        python_sh_stub = (
+            textwrap.dedent(
+                """\
+                if [ "$#" -ge 2 ] && [ "${1:-}" = "-c" ]; then
+                  printf 'pqvcs-kernel\\n'
+                  exit 0
+                fi
+                """
+            )
+            + _POSIX_SH_JSON_ESCAPE
+            + textwrap.dedent(
+                """\
+                printf '%s\\n' "{\\"args\\": [${args_json}]}" >> "$STUB_PYTHON_LOG"
+
+                IFS=' '
+                joined="$*"
+                if [ -n "${STUB_FAIL_ARG_SUBSTR:-}" ]; then
+                  case "$joined" in
+                    *"$STUB_FAIL_ARG_SUBSTR"*)
+                      printf 'simulated local failure for: %s\\n' "$joined" >&2
+                      exit 19
+                      ;;
+                  esac
+                fi
+                printf 'stub python ok: %s\\n' "$joined"
+                exit 0
+                """
+            )
+        )
+        _write_stub_binary(bin_dir, "python3", python_stub, posix_sh_body=python_sh_stub)
 
         def run_local(extra_args: list[str], fail_substr: str = "") -> tuple[subprocess.CompletedProcess[str], list[list[str]], list[list[str]], list[list[str]]]:
             for p in (cargo_log, fw_log, py_log):
@@ -618,12 +703,56 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             raise SystemExit(0)
             """
         )
-        _write_stub_binary(bin_dir, "cargo", cargo_stub)
-        _write_stub_binary(bin_dir, "cargo-nextest", "raise SystemExit(0)\n")
+        cargo_sh_stub = _POSIX_SH_JSON_ESCAPE + textwrap.dedent(
+            """\
+            printf '%s\\n' "[${args_json}]" >> "$STUB_CARGO_LOG"
+
+            if [ "${STUB_FAIL_CLIPPY:-}" = "1" ] && [ "${1:-}" = "clippy" ]; then
+              printf 'error[E0001]: simulated clippy diagnostic\\n' >&2
+              exit 101
+            fi
+
+            if [ "${1:-}" = "nextest" ] && [ "${2:-}" = "archive" ]; then
+              _prev=""
+              for _a in "$@"; do
+                if [ "$_prev" = "--archive-file" ]; then
+                  mkdir -p "$(dirname "$_a")"
+                  printf 'archive' > "$_a"
+                  exit 0
+                fi
+                _prev="$_a"
+              done
+            fi
+
+            if [ "${1:-}" = "metadata" ]; then
+              printf '%s\\n' '{"packages": [{"name": "pqvcs-kernel", "targets": [{"doctest": true}]}]}'
+              exit 0
+            fi
+
+            if has_arg "--message-format=json-render-diagnostics" "$@"; then
+              json_escape "${1:-}"
+              tag="$_escaped"
+              printf '{"reason": "compiler-artifact", "fresh": true, "filenames": ["target/debug/build/%s/0123456789abcdef/out/lib%s-0123456789abcdef.rlib"]}\\n' "$tag" "$tag"
+              printf 'rendered diagnostic line\\n' >&2
+              if [ "${1:-}" = "test" ] && has_arg "--doc" "$@"; then
+                printf 'test result: ok. 2 passed; 0 failed\\n'
+              fi
+              exit 0
+            fi
+
+            if [ "${1:-}" = "test" ] && has_arg "-p" "$@" && has_arg "pqvcs-e5-test-adapter" "$@"; then
+              printf 'test result: ok. 3 passed; 0 failed\\n'
+            fi
+            exit 0
+            """
+        )
+        _write_stub_binary(bin_dir, "cargo", cargo_stub, posix_sh_body=cargo_sh_stub)
+        _write_stub_binary(bin_dir, "cargo-nextest", "raise SystemExit(0)\n", posix_sh_body="exit 0\n")
         _write_stub_binary(
             bin_dir,
             "python3",
             "import sys\nif len(sys.argv) >= 2 and sys.argv[1] == '-c':\n    print('pqvcs-kernel')\nraise SystemExit(0)\n",
+            posix_sh_body='if [ "${1:-}" = "-c" ]; then\n  printf \'pqvcs-kernel\\n\'\nfi\nexit 0\n',
         )
 
         def run_sh(sh_args: list[str], extra_env: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
@@ -755,8 +884,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
         proc = subprocess.run(
             ["bash", str(check_sh_copy), "--ci-lane", "E5", "--archive-file", str(archive_file)],
-            cwd=repo,
-            env=env,
+            cwd=repo, env=env,
             capture_output=True,
             text=True,
         )
@@ -765,12 +893,9 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertNotIn("==> cargo test --doc", proc.stdout)
 
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
-        self.assertIn("--profile", adapter_args)
-        self.assertIn("ci", adapter_args)
-        self.assertIn("--e5-only", adapter_args)
-        self.assertIn("--archive-file", adapter_args)
+        for flag in ("--profile", "ci", "--e5-only", "--archive-file", "--extract-to"):
+            self.assertIn(flag, adapter_args)
         self.assertEqual(adapter_args[adapter_args.index("--archive-file") + 1], str(archive_file))
-        self.assertIn("--extract-to", adapter_args)
         extract_dir = adapter_args[adapter_args.index("--extract-to") + 1]
 
         m8_record = m8_log.read_text(encoding="utf-8").strip()
