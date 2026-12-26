@@ -883,13 +883,22 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
             test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
             assert step_match is not None
             step_body = step_match.group(1)
-            test_case.assertIn("if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''", step_body)
+            test_case.assertIn(
+                "if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''",
+                step_body,
+            )
             if job_name in windows_jobs:
                 test_case.assertIn("shell: cmd", step_body)
                 test_case.assertNotIn("shell: pwsh", step_body)
-                test_case.assertIn("run: python scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
+                test_case.assertIn(
+                    "run: python scripts/prune-target-cache.py --restore-mtimes --target target",
+                    step_body,
+                )
             else:
-                test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
+                test_case.assertIn(
+                    "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
+                    step_body,
+                )
 
     bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
     bencher_step = re.search(r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)", bencher_text, flags=re.MULTILINE)
@@ -924,11 +933,7 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCa
 def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(test_case: unittest.TestCase) -> None:
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
-    match = re.search(
-        r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-        workflow_text,
-        flags=re.MULTILINE | re.DOTALL,
-    )
+    match = re.search(r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
     test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
     assert match is not None
     body = match.group(1)
