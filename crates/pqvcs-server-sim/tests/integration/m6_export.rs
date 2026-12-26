@@ -13,9 +13,6 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
 
-use crate::common::m6_signed_proof::{
-    load_repo_signer_keys, scope_from_proof, trust_anchors_from_signer_keys,
-};
 use crate::m6_cache::{
     current_linux_unshare_cache_key, load_or_probe_linux_unshare_candidate_in,
     load_or_produce_real_proof_in, m6_cache_dir, ord_binary_sha384_hex, staged_trust_anchors_arg,
@@ -33,6 +30,9 @@ use pqvcs_server_proofs::change_proof::{
     ProofTrustAnchors, RecordKind,
 };
 use pqvcs_server_sim::SimArchiveStore;
+use pqvcs_server_sim_test_support::m6_signed_proof::{
+    load_repo_signer_keys, scope_from_proof, trust_anchors_from_signer_keys,
+};
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedScope, RetentionTerms, TransferChoices,
     TransferKind,
@@ -201,10 +201,10 @@ pub(crate) use crate::m6_cache::{
 };
 
 fn ord_in(work: &Path, keys: &Path, sign_keys: &Path, args: &[&str]) -> Output {
-    crate::common::hosted::ord_in(&ord_binary(), work, keys, sign_keys, args)
+    pqvcs_server_sim_test_support::hosted::ord_in(&ord_binary(), work, keys, sign_keys, args)
 }
 
-use crate::common::hosted::{python_executable, run_git, scope};
+use pqvcs_server_sim_test_support::hosted::{python_executable, run_git, scope};
 
 fn proof_path(output: &[u8]) -> String {
     serde_json::from_slice::<serde_json::Value>(output)
