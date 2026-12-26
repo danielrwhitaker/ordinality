@@ -156,7 +156,7 @@ fn statement(key: &Key, artifact: &TypedId) -> Vec<u8> {
     out
 }
 
-use crate::common::release_closure::package;
+use pqvcs_server_sim_test_support::release_closure::package;
 
 fn genesis_event() -> Vec<u8> {
     let admin = |a: u8| [d16([a; 16]), b32(&[a; 8])].concat();

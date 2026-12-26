@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
 
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_server_hosted::hosted_archive::{
     decode_export_package, preview_proof_set, ArchiveObjectInput, ArchiveObjectKind,
     HostedArchiveService, ProofSetInput,
@@ -28,6 +27,7 @@ use pqvcs_server_hosted::hosted_review::{
 use pqvcs_server_hosted::hosted_scope::{HostOutcome, HostedCaller};
 use pqvcs_server_proofs::change_proof::{sha384, RecordKind};
 use pqvcs_server_sim::SimArchiveStore;
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_wire::hosted_enrollment::{LocalEnrollmentPin, SyncHealth};
 use serde_json::{json, Value};
 
@@ -41,7 +41,7 @@ use super::m6_journey::{
     CLIENT_B1, SVC_ARCHIVE_INTAKE_MS, SVC_CANCEL_MS, SVC_REVIEW_MS,
 };
 use super::m6_witness::positive_receipt_for_journey;
-use crate::common::m6_signed_proof::load_repo_trust_anchors;
+use pqvcs_server_sim_test_support::m6_signed_proof::load_repo_trust_anchors;
 
 const ALLOWED_PATH: &str = "demo/allowed.txt";
 const OUT_OF_SCOPE_PATH: &str = "demo/out-of-scope.txt";
@@ -123,8 +123,8 @@ if __name__ == "__main__":
     raise SystemExit(main())
 "#;
 
-use crate::common::encoding::hex;
-use crate::common::hosted::{python_executable, run_git};
+use pqvcs_server_sim_test_support::encoding::hex;
+use pqvcs_server_sim_test_support::hosted::{python_executable, run_git};
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -139,7 +139,7 @@ fn workspace_root() -> PathBuf {
 }
 
 fn ord_in(work: &Path, keys: &Path, sign_keys: &Path, args: &[&str]) -> Output {
-    crate::common::hosted::ord_in(&ord_binary(), work, keys, sign_keys, args)
+    pqvcs_server_sim_test_support::hosted::ord_in(&ord_binary(), work, keys, sign_keys, args)
 }
 
 fn json_field<'a>(value: &'a Value, field: &str) -> &'a Value {

@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_STRICT_UNRELATED_KEY};
 use pqvcs_server_hosted::hosted_archive::{
     HostedArchiveError, HostedArchiveService, ProofSetInput,
 };
@@ -29,12 +28,13 @@ use pqvcs_server_proofs::offline_bundle::{
     read_change_proof_bundle, OfflineBundleBudget, SliceBundleBytes,
 };
 use pqvcs_server_sim::SimArchiveStore;
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_STRICT_UNRELATED_KEY};
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity, HostedScope,
     RetentionTerms, TransferChoices, TransferKind,
 };
 
-use crate::common::m6_signed_proof::{
+use pqvcs_server_sim_test_support::m6_signed_proof::{
     scope_from_proof, signed_agent_proof_for_scope, SignedM6Proof, POSITIVE_PROOF,
 };
 

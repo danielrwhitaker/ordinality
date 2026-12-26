@@ -482,7 +482,21 @@
     }
 
     .diff-lines.is-reverted {
-      opacity: 0.55;
+      background: var(--reverted-bg);
+    }
+
+    .diff-lines.is-reverted .diff-line {
+      background: var(--reverted-bg);
+      color: var(--reverted-fg);
+    }
+
+    .diff-lines.is-reverted .line-num,
+    .diff-lines.is-reverted .line-num.is-add,
+    .diff-lines.is-reverted .line-num.is-del {
+      color: var(--reverted-num);
+    }
+
+    .diff-lines.is-reverted .line-code {
       text-decoration: line-through;
     }
 

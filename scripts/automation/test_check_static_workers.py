@@ -88,21 +88,9 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
             ci_static_block,
         )
         self.assertTrue(launched, "expected background steps in --ci-static")
-        self.assertEqual(
-            len(launched),
-            len(set(launched)),
-            f"duplicate launched step prefixes in --ci-static: {launched}",
-        )
-        self.assertEqual(
-            len(flushed),
-            len(set(flushed)),
-            f"duplicate flushed step prefixes in --ci-static: {flushed}",
-        )
-        self.assertEqual(
-            set(launched),
-            set(flushed),
-            "every launched --ci-static step must be paired with a flush_bg_step",
-        )
+        self.assertEqual(len(launched), len(set(launched)), f"duplicate launched step prefixes in --ci-static: {launched}")
+        self.assertEqual(len(flushed), len(set(flushed)), f"duplicate flushed step prefixes in --ci-static: {flushed}")
+        self.assertEqual(set(launched), set(flushed), "every launched --ci-static step must be paired with a flush_bg_step")
 
     def test_check_sh_local_path_retains_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")
@@ -195,7 +183,6 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
 
     def test_check_ps1_record_cargo_json_units_and_local_overlap_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
-
         record_block = _extract_block(
             text,
             "    function Record-CargoJsonUnits(",
