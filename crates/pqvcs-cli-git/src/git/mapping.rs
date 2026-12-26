@@ -154,6 +154,16 @@ pub fn load_read_only(repo: &Repo, idx: &OpIndex) -> Result<Mapping, CliError> {
     load_read_only_with_store(repo, repo.store(), idx)
 }
 
+/// Like [`load_read_only`], reusing a pre-read `.ord/git/config`
+/// [`ObjectFormat`] when the caller already loaded [`BridgeConfig`](colocate::BridgeConfig).
+pub(crate) fn load_read_only_with_format(
+    repo: &Repo,
+    idx: &OpIndex,
+    config_format: Option<ObjectFormat>,
+) -> Result<Mapping, CliError> {
+    load_read_only_with_store_and_format(repo, repo.store(), idx, config_format)
+}
+
 /// Store-generic variant of [`load_read_only`] that reads a valid on-disk
 /// `.ord/git/mapping-cache` in O(1) and reads any uncached tail or full replay
 /// objects from `store` without ever writing under `.ord/git/`.
@@ -165,14 +175,15 @@ pub fn load_read_only_with_store<S: ObjectStore>(
     load_inner(repo, store, idx, false, None)
 }
 
-/// Like [`load_read_only`], reusing a pre-read `.ord/git/config`
+/// Like [`load_read_only_with_store`], reusing a pre-read `.ord/git/config`
 /// [`ObjectFormat`] when the caller already loaded [`BridgeConfig`](colocate::BridgeConfig).
-pub(crate) fn load_read_only_with_format(
+pub fn load_read_only_with_store_and_format<S: ObjectStore>(
     repo: &Repo,
+    store: &S,
     idx: &OpIndex,
     config_format: Option<ObjectFormat>,
 ) -> Result<Mapping, CliError> {
-    load_inner(repo, repo.store(), idx, false, Some(config_format))
+    load_inner(repo, store, idx, false, Some(config_format))
 }
 
 /// Like [`load`], reusing a pre-read `.ord/git/config` [`ObjectFormat`] when

@@ -180,38 +180,32 @@ fn packed_lightweight_tag_verifies_from_sync_point_without_loading_full_mapping(
 }
 
 #[test]
-fn has_pending_import_reads_bridge_config_once_and_handles_missing_or_non_regular() {
+fn has_pending_import_handles_missing_corrupt_and_non_regular_bridge_config() {
     let mut f = fixture();
     let mut env = EnvGuard::new();
     isolate_git_env(&mut env, &root(&f));
     init_git(&f);
     let repo_root = root(&f);
-    fs::write(repo_root.join("a.txt"), "hello\n").unwrap();
-    git(&repo_root, &["add", "a.txt"]);
-    git(&repo_root, &["commit", "-qm", "initial"]);
+    fs::write(repo_root.join("file.txt"), "one\n").unwrap();
+    git(&repo_root, &["add", "file.txt"]);
+    git(&repo_root, &["commit", "-qm", "one"]);
 
     init(&mut f);
-
-    // 1. Missing .ord/git/config -> Ok(false) with 1 access.
+    // 1. Missing .ord/git/config -> not colocated, returns Ok(false) with 1 access.
     colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
     assert_eq!(colocate::config_access_count(), 1);
 
-    // 2. Non-regular .ord/git/config (directory) -> Ok(false) with 1 access.
-    let bridge_cfg = f.repo.dir().join("git").join("config");
-    fs::create_dir_all(&bridge_cfg).unwrap();
-    colocate::reset_config_access_count();
-    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
-    assert_eq!(colocate::config_access_count(), 1);
-    fs::remove_dir(&bridge_cfg).unwrap();
-
-    // 3. Colocated synced and drifted -> 1 access each, even on mapping-cache miss.
+    // 2. Valid colocated repo -> Ok(false) when synced (cached and cache miss), 1 access each.
     colocate::colocate(&f.repo).unwrap();
     import(&f.repo, &mut f.idx, &f.device).unwrap();
-
+    let _ = mapping::load(&f.repo, &f.idx).unwrap();
+    mapping::reset_cache_read_counts();
     colocate::reset_config_access_count();
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
     assert_eq!(colocate::config_access_count(), 1);
+    assert_eq!(mapping::header_cache_read_count(), 1);
+    assert_eq!(mapping::full_cache_read_count(), 0);
 
     let cache_path = f.repo.dir().join("git").join("mapping-cache");
     let _ = fs::remove_file(&cache_path);
@@ -219,9 +213,33 @@ fn has_pending_import_reads_bridge_config_once_and_handles_missing_or_non_regula
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
     assert_eq!(colocate::config_access_count(), 1);
 
-    fs::write(repo_root.join("a.txt"), "drifted\n").unwrap();
-    git(&repo_root, &["add", "a.txt"]);
-    git(&repo_root, &["commit", "-qm", "second"]);
+    // 3. Malformed .ord/git/config -> returns Err(CliError::GitData(_)) with 1 access.
+    let cfg_path = colocate::config_path(&f.repo);
+    let original_cfg = fs::read(&cfg_path).unwrap();
+    fs::write(&cfg_path, b"not valid bridge config\n").unwrap();
+    colocate::reset_config_access_count();
+    assert!(matches!(
+        has_pending_import(&f.repo, &f.idx),
+        Err(pqvcs_cli_core::CliError::GitData(_))
+    ));
+    assert_eq!(colocate::config_access_count(), 1);
+
+    // 4. Non-regular .ord/git/config (directory) -> returns Err(CliError::GitData(_)) with 1 access.
+    fs::remove_file(&cfg_path).unwrap();
+    fs::create_dir(&cfg_path).unwrap();
+    colocate::reset_config_access_count();
+    assert!(matches!(
+        has_pending_import(&f.repo, &f.idx),
+        Err(pqvcs_cli_core::CliError::GitData(_))
+    ));
+    assert_eq!(colocate::config_access_count(), 1);
+
+    // Restore valid config and verify drift detection still works with 1 access.
+    fs::remove_dir(&cfg_path).unwrap();
+    fs::write(&cfg_path, &original_cfg).unwrap();
+    fs::write(repo_root.join("file.txt"), "two\n").unwrap();
+    git(&repo_root, &["add", "file.txt"]);
+    git(&repo_root, &["commit", "-qm", "two"]);
     colocate::reset_config_access_count();
     assert!(has_pending_import(&f.repo, &f.idx).unwrap());
     assert_eq!(colocate::config_access_count(), 1);
