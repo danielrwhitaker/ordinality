@@ -2,10 +2,7 @@
 //! 10.6, 10.9; design.md, "CLI: snapshot").
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::OsStr;
 use std::fmt;
-use std::fs;
-use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 use pqvcs_kernel::chunk::ChunkerParams;
@@ -260,7 +257,12 @@ mod walk;
 use batch::PendingSmallFile;
 #[cfg(test)]
 use batch::SMALL_BATCH_MAX_FILES;
-use paths::*;
+use paths::{
+    ancestors, folded_path_key, has_key_under, keys_under, os_bytes, resolve_include_path,
+    shown_path,
+};
+#[cfg(test)]
+use paths::{iter_under, under};
 
 /// One Snapshot's working state.
 struct Scan<'a> {

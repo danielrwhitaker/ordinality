@@ -9,6 +9,7 @@ use crate::wc::test_support::{root, setup, snap_report as snap, write};
 use crate::wc::tree::build_tree;
 use crate::wc::tree::flatten;
 use pqvcs_cli_core::ops::test_support::Fixture;
+use std::fs;
 
 fn snap_with(f: &mut Fixture, include: &[&str]) -> SnapshotReport {
     let include: Vec<Vec<u8>> = include.iter().map(|p| p.as_bytes().to_vec()).collect();

@@ -1228,12 +1228,12 @@ struct Ctx<'a> {
     /// Bounded cache of verified parent directory FDs (Unix) or verified
     /// ancestor paths (non-Unix).
     #[cfg(unix)]
-    dir_cache: DirFdCache,
+    dir_cache: dir_cache::DirFdCache,
     #[cfg(not(unix))]
-    dir_cache: DirCache,
+    dir_cache: dir_cache::DirCache,
     /// Step 3 file fingerprints for regular files read during this checkout.
     #[cfg(any(unix, windows))]
-    prepass_files: HashMap<Vec<u8>, PrepassFile>,
+    prepass_files: HashMap<Vec<u8>, dir_cache::PrepassFile>,
     /// Wall-clock timestamp captured before Step 3 begins, used as the
     /// conservative racy-clean reference for single-read Step 4 rechecks.
     #[cfg(any(unix, windows))]
@@ -1264,9 +1264,10 @@ impl<'a> Ctx<'a> {
             None => random_hex()?,
         };
         #[cfg(unix)]
-        let dir_cache = DirFdCache::new(repo.root(), configured_dir_fd_cache_cap())?;
+        let dir_cache =
+            dir_cache::DirFdCache::new(repo.root(), dir_cache::configured_dir_fd_cache_cap())?;
         #[cfg(not(unix))]
-        let dir_cache = DirCache::new(folding);
+        let dir_cache = dir_cache::DirCache::new(folding);
         Ok(Self {
             repo,
             idx,
@@ -1304,7 +1305,7 @@ impl<'a> Ctx<'a> {
             #[cfg(any(unix, windows))]
             prepass_files: HashMap::new(),
             #[cfg(any(unix, windows))]
-            observed_ns: now_ns(),
+            observed_ns: dir_cache::now_ns(),
             remaining_blob_uses: HashMap::new(),
         })
     }
@@ -1573,7 +1574,7 @@ impl<'a> Ctx<'a> {
                 .ok()
                 .and_then(|t| os_bytes(t.as_os_str()))
         } else {
-            note_file_read();
+            dir_cache::note_file_read();
             fs::read(abs).ok()
         };
         match data {
@@ -2031,7 +2032,7 @@ impl<'a> Ctx<'a> {
                                     let fp = (FileType::from_raw_mode(st.st_mode as _)
                                         == FileType::RegularFile)
                                         .then(|| {
-                                            let f = FileFingerprint::from_stat(&st);
+                                            let f = dir_cache::FileFingerprint::from_stat(&st);
                                             WcFingerprint::Unix {
                                                 dev: f.dev,
                                                 ino: f.ino,
@@ -2041,7 +2042,7 @@ impl<'a> Ctx<'a> {
                                         });
                                     (
                                         u64::try_from(st.st_size).unwrap_or(0),
-                                        stat_mtime_ns(&st),
+                                        dir_cache::stat_mtime_ns(&st),
                                         fp,
                                     )
                                 }
@@ -2551,10 +2552,10 @@ impl<'a> Ctx<'a> {
             EntryKind::File | EntryKind::Executable => {
                 let exec = e.kind == EntryKind::Executable;
                 let staged = if let Some(bytes) = self.take_cached_blob(&e.target) {
-                    note_blob_handoff_hit();
+                    dir_cache::note_blob_handoff_hit();
                     self.stage_file_recreating_parents(path, &abs, &bytes, exec, use_syncfs)?
                 } else {
-                    note_blob_handoff_miss();
+                    dir_cache::note_blob_handoff_miss();
                     self.stage_object_file_recreating_parents(
                         path, &abs, &e.target, exec, use_syncfs,
                     )?
@@ -2577,10 +2578,10 @@ impl<'a> Ctx<'a> {
                 let cached = self.take_cached_blob(&e.target);
                 let owned_bytes;
                 let bytes: &[u8] = if let Some(ref b) = cached {
-                    note_blob_handoff_hit();
+                    dir_cache::note_blob_handoff_hit();
                     b
                 } else {
-                    note_blob_handoff_miss();
+                    dir_cache::note_blob_handoff_miss();
                     owned_bytes = read_file(self.store(), &e.target)?;
                     &owned_bytes
                 };
@@ -2690,7 +2691,7 @@ impl<'a> Ctx<'a> {
                 Ok(Some(dev)) => dev,
                 Ok(None) => {
                     use std::os::unix::fs::MetadataExt;
-                    note_staged_file_fstat();
+                    dir_cache::note_staged_file_fstat();
                     match file.metadata() {
                         Ok(m) => m.dev(),
                         Err(err) => {
@@ -3094,7 +3095,7 @@ fn run(
         .map(|(p, _)| p.to_vec())
         .collect();
     let parent = rescue_parent(repo, idx)?;
-    let (blob_budget, max_blob_bytes) = configured_blob_cache_budget();
+    let (blob_budget, max_blob_bytes) = dir_cache::configured_blob_cache_budget();
     let mut cache = TreeCache::with_blob_budget(store, blob_budget, max_blob_bytes);
     let to_root = cache.load(to)?;
     let from_root = cache.load(from)?;
@@ -3268,7 +3269,7 @@ fn run(
     }
     ctx.rescue_with_batch(rescue_batch, rescue)?;
     #[cfg(test)]
-    note_blob_cache_peak(ctx.cache.peak_blob_bytes());
+    dir_cache::note_blob_cache_peak(ctx.cache.peak_blob_bytes());
     for (p, e) in &writes {
         if actions.get(p) == Some(&Action::Proceed)
             && matches!(
@@ -3400,12 +3401,11 @@ mod parents;
 mod plan;
 mod prepass;
 mod sync;
-
-use self::dir_cache::*;
+#[cfg(unix)]
+use self::dir_cache::DirLookup;
 #[cfg(test)]
 use self::plan::name_problem_for_platform;
 use self::plan::{plan_and_diff_trees, Plan};
-
 #[cfg(test)]
 mod dir_cache_tests;
 #[cfg(test)]

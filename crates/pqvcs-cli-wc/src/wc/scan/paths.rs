@@ -1,4 +1,13 @@
-use super::*;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::ops::Bound;
+use std::path::Path;
+
+use super::{
+    is_hfs_repository_alias, join, list_dir, CliError, DomainTag, Encoder, NameFolding, ObjectId,
+    ObjectStore,
+};
 
 /// `path` as a warning names it: relative to the root when it is inside it,
 /// `/`-separated.
