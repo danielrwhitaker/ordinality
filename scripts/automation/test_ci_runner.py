@@ -166,7 +166,7 @@ exit 0
         for label, payload, cc_present, extra_env, expected_cc, expected_aws_lc_cc in cases:
             with self.subTest(case=label):
                 gh_env, gh_out, _ = self.run_probe(
-                    payload, include_jq=False, include_python3=True, cc_present=cc_present, extra_env=extra_env
+                    payload, include_jq=True, include_python3=True, cc_present=cc_present, extra_env=extra_env
                 )
                 self.assertEqual(gh_out.get("enabled"), "true")
                 self.assertEqual(gh_env.get("RUSTC_WRAPPER"), "sccache")
@@ -200,7 +200,7 @@ exit 0
                 with self.subTest(clear_cc=cc_val, sccache_present=sccache_present):
                     gh_env, gh_out, _ = self.run_probe(
                         payload,
-                        include_jq=False,
+                        include_jq=True,
                         include_python3=True,
                         sccache_present=sccache_present,
                         extra_env={"CC": cc_val, "AWS_LC_SYS_CC": cc_val},
@@ -214,7 +214,7 @@ exit 0
             with self.subTest(preserve_cc=cc_val):
                 gh_env, gh_out, _ = self.run_probe(
                     '{"effective_cache_mode":null}\n',
-                    include_jq=False,
+                    include_jq=True,
                     include_python3=True,
                     extra_env={"CC": cc_val, "AWS_LC_SYS_CC": cc_val},
                 )
@@ -443,9 +443,30 @@ exit 0
         env["PATH"] = f"{self.bin_dir}:{env['PATH']}"
         env["ORD_REPO"] = "owner/ordinality"
         env["ORD_CACHE_DIR"] = str(self.cache_dir)
-        env["ORD_REFRESH_CHECK_INTERVAL"] = "0.1"
+        env["ORD_REFRESH_CHECK_INTERVAL"] = "0.05"
         env["ORD_MAIN_POLL_INTERVAL"] = "0"
         return env
+
+    def _start_shared_lock_holder(self, hold_seconds: str) -> subprocess.Popen[bytes]:
+        import fcntl
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        lock_file = self.cache_dir / ".lock"
+        lock_file.touch()
+        holder = subprocess.Popen(["flock", "-s", str(lock_file), "sleep", hold_seconds])
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            with open(lock_file, "ab") as handle:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return holder
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            if holder.poll() is not None:
+                self.fail(f"flock holder exited before acquiring {lock_file} (rc={holder.returncode})")
+            time.sleep(0.005)
+        holder.terminate()
+        holder.wait()
+        self.fail(f"flock holder did not acquire {lock_file} within 5s")
 
     def test_check_container_uses_overlay_mounts_and_never_rw(self) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -471,14 +492,7 @@ exit 0
         (self.cache_dir / ".warmed-sha").write_text(
             "0000000000000000000000000000000000000000\n", encoding="utf-8"
         )
-        lock_file = self.cache_dir / ".lock"
-        lock_file.touch()
-
-        # Hold a shared lock on .lock for 0.6s to simulate an active check container.
-        holder = subprocess.Popen(
-            ["flock", "-s", str(lock_file), "sleep", "0.6"],
-        )
-        time.sleep(0.15)
+        holder = self._start_shared_lock_holder("0.15")
         try:
             res = subprocess.run(
                 ["bash", str(RUN_SH), "--warm-cache", "--wait-timeout", "5"],
@@ -499,14 +513,7 @@ exit 0
         self.assertIn("warm_done", log)
 
     def test_warm_cache_times_out_when_container_exceeds_wait_bound(self) -> None:
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        lock_file = self.cache_dir / ".lock"
-        lock_file.touch()
-
-        holder = subprocess.Popen(
-            ["flock", "-s", str(lock_file), "sleep", "3"],
-        )
-        time.sleep(0.15)
+        holder = self._start_shared_lock_holder("3")
         try:
             res = subprocess.run(
                 ["bash", str(RUN_SH), "--warm-cache", "--wait-timeout", "1"],
@@ -541,14 +548,7 @@ exit 0
         (self.cache_dir / ".warmed-sha").write_text(
             "0000000000000000000000000000000000000000\n", encoding="utf-8"
         )
-        lock_file = self.cache_dir / ".lock"
-        lock_file.touch()
-
-        # Simulate another runner holding shared .lock briefly while this runner enters maybe_refresh_cache.
-        holder = subprocess.Popen(
-            ["flock", "-s", str(lock_file), "sleep", "0.5"],
-        )
-        time.sleep(0.15)
+        holder = self._start_shared_lock_holder("0.15")
         try:
             res = subprocess.run(
                 ["bash", str(RUN_SH), "--once", "--wait-timeout", "5"],
@@ -589,7 +589,7 @@ exit 0
             while time.time() < deadline:
                 if self.podman_log.exists() and "run " in self.podman_log.read_text(encoding="utf-8"):
                     break
-                time.sleep(0.05)
+                time.sleep(0.01)
             self.container_sleep_file.write_text("0\n", encoding="utf-8")
             self.remote_sha_file.write_text(
                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n", encoding="utf-8"
@@ -612,9 +612,9 @@ exit 0
         (self.cache_dir / ".warmed-sha").write_text(
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", encoding="utf-8"
         )
-        # Busy container has Runner.Worker running and finishes in 0.8s.
+        # Busy container has Runner.Worker running and finishes in 0.25s.
         self.top_output_file.write_text("COMMAND\nRunner.Listener\nRunner.Worker\n", encoding="utf-8")
-        self.container_sleep_file.write_text("0.8\n", encoding="utf-8")
+        self.container_sleep_file.write_text("0.25\n", encoding="utf-8")
 
         runner = subprocess.Popen(
             ["bash", str(RUN_SH), "--once"],
@@ -629,7 +629,7 @@ exit 0
         while time.time() < deadline:
             if self.podman_log.exists() and "run " in self.podman_log.read_text(encoding="utf-8"):
                 break
-            time.sleep(0.05)
+            time.sleep(0.01)
 
         self.remote_sha_file.write_text(
             "cccccccccccccccccccccccccccccccccccccccc\n", encoding="utf-8"
