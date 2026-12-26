@@ -412,12 +412,14 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         linux_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")
         preinstalled_pos = linux_body.find("- name: Check preinstalled cargo-deny")
-        cache_pos = linux_body.find("- name: Cache cargo-deny")
+        cache_pos = linux_body.find("- name: Restore cargo-deny cache")
         install_pos = linux_body.find("- name: Install cargo-deny")
+        save_pos = linux_body.find("- name: Save cargo-deny cache")
         self.assertGreater(preinstalled_pos, -1)
         self.assertGreater(cache_pos, preinstalled_pos)
         self.assertGreater(install_pos, cache_pos)
-        cache_step = re.search(r"^      - name: Cache cargo-deny\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+        self.assertGreater(save_pos, install_pos)
+        cache_step = re.search(r"^      - name: Restore cargo-deny cache\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(cache_step)
         assert cache_step is not None
         cache_lines = {line.strip() for line in cache_step.group(1).splitlines()}
@@ -428,6 +430,12 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         assert install_step is not None
         install_lines = {line.strip() for line in install_step.group(1).splitlines()}
         self.assertIn("if: steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", install_lines)
+        save_step = re.search(r"^      - name: Save cargo-deny cache\n(.*?)(?=^      - |\Z)", linux_body, flags=re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(save_step)
+        assert save_step is not None
+        save_lines = {line.strip() for line in save_step.group(1).splitlines()}
+        self.assertIn("if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.preinstalled.outputs.deny != 'true' && steps.cargo_deny_cache.outputs.cache-hit != 'true'", save_lines)
+        self.assertIn("continue-on-error: true", save_lines)
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows_static")
         self.assertNotIn("cargo-deny", windows_body)
 

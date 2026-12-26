@@ -185,81 +185,18 @@ cat "{caches_file.as_posix()}"
     def test_prunes_older_entries_per_lane_and_preserves_other_caches(self) -> None:
         caches = [
             # Linux build: 3 entries on main (keep newest id=103, delete 101 and 102)
-            {
-                "id": 101,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-oldsrc1",
-                "created_at": "2026-12-16T10:00:00Z",
-                "last_accessed_at": "2026-12-16T10:00:00Z",
-                "size_in_bytes": 100_000_000,
-            },
-            {
-                "id": 102,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-2026-12-17",
-                "created_at": "2026-12-17T08:00:00Z",
-                "last_accessed_at": "2026-12-17T09:00:00Z",
-                "size_in_bytes": 120_000_000,
-            },
-            {
-                "id": 103,
-                "ref": "refs/heads/main",
-                "key": "rust-target-build-Linux-X64-tc1-lock2-2026-12-18",
-                "created_at": "2026-12-18T01:00:00Z",
-                "last_accessed_at": "2026-12-18T01:00:00Z",
-                "size_in_bytes": 110_000_000,
-            },
+            self._cache_entry(101, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-oldsrc1", "2026-12-16T10:00:00Z", "2026-12-16T10:00:00Z", 100_000_000),
+            self._cache_entry(102, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock1-2026-12-17", "2026-12-17T08:00:00Z", "2026-12-17T09:00:00Z", 120_000_000),
+            self._cache_entry(103, "refs/heads/main", "rust-target-build-Linux-X64-tc1-lock2-2026-12-18", "2026-12-18T01:00:00Z", "2026-12-18T01:00:00Z", 110_000_000),
             # Windows FaultTests: 2 entries on main (keep 202, delete 201)
-            {
-                "id": 201,
-                "ref": "refs/heads/main",
-                "key": "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-17",
-                "created_at": "2026-12-17T08:00:00Z",
-                "last_accessed_at": "2026-12-17T08:00:00Z",
-                "size_in_bytes": 150_000_000,
-            },
-            {
-                "id": 202,
-                "ref": "refs/heads/main",
-                "key": "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-18",
-                "created_at": "2026-12-18T00:05:00Z",
-                "last_accessed_at": "2026-12-18T00:05:00Z",
-                "size_in_bytes": 140_000_000,
-            },
+            self._cache_entry(201, "refs/heads/main", "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-17", "2026-12-17T08:00:00Z", "2026-12-17T08:00:00Z", 150_000_000),
+            self._cache_entry(202, "refs/heads/main", "rust-target-FaultTests-Windows-X64-tc1-lock1-2026-12-18", "2026-12-18T00:05:00Z", "2026-12-18T00:05:00Z", 140_000_000),
             # PR ref rust-target-* must NOT be deleted when pruning refs/heads/main
-            {
-                "id": 301,
-                "ref": "refs/pull/42/merge",
-                "key": "rust-target-build-Linux-X64-tc1-lock1-2026-12-17",
-                "created_at": "2026-12-17T01:00:00Z",
-                "last_accessed_at": "2026-12-17T01:00:00Z",
-                "size_in_bytes": 90_000_000,
-            },
+            self._cache_entry(301, "refs/pull/42/merge", "rust-target-build-Linux-X64-tc1-lock1-2026-12-17", "2026-12-17T01:00:00Z", "2026-12-17T01:00:00Z", 90_000_000),
             # Shared non-rust-target caches must NEVER be deleted
-            {
-                "id": 401,
-                "ref": "refs/heads/main",
-                "key": "v0-rust-cargo-registry-Linux-X64-tc1-abc",
-                "created_at": "2026-12-15T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 500_000_000,
-            },
-            {
-                "id": 402,
-                "ref": "refs/heads/main",
-                "key": "mold-Linux-X64-3.0.0",
-                "created_at": "2026-12-15T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 20_000_000,
-            },
-            {
-                "id": 403,
-                "ref": "refs/heads/main",
-                "key": "codeql-rust-target-Linux-X64-tc1",
-                "created_at": "2026-12-15T00:00:00Z",
-                "last_accessed_at": "2026-12-18T00:00:00Z",
-                "size_in_bytes": 300_000_000,
-            },
+            self._cache_entry(401, "refs/heads/main", "v0-rust-cargo-registry-Linux-X64-tc1-abc", "2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z", 500_000_000),
+            self._cache_entry(402, "refs/heads/main", "mold-Linux-X64-3.0.0", "2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z", 20_000_000),
+            self._cache_entry(403, "refs/heads/main", "codeql-rust-target-Linux-X64-tc1", "2026-12-15T00:00:00Z", "2026-12-18T00:00:00Z", 300_000_000),
         ]
 
         env, deleted_log = self.make_gh_stub(caches, pr_states={42: "open"})
@@ -975,6 +912,39 @@ cat "{caches_file.as_posix()}"
         self.assertIn("family=cargo-deny-advisory-db: keeping 2 (", live.stdout)
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
+
+    def test_classify_and_prune_sidecar_packed_registry_and_aws_lc_prefix_caches(self) -> None:
+        mod = _load_prune_gha_module()
+        for key, expected in (
+            ("sentry-sidecar-target-Linux-X64-tc1-lock1-src1", ("sentry-sidecar-target", "sentry-sidecar-target-Linux-X64")),
+            ("sentry-sidecar-cargo-registry-Windows-X64-tc1-lock1", ("sentry-sidecar-cargo-registry", "sentry-sidecar-cargo-registry-Windows-X64")),
+            ("cargo-registry-packed-Windows-X64-tc1-lock1", ("cargo-registry-packed", "cargo-registry-packed-Windows-X64")),
+            ("aws-lc-prefix-v1-Linux-X64-0.47.0-abc123", ("aws-lc-prefix", "aws-lc-prefix-Linux-X64")),
+            ("aws-lc-prefix-macOS-ARM64-0.47.0-def456", ("aws-lc-prefix", "aws-lc-prefix-macOS-ARM64")),
+        ):
+            self.assertEqual(mod.classify_cache_key(key), expected)
+        for unmanaged in ("playwright-chromium-Linux-X64-1.65.2", "sccache-Linux-X64-0.21.0", "aws-lc-prefix-v1-Linux-X64", "cargo-registry-packed-Windows-X64"):
+            self.assertIsNone(mod.classify_cache_key(unmanaged), unmanaged)
+        caches = [
+            self._cache_entry(9001, "refs/heads/main", "sentry-sidecar-target-Linux-X64-tc1-l1-s1", "2026-12-22T01:00:00Z", "2026-12-22T01:00:00Z", 50_000_000),
+            self._cache_entry(9002, "refs/heads/main", "sentry-sidecar-target-Linux-X64-tc1-l1-s2", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 50_000_000),
+            self._cache_entry(9011, "refs/heads/main", "sentry-sidecar-cargo-registry-Windows-X64-tc1-l1", "2026-12-22T01:00:00Z", "2026-12-22T01:00:00Z", 25_000_000),
+            self._cache_entry(9012, "refs/heads/main", "sentry-sidecar-cargo-registry-Windows-X64-tc1-l2", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 25_000_000),
+            self._cache_entry(9021, "refs/heads/main", "cargo-registry-packed-Windows-X64-tc1-l1", "2026-12-22T01:00:00Z", "2026-12-22T01:00:00Z", 70_000_000),
+            self._cache_entry(9022, "refs/heads/main", "cargo-registry-packed-Windows-X64-tc1-l2", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 70_000_000),
+            self._cache_entry(9031, "refs/heads/main", "aws-lc-prefix-v1-Linux-X64-0.46.0-aaa", "2026-12-22T01:00:00Z", "2026-12-22T01:00:00Z", 4_000_000),
+            self._cache_entry(9032, "refs/heads/main", "aws-lc-prefix-v2-Linux-X64-0.47.0-bbb", "2026-12-23T01:00:00Z", "2026-12-23T01:00:00Z", 4_000_000),
+            self._cache_entry(9041, "refs/heads/main", "aws-lc-prefix-v1-Windows-X64-0.47.0-stale", "2026-12-10T01:00:00Z", "2026-12-10T01:00:00Z", 4_000_000),
+            self._cache_entry(9101, "refs/heads/main", "playwright-chromium-Linux-X64-1.65.2", "2026-11-20T01:00:00Z", "2026-11-20T01:00:00Z", 150_000_000),
+        ]
+        env, deleted_log = self.make_gh_stub(caches)
+        dry = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--dry-run", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        for expected in ("family=sentry-sidecar-target:", "family=sentry-sidecar-cargo-registry:", "family=cargo-registry-packed:", "family=aws-lc-prefix:", "stale main cache in aws-lc-prefix-Windows-X64"):
+            self.assertIn(expected, dry.stdout)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        self.assertEqual({line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()}, {"9001", "9011", "9021", "9031", "9041"})
 
 
 if __name__ == "__main__":
