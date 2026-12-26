@@ -640,6 +640,7 @@ class DocHonestyRepositoryTests(unittest.TestCase):
         self.assertIn(Path("SECURITY.md"), files)
         self.assertIn(Path("docs/format-spec/03-keys-and-signatures.md"), files)
         self.assertIn(Path("docs/onramp/README.md"), files)
+        self.assertIn(Path("docs/guides/agent-workflows.md"), files)
         self.assertIn(Path("docs/guides/five-minute-demo.md"), files)
         self.assertIn(Path("docs/guides/integration-and-conflicts.md"), files)
         self.assertIn(Path("docs/guides/proofs-and-hosted.md"), files)
