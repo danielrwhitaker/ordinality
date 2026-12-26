@@ -882,109 +882,58 @@ impl FloorStorageFs for SimFs {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_path(text: &str) -> StoragePath {
-        StoragePath::parse(text.as_bytes()).expect("valid test path")
+impl SimFs {
+    /// Test-only helper: returns `true` when all crash-recording buffers are cleared.
+    #[doc(hidden)]
+    pub const fn test_recording_buffers_cleared(&self) -> bool {
+        self.crash_enumeration.is_none()
+            && self.crash_plan.is_none()
+            && self.crash_capture.is_none()
     }
 
-    #[test]
-    fn captured_enumeration_clones_clear_recording_buffers_and_share_bytes() {
-        let dir = test_path("objects");
-        let file = test_path("objects/shared");
-        let mut seed = SimFs::new();
-        seed.create_exclusive(&file, b"shared-payload")
-            .expect("create");
-        seed.sync_dir(&dir).expect("sync");
-
-        let seed_ptr = Arc::as_ptr(&seed.durable.get(&file).expect("durable").bytes);
-
-        let runs = SimFs::enumerate_crash_plans(&seed, |fs| {
-            let mut buf = [0u8; 6];
-            let _ = fs.read_at(&file, 0, &mut buf).expect("read");
-            fs.sync_dir(&dir).expect("resync unchanged");
-        })
-        .expect("enumerate");
-
-        assert_eq!(runs.len(), 4);
-        for run in &runs {
-            assert!(run.fs().crash_enumeration.is_none());
-            assert!(run.fs().crash_plan.is_none());
-            assert!(run.fs().crash_capture.is_none());
-            let run_durable = run.fs().durable.get(&file).expect("durable in run");
-            let run_volatile = run.fs().volatile.get(&file).expect("volatile in run");
-            assert_eq!(Arc::as_ptr(&run_durable.bytes), seed_ptr);
-            assert!(Arc::ptr_eq(&run_durable.bytes, &run_volatile.bytes));
-        }
+    /// Test-only helper: clones the shared `Arc<[u8]>` handle for a durable entry.
+    #[doc(hidden)]
+    pub fn test_durable_bytes_arc(&self, path: &StoragePath) -> Option<Arc<[u8]>> {
+        self.durable.get(path).map(|entry| Arc::clone(&entry.bytes))
     }
 
-    fn is_dirty(fs: &SimFs, dir: &StoragePath, file: &StoragePath) -> bool {
-        fs.dirty_by_dir.get(dir).is_some_and(|s| s.contains(file))
+    /// Test-only helper: clones the shared `Arc<[u8]>` handle for a volatile entry.
+    #[doc(hidden)]
+    pub fn test_volatile_bytes_arc(&self, path: &StoragePath) -> Option<Arc<[u8]>> {
+        self.volatile
+            .get(path)
+            .map(|entry| Arc::clone(&entry.bytes))
     }
 
-    #[test]
-    fn dirty_tracking_covers_create_publish_replace_unlink_and_override() {
-        let dir = test_path("objects");
-        let a = test_path("objects/a");
-        let b = test_path("objects/b");
-        let mut fs = SimFs::new();
-        fs.create_exclusive(&a, b"v0").expect("create a");
-        assert!(is_dirty(&fs, &dir, &a));
-        fs.sync_dir(&dir).expect("sync create");
-        assert!(!fs.dirty_by_dir.contains_key(&dir));
-        let epoch_after_sync = fs.post_crash_state_epoch;
-        fs.sync_dir(&dir).expect("redundant sync");
-        assert_eq!(fs.post_crash_state_epoch, epoch_after_sync);
-        let r0 = fs.publish(&b, b"b0", PublishMode::NoReplace).expect("pub");
-        let r1 = fs
-            .publish(
-                &b,
-                b"b1",
-                PublishMode::ReplaceExpected {
-                    generation: r0.generation,
-                    fence: r0.fence,
-                },
-            )
-            .expect("replace b");
-        assert!(is_dirty(&fs, &dir, &b));
-        assert!(fs.override_data_durable(&b, false));
-        fs.sync_dir(&dir).expect("sync b unsynced");
-        assert_eq!(fs.durable_file(&b).map(|f| f.data_durable), Some(false));
-        assert!(fs.override_data_durable(&b, true));
-        assert!(is_dirty(&fs, &dir, &b));
-        fs.sync_dir(&dir).expect("promote b data_durable");
-        assert_eq!(fs.durable_file(&b).map(|f| f.data_durable), Some(true));
-        let epoch_before_noop = fs.post_crash_state_epoch;
-        assert!(fs.override_data_durable(&b, false));
-        fs.sync_dir(&dir).expect("resync after false override");
-        assert_eq!(fs.post_crash_state_epoch, epoch_before_noop);
-        fs.unlink_expected(&b, r1.generation, r1.fence)
-            .expect("unlink b");
-        assert!(is_dirty(&fs, &dir, &b));
-        fs.sync_dir(&dir).expect("sync unlink");
-        assert!(fs.durable_file(&b).is_none());
-        assert!(!fs.dirty_by_dir.contains_key(&dir));
+    /// Test-only helper: returns `true` when `file` is tracked as dirty under `dir`.
+    #[doc(hidden)]
+    pub fn test_is_dirty(&self, dir: &StoragePath, file: &StoragePath) -> bool {
+        self.dirty_by_dir
+            .get(dir)
+            .is_some_and(|set| set.contains(file))
     }
 
-    #[test]
-    fn dirty_tracking_crash_clears_and_clone_isolates() {
-        let dir = test_path("objects");
-        let a = test_path("objects/a");
-        let b = test_path("objects/b");
-        let mut fs = SimFs::new();
-        fs.create_exclusive(&a, b"alpha").expect("create a");
-        let mut cloned = fs.clone_without_crash_recording();
-        assert!(is_dirty(&cloned, &dir, &a));
-        cloned.create_exclusive(&b, b"beta").expect("create b");
-        assert!(!is_dirty(&fs, &dir, &b));
-        cloned.sync_dir(&dir).expect("sync clone");
-        assert_eq!(cloned.durable_bytes(&a), Some(b"alpha".to_vec()));
-        assert_eq!(cloned.durable_bytes(&b), Some(b"beta".to_vec()));
-        assert!(fs.durable_file(&a).is_none());
-        fs.crash();
-        assert!(fs.dirty_by_dir.is_empty());
-        assert!(fs.volatile_file(&a).is_none());
+    /// Test-only helper: returns `true` when `dir` has any tracked dirty entries.
+    #[doc(hidden)]
+    pub fn test_has_dirty_dir(&self, dir: &StoragePath) -> bool {
+        self.dirty_by_dir.contains_key(dir)
+    }
+
+    /// Test-only helper: returns `true` when no dirty directory entries are tracked.
+    #[doc(hidden)]
+    pub fn test_dirty_is_empty(&self) -> bool {
+        self.dirty_by_dir.is_empty()
+    }
+
+    /// Test-only helper: returns the current post-crash state epoch counter.
+    #[doc(hidden)]
+    pub const fn test_post_crash_state_epoch(&self) -> u64 {
+        self.post_crash_state_epoch
+    }
+
+    /// Test-only helper: clones this simulator without active crash-recording state.
+    #[doc(hidden)]
+    pub fn test_clone_without_crash_recording(&self) -> Self {
+        self.clone_without_crash_recording()
     }
 }

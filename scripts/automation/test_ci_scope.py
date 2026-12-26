@@ -50,6 +50,22 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         self.assertEqual(docs["tier"], "docs")
         self.assertEqual(docs["affected_crates"], "")
 
+        onramp_fixture = self.run_classify_stdin(
+            "docs/onramp/format.md\n", mode="check", include_metadata=True
+        )
+        self.assertEqual(onramp_fixture["rust"], "true")
+        self.assertEqual(onramp_fixture["affected_crates"], "pqvcs-sign")
+
+        artifact_fixture = self.run_classify_stdin(
+            "artifacts/m5-handoff/m5-handoff-packet.schema.json\n",
+            mode="check",
+            include_metadata=True,
+        )
+        self.assertEqual(artifact_fixture["rust"], "true")
+        self.assertEqual(
+            artifact_fixture["affected_crates"], "pqvcs-evidence-gate-adapter"
+        )
+
     def test_classify_stdin_empty_diff_fails_open(self) -> None:
         expected = {
             "rust": "true",
@@ -409,7 +425,7 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 self.assertEqual((out["rust"], out["linux_rust"], out["windows_rust"], out["macos_rust"], out["actions"], out["action_pins"], out["sign_action"]), ("false", "false", "false", "false", "true", exp_pins, "false"))
 
         for path in (
-            "scripts/automation/test_githooks.py",
+            "scripts/automation/test_githooks_pre_commit.py",
             ".githooks/pre-commit",
             ".githooks/pre-push",
             "scripts/ci-scope.sh",
@@ -419,6 +435,14 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 self.assertEqual(out["action_pins"], "false")
                 self.assertEqual(out["automation"], "true")
                 self.assertEqual(out["m8_lab"], "false")
+
+        automation_md = self.run_classify_stdin(
+            "scripts/automation/README.md\n", mode="check", include_metadata=True
+        )
+        self.assertEqual(automation_md["automation"], "false")
+        self.assertEqual(automation_md["docs_static"], "true")
+        self.assertEqual(automation_md["tier"], "docs")
+        self.assertEqual(automation_md["rust"], "false")
 
         for path, expected_check_rust, expected_static_scripts, expected_cache_pruning in (
             ("scripts/prune-gha-target-caches.py", "false", "false", "true"),
@@ -496,7 +520,7 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         self.assertEqual(workflow_only["m8_lab"], "false")
 
         automation_only = self.run_classify_stdin(
-            "scripts/automation/test_githooks.py\n", mode="check"
+            "scripts/automation/test_githooks_pre_commit.py\n", mode="check"
         )
         self.assertEqual(automation_only["rust"], "false")
         self.assertEqual(automation_only["linux_rust"], "false")
@@ -718,6 +742,14 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             "examples/ci/sign-release.yml", "examples/ci/verify-proofs.yml",
             "actions/compare-repro-records/action.yml", "actions/sign/action.yml", "actions/sign/run.sh",
             "actions/verify-proof/action.yml", "actions/verify-proof/run.sh",
+            "actions/fetch-preview-binary.sh",
+            "deploy/appliance/.env.example", "deploy/appliance/Dockerfile",
+            "deploy/appliance/README.md", "deploy/appliance/docker-compose.yml",
+            "packaging/homebrew/ordinality.rb.tmpl",
+            "pyproject.toml",
+            "scripts/__init__.py", "scripts/render-homebrew-formula.py",
+            "scripts/fetch-release-binary.sh", "scripts/test_preview_release.py",
+            "scripts/test_release_distribution.py",
         )
         for path in excluded_non_rust_paths:
             with self.subTest(excluded_non_rust_path=path):
@@ -801,6 +833,18 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                 self.assertEqual(check_out["rust"], "true")
                 self.assertEqual(check_out["actions"], "false")
 
+        for path in (
+            "deploy/appliance/.env.example",
+            "deploy/appliance/Dockerfile",
+            "deploy/appliance/docker-compose.yml",
+            "packaging/homebrew/ordinality.rb.tmpl",
+            "pyproject.toml",
+        ):
+            with self.subTest(codeql_non_rust_path=path):
+                codeql_out = self.run_classify_stdin(f"{path}\n", mode="codeql")
+                self.assertEqual(codeql_out["rust"], "false")
+                self.assertEqual(codeql_out["actions"], "false")
+
     def test_classify_stdin_codeql_nested_src_tests_and_mixed_diffs_trigger_rust(self) -> None:
         for paths in (
             "crates/pqvcs-cli/src/tests/example.rs\n",
@@ -818,6 +862,7 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             ("actions/sign/action.yml", "true", "true", "false"),
             ("actions/sign/run.sh", "true", "true", "false"),
             ("actions/sign/README.md", "true", "true", "false"),
+            ("actions/fetch-preview-binary.sh", "true", "true", "true"),
             ("crates/pqvcs-sign/src/main.rs", "false", "true", "false"),
             ("crates/pqvcs-sign/Cargo.toml", "false", "true", "false"),
             ("actions/verify-proof/action.yml", "true", "false", "true"),

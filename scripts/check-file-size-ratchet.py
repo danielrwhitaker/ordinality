@@ -19,12 +19,20 @@ Tracked source files covered:
   - Production files:
       * Rust files under `crates/*/src/**/*.rs` excluding dedicated test files
         (`tests.rs`, `*_tests.rs`, or files inside any `tests/` directory).
-      * Python files under `scripts/**/*.py` and `docs/**/*.py` excluding unit
+      * Python files under `scripts/`, `docs/`, and `.opencode/` excluding unit
         test files (`test_*.py` or `*_test.py`).
+      * Shell, PowerShell, JavaScript, TypeScript, CSS, and HTML files
+        (`.sh`, `.ps1`, `.js`, `.ts`, `.css`, `.html`) under `scripts/`, `docs/`,
+        and `.opencode/` excluding test scripts/files.
   - Test files:
       * Rust files under `crates/*/tests/**/*.rs`, plus `tests.rs`, `*_tests.rs`,
         and `crates/*/src/**/tests/**/*.rs`.
-      * Python test files (`test_*.py` or `*_test.py`) under `scripts/` and `docs/`.
+      * Python test files (`test_*.py` or `*_test.py`) under `scripts/`, `docs/`,
+        and `.opencode/`.
+      * Test scripts/files (e.g. `selftest.sh`, `*-test.*`, `*_test.*`,
+        `test_*.*`, `test-*.*`, `*.test.*`, `*.spec.*`, or files under `tests/`)
+        with tracked script/web extensions under `scripts/`, `docs/`, and
+        `.opencode/`.
 """
 
 from __future__ import annotations
@@ -39,7 +47,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASELINE = ROOT / "scripts" / "file-size-ratchet-baseline.json"
 DEFAULT_MAX_LINES = 1000
-SCAN_ROOTS = ("crates", "scripts", "docs")
+SCAN_ROOTS = ("crates", "scripts", "docs", ".opencode")
+SCRIPT_AND_WEB_ROOTS = ("scripts", "docs", ".opencode")
+SCRIPT_AND_WEB_EXTENSIONS = (".sh", ".ps1", ".js", ".ts", ".css", ".html")
+TRACKED_EXTENSIONS = (".rs", ".py", *SCRIPT_AND_WEB_EXTENSIONS)
 SKIP_DIRS = frozenset({".git", "target", "__pycache__", ".venv", "venv", "node_modules"})
 TIGHTEN_HINT = (
     "Run 'python3 scripts/check-file-size-ratchet.py --tighten-baseline' "
@@ -65,6 +76,20 @@ class RatchetResult:
         return [*self.violations, *self.slack_violations]
 
 
+def _is_script_or_web_test(parts: list[str], filename: str) -> bool:
+    """Return True if a tracked script or web file under scripts/, docs/, or .opencode/ is a test file."""
+    if "tests" in parts[1:-1]:
+        return True
+    stem = filename.rsplit(".", 1)[0]
+    if stem == "selftest":
+        return True
+    if stem.startswith(("test_", "test-")):
+        return True
+    if stem.endswith(("_test", "-test", ".test", ".spec", "_tests", "-tests")):
+        return True
+    return False
+
+
 def classify_source(rel_posix: str) -> str | None:
     """Classify a POSIX relative path as 'production', 'test', or None."""
     parts = rel_posix.split("/")
@@ -84,9 +109,16 @@ def classify_source(rel_posix: str) -> str | None:
         return None
 
     if filename.endswith(".py"):
-        if parts[0] not in ("scripts", "docs"):
+        if parts[0] not in SCRIPT_AND_WEB_ROOTS:
             return None
-        if filename.startswith("test_") or filename.endswith("_test.py"):
+        if filename.startswith("test_") or filename.endswith("_test.py") or "tests" in parts[1:-1]:
+            return "test"
+        return "production"
+
+    if filename.endswith(SCRIPT_AND_WEB_EXTENSIONS):
+        if parts[0] not in SCRIPT_AND_WEB_ROOTS:
+            return None
+        if _is_script_or_web_test(parts, filename):
             return "test"
         return "production"
 
@@ -139,14 +171,14 @@ def iter_source_files(
                 raise FileNotFoundError(f"path not found: {raw}")
 
             if candidate.is_file():
-                if candidate.name.endswith(".rs") or candidate.name.endswith(".py"):
+                if candidate.name.endswith(TRACKED_EXTENSIONS):
                     maybe_add(candidate)
             elif candidate.is_dir():
                 for dirpath, dirnames, filenames in os.walk(candidate):
                     dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
                     dir_path = Path(dirpath)
                     for name in sorted(filenames):
-                        if name.endswith(".rs") or name.endswith(".py"):
+                        if name.endswith(TRACKED_EXTENSIONS):
                             maybe_add(dir_path / name)
     else:
         for top in SCAN_ROOTS:
@@ -157,7 +189,7 @@ def iter_source_files(
                 dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
                 dir_path = Path(dirpath)
                 for name in sorted(filenames):
-                    if not (name.endswith(".rs") or name.endswith(".py")):
+                    if not name.endswith(TRACKED_EXTENSIONS):
                         continue
                     full = dir_path / name
                     rel = full.relative_to(resolved_root).as_posix()
@@ -421,6 +453,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _is_ci_env() -> bool:
+    for var in ("CI", "GITHUB_ACTIONS"):
+        val = os.environ.get(var, "").strip().lower()
+        if val and val not in ("0", "false", "no"):
+            return True
+    return False
+
+
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     root = args.root.resolve()
@@ -432,6 +472,13 @@ def main(argv: list[str]) -> int:
 
     if args.slack_tolerance < 0:
         print("ERROR: --slack-tolerance must be >= 0.", file=sys.stderr)
+        return 2
+
+    if args.slack_tolerance > 0 and _is_ci_env():
+        print(
+            "ERROR: non-zero --slack-tolerance is forbidden in CI invocations.",
+            file=sys.stderr,
+        )
         return 2
 
     if args.write_baseline and args.tighten_baseline:

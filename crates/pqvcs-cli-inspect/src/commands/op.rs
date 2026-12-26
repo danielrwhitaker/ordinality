@@ -19,7 +19,7 @@ use pqvcs_kernel::KernelError;
 
 use super::diff::{
     diff_path_entries, render_patches_styled, render_stat_entries_styled,
-    render_stat_summary_styled, FileDiff,
+    render_stat_summary_styled, FileDiff, PatchRenderMode,
 };
 use super::dry_run::{render_wc_diff, run_dry_run};
 use super::file_diff::DEFAULT_CONTEXT_LINES;
@@ -356,7 +356,7 @@ fn op_show(args: &OpShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
         if args.patch && !files.is_empty() {
             out.push('\n');
-            render_patches_styled(&mut out, files, style);
+            render_patches_styled(&mut out, files, style, PatchRenderMode::from_context(ctx));
         }
     }
 
@@ -466,7 +466,7 @@ fn op_diff(args: &OpDiffArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
         if args.patch && !files.is_empty() {
             out.push('\n');
-            render_patches_styled(&mut out, files, style);
+            render_patches_styled(&mut out, files, style, PatchRenderMode::from_context(ctx));
         }
     }
 

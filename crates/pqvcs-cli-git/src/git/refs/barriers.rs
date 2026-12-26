@@ -98,15 +98,15 @@ pub(super) enum BarrierSnapshot {
 }
 
 impl BarrierSnapshot {
-    pub(super) fn capture(cfg: &GitConfig, git_dir: &Path, updates: &[RefUpdate]) -> Self {
+    pub(super) fn capture(cfg: &GitConfig, git: &Git, updates: &[RefUpdate]) -> Self {
         match cfg.ref_storage {
             RefStorage::Files => Self::Files {
                 has_deletions: updates.iter().any(|u| u.new.is_none()),
-                packed_refs: file_stamp(&git_dir.join("packed-refs")),
+                packed_refs: file_stamp(&git.common_dir().join("packed-refs")),
             },
             RefStorage::Reftable => {
                 let mut tables = BTreeMap::new();
-                let dir = git_dir.join("reftable");
+                let dir = git.git_dir().join("reftable");
                 if let Ok(entries) = fs::read_dir(&dir) {
                     for entry in entries.flatten() {
                         if let Some(stamp) = file_stamp(&entry.path()) {
@@ -193,11 +193,12 @@ where
         return Err(CliError::GitData("ref update is not a Managed_Ref"));
     }
     let git_dir = git.git_dir();
+    let common_dir = git.common_dir();
     let mut dirs = BTreeSet::new();
     match cfg.ref_storage {
         RefStorage::Files => {
             if !names.is_empty() {
-                let packed_path = git_dir.join("packed-refs");
+                let packed_path = common_dir.join("packed-refs");
                 let sync_packed = match snapshot {
                     Some(BarrierSnapshot::Files {
                         has_deletions,
@@ -209,10 +210,10 @@ where
                     sync_file_if_present(&packed_path)?;
                 }
                 for name in &names {
-                    let path = loose_ref_path(git_dir, name)?;
+                    let path = loose_ref_path(common_dir, name)?;
                     sync_file_if_present(&path)?;
                     if let Some(parent) = path.parent() {
-                        add_dir_chain(&mut dirs, git_dir, parent.to_path_buf());
+                        add_dir_chain(&mut dirs, common_dir, parent.to_path_buf());
                     }
                 }
             }

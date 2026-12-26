@@ -41,7 +41,6 @@ use super::log::{
     format_time, hex_prefix, prefix, print, print_paged, warn_unreadable_key, Listing,
     CHANGE_PREFIX, HEX_PREFIX,
 };
-use super::tree_path;
 use super::RunContext;
 use crate::display::{display_width, escape, pad_right_display_width, shell_quote};
 use crate::error::CliError;
@@ -51,6 +50,7 @@ use crate::revset;
 use crate::term::{format_timestamp, shortest_unique_prefixes, Style, MIN_UNIQUE_PREFIX};
 use crate::wc::state::Entry;
 use crate::wc::tree::{flatten, EmptyDirs, TreeCache};
+use pqvcs_cli_core::tree_path;
 
 /// Subcommands of `ord file`.
 #[derive(Debug, Subcommand)]
@@ -181,8 +181,13 @@ pub(crate) fn annotate_with_listing<S: ObjectStore>(
     let target_change = Rc::new(listing.change(&rev_id)?);
     change_cache.insert(rev_id.clone(), Rc::clone(&target_change));
 
-    let Some((kind, target_blob_id)) =
-        tree_path::lookup_cached(&mut tree_cache, &target_change.tree, names)?
+    let case_insensitive = repo.config().case_insensitive;
+    let Some((kind, target_blob_id)) = tree_path::lookup_cached(
+        &mut tree_cache,
+        &target_change.tree,
+        names,
+        case_insensitive,
+    )?
     else {
         return Err(CliError::PathNotFound(join_names(names)));
     };
@@ -224,7 +229,10 @@ pub(crate) fn annotate_with_listing<S: ObjectStore>(
             &mut tree_cache,
             &mut blob_cache,
             &rev_id,
-            names,
+            blame::BlamePath {
+                names,
+                case_insensitive,
+            },
             start_idx..end_exclusive,
         )?
     };
@@ -420,11 +428,12 @@ pub fn list(args: &FileListArgs, ctx: &RunContext) -> Result<(), CliError> {
     let rev_id = resolve_revision(&repo, &idx, args.revision.as_deref())?;
     let change = load_change(repo.store(), &rev_id)?;
     let entries = flatten_revision_tree(&repo, &change.tree)?;
-    validate_path_filters(&entries, &filters)?;
+    let resolved_filters =
+        resolve_path_filters(&entries, &filters, repo.config().case_insensitive)?;
 
     let matched_entries: Vec<(&[u8], &Entry)> = entries
         .iter()
-        .filter(|(path, _)| matches_any_filter(path, &filters))
+        .filter(|(path, _)| matches_any_filter(path, &resolved_filters))
         .map(|(path, entry)| (path.as_slice(), entry))
         .collect();
 
@@ -482,7 +491,8 @@ pub fn search(args: &FileSearchArgs, ctx: &RunContext) -> Result<(), CliError> {
     let rev_id = resolve_revision(&repo, &idx, args.revision.as_deref())?;
     let change = load_change(repo.store(), &rev_id)?;
     let entries = flatten_revision_tree(&repo, &change.tree)?;
-    validate_path_filters(&entries, &filters)?;
+    let resolved_filters =
+        resolve_path_filters(&entries, &filters, repo.config().case_insensitive)?;
 
     if ctx.is_json() {
         let rev_hex = hex::encode(rev_id.digest());
@@ -494,7 +504,7 @@ pub fn search(args: &FileSearchArgs, ctx: &RunContext) -> Result<(), CliError> {
                 data.field_str("pattern", &args.pattern);
                 data.field_array("matches", |arr| -> Result<(), CliError> {
                     for (path, entry) in &entries {
-                        if !matches_any_filter(path, &filters) {
+                        if !matches_any_filter(path, &resolved_filters) {
                             continue;
                         }
                         if entry.kind == EntryKind::Conflict {
@@ -545,7 +555,7 @@ pub fn search(args: &FileSearchArgs, ctx: &RunContext) -> Result<(), CliError> {
     let mut out = String::new();
     let mut skipped_conflicted: Vec<&[u8]> = Vec::new();
     for (path, entry) in &entries {
-        if !matches_any_filter(path, &filters) {
+        if !matches_any_filter(path, &resolved_filters) {
             continue;
         }
         if entry.kind == EntryKind::Conflict {
@@ -624,29 +634,37 @@ fn normalize_path_filters(
         .collect()
 }
 
-fn matches_filter(path: &[u8], prefix: &[u8]) -> bool {
-    prefix.is_empty()
-        || path == prefix
-        || (path.starts_with(prefix) && path.get(prefix.len()) == Some(&b'/'))
-}
-
 fn matches_any_filter(path: &[u8], filters: &[Vec<u8>]) -> bool {
     if filters.is_empty() {
         return true;
     }
-    filters.iter().any(|prefix| matches_filter(path, prefix))
+    filters
+        .iter()
+        .any(|prefix| tree_path::path_matches_prefix(path, prefix, false))
 }
 
-fn validate_path_filters(
+fn resolve_path_filters(
     entries: &BTreeMap<Vec<u8>, Entry>,
     filters: &[Vec<u8>],
-) -> Result<(), CliError> {
+    case_insensitive: bool,
+) -> Result<Vec<Vec<u8>>, CliError> {
+    let mut resolved = Vec::with_capacity(filters.len());
     for filter in filters {
-        if !filter.is_empty() && !entries.keys().any(|path| matches_filter(path, filter)) {
-            return Err(CliError::PathNotFound(filter.clone()));
+        if filter.is_empty() {
+            resolved.push(Vec::new());
+            continue;
         }
+        let Some(matched) = tree_path::resolve_path_filter(
+            entries.keys().map(Vec::as_slice),
+            filter,
+            case_insensitive,
+        )?
+        else {
+            return Err(CliError::PathNotFound(filter.clone()));
+        };
+        resolved.push(matched);
     }
-    Ok(())
+    Ok(resolved)
 }
 
 fn join_names(names: &[Vec<u8>]) -> Vec<u8> {
