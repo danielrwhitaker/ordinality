@@ -236,12 +236,12 @@ classify_paths() {
                     linux_rust=true
                     path_rust=true
                     ;;
-                scripts/check.sh|scripts/cargo-env.sh|scripts/onramp-action-test.sh)
+                scripts/onramp-action-test.sh)
                     linux_rust=true
                     macos_rust=true
                     path_rust=true
                     ;;
-                scripts/sccache-probe.sh|.config/linux-shard-weights.json)
+                scripts/check.sh|scripts/cargo-env.sh|scripts/sccache-probe.sh|.config/linux-shard-weights.json)
                     linux_rust=true
                     path_rust=true
                     ;;
@@ -272,6 +272,7 @@ classify_paths() {
             esac
         fi
         case "$path" in
+            sidecars/sentry-telemetry/Cargo.toml|sidecars/sentry-telemetry/Cargo.lock) ;;
             Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|deny.toml|supply-chain/*|crates/pqvcs-build-firewall/*|rust-toolchain.toml|.cargo/*|.github/workflows/check.yml)
                 deps=true
                 path_deps=true
