@@ -3833,7 +3833,8 @@ jobs:
             -p pqvcs-wire \
             -p pqvcs-wire-proofs \
             -p pqvcs-proof-verifier \
-            -p pqvcs-hosted-client
+            -p pqvcs-hosted-client \
+            -p pqvcs-test-git-shim
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
             cargo test --locked --no-run --message-format=json-render-diagnostics \
               -p pqvcs-kernel \
@@ -3846,7 +3847,8 @@ jobs:
               -p pqvcs-wire \
               -p pqvcs-wire-proofs \
               -p pqvcs-proof-verifier \
-              -p pqvcs-hosted-client >> "$CARGO_ACTIVE_UNITS_FILE"
+              -p pqvcs-hosted-client \
+              -p pqvcs-test-git-shim >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
       - name: Ensure Bash 4+ and jq for macOS smoke tests
         run: |
@@ -4415,7 +4417,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Test CLI, colocation, wire, and proof crates (default features, shard ${{ matrix.shard }}/4)
         run: |
-          cargo nextest run \
+          cargo-nextest nextest run \
             --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" \
             --workspace-remap . \
             --profile ci \

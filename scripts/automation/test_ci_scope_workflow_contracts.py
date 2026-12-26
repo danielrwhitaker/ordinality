@@ -700,6 +700,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "pqvcs-wire-proofs",
             "pqvcs-proof-verifier",
             "pqvcs-hosted-client",
+            "pqvcs-test-git-shim",
         ):
             self.assertIn(f"-p {crate}", macos_build_body)
         self.assertIn("./actions/verify-proof/run.sh", macos_build_body)
@@ -726,6 +727,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         self.assertIn("needs: [scope, macos_build]", macos_shard_body)
         self.assertIn("shard: [1, 2, 3, 4]", macos_shard_body)
         self.assertIn("fail-fast: false", macos_shard_body)
+        self.assertIn("cargo-nextest nextest run", macos_shard_body)
+        self.assertNotIn("cargo nextest run", macos_shard_body)
         self.assertIn("--archive-file", macos_shard_body)
         self.assertIn("--profile ci", macos_shard_body)
         self.assertIn('--partition "hash:${{ matrix.shard }}/4"', macos_shard_body)
