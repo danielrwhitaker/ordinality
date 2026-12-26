@@ -183,3 +183,161 @@ fn import_reuses_unchanged_custom_filter_and_respects_opt_out_and_config_change(
         b"URYYB 0\n"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn checkout_tree_for_move_reuses_converted_target_tree_without_resmudging() {
+    let (mut f, _env) = start_repo("move-checkout-reuse-no-resmudge");
+    let root = root(&f);
+    let count_log = f.repo.dir().join("move-smudge-count.log");
+    fs::create_dir_all(root.join("tools")).unwrap();
+    fs::write(
+        root.join("tools/rot.sh"),
+        format!(
+            "printf '1\\n' >> {}\ntr 'A-Za-z' 'N-ZA-Mn-za-m'\n",
+            pqvcs_cli_git::git::binary::test_support::shell_quote(&count_log)
+        ),
+    )
+    .unwrap();
+    git(&root, &["config", "filter.rot.clean", "cat"]);
+    git(&root, &["config", "filter.rot.smudge", "sh tools/rot.sh"]);
+    git(&root, &["config", "filter.rot.required", "true"]);
+
+    fs::write(root.join(".gitattributes"), b"*.txt filter=rot\n").unwrap();
+    fs::create_dir_all(root.join("replace_me.txt")).unwrap();
+    fs::write(root.join("replace_me.txt/old.txt"), b"hello\n").unwrap();
+    for i in 0..10 {
+        fs::write(root.join(format!("f_{i:02}.txt")), format!("alpha {i}\n")).unwrap();
+    }
+    git(&root, &["add", "."]);
+    let c1 = commit_empty(&f, "initial 11 filtered files");
+    pqvcs_cli_git::git::colocate::colocate(&f.repo).unwrap();
+
+    // Initial import: 11 filtered files -> must smudge exactly 11 times (1.0x),
+    // not 22 (no second pass in checkout_tree_for_move).
+    fs::write(&count_log, b"").unwrap();
+    import_now(&mut f);
+    let init_smudges = fs::read_to_string(&count_log).unwrap().lines().count();
+    assert_eq!(
+        init_smudges, 11,
+        "initial import must smudge each filtered file once (1.0x), got {init_smudges}"
+    );
+
+    // Commit 2: modify 5 files, add 2 files, and replace directory `replace_me.txt` with a file
+    // (8 changed/added/replaced filtered leaves total), while holding a local edit on f_09.txt.
+    fs::write(root.join("f_09.txt"), b"local uncommitted edit\n").unwrap();
+    for i in 0..5 {
+        fs::write(root.join(format!("f_{i:02}.txt")), format!("beta {i}\n")).unwrap();
+    }
+    fs::write(root.join("added_0.txt"), b"added zero\n").unwrap();
+    fs::write(root.join("added_1.txt"), b"added one\n").unwrap();
+    fs::remove_dir_all(root.join("replace_me.txt")).unwrap();
+    fs::write(root.join("replace_me.txt"), b"now a file\n").unwrap();
+    // Stage everything except f_09.txt (keep local edit on f_09.txt).
+    git(
+        &root,
+        &[
+            "add",
+            "f_00.txt",
+            "f_01.txt",
+            "f_02.txt",
+            "f_03.txt",
+            "f_04.txt",
+            "added_0.txt",
+            "added_1.txt",
+            "replace_me.txt",
+        ],
+    );
+    let _c2 = commit_empty(&f, "modify 5, add 2, replace dir with file");
+
+    fs::write(&count_log, b"").unwrap();
+    import_now(&mut f);
+    let move_smudges = fs::read_to_string(&count_log).unwrap().lines().count();
+    // 5 modified + 2 added + 1 dir-to-file replacement = 8 filtered leaves.
+    assert_eq!(
+        move_smudges, 8,
+        "colocated HEAD move must smudge each changed filtered file once (1.0x), got {move_smudges}"
+    );
+
+    let wc = change(&f, &super::current_view(&f).working_copy);
+    let wc_flat = flat(&f, &wc.tree);
+    assert_eq!(
+        pqvcs_kernel::chunk::read_file(f.repo.store(), &wc_flat[b"f_00.txt".as_slice()].target)
+            .unwrap(),
+        b"orgn 0\n"
+    );
+    assert_eq!(
+        pqvcs_kernel::chunk::read_file(f.repo.store(), &wc_flat[b"added_0.txt".as_slice()].target)
+            .unwrap(),
+        b"nqqrq mreb\n"
+    );
+    assert_eq!(
+        pqvcs_kernel::chunk::read_file(
+            f.repo.store(),
+            &wc_flat[b"replace_me.txt".as_slice()].target
+        )
+        .unwrap(),
+        b"abj n svyr\n"
+    );
+
+    // Move HEAD back to already-imported c1 with unchanged filter config:
+    // parent_change.tree is verified fresh via FilterState -> 0 smudges!
+    git(&root, &["checkout", "-f", "-q", &c1]);
+    fs::write(&count_log, b"").unwrap();
+    import_now(&mut f);
+    let back_smudges = fs::read_to_string(&count_log).unwrap().lines().count();
+    assert_eq!(
+        back_smudges, 0,
+        "moving HEAD back to already-imported commit with matching FilterState must reuse target tree (0 smudges), got {back_smudges}"
+    );
+    let wc_back = change(&f, &super::current_view(&f).working_copy);
+    let wc_back_flat = flat(&f, &wc_back.tree);
+    assert_eq!(
+        pqvcs_kernel::chunk::read_file(
+            f.repo.store(),
+            &wc_back_flat[b"f_00.txt".as_slice()].target
+        )
+        .unwrap(),
+        b"nycun 0\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_tree_for_move_resmudges_when_filter_config_changes() {
+    let (mut f, _env) = start_repo("move-checkout-config-change");
+    let root = root(&f);
+    git(&root, &["config", "filter.swap.clean", "cat"]);
+    git(&root, &["config", "filter.swap.smudge", "tr a-z A-Z"]);
+    git(&root, &["config", "filter.swap.required", "true"]);
+
+    fs::write(root.join(".gitattributes"), b"*.txt filter=swap\n").unwrap();
+    fs::write(root.join("doc.txt"), b"hello\n").unwrap();
+    git(&root, &["add", "."]);
+    let c1 = commit_empty(&f, "c1");
+    pqvcs_cli_git::git::colocate::colocate(&f.repo).unwrap();
+    import_now(&mut f);
+
+    fs::write(root.join("doc.txt"), b"world\n").unwrap();
+    git(&root, &["add", "doc.txt"]);
+    let _c2 = commit_empty(&f, "c2");
+    import_now(&mut f);
+
+    // Change filter driver command, then move HEAD back to already-imported c1.
+    // MoveCheckout must detect the fingerprint mismatch via FilterReusePolicy and re-smudge doc.txt.
+    git(
+        &root,
+        &["config", "filter.swap.smudge", "tr 'a-z' 'n-za-m'"],
+    );
+    git(&root, &["checkout", "-f", "-q", &c1]);
+    import_now(&mut f);
+
+    let wc = change(&f, &super::current_view(&f).working_copy);
+    let wc_flat = flat(&f, &wc.tree);
+    assert_eq!(
+        pqvcs_kernel::chunk::read_file(f.repo.store(), &wc_flat[b"doc.txt".as_slice()].target)
+            .unwrap(),
+        b"uryyb\n",
+        "changing filter.swap.smudge must invalidate target tree reuse and re-smudge doc.txt"
+    );
+}

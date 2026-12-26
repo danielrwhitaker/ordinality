@@ -654,7 +654,7 @@ pub mod move_checkout;
 
 mod checkout;
 use checkout::checkout_tree_for_unborn;
-use move_checkout::{checkout_tree_for_move, CheckoutMove};
+use move_checkout::{checkout_tree_for_move, CheckoutMove, TargetTreeReuse};
 
 #[doc(hidden)]
 pub mod import_tree;
@@ -1005,6 +1005,7 @@ pub fn prepare_import(
     let mut reader = LazyCatFile::new(git);
     let mut caches: Option<ImportCaches> = None;
     let mut imported: HashMap<GitId, ObjectId> = HashMap::new();
+    let mut imported_foreign: HashMap<GitId, Vec<ForeignEntry>> = HashMap::new();
     let mut commits = Vec::new();
     let mut revisions = Vec::new();
     let wc_first_git = old_working
@@ -1027,7 +1028,6 @@ pub fn prepare_import(
 
         if !walk.order.is_empty() {
             let caches = ImportCaches::get_or_init(&mut caches, repo, object_store, cfg)?;
-            let mut imported_foreign: HashMap<GitId, Vec<ForeignEntry>> = HashMap::new();
             let mut latest = latest_revisions(object_store, idx)?;
             let mut used_working_change = false;
 
@@ -1290,7 +1290,24 @@ pub fn prepare_import(
                 .or_else(|| imported.get(head_git))
                 .ok_or(CliError::GitData("imported HEAD has no Revision"))?;
             let parent_change: Change = load(object_store, parent)?;
+            let new_commit_has_foreign = if let Some(foreign) = imported_foreign.get(head_git) {
+                !foreign.is_empty()
+            } else if let Some(record_id) = mapping.commit_record(head_git) {
+                !load::<GitCommitRecord>(object_store, record_id)?
+                    .foreign_entries()
+                    .is_empty()
+            } else {
+                true
+            };
             let caches = ImportCaches::get_or_init(&mut caches, repo, object_store, cfg)?;
+            let target_reuse = if imported.contains_key(head_git) {
+                TargetTreeReuse::FreshInRun
+            } else {
+                TargetTreeReuse::Verify {
+                    filter_state: &caches.filter_state,
+                    driver_fingerprints: &caches.driver_fingerprints,
+                }
+            };
             let cat_file = reader.get_mut()?;
             let tree = checkout_tree_for_move(
                 repo,
@@ -1304,6 +1321,8 @@ pub fn prepare_import(
                     new_commit: head_git,
                     old_working_tree: &old_working.tree,
                     fallback_tree: &parent_change.tree,
+                    target_reuse,
+                    new_commit_has_foreign,
                 },
                 &mut caches.probe_cache,
                 &mut caches.budget_cache,
