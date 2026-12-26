@@ -67,8 +67,9 @@ pub struct Repo {
     pub(crate) config: Config,
     pub(crate) store: FsStore,
     pub(crate) mode: LockMode,
-    /// Holds the per-workspace working-copy lock until `Repo` is dropped
-    /// (`None` only for non-blocking read probes).
+    /// Open `.ord/lock.info` handle, truncated and closed before `_lock` drops.
+    pub(crate) lock_info: Option<File>,
+    /// Per-workspace lock (`None` only for non-blocking read probes).
     pub(crate) _lock: Option<File>,
     /// Whether `.ord/oplog` has already passed reparse-point and owner checks.
     pub(crate) oplog_owner_checked: AtomicBool,
@@ -86,10 +87,9 @@ pub(crate) enum OplogCheck {
 
 impl Drop for Repo {
     fn drop(&mut self) {
-        if self.mode == LockMode::Write {
-            // Remove sidecar holder metadata while `_lock` is still held so
-            // clean exits do not leave stale metadata behind.
-            let _ = fs::remove_file(self.workspace_dir.join(LOCK_INFO_FILE));
+        // Truncate and close sidecar metadata while `_lock` is still held.
+        if let Some(lock_info) = self.lock_info.take() {
+            let _ = lock_info.set_len(0);
         }
     }
 }

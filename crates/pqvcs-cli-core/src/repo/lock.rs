@@ -1,13 +1,12 @@
 //! Repository lock acquisition with jittered exponential backoff and
 //! best-effort `.ord/lock.info` holder metadata.
 
-use std::fs::{self, File, TryLockError};
-use std::io::{Read, Write};
+use std::fs::{File, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::error::CliError;
-use crate::temp_name;
 
 use super::{open_file_nofollow, parse_size, FileAccess, LockMode};
 
@@ -81,8 +80,10 @@ fn next_backoff_sleep(base_ms: u64, rand_u64: u64, remaining: Duration) -> (Dura
     (sleep, next_base)
 }
 
-/// Atomically writes write-lock holder metadata to `.ord/lock.info` (best-effort).
-pub(crate) fn write_lock_info(repo_dir: &Path, lock_info_path: &Path, command: Option<&str>) {
+/// Overwrites write-lock holder metadata in `.ord/lock.info` in place
+/// (best-effort) and returns the open handle so [`super::Repo`] can truncate
+/// and close it on drop without unlinking.
+pub(crate) fn write_lock_info(lock_info_path: &Path, command: Option<&str>) -> Option<File> {
     let mut payload = format!("pid = {}\n", std::process::id());
     if let Some(cmd) = command {
         let sanitized: String = cmd
@@ -98,23 +99,25 @@ pub(crate) fn write_lock_info(repo_dir: &Path, lock_info_path: &Path, command: O
     if let Ok(since_epoch) = SystemTime::now().duration_since(UNIX_EPOCH) {
         payload.push_str(&format!("timestamp = {}\n", since_epoch.as_secs()));
     }
-    if payload.len() as u64 > MAX_LOCK_INFO_LEN {
-        return;
+    let len = u64::try_from(payload.len()).ok()?;
+    if len > MAX_LOCK_INFO_LEN {
+        return None;
     }
-    let Ok((temp_path, mut file)) =
-        temp_name::create_temp_file(repo_dir, |suffix| format!("lock.info.tmp-{suffix}"))
-    else {
-        return;
+    let mut file = match open_file_nofollow(lock_info_path, FileAccess::ReadWrite) {
+        Ok((file, _)) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            File::create_new(lock_info_path).ok()?
+        }
+        Err(_) => return None,
     };
-    if file.write_all(payload.as_bytes()).is_err() {
-        drop(file);
-        let _ = fs::remove_file(&temp_path);
-        return;
+    if file.seek(SeekFrom::Start(0)).is_err()
+        || file.write_all(payload.as_bytes()).is_err()
+        || file.set_len(len).is_err()
+    {
+        let _ = file.set_len(0);
+        return None;
     }
-    drop(file);
-    if pqvcs_kernel::atomic_rename::rename_with_retry(&temp_path, lock_info_path).is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
+    Some(file)
 }
 
 /// Reads and parses `.ord/lock.info` without following symlinks and with a
