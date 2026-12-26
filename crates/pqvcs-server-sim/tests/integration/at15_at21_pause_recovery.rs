@@ -39,7 +39,7 @@ use crate::at15_personal_recovery::{
     authorization_input, derive_key, fixture, sign_challenges, verified_signatures,
 };
 
-use crate::common::charge;
+use pqvcs_server_sim_test_support::charge;
 fn ivl(lo: u64, hi: u64) -> TimeIntervalMs {
     TimeIntervalMs::new(lo, hi).expect("valid test interval")
 }

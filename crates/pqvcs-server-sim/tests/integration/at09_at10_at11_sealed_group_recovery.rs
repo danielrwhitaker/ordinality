@@ -8,13 +8,13 @@ use pqvcs_server_ops::envelope_v2::NativeHash;
 use pqvcs_server_ops::group_boundary::{Descriptor, Hwm, StorageRole, Tuple};
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
-pub(crate) use crate::common::delivery::paths;
-pub(crate) use crate::common::delivery::Rfc9162Roots;
-use crate::common::delivery::{frame, make_installer};
-use crate::common::root_of;
+pub(crate) use pqvcs_server_sim_test_support::delivery::paths;
+pub(crate) use pqvcs_server_sim_test_support::delivery::Rfc9162Roots;
+use pqvcs_server_sim_test_support::delivery::{frame, make_installer};
+use pqvcs_server_sim_test_support::root_of;
 
 pub(crate) fn bootstrap_fs() -> SimFs {
-    crate::common::delivery::bootstrap_fs(StorageRole::A)
+    pqvcs_server_sim_test_support::delivery::bootstrap_fs(StorageRole::A)
 }
 
 pub(crate) fn installer(fs: SimFs) -> GroupInstaller<SimFs, Rfc9162Roots> {
