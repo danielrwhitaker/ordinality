@@ -1,13 +1,47 @@
 //! Integration tests for read-first `ord status` and conditional write-lock upgrade.
 
 use std::fs;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use pqvcs_cli::ops::OpIndex;
 use pqvcs_cli::repo::{LockMode, Repo};
+use pqvcs_cli::wc::state::WcState;
 use pqvcs_cli_test_support::{text, OrdHarness};
 
 fn open_repo(ord: &OrdHarness, mode: LockMode) -> Repo {
     Repo::open(&ord.work(), mode).unwrap()
+}
+
+fn backdate_past_fast_path_margin(path: &Path) {
+    // Backdate past FAST_PATH_MARGIN_NS (2 s) so `wc-state` records are already
+    // fresh on Windows and coarse-timestamp filesystems, not just Unix
+    // sub-second fingerprints (`FINGERPRINT_FAST_PATH_MARGIN_NS` = 1 ms).
+    let old = SystemTime::now() - Duration::from_secs(10);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    // `set_modified` updates `ctime` to now on Unix; wait past
+    // `FINGERPRINT_FAST_PATH_MARGIN_NS` (1 ms) so the subsequent command records
+    // a settled `wc-state` entry.
+    std::thread::sleep(Duration::from_millis(5));
+}
+
+fn assert_wc_state_fresh_cross_platform(ord: &OrdHarness, path: &[u8]) {
+    let repo = open_repo(ord, LockMode::Read);
+    let state = WcState::load(&repo).unwrap();
+    let rec = state.records.get(path).expect("wc-state record must exist");
+    assert!(
+        state.is_fresh(rec, rec.size, rec.mtime_ns, rec.fingerprint),
+        "wc-state record must be fresh under native fingerprint"
+    );
+    assert!(
+        WcState::is_fresh_at(state.written_ms, rec, rec.size, rec.mtime_ns, None),
+        "wc-state record must be fresh under FAST_PATH_MARGIN_NS (Windows fallback)"
+    );
 }
 
 #[test]
@@ -24,7 +58,9 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
     if !saved.work().join(".git").exists() {
         return;
     }
-    fs::write(saved.work().join("tracked.txt"), b"hello\n").unwrap();
+    let tracked = saved.work().join("tracked.txt");
+    fs::write(&tracked, b"hello\n").unwrap();
+    backdate_past_fast_path_margin(&tracked);
     let save_out = saved.run(["save", "-m", "initial"]);
     assert_eq!(
         save_out.status.code(),
@@ -32,9 +68,9 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
         "{}",
         text(&save_out.stderr)
     );
-    std::thread::sleep(std::time::Duration::from_millis(20));
     let warm = saved.run(["status", "--json"]);
     assert_eq!(warm.status.code(), Some(0), "{}", text(&warm.stderr));
+    assert_wc_state_fresh_cross_platform(&saved, b"tracked.txt");
 
     {
         let _read_guard = Repo::open(&saved.work(), LockMode::Read).unwrap();
@@ -61,11 +97,11 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
         "{}",
         text(&init_out.stderr)
     );
-    fs::write(unsaved.work().join("draft.txt"), b"draft\n").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    let draft = unsaved.work().join("draft.txt");
+    fs::write(&draft, b"draft\n").unwrap();
+    backdate_past_fast_path_margin(&draft);
     let snap = unsaved.run(["status", "--json"]);
     assert_eq!(snap.status.code(), Some(0), "{}", text(&snap.stderr));
-    std::thread::sleep(std::time::Duration::from_millis(20));
     let warm_unsaved = unsaved.run(["status", "--json"]);
     assert_eq!(
         warm_unsaved.status.code(),
@@ -73,6 +109,7 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
         "{}",
         text(&warm_unsaved.stderr)
     );
+    assert_wc_state_fresh_cross_platform(&unsaved, b"draft.txt");
 
     {
         let _read_guard = Repo::open(&unsaved.work(), LockMode::Read).unwrap();
@@ -100,7 +137,8 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
             .unwrap();
         assert!(status.success());
     }
-    fs::write(imported.work().join("a.txt"), b"from git\n").unwrap();
+    let imported_file = imported.work().join("a.txt");
+    fs::write(&imported_file, b"from git\n").unwrap();
     for args in [&["add", "a.txt"][..], &["commit", "-q", "-m", "c1"][..]] {
         let status = std::process::Command::new("git")
             .args(args)
@@ -109,6 +147,7 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
             .unwrap();
         assert!(status.success());
     }
+    backdate_past_fast_path_margin(&imported_file);
     let init_out = imported.run(["init"]);
     assert_eq!(
         init_out.status.code(),
@@ -116,7 +155,6 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
         "{}",
         text(&init_out.stderr)
     );
-    std::thread::sleep(std::time::Duration::from_millis(20));
     let warm_imported = imported.run(["status", "--json"]);
     assert_eq!(
         warm_imported.status.code(),
@@ -124,6 +162,7 @@ fn clean_saved_and_unsaved_colocated_status_succeed_under_concurrent_read_lock()
         "{}",
         text(&warm_imported.stderr)
     );
+    assert_wc_state_fresh_cross_platform(&imported, b"a.txt");
 
     {
         let _read_guard = Repo::open(&imported.work(), LockMode::Read).unwrap();
