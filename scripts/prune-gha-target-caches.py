@@ -2,13 +2,15 @@
 """Prune superseded GitHub Actions cache entries on `main` and stale PR refs.
 
 Queries the GitHub Actions Caches API via `gh api`, groups managed entries on
-the target git ref (default: `refs/heads/main`) across five cache families:
+the target git ref (default: `refs/heads/main`) across six cache families:
   - `rust-target-<lane>-<os>-<arch>-*`
   - `v0-rust-<prefix>-<os>[-<arch>]-*` (`cargo-registry`, `shard`, `codeql`, `bench`)
   - `codeql-rust-target-<os>-<arch>-*`
   - `action-build`: `ord-verify-proof-build-<os>-<arch>-*`, `pqvcs-sign-build-<os>-<arch>-*`,
     and `pqvcs-build-firewall-<os>-<arch>-*`
   - `cargo-deny-advisory-db-<os>-<arch>-*`
+  - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
+    `sentry-sidecar-cargo-registry-<os>-<arch>-*`
 
 Keeps the newest `--keep` entry/entries per lane or prefix (default: 1),
 deletes all older superseded entries, and expires retained managed entries on
@@ -51,6 +53,9 @@ ACTION_BUILD_KEY_RE = re.compile(
     r"^((?:ord-verify-proof-build|pqvcs-sign-build|pqvcs-build-firewall)-[^-]+-[^-]+)-"
 )
 ADVISORY_DB_KEY_RE = re.compile(r"^(cargo-deny-advisory-db-[^-]+-[^-]+)-")
+SENTRY_SIDECAR_KEY_RE = re.compile(
+    r"^(sentry-sidecar-(?:target|cargo-registry)-[^-]+-[^-]+)-"
+)
 SCCACHE_GHA_KEY_RE = re.compile(r"^(sccache-gha-[^-]+-[^-]+)-")
 PR_REF_RE = re.compile(r"^refs/pull/(\d+)/merge$")
 
@@ -64,6 +69,7 @@ FAMILY_ORDER = (
     "codeql-rust-target",
     "action-build",
     "cargo-deny-advisory-db",
+    "sentry-sidecar",
     "sccache-gha",
     "stale-pr",
 )
@@ -119,6 +125,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith("cargo-deny-advisory-db-"):
         match = ADVISORY_DB_KEY_RE.match(cache_key)
         return ("cargo-deny-advisory-db", match.group(1)) if match else None
+    if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
+        match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
+        return ("sentry-sidecar", match.group(1)) if match else None
     if cache_key.startswith("sccache-gha-"):
         match = SCCACHE_GHA_KEY_RE.match(cache_key)
         return ("sccache-gha", match.group(1)) if match else None
@@ -157,6 +166,29 @@ def _entry_sort_key(entry: dict[str, Any]) -> tuple[str, str, int]:
     )
 
 
+def _dedupe_caches_by_id(caches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate cache records by integer `id`, keeping the highest `_entry_sort_key()`."""
+    by_id: dict[int, int] = {}
+    deduped: list[dict[str, Any]] = []
+    for entry in caches:
+        raw_id = entry.get("id")
+        if raw_id is None or isinstance(raw_id, bool):
+            deduped.append(entry)
+            continue
+        try:
+            cache_id = int(raw_id)
+        except (TypeError, ValueError):
+            deduped.append(entry)
+            continue
+        existing_idx = by_id.get(cache_id)
+        if existing_idx is None:
+            by_id[cache_id] = len(deduped)
+            deduped.append(entry)
+        elif _entry_sort_key(entry) > _entry_sort_key(deduped[existing_idx]):
+            deduped[existing_idx] = entry
+    return deduped
+
+
 def plan_cache_pruning(
     caches: list[dict[str, Any]],
     *,
@@ -179,7 +211,7 @@ def plan_cache_pruning(
     by_group: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     pr_entries: list[tuple[int, dict[str, Any]]] = []
 
-    for entry in caches:
+    for entry in _dedupe_caches_by_id(caches):
         key = entry.get("key")
         ref = entry.get("ref")
         if not isinstance(key, str):
@@ -308,7 +340,7 @@ def list_caches(repo: str) -> list[dict[str, Any]]:
             _gh_bin(),
             "api",
             "--paginate",
-            f"repos/{repo}/actions/caches?per_page=100",
+            f"repos/{repo}/actions/caches?per_page=100&sort=created_at&direction=desc",
             "--jq",
             ".actions_caches[]",
         ],
@@ -326,7 +358,39 @@ def list_caches(repo: str) -> list[dict[str, Any]]:
         if not line:
             continue
         caches.append(json.loads(line))
-    return caches
+    return _dedupe_caches_by_id(caches)
+
+
+def list_open_pr_numbers(repo: str) -> set[int] | None:
+    """List open pull request numbers in one paginated call, or `None` on failure."""
+    proc = subprocess.run(
+        [
+            _gh_bin(),
+            "api",
+            "--paginate",
+            f"repos/{repo}/pulls?state=open&per_page=100",
+            "--jq",
+            ".[].number",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    open_prs: set[int] = set()
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            pr_num = int(line)
+        except ValueError:
+            return None
+        if pr_num <= 0:
+            return None
+        open_prs.add(pr_num)
+    return open_prs
 
 
 def get_pr_state(repo: str, pr_number: int) -> str | None:
@@ -360,9 +424,12 @@ def fetch_pr_states(
     *,
     max_workers: int = 4,
 ) -> dict[int, str | None]:
-    """Fetch pull request states concurrently using a bounded thread pool."""
+    """Fetch pull request states in bulk, falling back to per-PR lookups on failure."""
     if not pr_numbers:
         return {}
+    open_prs = list_open_pr_numbers(repo)
+    if open_prs is not None:
+        return {pr_num: ("open" if pr_num in open_prs else "closed") for pr_num in pr_numbers}
     worker_count = min(max(1, max_workers), len(pr_numbers))
     if worker_count == 1:
         return {pr_num: get_pr_state(repo, pr_num) for pr_num in pr_numbers}
