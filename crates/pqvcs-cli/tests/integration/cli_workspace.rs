@@ -347,3 +347,87 @@ fn workspace_add_rolls_back_atomically_on_failure() {
     );
     ok(ord_command(&ord, &["verify"]));
 }
+
+#[cfg(unix)]
+#[test]
+fn workspace_add_and_rollback_succeed_with_ord_git_and_nonexistent_path() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let git_exe = pqvcs_cli_git::git::binary::find_on_path()
+        .expect("real git binary must be on PATH for integration tests");
+
+    let ord = colocated_repo("ws-ord-git-isolated");
+    fs::write(ord.work().join("README.md"), b"initial\n").unwrap();
+    ok(ord_command(&ord, &["save", "-m", "initial"]));
+
+    // 1. `ord workspace add` succeeds when ORD_GIT is set and PATH=/nonexistent.
+    let wt1 = ord.work().parent().unwrap().join("wt-ord-git");
+    let mut add_cmd = ord_command(
+        &ord,
+        &[
+            "workspace",
+            "add",
+            wt1.to_str().unwrap(),
+            "--name",
+            "wt-ord-git",
+            "--json",
+        ],
+    );
+    add_cmd.env("ORD_GIT", &git_exe).env("PATH", "/nonexistent");
+    let add_out = add_cmd.output().unwrap();
+    assert!(
+        add_out.status.success(),
+        "ord workspace add failed with ORD_GIT and PATH=/nonexistent:\nstdout: {}\nstderr: {}",
+        stdout(&add_out),
+        stderr(&add_out)
+    );
+    assert!(
+        stdout(&add_out).contains("\"git_worktree\":true"),
+        "{}",
+        stdout(&add_out)
+    );
+    assert!(wt1.join(".git").is_file());
+    assert!(wt1.join(".ord/workspace").is_file());
+
+    // 2. Rollback worktree removal also succeeds with ORD_GIT and PATH=/nonexistent.
+    // Remove `/.ord/` from `.git/info/exclude` and make it read-only so
+    // `colocate::add_exclude_for_root` fails right after `git worktree add`.
+    let exclude_path = ord.work().join(".git/info/exclude");
+    let original_exclude = fs::read_to_string(&exclude_path).unwrap();
+    fs::write(&exclude_path, "# empty exclude\n").unwrap();
+    fs::set_permissions(&exclude_path, fs::Permissions::from_mode(0o444)).unwrap();
+
+    let wt_rollback = ord.work().parent().unwrap().join("wt-rollback");
+    let mut rollback_cmd = ord_command(
+        &ord,
+        &[
+            "workspace",
+            "add",
+            wt_rollback.to_str().unwrap(),
+            "--name",
+            "wt-rollback",
+        ],
+    );
+    rollback_cmd
+        .env("ORD_GIT", &git_exe)
+        .env("PATH", "/nonexistent");
+    let rollback_out = rollback_cmd.output().unwrap();
+
+    // Restore permissions and content before asserting so cleanup always works.
+    fs::set_permissions(&exclude_path, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&exclude_path, original_exclude).unwrap();
+
+    assert!(
+        !rollback_out.status.success(),
+        "expected workspace add to fail when .git/info/exclude is read-only"
+    );
+    assert!(
+        !wt_rollback.exists(),
+        "rollback should have removed linked Git worktree at {}",
+        wt_rollback.display()
+    );
+    assert!(
+        !ord.work().join(".git/worktrees/wt-rollback").exists(),
+        "rollback should have unregistered linked Git worktree metadata"
+    );
+}

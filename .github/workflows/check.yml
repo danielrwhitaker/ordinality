@@ -16,12 +16,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: check-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci')) && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
     name: check (scope)
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -353,8 +354,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Cache mold
         if: runner.environment == 'github-hosted'
@@ -446,6 +446,16 @@ jobs:
           tool: nextest@0.9.152
       - name: Build Linux nextest archive
         run: scripts/check.sh --ci-build --archive-file "${RUNNER_TEMP}/linux-nextest-archive.tar.zst" --test-list-json "${RUNNER_TEMP}/linux-nextest-list.json" --firewall-graph-json "${RUNNER_TEMP}/linux-firewall-graph.json" --active-units-file "${CARGO_ACTIVE_UNITS_FILE:-}"
+      - name: Run agent workflows doc smoke test
+        run: |
+          if [[ ! -x target/debug/ord ]]; then
+            cargo build --locked -p pqvcs-cli --bin ord
+          fi
+          bash scripts/agent-workflows-doc-smoke.sh --ord target/debug/ord
+      - name: Build release ord and run live prototype CLI audit
+        run: |
+          cargo build --locked --release -p pqvcs-cli --bin ord
+          python3 docs/prototypes/prototype_audit.py --exec-ord-bin target/release/ord
       - name: Upload Linux nextest archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -553,8 +563,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Cache mold
         if: runner.environment == 'github-hosted'
@@ -748,8 +757,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Cache mold
         if: runner.environment == 'github-hosted'
@@ -1090,6 +1098,59 @@ jobs:
           else
             echo "mold unavailable; using the default linker"
           fi
+      - name: Cache sccache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sccache*
+            ~/.install-action/bin/sccache*
+          key: sccache-${{ runner.os }}-${{ runner.arch }}-0.21.0
+      - name: Check preinstalled sccache
+        id: preinstalled_sccache
+        if: runner.environment == 'github-hosted'
+        run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/sccache" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          if [[ "$(sccache --version 2>/dev/null)" == "sccache 0.21.0"* ]]; then
+            echo "sccache=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install sccache
+        if: runner.environment == 'github-hosted' && steps.preinstalled_sccache.outputs.sccache != 'true'
+        continue-on-error: true
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: sccache@0.21.0
+      - name: Export GitHub Actions cache env
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: ./actions/export-gha-cache-env
+      - name: Configure sccache
+        id: sccache
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
+        run: scripts/sccache-probe.sh
+      - name: Compute AWS-LC prefix cache key
+        id: aws_lc_key
+        if: runner.environment == 'github-hosted'
+        run: python3 scripts/aws-lc-prefix.py cache-key --os "${{ runner.os }}" --arch "${{ runner.arch }}" --github-output "$GITHUB_OUTPUT"
+      - name: Restore AWS-LC static prefix cache
+        id: aws_lc_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/aws-lc-prefix
+          key: ${{ steps.aws_lc_key.outputs.key }}
+      - name: Activate AWS-LC static prefix
+        id: aws_lc_prefix
+        if: runner.environment == 'github-hosted' && steps.aws_lc_cache.outputs.cache-hit == 'true'
+        run: python3 scripts/aws-lc-prefix.py verify --prefix ~/.cache/aws-lc-prefix --os "${{ runner.os }}" --arch "${{ runner.arch }}" --allow-missing --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT"
       - name: Prepare golden test key and sample fixtures
         id: prepare
         shell: bash
@@ -1209,6 +1270,10 @@ jobs:
             echo "Failed to verify pqvcs-sign keygen with release-dist binary." >&2
             exit 1
           fi
+      - name: sccache stats
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        continue-on-error: true
+        run: sccache --show-stats
 
   linux_sign_action_cold:
     name: check (linux sign action cold runner)
@@ -1444,8 +1509,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Compute AWS-LC prefix cache key
         id: aws_lc_key
@@ -1476,19 +1540,43 @@ jobs:
       - name: Restore source mtimes from target cache
         if: runner.environment == 'github-hosted'
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
-      - name: Prepare sample valid and refused proof bundles
-        id: prepare
+      - name: Prepare bootstrap placeholder for source-build
+        id: bootstrap
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked -q -p pqvcs-cli --bin ord
-          ord_bin="$PWD/target/debug/ord"
+          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-proof-smoke.XXXXXX")"
+          printf 'bootstrap\n' > "$smoke_dir/bootstrap.ocp"
+          mkdir -p "$smoke_dir/bootstrap-signers"
+          fixture_dir="$(basename "$smoke_dir")"
+          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+      - name: Build ord via actions/verify-proof (source-build bootstrap)
+        id: verify_source_bootstrap
+        continue-on-error: true
+        uses: ./actions/verify-proof
+        with:
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap-signers
+          build-from-source: "true"
+      - name: Prepare sample valid and refused proof bundles
+        id: prepare
+        shell: bash
+        env:
+          FIXTURE_DIR: ${{ steps.bootstrap.outputs.fixture-dir }}
+        run: |
+          set -euo pipefail
+          ord_bin="$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord"
+          if [[ ! -x "$ord_bin" ]]; then
+            echo "Source-build bootstrap did not produce $ord_bin" >&2
+            exit 1
+          fi
           smoke_home="$RUNNER_TEMP/verify-proof-home"
           smoke_repo="$RUNNER_TEMP/verify-proof-repo"
           rm -rf "$smoke_home" "$smoke_repo"
           mkdir -p "$smoke_home" "$smoke_repo"
 
-          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-proof-smoke.XXXXXX")"
+          smoke_dir="${GITHUB_WORKSPACE}/${FIXTURE_DIR}"
+          rm -rf "$smoke_dir/bootstrap.ocp" "$smoke_dir/bootstrap-signers"
           (
             cd "$smoke_repo"
             HOME="$smoke_home" "$ord_bin" init --no-git >/dev/null
@@ -1507,8 +1595,7 @@ jobs:
           path.write_bytes(data)
           PY
 
-          fixture_dir="$(basename "$smoke_dir")"
-          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+          echo "fixture-dir=$FIXTURE_DIR" >> "$GITHUB_OUTPUT"
       - name: Run actions/verify-proof (accepted path)
         id: verify_accept
         uses: ./actions/verify-proof
@@ -1557,7 +1644,7 @@ jobs:
           FIXTURE_DIR: ${{ steps.prepare.outputs.fixture-dir }}
         run: |
           set -euo pipefail
-          ord_bin="$PWD/target/debug/ord"
+          ord_bin="$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord"
           special_dir="${FIXTURE_DIR}/special"
           mkdir -p "$special_dir"
           accepted_name=$'-n_ok%25:a,b|c`d`\n::warning::accepted-injected.ocp'
@@ -1949,12 +2036,25 @@ jobs:
     if: always()
     runs-on: ${{ github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (inputs.runner || vars.ORD_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
+    permissions:
+      checks: read
+      contents: read
     steps:
       - name: Require Linux checks to pass
         id: gate
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CHECK_NAME: check (linux)
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           SCOPE_SKIP: ${{ needs.scope.outputs.skip }}
           SCOPE_LINUX_RUST: ${{ needs.scope.outputs.linux_rust }}
@@ -1993,6 +2093,7 @@ jobs:
           LINUX_SENTRY_SIDECAR_RESULT: ${{ needs.linux_sentry_sidecar.result }}
           PRUNE_TARGET_CACHES_DRY_RUN_RESULT: ${{ needs.prune_target_caches_dry_run.result }}
         run: |
+          FULL_CI="${FULL_CI:-false}"
           LINUX_SIGN_ACTION_COLD_RESULT="${LINUX_SIGN_ACTION_COLD_RESULT:-$LINUX_SIGN_ACTION_RESULT}"
           LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="${LINUX_VERIFY_PROOF_ACTION_COLD_RESULT:-$LINUX_VERIFY_PROOF_ACTION_RESULT}"
           echo "scope result: $SCOPE_RESULT (skip=$SCOPE_SKIP, linux_rust=$SCOPE_LINUX_RUST, static_scripts=$SCOPE_STATIC_SCRIPTS, conformance_static=$SCOPE_CONFORMANCE_STATIC, docs_static=$SCOPE_DOCS_STATIC, prototype_browser=$SCOPE_PROTOTYPE_BROWSER, actions=$SCOPE_ACTIONS, automation=$SCOPE_AUTOMATION, m8_lab=$SCOPE_M8_LAB, cache_pruning=$SCOPE_CACHE_PRUNING, sign_action=$SCOPE_SIGN_ACTION, verify_proof_action=$SCOPE_VERIFY_PROOF_ACTION, sentry_sidecar=$SCOPE_SENTRY_SIDECAR, pulumi=$SCOPE_PULUMI, fault=$SCOPE_FAULT, no_default=$SCOPE_NO_DEFAULT, e5=$SCOPE_E5, doctest=$SCOPE_DOCTEST, lanes=$LINUX_SECONDARY_LANES)"
@@ -2013,6 +2114,88 @@ jobs:
           echo "linux_verify_proof_action_cold result: $LINUX_VERIFY_PROOF_ACTION_COLD_RESULT"
           echo "linux_sentry_sidecar result: $LINUX_SENTRY_SIDECAR_RESULT"
           echo "prune_target_caches_dry_run result: $PRUNE_TARGET_CACHES_DRY_RUN_RESULT"
+          if [[ "${EVENT_NAME:-}" == "pull_request" && "${EVENT_ACTION:-}" == "labeled" && !( "${IS_DRAFT:-}" == "false" && "${LABEL_NAME:-}" == "full-ci" ) ]]; then
+            echo "verify=false" >> "${GITHUB_OUTPUT:-/dev/null}"
+            if [[ "${IS_DRAFT:-}" == "true" ]]; then
+              echo "Draft PR labeled event (label='${LABEL_NAME:-}'): skipping Linux check gate."
+              exit 0
+            fi
+            python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ.get("GH_REPO", "").strip()
+          head_sha = os.environ.get("HEAD_SHA", "").strip()
+          token = os.environ.get("GITHUB_TOKEN", "").strip()
+          check_name = os.environ.get("CHECK_NAME", "").strip()
+          current_run_id = os.environ.get("CURRENT_RUN_ID", "").strip()
+          api_url = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
+          label_name = os.environ.get("LABEL_NAME", "")
+
+          if not (repo and head_sha and token and check_name and current_run_id):
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): missing GitHub context to verify prior {check_name!r} status; failing closed."
+              )
+              sys.exit(1)
+
+          query = urllib.parse.urlencode({"check_name": check_name, "filter": "all", "per_page": 100})
+          url = f"{api_url}/repos/{repo}/commits/{head_sha}/check-runs?{query}"
+          req = urllib.request.Request(
+              url,
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {token}",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "ordinality-ci-gate",
+              },
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  payload = json.loads(resp.read().decode("utf-8"))
+          except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): failed to query prior {check_name!r} status on {head_sha}: {exc}; failing closed."
+              )
+              sys.exit(1)
+
+          current_run_marker = f"/actions/runs/{current_run_id}/"
+          candidates = [
+              cr
+              for cr in payload.get("check_runs", [])
+              if isinstance(cr, dict)
+              and cr.get("name") == check_name
+              and isinstance(cr.get("app"), dict)
+              and cr["app"].get("id") == 15368
+              and current_run_marker not in (cr.get("details_url") or "")
+              and cr.get("status") == "completed"
+              and cr.get("conclusion") not in (None, "", "skipped")
+          ]
+          if not candidates:
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): no prior completed {check_name!r} check run on {head_sha}; failing closed."
+              )
+              sys.exit(1)
+
+          candidates.sort(key=lambda cr: (cr.get("completed_at") or "", int(cr.get("id") or 0)), reverse=True)
+          latest = candidates[0]
+          conclusion = latest.get("conclusion")
+          if conclusion == "success":
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): preserving prior {check_name!r} conclusion 'success' (check_run_id={latest.get('id')}) on {head_sha}."
+              )
+              sys.exit(0)
+
+          print(
+              f"Unrelated labeled event (label={label_name!r}): prior {check_name!r} check run (check_run_id={latest.get('id')}) concluded with {conclusion!r} on {head_sha}; failing closed."
+          )
+          sys.exit(1)
+          PY
+            exit $?
+          fi
           if [[ "$SCOPE_RESULT" != "success" ]]; then
             echo "Scope classification failed, was cancelled, or did not complete."
             exit 1
@@ -2058,7 +2241,8 @@ jobs:
           fi
           verify_proof_action_ok=false
           if [[ "$need_verify_proof_action" == "true" ]]; then
-            if [[ "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "success" && ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" || ( "$EVENT_NAME" == "pull_request" && "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" ) ) ]]; then
+            if [[ "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "success" &&
+                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" || ( "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" ) ) ]]; then
               verify_proof_action_ok=true
             fi
           else
@@ -2203,7 +2387,7 @@ jobs:
               echo "linux_sign_action failed, was cancelled, or did not complete (result=$LINUX_SIGN_ACTION_RESULT, required=$need_sign_action)."
             fi
             if [[ "$verify_proof_action_ok" != "true" ]]; then
-              echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, required=$need_verify_proof_action)."
+              echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, cold=$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT, required=$need_verify_proof_action)."
             fi
             if [[ "$sentry_sidecar_ok" != "true" ]]; then
               echo "linux_sentry_sidecar failed, was cancelled, or did not complete (result=$LINUX_SENTRY_SIDECAR_RESULT, required=$need_sentry_sidecar)."
@@ -2256,7 +2440,7 @@ jobs:
             failed=1
           fi
           if [[ "$verify_proof_action_ok" != "true" ]]; then
-            echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, required=$need_verify_proof_action)."
+            echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, cold=$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT, required=$need_verify_proof_action)."
             failed=1
           fi
           if [[ "$prototype_browser_ok" != "true" ]]; then
@@ -2409,8 +2593,7 @@ jobs:
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
         if: runner.environment == 'github-hosted'
@@ -2674,8 +2857,7 @@ jobs:
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
         id: cargo_registry_cache
@@ -2875,8 +3057,7 @@ jobs:
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
         if: runner.environment == 'github-hosted'
@@ -3075,8 +3256,7 @@ jobs:
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
         if: runner.environment == 'github-hosted'
@@ -3357,8 +3537,7 @@ jobs:
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
         if: runner.environment == 'github-hosted'
@@ -3813,8 +3992,7 @@ jobs:
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ""
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
         if: runner.environment == 'github-hosted'
@@ -3993,6 +4171,9 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: read
     steps:
       - name: Require Windows checks to pass
         shell: bash
@@ -4004,6 +4185,15 @@ jobs:
           SCOPE_SENTRY_SIDECAR: ${{ needs.scope.outputs.sentry_sidecar }}
           SCOPE_TIER: ${{ needs.scope.outputs.tier }}
           EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          LABEL_NAME: ${{ github.event.label.name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CHECK_NAME: check (windows)
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           SCOPE_CACHE_PRUNING: ${{ needs.scope.outputs.cache_pruning }}
           SCOPE_FAULT: ${{ needs.scope.outputs.fault }}
@@ -4035,6 +4225,87 @@ jobs:
           echo "windows_secondary_no_default_shard result: $WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT"
           echo "windows_shard result: $WINDOWS_SHARD_RESULT"
           echo "windows_sentry_sidecar result: $WINDOWS_SENTRY_SIDECAR_RESULT"
+          if [[ "${EVENT_NAME:-}" == "pull_request" && "${EVENT_ACTION:-}" == "labeled" && !( "${IS_DRAFT:-}" == "false" && "${LABEL_NAME:-}" == "full-ci" ) ]]; then
+            if [[ "${IS_DRAFT:-}" == "true" ]]; then
+              echo "Draft PR labeled event (label='${LABEL_NAME:-}'): skipping Windows check gate."
+              exit 0
+            fi
+            python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ.get("GH_REPO", "").strip()
+          head_sha = os.environ.get("HEAD_SHA", "").strip()
+          token = os.environ.get("GITHUB_TOKEN", "").strip()
+          check_name = os.environ.get("CHECK_NAME", "").strip()
+          current_run_id = os.environ.get("CURRENT_RUN_ID", "").strip()
+          api_url = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
+          label_name = os.environ.get("LABEL_NAME", "")
+
+          if not (repo and head_sha and token and check_name and current_run_id):
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): missing GitHub context to verify prior {check_name!r} status; failing closed."
+              )
+              sys.exit(1)
+
+          query = urllib.parse.urlencode({"check_name": check_name, "filter": "all", "per_page": 100})
+          url = f"{api_url}/repos/{repo}/commits/{head_sha}/check-runs?{query}"
+          req = urllib.request.Request(
+              url,
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {token}",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "ordinality-ci-gate",
+              },
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  payload = json.loads(resp.read().decode("utf-8"))
+          except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): failed to query prior {check_name!r} status on {head_sha}: {exc}; failing closed."
+              )
+              sys.exit(1)
+
+          current_run_marker = f"/actions/runs/{current_run_id}/"
+          candidates = [
+              cr
+              for cr in payload.get("check_runs", [])
+              if isinstance(cr, dict)
+              and cr.get("name") == check_name
+              and isinstance(cr.get("app"), dict)
+              and cr["app"].get("id") == 15368
+              and current_run_marker not in (cr.get("details_url") or "")
+              and cr.get("status") == "completed"
+              and cr.get("conclusion") not in (None, "", "skipped")
+          ]
+          if not candidates:
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): no prior completed {check_name!r} check run on {head_sha}; failing closed."
+              )
+              sys.exit(1)
+
+          candidates.sort(key=lambda cr: (cr.get("completed_at") or "", int(cr.get("id") or 0)), reverse=True)
+          latest = candidates[0]
+          conclusion = latest.get("conclusion")
+          if conclusion == "success":
+              print(
+                  f"Unrelated labeled event (label={label_name!r}): preserving prior {check_name!r} conclusion 'success' (check_run_id={latest.get('id')}) on {head_sha}."
+              )
+              sys.exit(0)
+
+          print(
+              f"Unrelated labeled event (label={label_name!r}): prior {check_name!r} check run (check_run_id={latest.get('id')}) concluded with {conclusion!r} on {head_sha}; failing closed."
+          )
+          sys.exit(1)
+          PY
+            exit $?
+          fi
           if [[ "$SCOPE_RESULT" != "success" ]]; then
             echo "Scope classification failed, was cancelled, or did not complete."
             exit 1
@@ -4246,6 +4517,19 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel
+        -p pqvcs-keystore
+        -p pqvcs-sign
+        -p pqvcs-cli-core
+        -p pqvcs-cli-wc
+        -p pqvcs-cli-git
+        -p pqvcs-cli
+        -p pqvcs-wire
+        -p pqvcs-wire-proofs
+        -p pqvcs-proof-verifier
+        -p pqvcs-hosted-client
+        -p pqvcs-test-git-shim
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4294,8 +4578,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Compute AWS-LC prefix cache key
         id: aws_lc_key
@@ -4368,42 +4651,20 @@ jobs:
             ~/.cargo/bin/cargo-nextest*
             ~/.install-action/bin/cargo-nextest*
           key: ${{ steps.nextest_cache.outputs.cache-primary-key }}
-      - name: Build workspace on Apple Silicon macOS
+      - name: Build tested crates on Apple Silicon macOS
         run: |
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo build --locked --workspace --all-targets --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo build --locked --workspace --all-targets
+            cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples
           fi
       - name: Package macOS default-feature nextest archive
         run: |
-          cargo nextest archive --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" --zstd-level 1 --locked \
-            -p pqvcs-kernel \
-            -p pqvcs-keystore \
-            -p pqvcs-sign \
-            -p pqvcs-cli-core \
-            -p pqvcs-cli-wc \
-            -p pqvcs-cli-git \
-            -p pqvcs-cli \
-            -p pqvcs-wire \
-            -p pqvcs-wire-proofs \
-            -p pqvcs-proof-verifier \
-            -p pqvcs-hosted-client \
-            -p pqvcs-test-git-shim
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
+          cargo nextest archive --archive-file "${RUNNER_TEMP}/macos-nextest-archive.tar.zst" --zstd-level 1 --locked "${macos_pkgs[@]}"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics \
-              -p pqvcs-kernel \
-              -p pqvcs-keystore \
-              -p pqvcs-sign \
-              -p pqvcs-cli-core \
-              -p pqvcs-cli-wc \
-              -p pqvcs-cli-git \
-              -p pqvcs-cli \
-              -p pqvcs-wire \
-              -p pqvcs-wire-proofs \
-              -p pqvcs-proof-verifier \
-              -p pqvcs-hosted-client \
-              -p pqvcs-test-git-shim >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo test --locked --no-run --message-format=json-render-diagnostics "${macos_pkgs[@]}" >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
       - name: Ensure Bash 4+ and jq for macOS smoke tests
         run: |
@@ -4659,6 +4920,19 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel
+        -p pqvcs-keystore
+        -p pqvcs-sign
+        -p pqvcs-cli-core
+        -p pqvcs-cli-wc
+        -p pqvcs-cli-git
+        -p pqvcs-cli
+        -p pqvcs-wire
+        -p pqvcs-wire-proofs
+        -p pqvcs-proof-verifier
+        -p pqvcs-hosted-client
+        -p pqvcs-test-git-shim
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4703,8 +4977,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Compute AWS-LC prefix cache key
         id: aws_lc_key
@@ -4742,12 +5015,13 @@ jobs:
           rm -f "$active_units"
           python3 scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "${RUNNER_TEMP}/target-cache-marker.json"
           echo "CARGO_ACTIVE_UNITS_FILE=${active_units}" >> "$GITHUB_ENV"
-      - name: Lint workspace with clippy on Apple Silicon macOS
+      - name: Lint tested crates with clippy on Apple Silicon macOS
         run: |
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo clippy --locked --workspace --all-targets -- -D warnings
+            cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples -- -D warnings
           fi
       - name: Prune stale target artifacts
         if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
@@ -4829,8 +5103,7 @@ jobs:
         id: sccache
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
-          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_RW_MODE: ${{ runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE') || 'READ_ONLY') || '' }}
         run: scripts/sccache-probe.sh
       - name: Compute AWS-LC prefix cache key
         id: aws_lc_key
@@ -4994,7 +5267,7 @@ jobs:
   macos:
     name: check (macos apple silicon)
     needs: [scope, macos_build, macos_clippy, macos_shard, macos_secondary]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || (github.event.pull_request.draft == false && github.event.label.name == 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

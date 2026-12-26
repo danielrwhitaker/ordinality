@@ -16,6 +16,10 @@ commands, and preview limitations.
 - [Local CLI user guide](m2/README.md) — everyday `ord` commands, working-copy
   snapshots, agent runs, undo and restore, offline verification, Windows
   behavior, and device key backups.
+- [Agent workflows and parallel workspaces guide](guides/agent-workflows.md) —
+  path-scoped guardrails (`--scope`, `--deny-path`), reusable
+  `agent.profile.<name>.*` policies, parallel `ord workspace` runs, and
+  coding-tool wrapper patterns.
 - [Git colocation user guide](m3/README.md) — running `ord` alongside `.git`,
   export and import behavior, drift and parked commits, line endings,
   submodules, sparse checkouts, and documented Git differences.
