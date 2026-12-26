@@ -676,7 +676,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             macos_build_body,
         )
         self.assertNotIn("mold", macos_build_body)
-        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_build_body)
+        self.assertIn("cargo clippy --locked --workspace --lib --bins --tests --examples", macos_build_body)
         self.assertIn("-- -D warnings", macos_build_body)
         self.assertNotIn("cargo test --locked --no-run", macos_build_body)
         self.assertIn("cargo nextest archive", macos_build_body)

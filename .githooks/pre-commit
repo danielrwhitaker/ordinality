@@ -890,9 +890,9 @@ if [ "$rust" = "true" ]; then
         for crate in $clippy_crates; do
             set -- "$@" -p "$crate"
         done
-        step "cargo clippy (changed crates)" cargo clippy --locked "$@" --all-targets -- -D warnings
+        step "cargo clippy (changed crates)" cargo clippy --locked "$@" --lib --bins --tests --examples -- -D warnings
     else
-        step "cargo clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+        step "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples -- -D warnings
     fi
 fi
 

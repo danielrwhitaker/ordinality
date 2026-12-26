@@ -259,7 +259,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         # existing Rust file for the targeted rustfmt invocation.
         self.assertIn("no staged .rs files; skipping rustfmt", pre_commit.stdout)
         self.assertNotIn("fmt --all -- --check", log_text)
-        self.assertIn("clippy --locked --workspace --all-targets -- -D warnings", log_text)
+        self.assertIn("clippy --locked --workspace --lib --bins --tests --examples -- -D warnings", log_text)
 
         git(self.repo, "commit", "-m", "move rust into docs")
         new_sha = git(self.repo, "rev-parse", "HEAD")
@@ -1179,7 +1179,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         self.assertIn("mod missing_child;", rustfmt_files.read_text(encoding="utf-8"))
         cargo_calls = cargo_log.read_text(encoding="utf-8")
         self.assertNotIn("fmt --all -- --check", cargo_calls)
-        self.assertIn("clippy --locked -p sample --all-targets -- -D warnings", cargo_calls)
+        self.assertIn("clippy --locked -p sample --lib --bins --tests --examples -- -D warnings", cargo_calls)
 
     def test_pre_commit_skips_formatting_when_rust_true_has_zero_staged_rs_files(self):
         self.init_hook_repo()
@@ -1210,7 +1210,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         self.assertFalse(rustfmt_log.exists())
         cargo_calls = cargo_log.read_text(encoding="utf-8")
         self.assertNotIn("fmt --all -- --check", cargo_calls)
-        self.assertIn("clippy --locked --workspace --all-targets -- -D warnings", cargo_calls)
+        self.assertIn("clippy --locked --workspace --lib --bins --tests --examples -- -D warnings", cargo_calls)
 
     def test_pre_commit_excludes_deleted_rs_files_from_rustfmt(self):
         self.init_hook_repo()
@@ -2296,7 +2296,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             f"fail-closed run must invoke all six static checks unscoped: {static_calls}",
         )
         self.assertTrue(any("pqvcs-build-firewall" in c for c in cargo_calls), cargo_calls)
-        self.assertTrue(any("clippy --locked --workspace --all-targets" in c for c in cargo_calls), cargo_calls)
+        self.assertTrue(any("clippy --locked --workspace --lib --bins --tests --examples" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("--features fault-injection" in c for c in cargo_calls), cargo_calls)
         self.assertTrue(any("--no-default-features" in c for c in cargo_calls), cargo_calls)
 
@@ -2313,7 +2313,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         self.assertIn("across 1 Rust source files", proc.stdout)
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-server-ops --lib --bins --tests --examples -- -D warnings",
             calls,
         )
         self.assertFalse(any("--features fault-injection" in c for c in calls), calls)
@@ -2324,7 +2324,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(any("pqvcs-build-firewall" in c for c in calls), calls)
         self.assertIn(
-            "clippy --locked -p pqvcs-kernel --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-kernel --lib --bins --tests --examples -- -D warnings",
             calls,
         )
         self.assertTrue(any("--features fault-injection" in c for c in calls), calls)
@@ -2350,7 +2350,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("static checks (skipped; no existing changed files)", proc.stdout)
         self.assertIn(
-            "clippy --locked -p pqvcs-server-ops --all-targets -- -D warnings",
+            "clippy --locked -p pqvcs-server-ops --lib --bins --tests --examples -- -D warnings",
             calls,
         )
 
