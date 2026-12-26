@@ -36,8 +36,8 @@ const LOST: [u8; 16] = [0x11; 16];
 const SAFE: [u8; 16] = [0x22; 16];
 const CLEAN: [u8; 16] = [0x33; 16];
 
-use crate::common::encoding::typed_keypair as typed;
-use crate::common::test_keys::{
+use pqvcs_server_sim_test_support::encoding::typed_keypair as typed;
+use pqvcs_server_sim_test_support::test_keys::{
     load_key_pair, TEST_ONLY_STRICT_RECOVERY_LOST_DEVICE_KEY, TEST_ONLY_STRICT_RECOVERY_NEW_KEY,
     TEST_ONLY_STRICT_RECOVERY_NOTICE_KEY, TEST_ONLY_STRICT_RECOVERY_OLD_KEY,
     TEST_ONLY_STRICT_RECOVERY_REPLACEMENT_DEVICE_KEY, TEST_ONLY_STRICT_RECOVERY_SAFE_DEVICE_KEY,

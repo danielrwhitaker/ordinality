@@ -32,8 +32,8 @@ use pqvcs_server_ops::cas::CasStore;
 use pqvcs_server_ops::group_boundary::StorageRole;
 use pqvcs_server_sim::{SimFs, SimStorageFs};
 
-use crate::common::delivery::{covering_cursor, installed_group, Rfc9162Roots};
-use crate::common::{scope, FoldHasher};
+use pqvcs_server_sim_test_support::delivery::{covering_cursor, installed_group, Rfc9162Roots};
+use pqvcs_server_sim_test_support::{scope, FoldHasher};
 
 fn status_index(storage: SimStorageFs) -> IdempotentStatusIndex<SimStorageFs, FoldHasher> {
     IdempotentStatusIndex::new(RequestIndex::new(CasStore::new(storage, FoldHasher)))
