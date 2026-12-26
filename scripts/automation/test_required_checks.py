@@ -301,6 +301,12 @@ class RequiredChecksContractTest(unittest.TestCase):
             check_labeled_guard,
             "check.yml job 'scope' must guard labeled events on 'full-ci' and non-draft PRs while remaining unconditional on non-labeled events",
         )
+        macos_block = extract_workflow_job_block(check_text, "macos")
+        self.assertEqual(
+            extract_job_property(macos_block, "if"),
+            f"always() && ({check_labeled_guard})",
+            "check.yml non-required gate job 'macos' must skip unrelated and draft labeled events instead of failing on skipped scope",
+        )
         for job_id, expected_check_name in (("linux", "check (linux)"), ("windows", "check (windows)")):
             job_block = extract_workflow_job_block(check_text, job_id)
             self.assertEqual(
