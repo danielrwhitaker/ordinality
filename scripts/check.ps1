@@ -2319,108 +2319,26 @@ try {
                 "--exclude", "pqvcs-e5-test-adapter",
                 "--exclude", "pqvcs-feature-qualification-adapter"
             )
-            $firewallGraphTmpDir = $null
-            $firewallGraphPrefix = $null
-            $firewallGraphPs = $null
-            $firewallGraphHandle = $null
-            $firewallGraphState = $null
-            try {
-                if ($FirewallGraphJson -ne "") {
-                    $pythonCommand = Resolve-PythonCommand "precomputed firewall graph generation"
-                    $pythonSource = (Get-Command $pythonCommand -ErrorAction Stop).Source
-                    $genArgs = @("scripts/generate-firewall-graph.py", "--output", $FirewallGraphJson)
-                    foreach ($wrapperArg in $cargoWrapperArgs) {
-                        $genArgs += "--cargo-arg=$wrapperArg"
-                    }
-                    $firewallGraphTmpBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
-                    $firewallGraphTmpDir = Join-Path $firewallGraphTmpBase ("ord-ci-build-fg-{0}" -f [guid]::NewGuid())
-                    New-Item -ItemType Directory -Force -Path $firewallGraphTmpDir | Out-Null
-                    $firewallGraphPrefix = Join-Path $firewallGraphTmpDir "firewall_graph"
-                    $firewallGraphState = [hashtable]::Synchronized(@{ Process = $null })
-                    $firewallGraphPs = [powershell]::Create()
-                    $null = $firewallGraphPs.AddScript({
-                        param([string]$workRoot, [string]$prefix, [string]$exePath, [string[]]$cmdArgs, [hashtable]$state, [bool]$onWindows)
-                        $logPath = "$prefix.log"
-                        $rcPath = "$prefix.rc"
-                        $rc = 1
-                        $proc = $null
-                        try {
-                            $psi = [System.Diagnostics.ProcessStartInfo]::new()
-                            $psi.WorkingDirectory = $workRoot
-                            $psi.UseShellExecute = $false
-                            $psi.RedirectStandardOutput = $true
-                            $psi.RedirectStandardError = $true
-                            if ($onWindows -and $exePath -match '\.(cmd|bat)$') {
-                                $psi.FileName = if ($env:ComSpec) { $env:ComSpec } else { "cmd.exe" }
-                                $null = $psi.ArgumentList.Add("/c")
-                                $null = $psi.ArgumentList.Add($exePath)
-                            } else {
-                                $psi.FileName = $exePath
-                            }
-                            foreach ($arg in $cmdArgs) {
-                                $null = $psi.ArgumentList.Add($arg)
-                            }
-                            $proc = [System.Diagnostics.Process]::Start($psi)
-                            $state.Process = $proc
-                            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-                            $stderrTask = $proc.StandardError.ReadToEndAsync()
-                            $proc.WaitForExit()
-                            $combined = $stdoutTask.GetAwaiter().GetResult() + $stderrTask.GetAwaiter().GetResult()
-                            [IO.File]::WriteAllText($logPath, $combined, [Text.UTF8Encoding]::new($false))
-                            $rc = [int]$proc.ExitCode
-                        } catch {
-                            $_ | Out-String | Out-File -FilePath $logPath -Append -Encoding utf8
-                            $rc = 1
-                        } finally {
-                            if ($null -ne $proc) {
-                                try { $proc.Dispose() } catch {}
-                            }
-                            $state.Process = $null
-                            [IO.File]::WriteAllText($rcPath, "$rc", [Text.UTF8Encoding]::new($false))
-                        }
-                    }).AddArgument((Get-Location).Path).AddArgument($firewallGraphPrefix).AddArgument($pythonSource).AddArgument([string[]]$genArgs).AddArgument($firewallGraphState).AddArgument([bool]$IsWindows)
-                    $firewallGraphHandle = $firewallGraphPs.BeginInvoke()
+            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
+            if ($TestListJson -ne "") {
+                $testListParent = Split-Path -Parent $TestListJson
+                if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
+                    New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
                 }
-                Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
-                if ($TestListJson -ne "") {
-                    $testListParent = Split-Path -Parent $TestListJson
-                    if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
-                        New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
-                    }
-                    Step "cargo nextest list (precomputed windows shard list)" {
-                        $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs --message-format json | Out-String)
-                        if ($LASTEXITCODE -eq 0) {
-                            [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
-                        }
+                Step "cargo nextest list (precomputed windows shard list)" {
+                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs --message-format json | Out-String)
+                    if ($LASTEXITCODE -eq 0) {
+                        [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
                     }
                 }
-                if ($null -ne $firewallGraphPs) {
-                    try {
-                        $null = $firewallGraphPs.EndInvoke($firewallGraphHandle)
-                    } catch {
-                        # Failure details are captured in .log/.rc by the background runspace.
-                    }
-                    $firewallGraphExit = Write-BgStepResult "generate precomputed firewall graph" $firewallGraphPrefix
-                    if ($firewallGraphExit -ne 0) {
-                        exit $firewallGraphExit
-                    }
+            }
+            if ($FirewallGraphJson -ne "") {
+                $pythonCommand = Resolve-PythonCommand "precomputed firewall graph generation"
+                $genArgs = @("scripts/generate-firewall-graph.py", "--output", $FirewallGraphJson)
+                foreach ($wrapperArg in $cargoWrapperArgs) {
+                    $genArgs += "--cargo-arg=$wrapperArg"
                 }
-            } finally {
-                if ($null -ne $firewallGraphState -and $null -ne $firewallGraphState.Process) {
-                    try {
-                        if (-not $firewallGraphState.Process.HasExited) {
-                            $firewallGraphState.Process.Kill($true)
-                        }
-                    } catch {}
-                    try { $firewallGraphState.Process.Dispose() } catch {}
-                }
-                if ($null -ne $firewallGraphPs) {
-                    try { $firewallGraphPs.Stop() } catch {}
-                    try { $firewallGraphPs.Dispose() } catch {}
-                }
-                if ($firewallGraphTmpDir) {
-                    Remove-Item -LiteralPath $firewallGraphTmpDir -Recurse -Force -ErrorAction SilentlyContinue
-                }
+                Step "generate precomputed firewall graph" { & $pythonCommand @genArgs }
             }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
                 Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }

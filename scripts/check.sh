@@ -883,23 +883,6 @@ if [[ -n "$ci_build" ]]; then
         exit 1
     fi
     mkdir -p "$(dirname "$archive_file")"
-    ci_build_tmp=""
-    firewall_graph_pid=""
-    if [[ -n "$firewall_graph_json" ]]; then
-        ci_build_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-        ci_build_tmp="$(mktemp -d "${ci_build_tmp_base%/}/ord-ci-build-XXXXXX")"
-        cleanup_ci_build() {
-            if [[ -n "${firewall_graph_pid:-}" ]]; then
-                kill_pid_tree "$firewall_graph_pid"
-            fi
-            if [[ -n "${ci_build_tmp:-}" ]]; then
-                rm -rf "$ci_build_tmp"
-            fi
-        }
-        trap cleanup_ci_build EXIT INT TERM
-        run_bg_step "$ci_build_tmp/firewall_graph" "$python" scripts/generate-firewall-graph.py --output "$firewall_graph_json" &
-        firewall_graph_pid=$!
-    fi
     load_ci_archive_target_args
     step "cargo nextest archive" cargo nextest archive --archive-file "$archive_file" --zstd-level 1 --locked --workspace "${ci_archive_exclude_args[@]}" "${ci_archive_target_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
     if [[ -n "$test_list_json" ]]; then
@@ -914,13 +897,7 @@ if [[ -n "$ci_build" ]]; then
         step "cargo build (pqvcs-feature-qualification-adapter, pqvcs-e5-test-adapter)" cargo build --locked -p pqvcs-feature-qualification-adapter -p pqvcs-e5-test-adapter
     fi
     if [[ -n "$firewall_graph_json" ]]; then
-        wait "$firewall_graph_pid" 2>/dev/null || true
-        firewall_graph_pid=""
-        fg_rc=0
-        flush_bg_step "generate precomputed firewall graph" "$ci_build_tmp/firewall_graph" || fg_rc=$?
-        if [[ "$fg_rc" -ne 0 ]]; then
-            exit "$fg_rc"
-        fi
+        step "generate precomputed firewall graph" "$python" scripts/generate-firewall-graph.py --output "$firewall_graph_json"
     fi
     printf '\033[32mLinux CI build checks passed.\033[0m\n'
     exit 0
