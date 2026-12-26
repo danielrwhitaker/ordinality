@@ -3590,6 +3590,15 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           compression-level: 0
+      - name: Upload Windows FaultTests ord-fault binary
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-FaultTests-ord-fault
+          path: target/debug/ord-fault.exe
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
       - name: Prune stale target artifacts
         id: prune_target_cache
         if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
@@ -3742,8 +3751,15 @@ jobs:
         with:
           name: windows-FaultTests-archive
           path: ${{ runner.temp }}
+      - name: Download Windows FaultTests ord-fault binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-FaultTests-ord-fault
+          path: ${{ runner.temp }}
       - name: Run scripts/check.ps1 (-CiLane FaultTests shard ${{ matrix.shard }}/2)
         shell: pwsh
+        env:
+          ORD_FAULT_BIN: ${{ format('{0}\ord-fault.exe', runner.temp) }}
         run: ./scripts/check.ps1 -CiLane FaultTests -CiShard ${{ matrix.shard }} -CiShardCount 2 -ArchiveFile "$env:RUNNER_TEMP\windows-FaultTests-archive.tar.zst"
 
   windows_secondary_no_default_build:
@@ -5603,12 +5619,15 @@ jobs:
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
             cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test unit_backend --test backend_integration >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
-      - name: Test fault injection (pqvcs-cli)
+      - name: Test fault injection (pqvcs-cli-fault-tests)
         if: matrix.lane == 'FaultInjection'
         run: |
-          cargo nextest run --locked --profile ci -p pqvcs-cli --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
+          cargo build --locked -p pqvcs-cli --bin ord-fault --features fault-injection
+          ORD_FAULT_BIN="$PWD/target/debug/ord-fault" \
+            cargo nextest run --locked --profile ci -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli --features fault-injection --test fault_integration >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo build --locked --message-format=json-render-diagnostics -p pqvcs-cli --bin ord-fault --features fault-injection >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
       - name: Prune stale target artifacts
         if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))

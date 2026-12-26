@@ -7,19 +7,14 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pqvcs_cli::commands::save::{save_with_terminal_for_test, SaveArgs};
-use pqvcs_cli::commands::verify::verify_repo;
-use pqvcs_cli::commands::{self, RunContext};
-use pqvcs_cli::git::sync::fault::process::{parse, Action};
-use pqvcs_cli::git::sync::fault::Point;
-use pqvcs_cli::git::{colocate, mapping, sync};
-use pqvcs_cli::keys::ensure_key_store_outside_repo;
-use pqvcs_cli::repo::{LockMode, Repo};
-use pqvcs_cli::test_env::EnvGuard;
+use pqvcs_cli_core::ops::OpIndex;
+use pqvcs_cli_core::repo::{LockMode, Repo};
+use pqvcs_cli_git::git::sync::fault::process::{parse, Action};
+use pqvcs_cli_git::git::sync::fault::Point;
 
-use pqvcs_cli_test_support as common;
-use pqvcs_cli_test_support::git::{git, git_ok, git_text, init_git, ok, ord_command, RepoTemplate};
-use pqvcs_cli_test_support::{shared_keys, OrdHarness};
+use crate::common::{
+    git, git_ok, git_text, init_git, ok, ord_command, ord_ok, shared_keys, OrdHarness, RepoTemplate,
+};
 
 const FAULT_EXIT: i32 = 86;
 const MARKER: &str = ".ord/git/export-pending";
@@ -48,61 +43,15 @@ fn faulted(ord: &OrdHarness, spec: &str, args: &[&str]) -> Command {
     command
 }
 
-fn isolate_in_process_env(ord: &OrdHarness) -> EnvGuard {
-    let mut env = EnvGuard::new();
-    env.set("HOME", ord.dir());
-    env.set("USERPROFILE", ord.dir());
-    env.set("XDG_CONFIG_HOME", ord.dir().join(".config"));
-    env.set("ORD_CONFIG_HOME", ord.dir().join("config-home"));
-    env.set("PQVCS_KEY_DIR", ord.key_dir());
-    env.set("PQVCS_SIGN_KEY_DIR", ord.sign_key_dir());
-    env.set("GIT_CONFIG_NOSYSTEM", "1");
-    env.set("GIT_ATTR_NOSYSTEM", "1");
-    env.set("LC_ALL", "C");
-    env.set("GIT_AUTHOR_NAME", "Ord Test Author");
-    env.set("GIT_AUTHOR_EMAIL", "author@ord.invalid");
-    env.set("GIT_COMMITTER_NAME", "Ord Test Committer");
-    env.set("GIT_COMMITTER_EMAIL", "committer@ord.invalid");
-    for variable in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_NAMESPACE",
-        "GIT_CEILING_DIRECTORIES",
-        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_NO_REPLACE_OBJECTS",
-        "GIT_CONFIG",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-        "GIT_DEFAULT_HASH",
-        "GIT_DEFAULT_REF_FORMAT",
-        "GIT_TEMPLATE_DIR",
-        "ORD_AGENT_KEY",
-        "ORD_AGENT_RUN",
-        "ORD_GIT",
-        "ORD_TEST_INDEX_RETRY_MS",
-        "ORD_TEST_FAULT",
-        "ORD_TEST_FAULT_DIR",
-    ] {
-        env.remove(variable);
-    }
-    env
-}
-
 fn recover(ord: &OrdHarness) {
     ok(ord_command(ord, &["git", "sync"]));
     assert!(!ord.work().join(MARKER).exists());
     git_ok(ord, &["fsck", "--strict"]);
+    ord_ok(ord, &["verify"]);
     let repo = Repo::open(&ord.work(), LockMode::Read).unwrap();
-    let summary = verify_repo(&repo).unwrap();
+    let (_, report) = OpIndex::open_read_only(&repo).unwrap();
     assert_eq!(
-        summary.report.unrecovered_tail_bytes, 0,
+        report.unrecovered_tail_bytes, 0,
         "unexpected unrecovered operation log tail"
     );
 }
@@ -155,62 +104,14 @@ fn head_written_exits_after_undoing_a_git_head_move() {
 fn head_written_exits_after_undoing_a_git_head_move_with_autocrlf() {
     let ord = OrdHarness::shared("export-fault-env-head-written-autocrlf");
     init_git(&ord, "true");
-    {
-        let _env = isolate_in_process_env(&ord);
-        let ctx = RunContext::resolve_from(&ord.work(), &[], None).unwrap();
-        let key_store = common::key_store(&ord);
-        common::init_repo(&ord);
-        common::with_write_repo(&ord, |repo, idx, signer| {
-            colocate::colocate(repo).unwrap();
-            let verified_key_store =
-                ensure_key_store_outside_repo(repo.root(), &key_store).unwrap();
-            commands::prepare(repo, idx, signer, &verified_key_store, &[]).unwrap();
-            commands::finish(repo, idx, signer).unwrap();
-        });
-        fs::write(ord.work().join("note.txt"), "first\n").unwrap();
-        fs::write(ord.work().join("stable.txt"), "stable\n").unwrap();
-        save_with_terminal_for_test(
-            &SaveArgs {
-                message: Some("first".to_owned()),
-                include: Vec::new(),
-                allow_empty: false,
-                no_verify: false,
-                amend: false,
-                verbose: false,
-                patch: false,
-                paths: Vec::new(),
-            },
-            &ctx,
-            &key_store,
-            false,
-        )
-        .unwrap();
-        fs::write(ord.work().join("note.txt"), "first\nsecond\n").unwrap();
-        save_with_terminal_for_test(
-            &SaveArgs {
-                message: Some("second".to_owned()),
-                include: Vec::new(),
-                allow_empty: false,
-                no_verify: false,
-                amend: false,
-                verbose: false,
-                patch: false,
-                paths: Vec::new(),
-            },
-            &ctx,
-            &key_store,
-            false,
-        )
-        .unwrap();
-        git_ok(&ord, &["checkout", "-q", "-b", "fault-feature", "HEAD~1"]);
-        common::with_write_repo(&ord, |repo, idx, signer| {
-            let verified_key_store =
-                ensure_key_store_outside_repo(repo.root(), &key_store).unwrap();
-            commands::prepare(repo, idx, signer, &verified_key_store, &[]).unwrap();
-            let mapping = mapping::load(repo, idx).unwrap();
-            sync::export(repo, idx, signer, &mapping).unwrap();
-        });
-    }
+    ok(ord_command(&ord, &["init"]));
+    fs::write(ord.work().join("note.txt"), "first\n").unwrap();
+    fs::write(ord.work().join("stable.txt"), "stable\n").unwrap();
+    ok(ord_command(&ord, &["save", "-m", "first"]));
+    fs::write(ord.work().join("note.txt"), "first\nsecond\n").unwrap();
+    ok(ord_command(&ord, &["save", "-m", "second"]));
+    git_ok(&ord, &["checkout", "-q", "-b", "fault-feature", "HEAD~1"]);
+    ok(ord_command(&ord, &["git", "sync"]));
 
     // With Git's Windows Installer default conversion on, importing the HEAD
     // move must record the bytes Git checked out for note.txt without

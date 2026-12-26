@@ -27,7 +27,6 @@ mldsa-context = [
     "pqvcs-cli-git/mldsa-context",
     "pqvcs-kernel/mldsa-context",
 ]
-fault-injection = ["pqvcs-cli-engine/fault-injection", "pqvcs-cli-wc/fault-injection", "pqvcs-cli-git/fault-injection"]
 
 [dependencies]
 pqvcs-cli-engine = { path = "../pqvcs-cli-engine", default-features = false }

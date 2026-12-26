@@ -31,7 +31,6 @@ mldsa-context = [
     "pqvcs-keystore/mldsa-context",
     "pqvcs-proof-verifier/mldsa-context",
 ]
-fault-injection = ["pqvcs-cli-engine/fault-injection", "pqvcs-cli-wc/fault-injection", "pqvcs-cli-git/fault-injection"]
 
 [dependencies]
 pqvcs-cli-engine = { path = "../pqvcs-cli-engine", default-features = false }

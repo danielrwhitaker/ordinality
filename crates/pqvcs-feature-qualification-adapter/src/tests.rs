@@ -241,7 +241,7 @@ fn direct_commands_pin_flags_ignore_modes_and_ci_profile() {
 
     let fault_run_local = run_command(
         RunKind::FaultInjection,
-        PackageScope::Packages(&["pqvcs-cli"]),
+        PackageScope::Packages(&["pqvcs-cli-fault-tests"]),
         FeatureSelection::Enabled("fault-injection"),
         selector,
         &cargo_args,
@@ -252,7 +252,7 @@ fn direct_commands_pin_flags_ignore_modes_and_ci_profile() {
 
     let fault_run_ci = run_command(
         RunKind::FaultInjection,
-        PackageScope::Packages(&["pqvcs-cli"]),
+        PackageScope::Packages(&["pqvcs-cli-fault-tests"]),
         FeatureSelection::Enabled("fault-injection"),
         selector,
         &cargo_args,
@@ -320,7 +320,7 @@ fn selector_tests(selector: &str) -> Vec<&'static str> {
     } else if selector == NO_DEFAULT_BACKEND_SELECTOR {
         vec!["pqvcs-kernel::pqvcs_kernel$backend_tests::selected"]
     } else if selector == FAULT_INJECTION_SELECTOR {
-        vec!["pqvcs-cli::integration$prop_checkout_safety::selected"]
+        vec!["pqvcs-cli-fault-tests::fault_integration$prop_checkout_safety::selected"]
     } else if selector == production_refusal_selector() {
         PRODUCTION_REFUSAL_TESTS
             .iter()
@@ -497,7 +497,7 @@ fn direct_workspace_runs_execute_sequential_phases_without_archives() {
         assert!(!call.iter().any(|arg| arg == "--workspace"));
         assert!(call
             .windows(2)
-            .any(|window| window[0] == "-p" && window[1] == "pqvcs-cli"));
+            .any(|window| window[0] == "-p" && window[1] == "pqvcs-cli-fault-tests"));
         assert!(call
             .windows(2)
             .any(|window| window[0] == "--features" && window[1] == "fault-injection"));

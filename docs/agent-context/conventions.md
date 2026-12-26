@@ -27,7 +27,7 @@ cargo fmt --all -- --check
 cargo run -q --locked -p pqvcs-build-firewall -- .
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings
-cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings
+cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection -- -D warnings
 cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --bin ord --test integration --test backend_integration -- -D warnings
 cargo test --locked -p pqvcs-hosted-client --lib
 cargo deny --locked --all-features check

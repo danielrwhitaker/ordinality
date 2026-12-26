@@ -6,7 +6,8 @@ const DEFAULT_TEST: &str =
     "pqvcs-server-core::pqvcs_server_core$feature_qualification::tests::dummy_default";
 const BACKEND_TEST: &str =
     "pqvcs-kernel::unit_backend$root_backend_tests::production_flag_is_refused";
-const FAULT_TEST: &str = "pqvcs-cli::integration$prop_checkout_safety::prop_checkout_safety";
+const FAULT_TEST: &str =
+    "pqvcs-cli-fault-tests::fault_integration$prop_checkout_safety::prop_checkout_safety";
 const EXTRA_TEST: &str = "pqvcs-server-core::pqvcs_server_core$feature_qualification::tests::extra";
 const IGNORED_TEST: &str =
     "pqvcs-cli::pqvcs_cli$wc::checkout::tests::drop_record_scaling_measurement";

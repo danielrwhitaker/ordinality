@@ -389,6 +389,46 @@ fn supported_fault_lint_command(command: &str) -> bool {
         "clippy",
         "--locked",
         "-p",
+        "pqvcs-cli-wc",
+        "-p",
+        "pqvcs-cli-git",
+        "-p",
+        "pqvcs-cli-fault-tests",
+        "--lib",
+        "--test",
+        "fault_integration",
+        "--features",
+        "fault-injection",
+        "--",
+        "-D",
+        "warnings",
+    ];
+    const WINDOWS_WRAPPER_OVERRIDE: &[&str] = &[
+        "cargo",
+        "clippy",
+        "--config",
+        "build.rustc-wrapper=''",
+        "--locked",
+        "-p",
+        "pqvcs-cli-wc",
+        "-p",
+        "pqvcs-cli-git",
+        "-p",
+        "pqvcs-cli-fault-tests",
+        "--lib",
+        "--test",
+        "fault_integration",
+        "--features",
+        "fault-injection",
+        "--",
+        "-D",
+        "warnings",
+    ];
+    const LEGACY_CANONICAL: &[&str] = &[
+        "cargo",
+        "clippy",
+        "--locked",
+        "-p",
         "pqvcs-cli",
         "--all-targets",
         "--features",
@@ -397,7 +437,7 @@ fn supported_fault_lint_command(command: &str) -> bool {
         "-D",
         "warnings",
     ];
-    const WINDOWS_WRAPPER_OVERRIDE: &[&str] = &[
+    const LEGACY_WINDOWS_WRAPPER_OVERRIDE: &[&str] = &[
         "cargo",
         "clippy",
         "--config",
@@ -413,7 +453,10 @@ fn supported_fault_lint_command(command: &str) -> bool {
         "warnings",
     ];
     let tokens = command.split_whitespace().collect::<Vec<_>>();
-    tokens.as_slice() == CANONICAL || tokens.as_slice() == WINDOWS_WRAPPER_OVERRIDE
+    matches!(
+        tokens.as_slice(),
+        CANONICAL | WINDOWS_WRAPPER_OVERRIDE | LEGACY_CANONICAL | LEGACY_WINDOWS_WRAPPER_OVERRIDE
+    )
 }
 
 fn validate_lint(report: &mut EvidenceGateIncomplete, evidence: &PlatformEvidence<'_>) {
@@ -775,6 +818,8 @@ mod tests {
     fn fault_lint_command_identity_requires_the_supported_invocation() {
         let base = artifact(HostPlatform::Linux);
         for command in [
+            "cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection -- -D warnings",
+            "cargo clippy --config build.rustc-wrapper='' --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection -- -D warnings",
             "cargo clippy --locked -p pqvcs-cli --all-targets --features fault-injection -- -D warnings",
             "cargo clippy --config build.rustc-wrapper='' --locked -p pqvcs-cli --all-targets --features fault-injection -- -D warnings",
         ] {

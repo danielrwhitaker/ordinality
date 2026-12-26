@@ -31,6 +31,7 @@ from typing import NamedTuple
 FAULT_ROOTS = frozenset(
     {
         "pqvcs-cli",
+        "pqvcs-cli-fault-tests",
         "pqvcs-cli-wc",
         "pqvcs-cli-git",
         "pqvcs-cli-engine",

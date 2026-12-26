@@ -125,7 +125,7 @@ class CheckPs1ActiveUnitsTest(
         self.assertIn('"--exclude", "pqvcs-feature-qualification-adapter"', text)
         self.assertIn("Invoke-AdapterLibTests", text)
         self.assertIn(
-            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs -p pqvcs-cli --features fault-injection --test fault_integration",
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration",
             text,
         )
         self.assertIn(

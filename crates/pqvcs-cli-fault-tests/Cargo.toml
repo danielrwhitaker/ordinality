@@ -1,0 +1,49 @@
+[package]
+name = "pqvcs-cli-fault-tests"
+description = "Fault-injection integration tests for pqvcs-cli working-copy checkout and Git bridge"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+autotests = false
+
+[lib]
+test = false
+doctest = false
+
+[[test]]
+name = "fault_integration"
+path = "tests/fault_integration.rs"
+required-features = ["fault-injection"]
+
+[features]
+default = [
+    "mldsa-context",
+    "pqvcs-cli-core/default",
+    "pqvcs-cli-wc/default",
+    "pqvcs-cli-git/default",
+    "pqvcs-kernel/default",
+    "pqvcs-keystore/default",
+]
+mldsa-context = [
+    "pqvcs-cli-core/mldsa-context",
+    "pqvcs-cli-wc/mldsa-context",
+    "pqvcs-cli-git/mldsa-context",
+    "pqvcs-kernel/mldsa-context",
+    "pqvcs-keystore/mldsa-context",
+]
+fault-injection = [
+    "pqvcs-cli-wc/fault-injection",
+    "pqvcs-cli-git/fault-injection",
+]
+
+[dependencies]
+pqvcs-cli-core = { path = "../pqvcs-cli-core", default-features = false }
+pqvcs-cli-wc = { path = "../pqvcs-cli-wc", default-features = false }
+pqvcs-cli-git = { path = "../pqvcs-cli-git", default-features = false }
+pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
+pqvcs-keystore = { path = "../pqvcs-keystore", default-features = false }
+hex.workspace = true
+
+[lints]
+workspace = true

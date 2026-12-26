@@ -11,16 +11,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use pqvcs_cli::keys::Signer;
-use pqvcs_cli::ops::{record, OpIndex};
-use pqvcs_cli::repo::Repo;
-use pqvcs_cli::wc::build_tree;
-use pqvcs_cli::wc::checkout::{
+use pqvcs_cli_core::keys::Signer;
+use pqvcs_cli_core::ops::{record, OpIndex};
+use pqvcs_cli_core::repo::Repo;
+use pqvcs_cli_core::wc::state::Entry;
+use pqvcs_cli_core::CliError;
+use pqvcs_cli_wc::wc::build_tree;
+use pqvcs_cli_wc::wc::checkout::{
     begin, checkout, fault, marker_path, resume_report, retry_pending_report, CheckoutReport,
 };
-use pqvcs_cli::wc::scan::snapshot_with;
-use pqvcs_cli::wc::state::Entry;
-use pqvcs_cli::CliError;
+use pqvcs_cli_wc::wc::scan::snapshot_with;
 use pqvcs_kernel::chunk::{read_file, store_file, ChunkerParams};
 use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
@@ -29,7 +29,7 @@ use pqvcs_kernel::history::{Change, ChangeId, EntryKind, Tree, View};
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 
-use pqvcs_cli_test_support::{self as common, join, Rng, TestDir};
+use crate::common::{self, join, Rng, TestDir};
 
 struct Fixture<'a> {
     _dir: TestDir,

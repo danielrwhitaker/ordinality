@@ -1007,22 +1007,16 @@ if [[ -n "$ci_static" ]]; then
 
     fg_rc=0
     record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
-    # The default pass above already lints every workspace target (including
-    # pqvcs-hosted-client). Secondary feature passes only lint targets affected
-    # by each feature configuration:
-    # - fault-injection: additive optional feature on pqvcs-cli-core and
-    #   pqvcs-cli (lib hooks and fault_integration).
-    # - --no-default-features: the three mldsa-context-gated crates
-    #   (pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and
-    #   their integration tests (kept in one Cargo invocation so dependency
-    #   features remain unified). The four CLI crates have no mldsa-context cfg
-    #   gates (enforced by scripts/check-cli-mldsa-cfg.py) and are still built
-    #   and tested with --no-default-features in NoDefaultBackend.
-    # Extend these target lists if new fault-injection or mldsa-context-gated
-    # binaries, crates, or integration tests are added.
+    # Default pass above lints every workspace target (including pqvcs-hosted-client).
+    # Secondary passes lint only feature-affected targets:
+    # - fault-injection: pqvcs-cli-wc, pqvcs-cli-git, pqvcs-cli-fault-tests (lib hooks + fault_integration).
+    # - --no-default-features: mldsa-context-gated crates (pqvcs-kernel, pqvcs-sign, pqvcs-keystore),
+    #   pqvcs-sign bin, and integration tests in one invocation; CLI crates have no mldsa-context cfg
+    #   gates (scripts/check-cli-mldsa-cfg.py) and are still tested in NoDefaultBackend.
+    # Extend these lists if new fault-injection or mldsa-context-gated targets are added.
     if [[ "$fg_rc" -eq 0 ]]; then
         if [[ "$ci_static_scope_fault" != "false" ]]; then
-            record_cargo_json_units_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
+            record_cargo_json_units_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
         else
             printf '\033[36m==> cargo clippy (fault-injection) (skipped; outside fault closure)\033[0m\n'
         fi
@@ -1199,6 +1193,11 @@ if [[ -n "$ci_lane" ]]; then
             echo "--ci-lane $ci_lane requires --evidence-dir <dir> or PQVCS_FEATURE_QUALIFICATION_EVIDENCE_DIR." >&2
             exit 2
         fi
+        if [[ "$ci_lane" == "FaultInjection" && -z "${ORD_FAULT_BIN:-}" ]]; then
+            if [[ -n "$active_units_file" ]]; then record_cargo_json_units "cargo build (ord-fault)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-cli --bin ord-fault --features fault-injection
+            else step "cargo build (ord-fault)" cargo build --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection; fi
+            fault_target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"; export ORD_FAULT_BIN="${fault_target_dir%/}/debug/ord-fault"
+        fi
         step "feature qualification lane ($ci_lane)" run_qualification_adapter --lane "$ci_lane" --write-evidence "$target_evidence_dir"
         if [[ -n "$active_units_file" ]]; then
             if [[ -z "${PQVCS_FEATURE_QUALIFICATION_ADAPTER_BIN:-}" ]]; then
@@ -1207,7 +1206,7 @@ if [[ -n "$ci_lane" ]]; then
             if [[ "$ci_lane" == "NoDefaultBackend" ]]; then
                 record_cargo_json_units "record active Cargo units (no default features)" cargo test --locked --no-run --message-format=json-render-diagnostics "${interim[@]}" --lib --test integration --test unit_backend --test backend_integration
             elif [[ "$ci_lane" == "FaultInjection" ]]; then
-                record_cargo_json_units "record active Cargo units (fault injection)" cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli --features fault-injection --test fault_integration
+                record_cargo_json_units "record active Cargo units (fault injection)" cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration
             fi
         fi
     fi
@@ -1417,7 +1416,7 @@ if (( ${#worker_tests[@]} )); then
 
     if [[ "$worker_fg_rc" -eq 0 ]]; then
         if [[ "$worker_clippy_fault" -eq 1 ]]; then
-            step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || worker_fg_rc=$?
+            step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection -- -D warnings || worker_fg_rc=$?
         else
             printf '\033[36m==> cargo clippy (fault-injection) (skipped; outside fault closure)\033[0m\n'
         fi
@@ -1558,12 +1557,12 @@ local_static_pid=$!
 local_fg_rc=0
 step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
 # Scope secondary feature passes to feature-affected targets: fault-injection
-# (pqvcs-cli-wc/git/cli), --no-default-features (mldsa-context-gated crates
-# pqvcs-kernel/sign/keystore unified in one Cargo call; CLI crates enforced by
-# check-cli-mldsa-cfg.py), pqvcs-sign's opt-in https-transport feature, and
-# pqvcs-build-firewall's provenance feature. Extend these target lists if new
-# feature-gated targets are added.
-if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?; fi
+# (pqvcs-cli-wc/git/fault-tests), --no-default-features (mldsa-context-gated
+# crates pqvcs-kernel/sign/keystore unified in one Cargo call; CLI crates
+# enforced by check-cli-mldsa-cfg.py), pqvcs-sign's opt-in https-transport
+# feature, and pqvcs-build-firewall's provenance feature. Extend these target
+# lists if new feature-gated targets are added.
+if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-fault-tests --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?; fi
 if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core -- -D warnings || local_fg_rc=$?; fi
 if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?; fi
 if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (pqvcs-build-firewall provenance)" cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings || local_fg_rc=$?; fi
@@ -1599,7 +1598,7 @@ if command -v cargo-nextest >/dev/null 2>&1; then
     if [[ -n "$compile_only" ]]; then
         step "cargo nextest run (compile only)" "${nextest[@]}" --workspace ${feature_args[@]+"${feature_args[@]}"}
         step "cargo nextest run (compile only, no default features)" "${nextest[@]}" "${interim[@]}" --lib --test integration --test unit_backend --test backend_integration -E 'test(backend_)'
-        step "cargo nextest run (compile only, fault-injection)" "${nextest[@]}" -p pqvcs-cli-core -p pqvcs-cli --features fault-injection --lib --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
+        step "cargo nextest run (compile only, fault-injection)" "${nextest[@]}" -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
         step "cargo nextest run (compile only, pqvcs-sign https-transport)" "${nextest[@]}" -p pqvcs-sign --features https-transport --lib --test integration
         step "cargo nextest run (compile only, pqvcs-build-firewall provenance)" "${nextest[@]}" -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)'
     else
@@ -1656,14 +1655,17 @@ if command -v cargo-nextest >/dev/null 2>&1; then
 elif [[ -n "$compile_only" ]]; then
     step "cargo test --no-run" cargo test --locked --no-run --workspace ${feature_args[@]+"${feature_args[@]}"}
     step "cargo test --no-run (no default features)" cargo test --locked --no-run "${interim[@]}" --lib --test integration --test unit_backend --test backend_integration
-    step "cargo test --no-run (fault-injection)" cargo test --locked --no-run -p pqvcs-cli-core -p pqvcs-cli --features fault-injection --lib --test fault_integration
+    step "cargo test --no-run (fault-injection)" cargo test --locked --no-run -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration
     step "cargo test --no-run (pqvcs-sign https-transport)" cargo test --locked --no-run -p pqvcs-sign --features https-transport --lib --test integration
     step "cargo test --no-run (pqvcs-build-firewall provenance)" cargo test --locked --no-run -p pqvcs-build-firewall --features provenance --test integration
 else
     printf '\033[33m==> cargo-nextest not found; falling back to cargo test\033[0m\n'
     step_tests "cargo test" cargo test --locked --workspace ${feature_args[@]+"${feature_args[@]}"}
     step_tests "cargo test (no default features, backend_ tests)" cargo test --locked "${interim[@]}" --lib --test integration --test unit_backend --test backend_integration backend_
-    step_tests "cargo test (checkout, bridge and export fault injection)" cargo test --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env
+    if [[ -z "${ORD_FAULT_BIN:-}" ]]; then
+        step "cargo build (ord-fault)" cargo build --locked -q -p pqvcs-cli --bin ord-fault --features fault-injection; export ORD_FAULT_BIN="${target_dir%/}/debug/ord-fault"
+    fi
+    step_tests "cargo test (checkout, bridge and export fault injection)" cargo test --locked -p pqvcs-cli-fault-tests --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env
     step_tests "cargo test (pqvcs-sign https-transport)" cargo test --locked -p pqvcs-sign --features https-transport --lib --test integration
     step_tests "cargo test (pqvcs-build-firewall provenance)" cargo test --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads
 fi

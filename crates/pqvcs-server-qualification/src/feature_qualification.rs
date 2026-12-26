@@ -42,7 +42,7 @@ const INTERIM_PACKAGES: &[&str] = &[
     "pqvcs-cli",
     "pqvcs-keystore",
 ];
-const CLI_PACKAGE: &[&str] = &["pqvcs-cli"];
+const FAULT_TESTS_PACKAGE: &[&str] = &["pqvcs-cli-fault-tests"];
 
 /// One release selector run whose evidence is independently required.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -292,7 +292,7 @@ pub fn feature_qualification_plan() -> Vec<RunPlan> {
         },
         RunPlan {
             kind: RunKind::FaultInjection,
-            package_scope: PackageScope::Packages(CLI_PACKAGE),
+            package_scope: PackageScope::Packages(FAULT_TESTS_PACKAGE),
             feature_selection: FeatureSelection::Enabled("fault-injection"),
             selector: SelectorKind::FaultInjection,
             pinned_tests: &[],

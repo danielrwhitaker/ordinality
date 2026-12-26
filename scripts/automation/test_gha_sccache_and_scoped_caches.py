@@ -371,7 +371,7 @@ cat "{caches_file.as_posix()}"
                 "pqvcs-kernel", "pqvcs-sign", "pqvcs-cli-core", "pqvcs-cli-runtime",
                 "pqvcs-cli-hosted", "pqvcs-cli-wc", "pqvcs-cli-git", "pqvcs-cli-engine",
                 "pqvcs-cli-proof", "pqvcs-cli-rehearse", "pqvcs-cli-agent",
-                "pqvcs-cli-inspect", "pqvcs-cli-mutate", "pqvcs-cli", "pqvcs-keystore",
+                "pqvcs-cli-inspect", "pqvcs-cli-mutate", "pqvcs-cli", "pqvcs-cli-fault-tests", "pqvcs-keystore",
                 "pqvcs-e5-test-adapter", "pqvcs-server-admission",
                 "pqvcs-server-concealment", "pqvcs-server-foundation", "pqvcs-server-governance",
                 "pqvcs-server-hosted", "pqvcs-server-identity", "pqvcs-server-ops",

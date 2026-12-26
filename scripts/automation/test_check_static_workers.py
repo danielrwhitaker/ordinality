@@ -824,7 +824,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertIn("error[E0001]: simulated clippy diagnostic", proc_fail.stderr)
 
         # 5. --ci-lane NoDefaultBackend, FaultInjection, and E5 (plus decoupled --ci-doctests stdout split).
-        for lane, extra, expected_json_count in (("NoDefaultBackend", ["--evidence-dir", str(root / "ev1")], 2), ("FaultInjection", ["--evidence-dir", str(root / "ev2")], 2), ("E5", [], 3)):
+        for lane, extra, expected_json_count in (("NoDefaultBackend", ["--evidence-dir", str(root / "ev1")], 2), ("FaultInjection", ["--evidence-dir", str(root / "ev2")], 3), ("E5", [], 3)):
             with self.subTest(lane=lane):
                 units_lane = root / f"units-{lane}.jsonl"
                 proc_l, calls_l = run_sh(["--ci-lane", lane, *extra, "--active-units-file", str(units_lane)])

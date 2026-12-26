@@ -21,7 +21,7 @@ store-failure-output = true
 # never occupy the last runner slots alone.
 # Overrides are evaluated in order (first match wins).
 [[profile.default.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_git_crash|prop_git_(export|import|index)|prop_undo)::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^backend_prop_git_crash::/)) | (package(=pqvcs-cli) & test(/^(prop_git_(export|import|index)|prop_undo)::/))'
 priority = 100
 
 [[profile.default.overrides]]
@@ -29,7 +29,7 @@ filter = 'package(=pqvcs-cli) & test(/^(prop_git_(agent|drift|smudge|undo)|prop_
 priority = 95
 
 [[profile.default.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_no_panic|prop_checkout_safety|prop_git_(clean|objects|verify|wc)|prop_roundtrip|prop_unmaterialized|prop_verify)::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^prop_checkout_safety::/)) | (package(=pqvcs-cli) & test(/^(backend_prop_no_panic|prop_git_(clean|objects|verify|wc)|prop_roundtrip|prop_unmaterialized|prop_verify)::/))'
 priority = 90
 
 [[profile.default.overrides]]
@@ -54,15 +54,15 @@ priority = 90
 # which legitimately take several minutes on Windows. Warn every 60s and allow
 # up to 20m before terminating so valid Windows checks are never cut short.
 [[profile.default.overrides]]
-filter = 'package(=pqvcs-cli) & test(/prop_/)'
+filter = '(package(=pqvcs-cli) | package(=pqvcs-cli-fault-tests)) & test(/prop_/)'
 slow-timeout = { period = "60s", terminate-after = 20, grace-period = "10s" }
 
-# Explicit thread accounting across all 26 pqvcs-cli `prop_*` and `backend_prop_*`
-# modules: the 15 worker-pool modules that call `common::workers()` default to 1
-# internal worker under nextest and reserve 1 slot, matching the 11
-# single-threaded `TestRunner` / `proptest!` modules.
+# Explicit thread accounting across all 26 pqvcs-cli / pqvcs-cli-fault-tests
+# `prop_*` and `backend_prop_*` modules: the 15 worker-pool modules that call
+# `common::workers()` default to 1 internal worker under nextest and reserve 1
+# slot, matching the 11 single-threaded `TestRunner` / `proptest!` modules.
 [[profile.default.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_git_crash|backend_prop_no_panic|prop_checkout_safety|prop_git_agent|prop_git_drift|prop_git_export|prop_git_ignore|prop_git_import|prop_git_index|prop_git_no_panic|prop_git_smudge|prop_git_undo|prop_no_escape|prop_undo|prop_undo_run)::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^(backend_prop_git_crash|prop_checkout_safety)::/)) | (package(=pqvcs-cli) & test(/^(backend_prop_no_panic|prop_git_agent|prop_git_drift|prop_git_export|prop_git_ignore|prop_git_import|prop_git_index|prop_git_no_panic|prop_git_smudge|prop_git_undo|prop_no_escape|prop_undo|prop_undo_run)::/))'
 threads-required = 1
 
 [[profile.default.overrides]]
@@ -83,7 +83,7 @@ slow-timeout = { period = "30s", terminate-after = 10, grace-period = "10s" }
 leak-timeout = "500ms"
 
 [[profile.ci.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_git_crash|prop_git_(export|import|index)|prop_undo)::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^backend_prop_git_crash::/)) | (package(=pqvcs-cli) & test(/^(prop_git_(export|import|index)|prop_undo)::/))'
 priority = 100
 
 [[profile.ci.overrides]]
@@ -102,7 +102,7 @@ filter = 'package(=pqvcs-server-sim) & test(/^(at09_group_hwm|at15_floor_custody
 priority = 90
 
 [[profile.ci.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_no_panic|prop_checkout_safety|prop_git_(clean|objects|verify|wc)|prop_roundtrip|prop_unmaterialized|prop_verify)::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^prop_checkout_safety::/)) | (package(=pqvcs-cli) & test(/^(backend_prop_no_panic|prop_git_(clean|objects|verify|wc)|prop_roundtrip|prop_unmaterialized|prop_verify)::/))'
 priority = 90
 
 [[profile.ci.overrides]]
@@ -118,11 +118,11 @@ filter = 'package(=pqvcs-cli) & test(/^(backend_prop_agent|prop_display|prop_ign
 priority = 80
 
 [[profile.ci.overrides]]
-filter = 'package(=pqvcs-cli) & test(/prop_/)'
+filter = '(package(=pqvcs-cli) | package(=pqvcs-cli-fault-tests)) & test(/prop_/)'
 slow-timeout = { period = "60s", terminate-after = 20, grace-period = "10s" }
 
 [[profile.ci.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_git_crash|backend_prop_no_panic|prop_checkout_safety|prop_git_agent|prop_git_drift|prop_git_export|prop_git_ignore|prop_git_import|prop_git_index|prop_git_no_panic|prop_git_smudge|prop_git_undo|prop_no_escape|prop_undo|prop_undo_run)::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^(backend_prop_git_crash|prop_checkout_safety)::/)) | (package(=pqvcs-cli) & test(/^(backend_prop_no_panic|prop_git_agent|prop_git_drift|prop_git_export|prop_git_ignore|prop_git_import|prop_git_index|prop_git_no_panic|prop_git_smudge|prop_git_undo|prop_no_escape|prop_undo|prop_undo_run)::/))'
 threads-required = 1
 
 [[profile.ci.overrides]]
@@ -147,7 +147,7 @@ inherits = "ci"
 status-level = "pass"
 
 [[profile.ci-fault.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_git_crash|prop_checkout_safety)::/)'
+filter = 'package(=pqvcs-cli-fault-tests) & test(/^(backend_prop_git_crash|prop_checkout_safety)::/)'
 threads-required = 2
 
 [test-groups]
@@ -176,7 +176,7 @@ filter = 'package(=pqvcs-cli) & test(/^(git::import::tests|cli_git_import|unit_g
 priority = 80
 
 [[profile.ci-windows-shard.overrides]]
-filter = 'package(=pqvcs-cli) & test(/^(backend_prop_git_crash|prop_git_(agent|clean|drift|export|ignore|import|index|no_panic|objects|smudge|undo|verify|wc))::/)'
+filter = '(package(=pqvcs-cli-fault-tests) & test(/^backend_prop_git_crash::/)) | (package(=pqvcs-cli) & test(/^prop_git_(agent|clean|drift|export|ignore|import|index|no_panic|objects|smudge|undo|verify|wc)::/))'
 test-group = "windows-subprocess-heavy"
 
 [[profile.ci-windows-shard.overrides]]

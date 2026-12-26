@@ -915,6 +915,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqvcs-cli-fault-tests"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "pqvcs-cli-core",
+ "pqvcs-cli-git",
+ "pqvcs-cli-wc",
+ "pqvcs-kernel",
+ "pqvcs-keystore",
+]
+
+[[package]]
 name = "pqvcs-cli-git"
 version = "0.1.0"
 dependencies = [

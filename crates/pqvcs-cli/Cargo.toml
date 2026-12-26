@@ -46,11 +46,6 @@ path = "tests/integration/cli_verify_prop_integration.rs"
 name = "backend_integration"
 path = "tests/integration/backend_integration.rs"
 
-[[test]]
-name = "fault_integration"
-path = "tests/integration/fault_integration.rs"
-required-features = ["fault-injection"]
-
 [features]
 # Default_Build: composite keys and signatures use the RFC 10073 algorithm ID.
 # --no-default-features gives the Interim_Build (interim algorithm ID).
@@ -93,12 +88,6 @@ mldsa-context = [
 fault-injection = [
     "pqvcs-cli-wc/fault-injection",
     "pqvcs-cli-git/fault-injection",
-    "pqvcs-cli-engine/fault-injection",
-    "pqvcs-cli-proof/fault-injection",
-    "pqvcs-cli-rehearse/fault-injection",
-    "pqvcs-cli-agent/fault-injection",
-    "pqvcs-cli-inspect/fault-injection",
-    "pqvcs-cli-mutate/fault-injection",
 ]
 # Opt-in hosted client transport for `ord hosted` online sync (`policy-pull`,
 # `proof-push`, `sync-status`, and HTTPS enrollment bundle fetch). Off by

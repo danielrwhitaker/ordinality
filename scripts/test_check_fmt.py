@@ -966,7 +966,7 @@ class CheckFmtUnitTests(unittest.TestCase):
         }
         backend = "crates/pqvcs-cli/tests/integration/backend_integration.rs"
         cli_core = "crates/pqvcs-cli/tests/integration/cli_core_integration.rs"
-        fault = "crates/pqvcs-cli/tests/integration/fault_integration.rs"
+        fault = "crates/pqvcs-cli-fault-tests/tests/fault_integration.rs"
         self.assertGreater(weighted[cli_core], weighted[backend])
         self.assertGreater(weighted[backend], (REPO_ROOT / backend).stat().st_size)
         self.assertGreater(weighted[fault], (REPO_ROOT / fault).stat().st_size)

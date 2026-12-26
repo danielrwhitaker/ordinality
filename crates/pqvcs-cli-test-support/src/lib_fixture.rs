@@ -417,7 +417,7 @@ pub fn record_restore(f: &mut Fixture, to: &ObjectId) -> ObjectId {
 }
 
 /// Asserts that no `.ord-tmp-` temporary files remain under `dir` (skipping `.ord`).
-pub fn assert_no_temp_files(dir: &Path) {
+fn assert_no_temp_files(dir: &Path) {
     for e in fs::read_dir(dir).unwrap() {
         let e = e.unwrap();
         let name = e.file_name().to_string_lossy().into_owned();

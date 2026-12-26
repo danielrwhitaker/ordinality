@@ -12,7 +12,7 @@
       "count": 5,
       "reason": "Intentional compatibility cleanup for legacy preview sor-index.* and sor-index-lock.* temporary files."
     },
-    "crates/pqvcs-cli/tests/integration/export_fault_env.rs": {
+    "crates/pqvcs-cli-fault-tests/tests/export_fault_env.rs": {
       "count": 14,
       "reason": "Fault-recovery integration tests verifying cleanup of legacy preview sor-index.* and sor-index-lock.* temporary files while preserving user decoys."
     },
