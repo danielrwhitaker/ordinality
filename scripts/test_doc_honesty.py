@@ -672,8 +672,9 @@ class DocHonestyRepositoryTests(unittest.TestCase):
         files = iter_public_markdown_files(REPO)
         for rel in (
             "README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/format-spec/03-keys-and-signatures.md",
-            "docs/onramp/README.md", "docs/guides/five-minute-demo.md", "docs/guides/integration-and-conflicts.md",
-            "docs/guides/proofs-and-hosted.md", "docs/prototypes/README.md", "sidecars/sentry-telemetry/README.md",
+            "docs/onramp/README.md", "docs/guides/agent-workflows.md", "docs/guides/five-minute-demo.md",
+            "docs/guides/integration-and-conflicts.md", "docs/guides/proofs-and-hosted.md",
+            "docs/prototypes/README.md", "sidecars/sentry-telemetry/README.md",
         ):
             self.assertIn(Path(rel), files)
         self.assertIn(BUG_REPORT_TEMPLATE_REL_PATH, iter_issue_template_files(REPO))

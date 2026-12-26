@@ -354,3 +354,20 @@ fn load_metadata_refuses_symlinks_and_non_regular_files() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn missing_entry_in_loose_permission_directory_returns_none() {
+    let base = std::env::temp_dir().join(format!("pqks-loose-missing-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let dir = base.join("keys");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let store = KeyStore::file(&dir);
+    assert!(store.load("missing").unwrap().is_none());
+    assert!(store.load_metadata("missing").unwrap().is_none());
+    assert!(store.load_key_pair("missing").unwrap().is_none());
+    assert!(store.load_confirmed_key_pair("missing").unwrap().is_none());
+
+    let _ = fs::remove_dir_all(&base);
+}

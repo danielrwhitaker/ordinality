@@ -1,4 +1,6 @@
-use super::*;
+use super::{
+    fixture, init, op_type, record, resolve_with_metadata, rev_with_tree, tree_with_entries, View,
+};
 
 #[test]
 fn resolve_with_metadata_identifies_live_working_copy_tip_only() {
