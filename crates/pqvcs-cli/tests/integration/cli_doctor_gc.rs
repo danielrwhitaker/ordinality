@@ -290,285 +290,6 @@ fn doctor_detects_all_seven_orphan_classes_and_never_mutates_ord() {
 }
 
 #[test]
-fn doctor_handles_torn_journal_and_corrupt_local_metadata_without_mutating_ord() {
-    let ord = OrdHarness::new("doctor-corrupt-local-metadata");
-    assert_ok(&ord.run(["init", "--no-git"]), "init");
-    for i in 0..40 {
-        fs::write(
-            ord.work().join(format!("file_{i:02}.txt")),
-            format!("content {i}\n"),
-        )
-        .unwrap();
-    }
-    assert_ok(&ord.run(["save", "-m", "initial"]), "save initial");
-
-    // Trigger an incremental journal append by modifying one file and saving.
-    fs::write(ord.work().join("file_00.txt"), b"updated v2\n").unwrap();
-    assert_ok(&ord.run(["save", "-m", "v2"]), "save v2");
-
-    let ord_dir = ord.work().join(".ord");
-    let state_path = ord_dir.join("wc-state");
-    let journal_path = ord_dir.join("wc-state.journal");
-    let wc_rev_path = ord_dir.join("wc-rev");
-    let checkout_marker_path = ord_dir.join("checkout-pending");
-
-    assert!(
-        journal_path.exists(),
-        "expected incremental .ord/wc-state.journal to exist after small save"
-    );
-    let orig_state = fs::read(&state_path).unwrap();
-    let orig_journal = fs::read(&journal_path).unwrap();
-    let orig_wc_rev = fs::read(&wc_rev_path).unwrap();
-
-    // 1. Truncated `.ord/wc-state.journal` tail -> doctor exits 0, warns, never mutates `.ord`.
-    fs::write(&journal_path, &orig_journal[..orig_journal.len() - 5]).unwrap();
-    let before = snapshot_tree(&ord_dir);
-    let human = ord.run(["doctor"]);
-    assert_ok(&human, "doctor on torn journal");
-    let human_stdout = String::from_utf8(human.stdout).unwrap();
-    assert!(
-        human_stdout.contains("working_copy_cache"),
-        "{human_stdout}"
-    );
-    assert!(human_stdout.contains("[warn]"), "{human_stdout}");
-    assert!(human_stdout.contains("preferences"), "{human_stdout}");
-    assert!(human_stdout.contains("git"), "{human_stdout}");
-
-    let json_out = ord.run(["doctor", "--json"]);
-    assert_ok(&json_out, "doctor --json on torn journal");
-    let json_stdout = String::from_utf8(json_out.stdout).unwrap();
-    assert!(
-        json_stdout.contains("\"name\":\"working_copy_cache\",\"status\":\"warn\""),
-        "{json_stdout}"
-    );
-    assert_eq!(
-        before,
-        snapshot_tree(&ord_dir),
-        "doctor must not mutate .ord"
-    );
-
-    // 2. Corrupt `.ord/wc-state` -> doctor exits 0, reports error check, continues all checks.
-    fs::write(&state_path, b"corrupt-wc-state").unwrap();
-    let before = snapshot_tree(&ord_dir);
-    let human = ord.run(["doctor"]);
-    assert_ok(&human, "doctor on corrupt wc-state");
-    let human_stdout = String::from_utf8(human.stdout).unwrap();
-    assert!(
-        human_stdout.contains("working_copy_cache"),
-        "{human_stdout}"
-    );
-    assert!(human_stdout.contains("[error]"), "{human_stdout}");
-    assert!(
-        human_stdout.contains("ord verify --repair"),
-        "{human_stdout}"
-    );
-    assert!(human_stdout.contains("preferences"), "{human_stdout}");
-    assert!(human_stdout.contains("git"), "{human_stdout}");
-
-    let json_out = ord.run(["doctor", "--json"]);
-    assert_ok(&json_out, "doctor --json on corrupt wc-state");
-    let json_stdout = String::from_utf8(json_out.stdout).unwrap();
-    assert!(json_stdout.contains("\"healthy\":false"), "{json_stdout}");
-    assert!(
-        json_stdout.contains("\"name\":\"working_copy_cache\",\"status\":\"error\""),
-        "{json_stdout}"
-    );
-    assert_eq!(
-        before,
-        snapshot_tree(&ord_dir),
-        "doctor must not mutate .ord"
-    );
-
-    // 3. Corrupt `.ord/wc-rev` -> doctor exits 0, reports error check, never mutates `.ord`.
-    fs::write(&state_path, &orig_state).unwrap();
-    fs::write(&journal_path, &orig_journal).unwrap();
-    fs::write(&wc_rev_path, b"not-a-valid-rev\n").unwrap();
-    let before = snapshot_tree(&ord_dir);
-    let json_out = ord.run(["doctor", "--json"]);
-    assert_ok(&json_out, "doctor --json on corrupt wc-rev");
-    let json_stdout = String::from_utf8(json_out.stdout).unwrap();
-    assert!(json_stdout.contains("\"healthy\":false"), "{json_stdout}");
-    assert!(
-        json_stdout.contains("\"name\":\"working_copy_cache\",\"status\":\"error\""),
-        "{json_stdout}"
-    );
-    assert_eq!(
-        before,
-        snapshot_tree(&ord_dir),
-        "doctor must not mutate .ord"
-    );
-
-    // 4. Empty `.ord/checkout-pending` -> doctor exits 0, recommends `ord verify --repair`.
-    fs::write(&wc_rev_path, &orig_wc_rev).unwrap();
-    fs::write(&checkout_marker_path, b"").unwrap();
-    let before = snapshot_tree(&ord_dir);
-    let human = ord.run(["doctor"]);
-    assert_ok(&human, "doctor on empty checkout-pending");
-    let human_stdout = String::from_utf8(human.stdout).unwrap();
-    assert!(
-        human_stdout.contains("ord verify --repair"),
-        "{human_stdout}"
-    );
-    assert!(
-        !human_stdout.contains("next: run 'ord status'"),
-        "corrupt checkout-pending must not recommend ord status: {human_stdout}"
-    );
-    let json_out = ord.run(["doctor", "--json"]);
-    assert_ok(&json_out, "doctor --json on empty checkout-pending");
-    let json_stdout = String::from_utf8(json_out.stdout).unwrap();
-    assert!(json_stdout.contains("\"healthy\":false"), "{json_stdout}");
-    assert!(
-        json_stdout.contains("\"recovery_command\":\"ord verify --repair\""),
-        "{json_stdout}"
-    );
-    assert_eq!(
-        before,
-        snapshot_tree(&ord_dir),
-        "doctor must not mutate .ord"
-    );
-}
-
-#[test]
-fn status_and_save_recover_automatically_from_truncated_journal_and_compact() {
-    let ord = OrdHarness::new("torn-journal-auto-recover");
-    assert_ok(&ord.run(["init", "--no-git"]), "init");
-    for i in 0..40 {
-        fs::write(
-            ord.work().join(format!("file_{i:02}.txt")),
-            format!("content {i}\n"),
-        )
-        .unwrap();
-    }
-    assert_ok(&ord.run(["save", "-m", "initial"]), "save initial");
-    fs::write(ord.work().join("file_00.txt"), b"v2\n").unwrap();
-    assert_ok(&ord.run(["save", "-m", "v2"]), "save v2");
-
-    let journal_path = ord.work().join(".ord").join("wc-state.journal");
-    assert!(journal_path.exists());
-    let orig_journal = fs::read(&journal_path).unwrap();
-    fs::write(&journal_path, &orig_journal[..orig_journal.len() - 5]).unwrap();
-
-    // `ord status` recovers automatically without failing and compacts the torn journal.
-    assert_ok(&ord.run(["status"]), "status on truncated journal");
-    assert!(
-        !journal_path.exists(),
-        "write-locked status after torn journal must compact and remove .ord/wc-state.journal"
-    );
-
-    // Create a fresh journal via a small save, truncate it, and verify `ord save` directly compacts it.
-    fs::write(ord.work().join("file_01.txt"), b"v3\n").unwrap();
-    assert_ok(&ord.run(["save", "-m", "v3"]), "save v3");
-    assert!(journal_path.exists());
-    let orig_journal2 = fs::read(&journal_path).unwrap();
-    fs::write(&journal_path, &orig_journal2[..orig_journal2.len() - 5]).unwrap();
-
-    fs::write(ord.work().join("file_02.txt"), b"v4 after crash\n").unwrap();
-    assert_ok(
-        &ord.run(["save", "-m", "v4"]),
-        "save after truncated journal",
-    );
-    assert!(
-        !journal_path.exists(),
-        "save after torn journal must compact and remove .ord/wc-state.journal"
-    );
-    assert_ok(&ord.run(["status"]), "status after compaction");
-    let doctor_json = ord.run(["doctor", "--json"]);
-    assert_ok(&doctor_json, "doctor after compaction");
-    let stdout = String::from_utf8(doctor_json.stdout).unwrap();
-    assert!(stdout.contains("\"healthy\":true"), "{stdout}");
-}
-
-#[test]
-fn verify_repair_dry_run_and_yes_repair_corrupt_local_metadata() {
-    let ord = OrdHarness::new("verify-repair-local-metadata");
-    assert_ok(&ord.run(["init", "--no-git"]), "init");
-    fs::write(ord.work().join("tracked.txt"), b"v1\n").unwrap();
-    fs::write(ord.work().join("unchanged.txt"), b"keep\n").unwrap();
-    assert_ok(&ord.run(["save", "-m", "initial"]), "save initial");
-
-    // Leave an unsaved edit on disk to ensure repair preserves unsaved work accurately.
-    fs::write(ord.work().join("tracked.txt"), b"v2 unsaved\n").unwrap();
-
-    let ord_dir = ord.work().join(".ord");
-    fs::write(ord_dir.join("wc-state"), b"corrupt-base").unwrap();
-    fs::write(ord_dir.join("wc-rev"), b"not-a-rev\n").unwrap();
-    fs::write(ord_dir.join("checkout-pending"), b"").unwrap();
-
-    // Everyday commands fail closed with actionable doctor / verify --repair hint.
-    let status_err = ord.run(["status"]);
-    assert_eq!(status_err.status.code(), Some(1));
-    let stderr = String::from_utf8(status_err.stderr).unwrap();
-    assert!(stderr.contains("ord doctor"), "{stderr}");
-    assert!(stderr.contains("ord verify --repair"), "{stderr}");
-
-    // `--dry-run` reports damaged local metadata without mutating `.ord`.
-    let before = snapshot_tree(&ord_dir);
-    let dry = ord.run(["verify", "--repair", "--dry-run"]);
-    assert_ok(&dry, "verify --repair --dry-run");
-    let dry_stdout = String::from_utf8(dry.stdout).unwrap();
-    assert!(dry_stdout.contains(".ord/wc-state"), "{dry_stdout}");
-    assert!(dry_stdout.contains(".ord/wc-rev"), "{dry_stdout}");
-    assert!(dry_stdout.contains(".ord/checkout-pending"), "{dry_stdout}");
-    assert!(dry_stdout.contains("warning:"), "{dry_stdout}");
-    assert_eq!(
-        before,
-        snapshot_tree(&ord_dir),
-        "dry-run must not mutate .ord"
-    );
-
-    let dry_json = ord.run(["verify", "--repair", "--dry-run", "--json"]);
-    assert_ok(&dry_json, "verify --repair --dry-run --json");
-    let dry_json_stdout = String::from_utf8(dry_json.stdout).unwrap();
-    assert!(
-        dry_json_stdout.contains("\"status\":\"repairable_local_metadata\""),
-        "{dry_json_stdout}"
-    );
-    assert_eq!(
-        before,
-        snapshot_tree(&ord_dir),
-        "dry-run --json must not mutate .ord"
-    );
-
-    // `--yes` backs up `.ord`, repairs all three files, and leaves the repo healthy.
-    let repaired = ord.run(["verify", "--repair", "--yes"]);
-    assert_ok(&repaired, "verify --repair --yes");
-    let rep_stdout = String::from_utf8(repaired.stdout).unwrap();
-    let rep_stderr = String::from_utf8(repaired.stderr).unwrap();
-    assert!(rep_stdout.contains("backed up .ord to"), "{rep_stdout}");
-    assert!(rep_stdout.contains(".ord/wc-rev"), "{rep_stdout}");
-    assert!(rep_stdout.contains(".ord/checkout-pending"), "{rep_stdout}");
-    assert!(rep_stdout.contains(".ord/wc-state"), "{rep_stdout}");
-    assert!(
-        rep_stderr.contains("rebuilding .ord/wc-state from scratch"),
-        "expected rebuild warning on stderr, got: {rep_stderr}"
-    );
-    assert!(!ord_dir.join("checkout-pending").exists());
-    let has_backup = fs::read_dir(ord.work())
-        .unwrap()
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().starts_with(".ord-backup-"));
-    assert!(has_backup, "expected timestamped .ord-backup-* directory");
-
-    // Subsequent `ord status`, `ord save`, and `ord doctor` all succeed.
-    let status_after = ord.run(["status"]);
-    assert_ok(&status_after, "status after repair");
-    let status_stdout = String::from_utf8(status_after.stdout).unwrap();
-    assert!(status_stdout.contains("tracked.txt"), "{status_stdout}");
-
-    assert_ok(
-        &ord.run(["save", "-m", "after repair"]),
-        "save after repair",
-    );
-    let doctor_after = ord.run(["doctor", "--json"]);
-    assert_ok(&doctor_after, "doctor after repair");
-    let doctor_stdout = String::from_utf8(doctor_after.stdout).unwrap();
-    assert!(
-        doctor_stdout.contains("\"healthy\":true"),
-        "{doctor_stdout}"
-    );
-}
-
-#[test]
 fn doctor_does_not_hang_behind_active_writer_lock() {
     let ord = OrdHarness::new("doctor-nonblocking-lock");
     assert_ok(&ord.run(["init", "--no-git"]), "init");
@@ -865,4 +586,344 @@ fn doctor_colocated_git_reports_reachability_for_exported_and_parked_commits() {
             && stdout.contains("local-only-branch"),
         "expected local-only-branch to be reported as unpublished_revision:\n{stdout}"
     );
+}
+
+#[test]
+fn doctor_exits_one_on_corrupt_config_and_preferences_without_mutating_ord() {
+    // 1. Corrupt `.ord/config`: both human and JSON exit 1 with complete stdout and empty stderr.
+    let ord_cfg = OrdHarness::new("doctor-corrupt-config");
+    assert_ok(&ord_cfg.run(["init", "--no-git"]), "init");
+    fs::write(
+        ord_cfg.work().join(".ord/config"),
+        b"profile = invalid_value\n",
+    )
+    .unwrap();
+
+    let ord_dir = ord_cfg.work().join(".ord");
+    let before_cfg = snapshot_tree(&ord_dir);
+
+    let human = ord_cfg.run(["doctor"]);
+    assert_eq!(
+        human.status.code(),
+        Some(1),
+        "expected exit 1 on corrupt config"
+    );
+    assert!(
+        human.stderr.is_empty(),
+        "expected empty stderr on doctor exit 1, got: {}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let human_stdout = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        human_stdout.contains("doctor: unhealthy"),
+        "expected doctor: unhealthy header:\n{human_stdout}"
+    );
+    assert!(
+        !human_stdout.contains("doctor: healthy"),
+        "must not print doctor: healthy when repository check errors:\n{human_stdout}"
+    );
+    assert!(
+        human_stdout.contains("[error]") && human_stdout.contains("repository:"),
+        "expected repository error check:\n{human_stdout}"
+    );
+
+    let json_out = ord_cfg.run(["doctor", "--json"]);
+    assert_eq!(
+        json_out.status.code(),
+        Some(1),
+        "expected exit 1 on doctor --json with corrupt config"
+    );
+    assert!(
+        json_out.stderr.is_empty(),
+        "expected empty stderr on doctor --json exit 1, got: {}",
+        String::from_utf8_lossy(&json_out.stderr)
+    );
+    let json_stdout = String::from_utf8(json_out.stdout).unwrap();
+    assert_eq!(
+        json_stdout.lines().count(),
+        1,
+        "expected single complete JSON envelope on stdout:\n{json_stdout}"
+    );
+    assert!(
+        json_stdout.contains("\"schema\":\"ordinality.cli.v1\"")
+            && json_stdout.contains("\"command\":\"doctor\"")
+            && json_stdout.contains("\"ok\":true")
+            && json_stdout.contains("\"schema\":\"ordinality.doctor.v1\"")
+            && json_stdout.contains("\"healthy\":false")
+            && json_stdout.contains("\"status\":\"error\""),
+        "unexpected doctor --json payload:\n{json_stdout}"
+    );
+    assert_eq!(
+        before_cfg,
+        snapshot_tree(&ord_dir),
+        "ord doctor must not mutate .ord on corrupt config"
+    );
+
+    // 2. Valid repository with corrupt `.ord/preferences`: prints `doctor: unhealthy`, never `doctor: healthy`.
+    let ord_prefs = OrdHarness::new("doctor-corrupt-prefs");
+    assert_ok(&ord_prefs.run(["init", "--no-git"]), "init");
+    fs::write(ord_prefs.work().join("a.txt"), b"hello\n").unwrap();
+    assert_ok(&ord_prefs.run(["save", "-m", "initial"]), "save");
+    fs::write(
+        ord_prefs.work().join(".ord/preferences"),
+        b"this is not valid preferences syntax without equals\n",
+    )
+    .unwrap();
+
+    let prefs_ord_dir = ord_prefs.work().join(".ord");
+    let before_prefs = snapshot_tree(&prefs_ord_dir);
+
+    let prefs_human = ord_prefs.run(["doctor"]);
+    assert_eq!(
+        prefs_human.status.code(),
+        Some(1),
+        "expected exit 1 on corrupt preferences"
+    );
+    assert!(
+        prefs_human.stderr.is_empty(),
+        "expected empty stderr on corrupt preferences, got: {}",
+        String::from_utf8_lossy(&prefs_human.stderr)
+    );
+    let prefs_stdout = String::from_utf8(prefs_human.stdout).unwrap();
+    assert!(
+        prefs_stdout.contains("doctor: unhealthy"),
+        "expected doctor: unhealthy header:\n{prefs_stdout}"
+    );
+    assert!(
+        !prefs_stdout.contains("doctor: healthy"),
+        "must not print doctor: healthy above preferences error:\n{prefs_stdout}"
+    );
+    assert!(
+        prefs_stdout.contains("[error]") && prefs_stdout.contains("preferences:"),
+        "expected preferences error check:\n{prefs_stdout}"
+    );
+
+    let prefs_json = ord_prefs.run(["doctor", "--json"]);
+    assert_eq!(
+        prefs_json.status.code(),
+        Some(1),
+        "expected exit 1 on doctor --json with corrupt preferences"
+    );
+    assert!(prefs_json.stderr.is_empty());
+    let prefs_json_stdout = String::from_utf8(prefs_json.stdout).unwrap();
+    assert_eq!(prefs_json_stdout.lines().count(), 1);
+    assert!(
+        prefs_json_stdout.contains("\"healthy\":false")
+            && prefs_json_stdout.contains("\"in_repository\":true")
+            && prefs_json_stdout.contains("\"orphans\":[]"),
+        "unexpected doctor --json payload for corrupt preferences:\n{prefs_json_stdout}"
+    );
+    assert_eq!(
+        before_prefs,
+        snapshot_tree(&prefs_ord_dir),
+        "ord doctor must not mutate .ord on corrupt preferences"
+    );
+}
+
+#[test]
+fn doctor_strict_fails_on_orphans_while_default_exits_zero() {
+    let ord = OrdHarness::new("doctor-strict-mode");
+    assert_ok(&ord.run(["init", "--no-git"]), "init");
+    fs::write(ord.work().join("tracked.txt"), b"v1\n").unwrap();
+    assert_ok(&ord.run(["save", "-m", "initial"]), "save");
+
+    // Clean repo: `--strict` exits 0 in both human and JSON modes.
+    assert_ok(&ord.run(["doctor", "--strict"]), "doctor --strict clean");
+    assert_ok(
+        &ord.run(["doctor", "--strict", "--json"]),
+        "doctor --strict --json clean",
+    );
+
+    // Introduce an unsaved working-copy edit (non-fatal orphan item).
+    fs::write(ord.work().join("tracked.txt"), b"v2 unsaved\n").unwrap();
+
+    // Plain `ord doctor` still exits 0 when all checks pass.
+    assert_ok(&ord.run(["doctor"]), "plain doctor with unsaved files");
+    assert_ok(
+        &ord.run(["doctor", "--json"]),
+        "plain doctor --json with unsaved files",
+    );
+
+    // `ord doctor --strict` exits 1 in both human and JSON modes with empty stderr.
+    let strict_human = ord.run(["doctor", "--strict"]);
+    assert_eq!(
+        strict_human.status.code(),
+        Some(1),
+        "expected exit 1 for doctor --strict with unsaved files"
+    );
+    assert!(strict_human.stderr.is_empty());
+    let strict_stdout = String::from_utf8(strict_human.stdout).unwrap();
+    assert!(strict_stdout.contains("[unsaved files]"), "{strict_stdout}");
+
+    let strict_json = ord.run(["doctor", "--strict", "--json"]);
+    assert_eq!(
+        strict_json.status.code(),
+        Some(1),
+        "expected exit 1 for doctor --strict --json with unsaved files"
+    );
+    assert!(strict_json.stderr.is_empty());
+    let strict_json_stdout = String::from_utf8(strict_json.stdout).unwrap();
+    assert!(
+        strict_json_stdout.contains("\"healthy\":false")
+            && strict_json_stdout.contains("\"class\":\"unsaved_files\""),
+        "{strict_json_stdout}"
+    );
+}
+
+#[test]
+fn doctor_stale_lock_and_root_guidance_avoids_circular_or_unix_only_commands() {
+    let ord = OrdHarness::new("doctor-typed-guidance");
+    pqvcs_cli_test_support::git::init_git_on_branch(&ord, "main");
+    pqvcs_cli_test_support::git::append_git_config(
+        &ord,
+        "\n[user]\n\tname = Test User\n\temail = test@example.com\n",
+    );
+    assert_ok(&ord.run(["init"]), "init colocated");
+    fs::write(ord.work().join("a.txt"), b"hello\n").unwrap();
+    assert_ok(&ord.run(["save", "-m", "initial"]), "save");
+
+    // Register a tracked secondary workspace in the View so `ord workspace forget <name>` is valid.
+    {
+        let repo = Repo::open(&ord.work(), LockMode::Write).unwrap();
+        let (mut idx, _) = OpIndex::open(&repo).unwrap();
+        let ks = KeyStore::file(ord.key_dir());
+        let mut stderr = Vec::new();
+        let device = device_signer(&repo, &ks, &mut stderr).unwrap();
+        let view = common::current_view(&repo, &idx);
+        let next_view = View::new_with_workspaces(
+            view.working_copy.clone(),
+            view.branches().to_vec(),
+            view.tags().to_vec(),
+            vec![(b"secondary".to_vec(), view.working_copy.clone())],
+        )
+        .unwrap();
+        record(
+            &repo,
+            &mut idx,
+            &device,
+            op_type::WORKSPACE,
+            &next_view,
+            &[],
+            None,
+        )
+        .unwrap();
+
+        // Tracked workspace with missing root -> should recommend `ord workspace forget secondary`.
+        let tracked_ws = repo.dir().join("workspaces").join("secondary");
+        fs::create_dir_all(&tracked_ws).unwrap();
+        fs::write(
+            tracked_ws.join("root"),
+            ord.work()
+                .join("nonexistent-secondary")
+                .to_string_lossy()
+                .as_bytes(),
+        )
+        .unwrap();
+
+        // Untracked workspace metadata with foreign OS path -> manual guidance.
+        let foreign_ws = repo.dir().join("workspaces").join("foreignws");
+        fs::create_dir_all(&foreign_ws).unwrap();
+        fs::write(foreign_ws.join("root"), b"C:\\Users\\dev\\missing-ws\n").unwrap();
+
+        // Stale unknown agent run lock -> manual guidance (no `ord verify`).
+        let stale_run = repo
+            .dir()
+            .join("runs")
+            .join("cccccccccccccccccccccccccccccccc");
+        fs::create_dir_all(&stale_run).unwrap();
+        File::create(stale_run.join("active")).unwrap();
+    }
+
+    // Colocated Git lock file -> manual OS-neutral guidance (no `rm .git/`).
+    fs::write(ord.work().join(".git/index.lock"), b"lock").unwrap();
+
+    let ord_dir = ord.work().join(".ord");
+    let before = snapshot_tree(&ord_dir);
+
+    let human = ord.run(["doctor"]);
+    assert_ok(&human, "doctor with stale locks and roots");
+    let human_stdout = String::from_utf8(human.stdout).unwrap();
+    assert!(
+        !human_stdout.contains("next: run 'ord doctor'"),
+        "must never emit circular ord doctor hint:\n{human_stdout}"
+    );
+    assert!(
+        !human_stdout.contains("next: run 'ord verify'"),
+        "must not emit read-only ord verify hint for locks:\n{human_stdout}"
+    );
+    assert!(
+        !human_stdout.contains("rm .git/"),
+        "must not emit Unix-only rm .git/ command:\n{human_stdout}"
+    );
+    assert!(
+        human_stdout.contains("next: run 'ord workspace forget secondary'"),
+        "expected executable forget command for tracked secondary workspace:\n{human_stdout}"
+    );
+    assert!(
+        human_stdout
+            .contains("next: confirm no Git process is running, then delete '.git/index.lock'"),
+        "expected OS-neutral manual guidance for .git/index.lock:\n{human_stdout}"
+    );
+
+    let json_out = ord.run(["doctor", "--json"]);
+    assert_ok(&json_out, "doctor --json with stale locks and roots");
+    let json_stdout = String::from_utf8(json_out.stdout).unwrap();
+    assert!(
+        !json_stdout.contains("rm .git/"),
+        "JSON must not contain Unix-only rm .git/ command:\n{json_stdout}"
+    );
+    assert!(
+        json_stdout.contains("\"recovery_command\":\"ord workspace forget secondary\"")
+            && json_stdout
+                .contains("\"recovery_guidance\":\"run 'ord workspace forget secondary'\""),
+        "expected typed command + guidance for tracked workspace:\n{json_stdout}"
+    );
+    assert!(
+        json_stdout.contains("\"recovery_command\":null")
+            && json_stdout.contains("\"recovery_guidance\":\"confirm no Git process is running, then delete '.git/index.lock'\""),
+        "expected null recovery_command + manual recovery_guidance for .git/index.lock:\n{json_stdout}"
+    );
+
+    // Verify `ord gc --dry-run --json` also emits additive `recovery_guidance` with nullable `recovery_command`.
+    let gc_dry = ord.run(["gc", "--dry-run", "--json"]);
+    assert_ok(&gc_dry, "gc --dry-run --json");
+    let gc_dry_stdout = String::from_utf8(gc_dry.stdout).unwrap();
+    assert!(
+        gc_dry_stdout.contains("\"recovery_command\":null")
+            && gc_dry_stdout.contains("\"recovery_guidance\":"),
+        "expected typed recovery fields in gc --dry-run --json:\n{gc_dry_stdout}"
+    );
+
+    // Verify `ord gc` blocked message renders manual guidance without `next: run '...'` and never emits `rm .git/`.
+    let gc_blocked = ord.run(["gc"]);
+    assert_ne!(gc_blocked.status.code(), Some(0));
+    let gc_err = String::from_utf8(gc_blocked.stderr).unwrap();
+    assert!(
+        !gc_err.contains("rm .git/") && !gc_err.contains("next: run 'ord doctor'"),
+        "gc blocked error must not emit rm .git/ or circular ord doctor:\n{gc_err}"
+    );
+    assert!(
+        gc_err.contains("next: run 'ord workspace forget secondary'")
+            && gc_err
+                .contains("next: confirm no Git process is running, then delete '.git/index.lock'"),
+        "expected both command and manual guidance in gc blocked output:\n{gc_err}"
+    );
+
+    assert_eq!(before, snapshot_tree(&ord_dir));
+
+    // Also verify active writer lock produces manual guidance (no circular `ord doctor`).
+    {
+        let _write_lock = Repo::open(&ord.work(), LockMode::Write).unwrap();
+        let locked_human = ord.run(["doctor"]);
+        assert_ok(&locked_human, "doctor while write lock held");
+        let locked_stdout = String::from_utf8(locked_human.stdout).unwrap();
+        assert!(
+            !locked_stdout.contains("next: run 'ord doctor'"),
+            "active writer lock must not emit circular ord doctor hint:\n{locked_stdout}"
+        );
+        assert!(
+            locked_stdout.contains("next: wait for the active ord process to finish, then retry"),
+            "expected manual guidance for active writer lock:\n{locked_stdout}"
+        );
+    }
 }

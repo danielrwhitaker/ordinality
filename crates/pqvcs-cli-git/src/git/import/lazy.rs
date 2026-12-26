@@ -19,9 +19,9 @@ use super::super::objects::CatFile;
 use super::super::refs::{self, GitState};
 use super::{load, store, ParsedGitTreeCache, ProbeCache, TreeBudgetCache};
 
-/// Lazily starts a single `git --no-replace-objects cat-file --batch` child on
-/// first use, avoiding subprocess overhead on imports that never read Git
-/// objects.
+/// Lazily initializes a [`CatFile`] reader configured with
+/// `--no-replace-objects`, reading loose and packed objects in-process and only
+/// starting a `git --no-replace-objects cat-file --batch` child as a fallback.
 pub(super) struct LazyCatFile<'a> {
     git: &'a Git,
     reader: Option<CatFile>,

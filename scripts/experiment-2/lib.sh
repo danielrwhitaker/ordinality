@@ -1427,38 +1427,66 @@ e2e_compare_files() {
 }
 
 e2e_capture_objects_fingerprint() {
-    local repo="$1" out="$2"
+    local repo="$1" out="$2" extra_list
+    e2e_probe_find_printf
+    case "$out" in
+        /*|[A-Za-z]:/*|[A-Za-z]:\\*) extra_list="$out.extra" ;;
+        *) extra_list="$PWD/$out.extra" ;;
+    esac
     (
         set -o pipefail
         [ -d "$repo/.git/objects" ] || exit 1
         cd "$repo/.git/objects" || exit 1
-        find . -mindepth 1 -print0 2>/dev/null \
-            | LC_ALL=C sort -z \
-            | {
-                local path reg_paths=()
-                while IFS= read -r -d '' path; do
-                    if [ -L "$path" ]; then
-                        printf 'L %s -> %s\n' "${path#./}" "$(readlink -- "$path")" || exit 1
-                    elif [ -f "$path" ]; then
-                        reg_paths+=("$path")
-                    elif [ -d "$path" ]; then
-                        printf 'D %s\n' "${path#./}"
-                    else
-                        printf 'O %s\n' "${path#./}"
-                    fi
-                done
-                if [ "${#reg_paths[@]}" -gt 0 ]; then
-                    local chunk_size=500 offset=0 chunk_end chunk_len chunk=()
-                    while [ "$offset" -lt "${#reg_paths[@]}" ]; do
-                        chunk_end=$((offset + chunk_size))
-                        [ "$chunk_end" -le "${#reg_paths[@]}" ] || chunk_end="${#reg_paths[@]}"
-                        chunk_len=$((chunk_end - offset))
-                        chunk=("${reg_paths[@]:offset:chunk_len}")
-                        sha256sum -- "${chunk[@]}" || exit 1
-                        offset="$chunk_end"
+        hash_paths() {
+            local chunk_size=500 offset=0 chunk_end chunk_len
+            local paths=("$@") chunk=()
+            while [ "$offset" -lt "${#paths[@]}" ]; do
+                chunk_end=$((offset + chunk_size))
+                [ "$chunk_end" -le "${#paths[@]}" ] || chunk_end="${#paths[@]}"
+                chunk_len=$((chunk_end - offset))
+                chunk=("${paths[@]:offset:chunk_len}")
+                sha256sum -- "${chunk[@]}" || return 1
+                offset="$chunk_end"
+            done
+        }
+        if [ "${E2E_FIND_HAS_PRINTF:-0}" = "1" ]; then
+            find . -mindepth 1 -regextype posix-extended \
+                -printf '%P\t%y\t%s\t%T@\t%l\n' \
+                -type f ! -regex '^\./[0-9a-f]{2}/[0-9a-f]{38}([0-9a-f]{24})?$' \
+                -fprintf "$extra_list" '%p\0' 2>/dev/null \
+                | LC_ALL=C sort || exit 1
+            if [ -s "$extra_list" ]; then
+                LC_ALL=C sort -z "$extra_list" | {
+                    local path extra_paths=()
+                    while IFS= read -r -d '' path; do
+                        extra_paths+=("$path")
                     done
-                fi
-            }
+                    if [ "${#extra_paths[@]}" -gt 0 ]; then
+                        hash_paths "${extra_paths[@]}" || exit 1
+                    fi
+                } || exit 1
+            fi
+        else
+            find . -mindepth 1 -print0 2>/dev/null \
+                | LC_ALL=C sort -z \
+                | {
+                    local path reg_paths=()
+                    while IFS= read -r -d '' path; do
+                        if [ -L "$path" ]; then
+                            printf 'L %s -> %s\n' "${path#./}" "$(readlink -- "$path")" || exit 1
+                        elif [ -f "$path" ]; then
+                            reg_paths+=("$path")
+                        elif [ -d "$path" ]; then
+                            printf 'D %s\n' "${path#./}"
+                        else
+                            printf 'O %s\n' "${path#./}"
+                        fi
+                    done
+                    if [ "${#reg_paths[@]}" -gt 0 ]; then
+                        hash_paths "${reg_paths[@]}" || exit 1
+                    fi
+                }
+        fi
     ) >"$out" 2>"$out.err"
 }
 

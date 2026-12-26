@@ -6,10 +6,12 @@
 //! and never runs `prepare_before_snapshot_with_policy`. All lock probes are
 //! non-blocking on both Linux and Windows.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs::{self, File, TryLockError};
+mod locks;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::{File, TryLockError};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::git::GitId;
@@ -91,6 +93,42 @@ impl OrphanClass {
     }
 }
 
+/// Typed recovery guidance distinguishing an executable `ord` command from
+/// plain-language, OS-neutral manual guidance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecoveryGuidance {
+    /// Concrete, safe `ord` command the user can run directly, if one exists.
+    pub command: Option<String>,
+    /// Plain-language, OS-neutral guidance describing the next step.
+    pub guidance: String,
+}
+
+impl RecoveryGuidance {
+    pub(crate) fn command(cmd: impl Into<String>) -> Self {
+        let cmd = cmd.into();
+        let guidance = format!("run '{cmd}'");
+        Self {
+            command: Some(cmd),
+            guidance,
+        }
+    }
+
+    pub(crate) fn manual(guidance: impl Into<String>) -> Self {
+        Self {
+            command: None,
+            guidance: guidance.into(),
+        }
+    }
+
+    /// Formats the `next:` line body (`run '<cmd>'` or `<guidance>`).
+    pub(crate) fn next_line(&self) -> String {
+        match &self.command {
+            Some(cmd) => format!("run '{cmd}'"),
+            None => self.guidance.clone(),
+        }
+    }
+}
+
 /// One orphaned or stranded item discovered by the read-only scanner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrphanItem {
@@ -104,9 +142,8 @@ pub(crate) struct OrphanItem {
     pub reachable_elsewhere: bool,
     /// Concrete reachability locations when [`Self::reachable_elsewhere`] is `true`.
     pub reachability_locations: Vec<String>,
-    /// Exact recovery command reusing existing forward operations (`RESCUE`,
-    /// `RUN_CLOSED`, `UNDO`, `UNDO_RUN`, `ord save`, `ord git sync`, etc.).
-    pub recovery_command: String,
+    /// Typed recovery guidance (executable command or OS-neutral manual steps).
+    pub recovery: RecoveryGuidance,
     /// Whether this item blocks destructive `ord gc` pruning unless `--force` is passed.
     pub blocks_gc: bool,
 }
@@ -114,6 +151,10 @@ pub(crate) struct OrphanItem {
 impl OrphanItem {
     /// Serializes this item into the `ordinality.cli.v1` JSON DOM.
     pub fn to_json(&self) -> Json {
+        let recovery_command = match &self.recovery.command {
+            Some(cmd) => Json::text(cmd),
+            None => Json::Null,
+        };
         Json::Object(vec![
             ("class", Json::text(self.class.as_str())),
             ("id", Json::text(&self.id)),
@@ -123,7 +164,8 @@ impl OrphanItem {
                 "reachability_locations",
                 Json::Array(self.reachability_locations.iter().map(Json::text).collect()),
             ),
-            ("recovery_command", Json::text(&self.recovery_command)),
+            ("recovery_command", recovery_command),
+            ("recovery_guidance", Json::text(&self.recovery.guidance)),
             ("blocks_gc", Json::Bool(self.blocks_gc)),
         ])
     }
@@ -228,7 +270,14 @@ pub(crate) fn scan_repo(
     scan_parked_git_commits(repo, idx, git_ctx.as_ref(), &mut items)?;
 
     // Class 7: Stale locks and missing, moved, or foreign workspace roots.
-    scan_stale_locks_and_roots(repo, colocated, lock_status, &known_run_hexes, &mut items)?;
+    locks::scan_stale_locks_and_roots(
+        repo,
+        idx,
+        colocated,
+        lock_status,
+        &known_run_hexes,
+        &mut items,
+    )?;
 
     let metadata_status = if !metadata_errors.is_empty() {
         WorkingCopyMetadataStatus::Error(metadata_errors.join("; "))
@@ -389,7 +438,7 @@ fn scan_dead_agent_runs(
                 ),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: format!("ord agent close {short}"),
+                recovery: RecoveryGuidance::command(format!("ord agent close {short}")),
                 blocks_gc: true,
             });
         }
@@ -447,7 +496,7 @@ fn scan_unsaved_files(
         summary,
         reachable_elsewhere: false,
         reachability_locations: Vec::new(),
-        recovery_command: "ord save -m \"save working copy\"".to_owned(),
+        recovery: RecoveryGuidance::command("ord save -m \"save working copy\""),
         blocks_gc: true,
     });
     Ok(truncated_tail)
@@ -490,7 +539,7 @@ fn scan_unpublished_revisions(
                 ),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord save -m \"save working copy\"".to_owned(),
+                recovery: RecoveryGuidance::command("ord save -m \"save working copy\""),
                 blocks_gc: true,
             });
         }
@@ -519,7 +568,7 @@ fn scan_unpublished_revisions(
                 ),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord git sync".to_owned(),
+                recovery: RecoveryGuidance::command("ord git sync"),
                 blocks_gc: true,
             });
         }
@@ -540,7 +589,7 @@ fn scan_unpublished_revisions(
                 ),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord git sync".to_owned(),
+                recovery: RecoveryGuidance::command("ord git sync"),
                 blocks_gc: true,
             });
         }
@@ -574,7 +623,7 @@ fn scan_unpublished_revisions(
                 ),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: format!("ord restore --from {change_prefix}"),
+                recovery: RecoveryGuidance::command(format!("ord restore --from {change_prefix}")),
                 blocks_gc: true,
             });
         }
@@ -644,7 +693,7 @@ fn scan_interrupted_checkout(
                     .to_owned(),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord status".to_owned(),
+                recovery: RecoveryGuidance::command("ord status"),
                 blocks_gc: true,
             });
         }
@@ -656,7 +705,7 @@ fn scan_interrupted_checkout(
                 summary: "corrupt checkout marker (.ord/checkout-pending) is present".to_owned(),
                 reachable_elsewhere: false,
                 reachability_locations: Vec::new(),
-                recovery_command: "ord verify --repair".to_owned(),
+                recovery: RecoveryGuidance::command("ord verify --repair"),
                 blocks_gc: true,
             });
         }
@@ -673,7 +722,7 @@ fn scan_interrupted_git_export(repo: &Repo, items: &mut Vec<OrphanItem>) {
                 .to_owned(),
             reachable_elsewhere: false,
             reachability_locations: Vec::new(),
-            recovery_command: "ord git sync".to_owned(),
+            recovery: RecoveryGuidance::command("ord git sync"),
             blocks_gc: true,
         });
     }
@@ -713,7 +762,7 @@ fn scan_parked_git_commits(
                 ),
                 reachable_elsewhere,
                 reachability_locations: locations,
-                recovery_command: format!("ord rebase -s {rev_prefix} -d {base_quoted}"),
+                recovery: RecoveryGuidance::command(format!("ord rebase -s {rev_prefix} -d {base_quoted}")),
                 blocks_gc: !reachable_elsewhere,
             });
         }
@@ -750,224 +799,13 @@ fn scan_parked_git_commits(
                 ),
                 reachable_elsewhere,
                 reachability_locations: locations,
-                recovery_command: "ord git sync".to_owned(),
+                recovery: RecoveryGuidance::command("ord git sync"),
                 blocks_gc: !reachable_elsewhere,
             });
         }
     }
 
     Ok(())
-}
-
-/// Class 7: Stale locks and missing, moved, or foreign workspace roots.
-fn scan_stale_locks_and_roots(
-    repo: &Repo,
-    colocated: bool,
-    lock_status: LockProbeStatus,
-    known_run_hexes: &HashSet<String>,
-    items: &mut Vec<OrphanItem>,
-) -> Result<(), CliError> {
-    // 1. Repository lock probe outcome.
-    match lock_status {
-        LockProbeStatus::Available => {}
-        LockProbeStatus::WriterActive => {
-            items.push(OrphanItem {
-                class: OrphanClass::StaleLockOrRoot,
-                id: ".ord/lock".to_owned(),
-                summary: "repository lock (.ord/lock) is currently held by another process"
-                    .to_owned(),
-                reachable_elsewhere: false,
-                reachability_locations: Vec::new(),
-                recovery_command: "ord doctor".to_owned(),
-                blocks_gc: true,
-            });
-        }
-        LockProbeStatus::Missing => {
-            items.push(OrphanItem {
-                class: OrphanClass::StaleLockOrRoot,
-                id: ".ord/lock".to_owned(),
-                summary: "repository lock file (.ord/lock) is missing".to_owned(),
-                reachable_elsewhere: false,
-                reachability_locations: Vec::new(),
-                recovery_command: "ord verify".to_owned(),
-                blocks_gc: true,
-            });
-        }
-    }
-
-    // 2. Stale agent run lock files under `.ord/runs/<id>/active` whose run is
-    //    not recorded in the oplog.
-    let runs_dir = repo.dir().join("runs");
-    if let Ok(entries) = fs::read_dir(&runs_dir) {
-        let mut stale_runs: BTreeMap<String, PathBuf> = BTreeMap::new();
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(run_hex) = name.to_str() else {
-                continue;
-            };
-            if known_run_hexes.contains(run_hex) {
-                continue;
-            }
-            let active_path = entry.path().join("active");
-            if let Ok(file) = File::open(&active_path)
-                && let Ok(()) = file.try_lock_shared()
-            {
-                drop(file);
-                stale_runs.insert(run_hex.to_owned(), active_path);
-            }
-        }
-        for (run_hex, _) in stale_runs {
-            let short = short_hex(&run_hex);
-            items.push(OrphanItem {
-                class: OrphanClass::StaleLockOrRoot,
-                id: format!("runs/{short}/active"),
-                summary: format!(
-                    "stale agent run lock (.ord/runs/{short}/active) has no matching operation in the log"
-                ),
-                reachable_elsewhere: false,
-                reachability_locations: Vec::new(),
-                recovery_command: "ord verify".to_owned(),
-                blocks_gc: true,
-            });
-        }
-    }
-
-    // 3. Stale Git lock files when colocated.
-    if colocated && let Ok(dot_git) = colocate::validate_dot_git(repo.root()) {
-        for lock_name in ["index.lock", "HEAD.lock", "packed-refs.lock"] {
-            let lock_path = dot_git.join(lock_name);
-            if lock_path.exists() {
-                items.push(OrphanItem {
-                        class: OrphanClass::StaleLockOrRoot,
-                        id: format!(".git/{lock_name}"),
-                        summary: format!(
-                            "Git lock file (.git/{lock_name}) is present; a Git operation may be active or interrupted"
-                        ),
-                        reachable_elsewhere: false,
-                        reachability_locations: Vec::new(),
-                        recovery_command: format!("rm .git/{lock_name}"),
-                        blocks_gc: true,
-                    });
-            }
-        }
-    }
-
-    // 4. Primary root validation (missing, non-directory, or foreign OS path).
-    let root = repo.root();
-    let root_str = root.to_string_lossy();
-    if let Some(reason) = detect_foreign_path(&root_str, cfg!(windows)) {
-        items.push(OrphanItem {
-            class: OrphanClass::StaleLockOrRoot,
-            id: escape(root.as_os_str().as_encoded_bytes()),
-            summary: format!("workspace root uses a foreign OS path format ({reason})"),
-            reachable_elsewhere: false,
-            reachability_locations: Vec::new(),
-            recovery_command: "ord doctor".to_owned(),
-            blocks_gc: true,
-        });
-    } else if !root.is_dir() {
-        items.push(OrphanItem {
-            class: OrphanClass::StaleLockOrRoot,
-            id: escape(root.as_os_str().as_encoded_bytes()),
-            summary: "workspace root directory is missing or moved".to_owned(),
-            reachable_elsewhere: false,
-            reachability_locations: Vec::new(),
-            recovery_command: "ord doctor".to_owned(),
-            blocks_gc: true,
-        });
-    }
-
-    // 5. Linked workspace metadata checks if `.ord/workspaces/` exists.
-    scan_linked_workspace_roots(repo, items);
-
-    Ok(())
-}
-
-/// Inspects `.ord/workspaces/<id>/workspace-state` (or `root`) entries if
-/// present, reporting missing, moved, or foreign workspace roots.
-fn scan_linked_workspace_roots(repo: &Repo, items: &mut Vec<OrphanItem>) {
-    let workspaces_dir = repo.dir().join("workspaces");
-    let Ok(entries) = fs::read_dir(&workspaces_dir) else {
-        return;
-    };
-    let mut dirs: Vec<(String, PathBuf)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            Some((name, e.path()))
-        })
-        .collect();
-    dirs.sort_by(|a, b| a.0.cmp(&b.0));
-
-    for (ws_id, ws_dir) in dirs {
-        let root_file = ws_dir.join("root");
-        let Ok(raw) = fs::read_to_string(&root_file) else {
-            continue;
-        };
-        let recorded = raw.trim();
-        if recorded.is_empty() {
-            continue;
-        }
-        let short = short_hex(&ws_id);
-        if let Some(reason) = detect_foreign_path(recorded, cfg!(windows)) {
-            items.push(OrphanItem {
-                class: OrphanClass::StaleLockOrRoot,
-                id: format!("workspace:{short}"),
-                summary: format!(
-                    "linked workspace {short} root '{}' uses a foreign OS path format ({reason})",
-                    escape(recorded.as_bytes())
-                ),
-                reachable_elsewhere: false,
-                reachability_locations: Vec::new(),
-                recovery_command: "ord doctor".to_owned(),
-                blocks_gc: true,
-            });
-            continue;
-        }
-        let recorded_path = Path::new(recorded);
-        if !recorded_path.is_dir() {
-            items.push(OrphanItem {
-                class: OrphanClass::StaleLockOrRoot,
-                id: format!("workspace:{short}"),
-                summary: format!(
-                    "linked workspace {short} root '{}' is missing or moved",
-                    escape(recorded.as_bytes())
-                ),
-                reachable_elsewhere: false,
-                reachability_locations: Vec::new(),
-                recovery_command: "ord doctor".to_owned(),
-                blocks_gc: true,
-            });
-        }
-    }
-}
-
-/// Detects cross-OS foreign path formats (M9b R12/R13):
-/// - On Windows (`is_windows == true`): WSL paths like `/mnt/c/...`
-/// - On Unix/Linux (`is_windows == false`): Windows drive paths like `C:\...` or `C:/...`
-pub(crate) fn detect_foreign_path(path: &str, is_windows: bool) -> Option<&'static str> {
-    if is_windows {
-        let rest = path.strip_prefix("/mnt/")?;
-        let mut chars = rest.chars();
-        let drive = chars.next()?;
-        let sep = chars.next();
-        if drive.is_ascii_alphabetic() && matches!(sep, Some('/') | None) {
-            return Some("WSL /mnt/<drive>/ path on Windows");
-        }
-        None
-    } else {
-        let bytes = path.as_bytes();
-        let first = *bytes.first()?;
-        let second = *bytes.get(1)?;
-        let third = bytes.get(2).copied();
-        if first.is_ascii_alphabetic()
-            && second == b':'
-            && matches!(third, Some(b'\\') | Some(b'/'))
-        {
-            return Some("Windows drive path on Unix");
-        }
-        None
-    }
 }
 
 fn short_hex(hex_str: &str) -> &str {
@@ -977,21 +815,4 @@ fn short_hex(hex_str: &str) -> &str {
 fn short_obj_id(id: &ObjectId) -> String {
     let rendered = hex::encode(id.digest());
     short_hex(&rendered).to_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_foreign_wsl_and_windows_paths() {
-        assert!(detect_foreign_path("/mnt/c/Users/dev/repo", true).is_some());
-        assert!(detect_foreign_path("/mnt/d", true).is_some());
-        assert!(detect_foreign_path("C:\\Users\\dev\\repo", true).is_none());
-        assert!(detect_foreign_path("/mnt/c/Users/dev/repo", false).is_none());
-
-        assert!(detect_foreign_path("C:\\Users\\dev\\repo", false).is_some());
-        assert!(detect_foreign_path("D:/work/repo", false).is_some());
-        assert!(detect_foreign_path("/home/dev/repo", false).is_none());
-    }
 }

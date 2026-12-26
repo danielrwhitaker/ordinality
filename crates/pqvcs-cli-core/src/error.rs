@@ -413,6 +413,14 @@ pub enum CliError {
         /// Rehearsal contract exit status.
         exit_code: u8,
     },
+    /// A `doctor` run that already printed its report and exits with a
+    /// non-zero contract status (for example, 1 when a check errored or
+    /// `--strict` found unhealthy state).
+    #[error("doctor exited with status {exit_code}")]
+    DoctorExit {
+        /// Doctor contract exit status.
+        exit_code: u8,
+    },
 }
 
 impl CliError {
@@ -520,6 +528,7 @@ impl CliError {
             Self::ProofVerify { .. } => "proof_verification_failed",
             Self::JsonUnsupported { .. } => "json_unsupported",
             Self::RehearseExit { .. } => "rehearse_exit",
+            Self::DoctorExit { .. } => "doctor_exit",
         }
     }
 }

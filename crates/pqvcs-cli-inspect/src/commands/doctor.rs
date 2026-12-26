@@ -31,7 +31,11 @@ pub(crate) const DOCTOR_PAYLOAD_SCHEMA: &str = "ordinality.doctor.v1";
 
 /// Arguments of `ord doctor`.
 #[derive(Debug, Default, Args)]
-pub struct DoctorArgs {}
+pub struct DoctorArgs {
+    /// Exit with status 1 if any check error or orphan item is found.
+    #[arg(long)]
+    strict: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckStatus {
@@ -71,7 +75,7 @@ struct DoctorCheck {
 /// Runs `ord doctor` in strictly read-only, non-blocking mode, checking the
 /// local environment (device key store, preferences, Git) and, when inside an
 /// `.ord` repository, repository health and stranded local work.
-pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
+pub fn doctor(args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
     let presentation = ctx.presentation();
     let work_dir = ctx.repo_dir();
     presentation.verbose(&format!(
@@ -95,7 +99,7 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
                         status: CheckStatus::Error,
                         message: format!("device key store path is not a directory: {dir_display}"),
                     });
-                    return emit_report(ctx, false, &checks, None);
+                    return emit_report(ctx, false, &checks, None, args.strict);
                 }
                 Err(_) => {
                     format!("device key store path {dir_display} (will be created on first init)")
@@ -297,7 +301,13 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
     }
 
-    emit_report(ctx, in_repository, &checks, orphan_report.as_ref())
+    emit_report(
+        ctx,
+        in_repository,
+        &checks,
+        orphan_report.as_ref(),
+        args.strict,
+    )
 }
 
 fn emit_report(
@@ -305,9 +315,11 @@ fn emit_report(
     in_repository: bool,
     checks: &[DoctorCheck],
     orphan_report: Option<&OrphanReport>,
+    strict: bool,
 ) -> Result<(), CliError> {
     let env_healthy = !checks.iter().any(|c| c.status == CheckStatus::Error);
     let healthy = env_healthy && orphan_report.is_none_or(OrphanReport::is_clean);
+    let should_fail = !env_healthy || (strict && !healthy);
     if ctx.is_json() {
         let items: Vec<Json> = checks
             .iter()
@@ -346,14 +358,21 @@ fn emit_report(
                 ("checks", Json::Array(items)),
             ]),
         };
-        return ctx.print_stdout(&json::success("doctor", data));
+        ctx.print_stdout(&json::success("doctor", data))?;
+        return if should_fail {
+            Err(CliError::DoctorExit { exit_code: 1 })
+        } else {
+            Ok(())
+        };
     }
 
     let presentation = ctx.presentation();
     let style = presentation.style();
     let mut out = String::new();
     if let Some(report) = orphan_report {
-        out.push_str(&render(report));
+        out.push_str(&render(report, env_healthy));
+    } else if !env_healthy {
+        let _ = writeln!(out, "doctor: unhealthy (check error(s) detected)");
     }
     for check in checks {
         if presentation.is_quiet() && matches!(check.status, CheckStatus::Info | CheckStatus::Warn)
@@ -374,26 +393,28 @@ fn emit_report(
             check.message
         );
     }
-    ctx.print_human(&out)
+    ctx.print_human(&out)?;
+    if should_fail {
+        Err(CliError::DoctorExit { exit_code: 1 })
+    } else {
+        Ok(())
+    }
 }
 
 /// Renders the human-readable `ord doctor` orphan report following R11 guidance
 /// (what happened, what was kept, what to do next).
-pub(crate) fn render(report: &OrphanReport) -> String {
+pub(crate) fn render(report: &OrphanReport, env_healthy: bool) -> String {
     let mut out = String::new();
     let root_display = escape(report.root.as_os_str().as_encoded_bytes());
     if report.is_clean() {
-        let header = match &report.metadata_status {
-            WorkingCopyMetadataStatus::Error(_) => {
-                format!(
-                    "doctor: working-copy metadata needs repair (0 orphan items) in {root_display}"
-                )
-            }
-            WorkingCopyMetadataStatus::Ok | WorkingCopyMetadataStatus::Warn(_) => {
-                format!("doctor: healthy (0 orphan items) in {root_display}")
-            }
-        };
-        let _ = writeln!(out, "{header}");
+        if env_healthy {
+            let _ = writeln!(out, "doctor: healthy (0 orphan items) in {root_display}");
+        } else {
+            let _ = writeln!(
+                out,
+                "doctor: unhealthy (check error(s) detected; 0 orphan items) in {root_display}"
+            );
+        }
         let _ = writeln!(
             out,
             "kept: repository inspected read-only; no files or metadata were modified"
@@ -403,10 +424,17 @@ pub(crate) fn render(report: &OrphanReport) -> String {
 
     let total = report.items.len();
     let blocking = report.blocking_items().len();
-    let _ = writeln!(
-        out,
-        "doctor: found {total} orphan item(s) ({blocking} blocking gc) in {root_display}"
-    );
+    if env_healthy {
+        let _ = writeln!(
+            out,
+            "doctor: found {total} orphan item(s) ({blocking} blocking gc) in {root_display}"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "doctor: unhealthy (check error(s) detected; found {total} orphan item(s), {blocking} blocking gc) in {root_display}"
+        );
+    }
     let _ = writeln!(
         out,
         "kept: repository inspected read-only; no files or metadata were modified"
@@ -429,7 +457,7 @@ pub(crate) fn render(report: &OrphanReport) -> String {
             item.id,
             item.summary,
         );
-        let _ = writeln!(out, "    next: run '{}'", item.recovery_command);
+        let _ = writeln!(out, "    next: {}", item.recovery.next_line());
     }
     out
 }
