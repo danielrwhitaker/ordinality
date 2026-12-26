@@ -225,7 +225,7 @@ classify_paths() {
             esac
         else
             case "$path" in
-                .github/workflows/check.yml)
+                .github/workflows/check.yml|artifacts/*/*.schema.json)
                     linux_rust=true
                     windows_rust=true
                     macos_rust=true
@@ -234,23 +234,13 @@ classify_paths() {
                 docs/m8/test_qualification_cases.py|docs/m7/protected_journey_evidence.py|scripts/m8-check.py|scripts/m8_replay.py)
                     binary_replay=true
                     ;;
-                docs/onramp/format.md)
-                    linux_rust=true
-                    path_rust=true
-                    ;;
-                artifacts/*/*.schema.json)
-                    linux_rust=true
-                    windows_rust=true
-                    macos_rust=true
-                    path_rust=true
-                    ;;
                 scripts/onramp-action-test.sh)
                     linux_rust=true
                     macos_rust=true
                     macos_specific=true
                     path_rust=true
                     ;;
-                scripts/check.sh|scripts/cargo-env.sh|scripts/sccache-probe.sh|.config/linux-shard-weights.json)
+                docs/onramp/format.md|scripts/check.sh|scripts/cargo-env.sh|scripts/sccache-probe.sh|.config/linux-shard-weights.json)
                     linux_rust=true
                     path_rust=true
                     ;;
@@ -288,15 +278,11 @@ classify_paths() {
                 ;;
         esac
         case "$path" in
-            actions/sign/*|actions/fetch-preview-binary.sh|crates/pqvcs-sign/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|actions/setup-rust-toolchain/*)
-                sign_action=true
-                ;;
+            actions/sign/*|actions/fetch-preview-binary.sh|crates/pqvcs-sign/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|actions/setup-rust-toolchain/*) sign_action=true ;;
         esac
         case "$path" in
             crates/pqvcs-cli/tests/*|crates/pqvcs-cli/benches/*|crates/pqvcs-cli/examples/*) ;;
-            actions/verify-proof/*|actions/fetch-preview-binary.sh|crates/pqvcs-cli/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|actions/setup-rust-toolchain/*)
-                verify_proof_action=true
-                ;;
+            actions/verify-proof/*|actions/fetch-preview-binary.sh|crates/pqvcs-cli/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|actions/setup-rust-toolchain/*) verify_proof_action=true ;;
         esac
         case "$path" in
             sidecars/sentry-telemetry/*|rust-toolchain.toml|.github/workflows/check.yml)
@@ -314,12 +300,8 @@ classify_paths() {
             crate_name="${BASH_REMATCH[1]}"
         else
             case "$path" in
-                docs/onramp/format.md)
-                    crate_name="pqvcs-sign"
-                    ;;
-                artifacts/*/*.schema.json)
-                    crate_name="pqvcs-evidence-gate-adapter"
-                    ;;
+                docs/onramp/format.md) crate_name="pqvcs-sign" ;;
+                artifacts/*/*.schema.json) crate_name="pqvcs-evidence-gate-adapter" ;;
             esac
         fi
         if [[ -n "$crate_name" ]]; then
