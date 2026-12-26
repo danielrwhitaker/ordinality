@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    Canonical, DecodeError, Entry, EntryKind, HashAlgorithm, ObjectId, PathState, WcFingerprint,
+    WcRecord, WcState,
+};
 
 fn entry(kind: EntryKind, byte: u8) -> Entry {
     Entry {
