@@ -196,6 +196,8 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/installed_tool.py": ("test_repair_worker",),
     "scripts/automation/resolve_registry.py": ("test_resolve_registry",),
     "scripts/automation/stitch_snapshot.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_workspace_map.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_workspace_map_test.py": ("test_stitch_snapshot",),
     "scripts/automation/ci_scope_conformance_test.py": ("test_ci_scope",),
     "scripts/automation/ci_scope_pulumi_test.py": ("test_ci_scope",),
     "scripts/stitch_loop_sync.py": ("test_stitch_loop_sync",),
@@ -208,6 +210,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/ci_scope_worker_plan_test.py": ("test_ci_scope",),
     "scripts/automation/githooks_binary_replay_test.py": ("test_githooks",),
     "scripts/automation/githooks_parallel_test.py": ("test_githooks",),
+    "scripts/automation/githooks_rustfmt_test.py": ("test_githooks",),
     "scripts/automation/githooks_test_support.py": ("test_githooks",),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",

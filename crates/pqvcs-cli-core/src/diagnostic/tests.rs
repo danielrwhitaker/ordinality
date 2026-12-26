@@ -353,7 +353,7 @@ fn dead_end_cli_errors_include_actionable_next_command_hints() {
                 key: "profile".to_owned(),
                 value: "bad".to_owned(),
             },
-            "ord config list",
+            "ord config path",
         ),
         (
             "ConfigUnknownKey",
@@ -840,9 +840,10 @@ fn every_direct_cli_error_variant_produces_plain_user_language() {
             CliError::RehearseExit { exit_code: 2 },
             false,
         ),
+        ("DoctorExit", CliError::DoctorExit { exit_code: 1 }, false),
     ];
 
-    assert_eq!(cases.len(), 70);
+    assert_eq!(cases.len(), 71);
     for (label, err, require_hint) in cases {
         let diag = err.diagnostic();
         assert_plain_user_diagnostic(label, &diag, require_hint);
@@ -881,4 +882,26 @@ fn path_conflicted_diagnostic_shell_quotes_escaped_path_in_hint() {
         )
     );
     assert!(!hostile.render_terminal().contains('\x1b'));
+}
+
+#[test]
+fn config_error_diagnostic_does_not_recommend_config_list() {
+    let diag = CliError::Config {
+        key: "profile".to_owned(),
+        value: "corrupt".to_owned(),
+    }
+    .diagnostic();
+    let hint = diag.hint.as_deref().expect("Config error should have hint");
+    assert!(
+        !hint.contains("ord config list"),
+        "Config error hint must not suggest failing 'ord config list': {hint}"
+    );
+    assert!(
+        hint.contains(".ord/config"),
+        "Config error hint should mention '.ord/config': {hint}"
+    );
+    assert!(
+        hint.contains("ord config path"),
+        "Config error hint should mention 'ord config path': {hint}"
+    );
 }

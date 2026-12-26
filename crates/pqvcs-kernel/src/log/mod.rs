@@ -27,6 +27,7 @@ pub mod envelope;
 pub mod file;
 #[doc(hidden)]
 pub mod frames;
+mod frames_resume;
 #[doc(hidden)]
 pub mod memory;
 #[doc(hidden)]

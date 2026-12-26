@@ -15,8 +15,10 @@ AUTOMATION_DIR = Path(__file__).resolve().parent
 
 try:
     from scripts.automation import stitch_snapshot
+    from scripts.automation.stitch_workspace_map_test import StitchWorkspaceMapTest
 except ModuleNotFoundError:
     import stitch_snapshot
+    from stitch_workspace_map_test import StitchWorkspaceMapTest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -950,6 +952,9 @@ class StitchSnapshotTest(unittest.TestCase):
         for status in ("stale", "indexing", "pending", "queued"):
             status_errors = stitch_snapshot.validate_spannercg_block({**base, "status": status})
             self.assertTrue(any("non-ready" in e for e in status_errors), status_errors)
+
+
+__all__ = ["StitchSnapshotTest", "StitchWorkspaceMapTest"]
 
 
 if __name__ == "__main__":

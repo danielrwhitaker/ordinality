@@ -54,6 +54,7 @@
 ## Entry points
 
 - Workspace dependencies and profiles: `Cargo.toml`.
+- Zero-download orientation: read `Cargo.toml` and `docs/agent-context/architecture.md` or run `python3 scripts/automation/stitch_snapshot.py workspace-map` (offline, no `cargo`/`rustup` invocation) instead of bare `cargo metadata`, which triggers a `rust-toolchain.toml` (`1.100.1`) download on fresh sandboxes. If a `stable` toolchain is already preinstalled, `RUSTUP_TOOLCHAIN=stable cargo metadata --no-deps --format-version 1` also avoids downloading `1.100.1`, but keep using the pinned toolchain for compilation, clippy, and tests.
 - CLI: `crates/pqvcs-cli/src/{main,lib,cli}.rs`, `crates/pqvcs-cli/src/commands/`, `crates/pqvcs-cli-core/src/{lib,repo,ops}.rs`, `crates/pqvcs-cli-core/src/wc/`, `crates/pqvcs-cli-wc/src/wc/`, `crates/pqvcs-cli-git/src/git/`.
 - Kernel / server APIs: `crates/pqvcs-kernel/src/lib.rs`, `crates/pqvcs-server-*/src/lib.rs`.
 - Verification: `scripts/check.sh`, `scripts/check.ps1`, `.github/workflows/check.yml`.
