@@ -484,8 +484,7 @@ fn op_restore(args: &OpRestoreArgs, ctx: &RunContext) -> Result<(), CliError> {
     let signer =
         LazySigner::new(&repo, &key_store, SystemClock.now())?.with_notice(ctx.stderr_writer());
 
-    let (report, _) =
-        prepare_for_recovery(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, _) = prepare_for_recovery(&repo, &mut idx, &signer, &signer, &[])?;
     for warning in &report.warnings {
         ctx.write_warning(&warning.to_string());
     }
