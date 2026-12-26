@@ -822,16 +822,27 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                 )
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
 
-        pr_core_body = self._extract_check_workflow_job_body(
-            workflow_text, "windows_pr_core"
-        )
-        self.assertIn("runs-on: windows-latest", pr_core_body)
+        pr_core_build_body = self._extract_check_workflow_job_body(workflow_text, "windows_pr_core_build")
+        self.assertIn("runs-on: windows-latest", pr_core_build_body)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
-            pr_core_body,
+            pr_core_build_body,
         )
-        self.assertIn("PROPTEST_CASES: 32", pr_core_body)
-        self.assertIn("./scripts/check.ps1 -CiPrCore", pr_core_body)
+        self.assertIn('./scripts/check.ps1 -CiBuild -CiPrCore -ArchiveFile "$env:RUNNER_TEMP\\windows-pr-core-archive.tar.zst"', pr_core_build_body)
+        self.assertIn("name: windows-pr-core-archive", pr_core_build_body)
+        self.assertIn("compression-level: 0", pr_core_build_body)
+        self.assertIn("retention-days: 1", pr_core_build_body)
+
+        pr_core_shard_body = self._extract_check_workflow_job_body(workflow_text, "windows_pr_core_shard")
+        self.assertIn("needs: [scope, windows_pr_core_build]", pr_core_shard_body)
+        self.assertIn("runs-on: windows-latest", pr_core_shard_body)
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
+            pr_core_shard_body,
+        )
+        self.assertIn("PROPTEST_CASES: 32", pr_core_shard_body)
+        self.assertIn("name: windows-pr-core-archive", pr_core_shard_body)
+        self.assertIn('./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3 -ArchiveFile "$env:RUNNER_TEMP\\windows-pr-core-archive.tar.zst"', pr_core_shard_body)
 
         toolchain_action = (
             ROOT / "actions" / "setup-rust-toolchain" / "action.yml"
@@ -843,15 +854,13 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         compile_jobs = (
             "linux_build", "linux_static", "linux_secondary", "linux_sentry_sidecar",
-            "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
             "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_sentry_sidecar",
             "macos_build", "macos_clippy", "macos_secondary",
         )
         for job_name in compile_jobs:
             with self.subTest(job=job_name):
-                job_body = self._extract_check_workflow_job_body(
-                    workflow_text, job_name
-                )
+                job_body = self._extract_check_workflow_job_body(workflow_text, job_name)
 
                 env_match = re.search(r"^    env:\n((?:      [^\n]*\n)*)", job_body, flags=re.MULTILINE)
                 self.assertIsNotNone(env_match, f"missing env block in job {job_name}")
@@ -862,11 +871,9 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
 
     def test_prebuilt_shards_skip_toolchain_and_probe_cargo_nextest_directly(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
-        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "macos_shard"):
+        for job_name in ("linux_shard", "linux_refusals", "windows_shard", "windows_pr_core_shard", "macos_shard"):
             with self.subTest(job=job_name):
-                job_body = self._extract_check_workflow_job_body(
-                    workflow_text, job_name
-                )
+                job_body = self._extract_check_workflow_job_body(workflow_text, job_name)
                 self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
                 self.assertNotIn("Swatinem/rust-cache", job_body)
                 self.assertIn('if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ', job_body)
