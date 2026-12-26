@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 const POSITIVE_PROOF: &[u8] =
     include_bytes!("../../../pqvcs-cli/tests/fixtures/positive-agent-change.ocp");
 
-use crate::common::encoding::hex;
+use pqvcs_server_sim_test_support::encoding::hex;
 
 fn hex48(byte: u8) -> String {
     hex(&[byte; 48])

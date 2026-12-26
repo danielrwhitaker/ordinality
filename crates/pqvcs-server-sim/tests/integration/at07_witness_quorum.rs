@@ -20,28 +20,45 @@ use pqvcs_server_sim::{SimFs, SimStorageOperation};
 use pqvcs_wire::signer_roster::Roster;
 use std::cell::Cell;
 
-use crate::common::encoding::{base64_encode, sha384_array};
-use crate::common::publication::{quorum_input as input, quorum_paths, witness_payload};
-use crate::common::{b, RingNativeHasher as Hasher};
+use pqvcs_server_sim_test_support::encoding::{base64_encode, sha384_array};
+use pqvcs_server_sim_test_support::publication::{
+    quorum_input as input, quorum_paths, witness_payload,
+};
+use pqvcs_server_sim_test_support::{b, RingNativeHasher as Hasher};
 
 fn publication_pins() -> PublicationPins {
-    crate::common::publication::publication_pins(DOMAIN, IDENTITY_LOG, JOURNAL_LOG, ORIGIN)
+    pqvcs_server_sim_test_support::publication::publication_pins(
+        DOMAIN,
+        IDENTITY_LOG,
+        JOURNAL_LOG,
+        ORIGIN,
+    )
 }
 
 fn roster() -> Roster {
-    crate::common::publication::roster(PUBLICATION_LOG, ORIGIN)
+    pqvcs_server_sim_test_support::publication::roster(PUBLICATION_LOG, ORIGIN)
 }
 
 fn quorum_pins() -> WitnessQuorumPins {
-    crate::common::publication::quorum_pins(publication_pins(), roster(), PUBLISHER)
+    pqvcs_server_sim_test_support::publication::quorum_pins(publication_pins(), roster(), PUBLISHER)
 }
 
 fn fixture() -> Fixture {
-    crate::common::publication::witness_fixture(DOMAIN, ORIGIN, IDENTITY_LOG, JOURNAL_LOG)
+    pqvcs_server_sim_test_support::publication::witness_fixture(
+        DOMAIN,
+        ORIGIN,
+        IDENTITY_LOG,
+        JOURNAL_LOG,
+    )
 }
 
 fn verifiers<'a>(notes: &'a Notes) -> WitnessQuorumVerifiers<'a> {
-    crate::common::publication::verifiers(notes, &StrictSignatures, &Hasher, &TestKeys)
+    pqvcs_server_sim_test_support::publication::verifiers(
+        notes,
+        &StrictSignatures,
+        &Hasher,
+        &TestKeys,
+    )
 }
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
@@ -79,13 +96,13 @@ impl NoteSignatureVerifier for Notes {
     }
 }
 
-use crate::common::publication::StrictSignatures;
+use pqvcs_server_sim_test_support::publication::StrictSignatures;
 
 fn quorum_publisher(fs: &mut SimFs) -> WitnessQuorumPublisher<&mut SimFs> {
     WitnessQuorumPublisher::new(fs, quorum_paths(), quorum_pins()).expect("valid quorum publisher")
 }
 
-use crate::common::publication::WitnessFixture as Fixture;
+use pqvcs_server_sim_test_support::publication::WitnessFixture as Fixture;
 
 fn signed_note(size: u64, root: &[u8]) -> Vec<u8> {
     let mut out = ORIGIN.to_vec();
