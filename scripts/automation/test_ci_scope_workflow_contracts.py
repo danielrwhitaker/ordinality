@@ -569,18 +569,28 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             in_fail_closed = graph._matches_any(path, graph.FAIL_CLOSED_PATTERNS)
             in_allowlist = graph._matches_any(path, graph.NON_RUST_ALLOWLIST_PATTERNS)
             in_replay = graph._matches_any(path, graph.E5_BINARY_REPLAY_PATTERNS)
+            in_fixture = graph._match_single_crate_fixture(path) is not None
             if is_non_rust:
                 if in_fail_closed:
                     if self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]) != {"fault": "true", "no_default": "true", "e5": "true", "doctest": "true"}:
                         fail_closed_leaks.append(path)
                 elif not in_allowlist or self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]) != {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"}:
                     missing_from_allowlist.append(path)
-            elif in_allowlist and not in_fail_closed and not in_replay:
+            elif in_allowlist and not in_fail_closed and not in_replay and not in_fixture:
                 unexpected_allowlisted.append(path)
 
         self.assertEqual(missing_from_allowlist, [], "Non-Rust tracked files missing from NON_RUST_ALLOWLIST_PATTERNS in scripts/ci-scope-graph.py")
         self.assertEqual(fail_closed_leaks, [], "FAIL_CLOSED_PATTERNS files did not fail closed in scripts/ci-scope-graph.py")
         self.assertEqual(unexpected_allowlisted, [], "Rust/deps/replay tracked files matched NON_RUST_ALLOWLIST_PATTERNS")
+
+        self.assertEqual(
+            self.classify_graph_in_process(["docs/onramp/format.md"]),
+            {"fault": "false", "no_default": "true", "e5": "false", "doctest": "false"},
+        )
+        self.assertEqual(
+            self.classify_graph_in_process(["artifacts/m5-handoff/m5-handoff-packet.schema.json"]),
+            {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
+        )
 
         for synced_script in (
             "scripts/naming-guard.py",
