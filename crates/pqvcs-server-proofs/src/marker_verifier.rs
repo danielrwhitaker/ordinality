@@ -28,7 +28,7 @@ use std::fmt;
 
 use crate::object_role_closure::{MarkerProofFacts, MarkerSignatureVerifier};
 use crate::proof_preimage::NativeHasher;
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::config::ProfileSet;
 use pqvcs_server_foundation::rec_codec::{HashAlg, RecordError, RecordErrorKind, TypedId};
 use pqvcs_server_foundation::wire::{WireError, WireErrorKind};
@@ -77,22 +77,26 @@ impl MarkerVerifierErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A marker-verification refusal. Byte offsets are preserved for codec failures;
-    /// semantic failures use offset zero and a stable field name, never payload bytes.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct MarkerVerifierError {
-        /// Refusal label.
-        pub kind: MarkerVerifierErrorKind,
-        /// Byte offset for byte-backed failures, zero for state errors.
-        pub offset: usize,
-        /// Stable field or predicate name.
-        pub field: &'static str,
-    }
-    format: "{} in {} at byte {}",
+/// A marker-verification refusal. Byte offsets are preserved for codec failures;
+/// semantic failures use offset zero and a stable field name, never payload bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerVerifierError {
+    /// Refusal label.
+    pub kind: MarkerVerifierErrorKind,
+    /// Byte offset for byte-backed failures, zero for state errors.
+    pub offset: usize,
+    /// Stable field or predicate name.
+    pub field: &'static str,
 }
 
+impl_positioned_error!(MarkerVerifierError, offset, "{} in {} at byte {}");
+
 impl MarkerVerifierError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     fn new(kind: MarkerVerifierErrorKind, field: &'static str) -> Self {
         Self {
             kind,
