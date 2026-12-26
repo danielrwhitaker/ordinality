@@ -885,9 +885,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         ),
         "validate": (
             {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
-            {"--repo-root": ("repo_root", Path)},
-            {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"},
-            "snapshot",
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
         ),
     }
     if cmd not in specs:
@@ -897,8 +895,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
     while idx < len(rest):
         tok = rest[idx]
         if tok in bool_flags:
-            ns[bool_flags[tok]] = True
-            idx += 1
+            ns[bool_flags[tok]], idx = True, idx + 1
         elif tok in val_flags or ("=" in tok and tok.startswith("--")):
             if "=" in tok:
                 flag, raw_val, step = *tok.split("=", 1), 1
@@ -966,8 +963,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)

@@ -981,13 +981,12 @@ if [[ -n "$ci_static" ]]; then
     # by each feature configuration:
     # - fault-injection: additive optional feature on pqvcs-cli-core and
     #   pqvcs-cli (lib hooks and fault_integration).
-    # - --no-default-features: the four mldsa-context-gated crates
-    #   (pqvcs-kernel-primitives, pqvcs-kernel, pqvcs-sign, pqvcs-keystore),
-    #   the pqvcs-sign binary, and their integration tests (kept in one Cargo
-    #   invocation so dependency features remain unified). The CLI crates have
-    #   no mldsa-context cfg gates (enforced by scripts/check-cli-mldsa-cfg.py)
-    #   and are still built and tested with --no-default-features in
-    #   NoDefaultBackend.
+    # - --no-default-features: the four mldsa-context-gated crates (pqvcs-kernel-primitives,
+    #   pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and their
+    #   integration tests (kept in one Cargo invocation so dependency features remain
+    #   unified). The CLI crates have no mldsa-context cfg gates (enforced by
+    #   scripts/check-cli-mldsa-cfg.py) and are still built and tested with
+    #   --no-default-features in NoDefaultBackend.
     # Extend these target lists if new fault-injection or mldsa-context-gated
     # binaries, crates, or integration tests are added.
     if [[ "$fg_rc" -eq 0 ]]; then
@@ -1533,11 +1532,10 @@ step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature
 if [[ "$local_fg_rc" -eq 0 ]]; then
     step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?
 fi
-# The interim (no context-string) backend must keep building and linting
-# in the four crates that gate on mldsa-context (pqvcs-kernel-primitives,
-# pqvcs-kernel, pqvcs-sign, pqvcs-keystore). Run all four packages in one
-# Cargo invocation so dependency features unify instead of rebuilding
-# aws-lc-sys and syn per crate.
+# The interim (no context-string) backend must keep building and linting in the
+# four crates that gate on mldsa-context (pqvcs-kernel-primitives, pqvcs-kernel,
+# pqvcs-sign, pqvcs-keystore). Run all four packages in one Cargo invocation so
+# dependency features unify instead of rebuilding aws-lc-sys and syn per crate.
 if [[ "$local_fg_rc" -eq 0 ]]; then
     step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --tests -- -D warnings || local_fg_rc=$?
 fi

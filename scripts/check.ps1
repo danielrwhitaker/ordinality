@@ -2553,8 +2553,7 @@ try {
         }
     } elseif ($CiPrCore) {
         $prCorePackages = @(
-            "-p", "pqvcs-kernel-primitives",
-            "-p", "pqvcs-kernel",
+            "-p", "pqvcs-kernel-primitives", "-p", "pqvcs-kernel",
             "-p", "pqvcs-keystore",
             "-p", "pqvcs-sign",
             "-p", "pqvcs-cli-core",
