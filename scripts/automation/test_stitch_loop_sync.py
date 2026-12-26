@@ -366,23 +366,64 @@ class StitchLoopSyncTest(unittest.TestCase):
             [],
         )
 
-        # Job-level concurrency serializes main updates without cancellation.
+        # Single consolidated job with one checkout and offline preflight before live sync.
+        self.assertEqual(text.count("uses: actions/checkout@"), 1)
+        preflight_pos = text.find("python3 scripts/automation/stitch_snapshot.py check")
+        live_sync_pos = text.find("python3 scripts/stitch_loop_sync.py")
+        self.assertNotEqual(preflight_pos, -1, "expected offline stitch_snapshot.py check step")
+        self.assertNotEqual(live_sync_pos, -1, "expected live stitch_loop_sync.py step")
+        self.assertLess(preflight_pos, live_sync_pos)
+
+        # Job-level concurrency coalesces idempotent main updates with cancel-in-progress: true.
         configs = wf_concurrency.extract_concurrency_configs(text)
         job_configs = [c for c in configs if c.scope.startswith("job:")]
-        self.assertTrue(job_configs, "expected job-level concurrency serialization")
-        for cfg in job_configs:
-            self.assertEqual(cfg.cancel_in_progress, "false")
-            self.assertIn("github.ref", cfg.group or "")
+        self.assertEqual(len(job_configs), 1, "expected single job-level concurrency block")
+        self.assertEqual(job_configs[0].cancel_in_progress, "true")
+        self.assertEqual(job_configs[0].group, "stitch-loop-sync-${{ github.ref }}")
 
-        # Top-level least-privilege permission and fork gate.
+        # Top-level least-privilege permission, job-level OIDC permission, and fork gate.
         self.assertIn("permissions:\n  contents: read\n", text)
+        self.assertIn("id-token: write", text)
         self.assertIn("github.repository == 'Ordinality-Labs/ordinality'", text)
         self.assertIn("scripts/stitch_loop_sync.py", text)
-        self.assertGreaterEqual(
+        self.assertEqual(
             text.count("SPANNERCG_IGNORE_FILE: ${{ vars.SPANNERCG_IGNORE_FILE || '.spannercgignore' }}"),
-            2,
-            "both live sync jobs must forward SPANNERCG_IGNORE_FILE",
+            1,
+            "live sync job must forward SPANNERCG_IGNORE_FILE",
         )
+
+        # Unified SPANNERCG_API_URL lookup (secrets || vars) and explicit skip diagnostics.
+        self.assertIn("secrets.SPANNERCG_API_URL != '' || vars.SPANNERCG_API_URL != ''", text)
+        self.assertIn("secrets.SPANNERCG_API_URL || vars.SPANNERCG_API_URL", text)
+        self.assertIn("::warning::", text)
+        self.assertIn("$GITHUB_STEP_SUMMARY", text)
+
+    def test_pulumi_esc_dev_env_satisfies_dry_run_required_env(self) -> None:
+        esc_path = ROOT / "infra" / "pulumi" / "esc" / "ordinality-dev.yaml"
+        self.assertTrue(esc_path.is_file(), "missing infra/pulumi/esc/ordinality-dev.yaml")
+        env_vars: dict[str, str] = {}
+        in_env_vars = False
+        for line in esc_path.read_text(encoding="utf-8").splitlines():
+            if line.strip() == "environmentVariables:":
+                in_env_vars = True
+                continue
+            if in_env_vars:
+                if line and not line.startswith("    "):
+                    break
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#") or ":" not in stripped:
+                    continue
+                key, raw_val = stripped.split(":", 1)
+                env_vars[key.strip()] = raw_val.strip().strip('"').strip("'")
+
+        self.assertTrue(
+            env_vars.get("SPANNERCG_API_URL"),
+            "infra/pulumi/esc/ordinality-dev.yaml must define SPANNERCG_API_URL",
+        )
+        config = SYNC.validate_required_env(env_vars, dry_run=True, using_spannercg_file=False)
+        self.assertEqual(config["SPANNERCG_PROJECT"], "ordinality-spannercg")
+        self.assertEqual(config["SPANNERCG_INSTANCE"], "spannercg-free")
+        self.assertEqual(config["SPANNERCG_REPO_ID"], "Ordinality-Labs/ordinality")
 
     def test_run_sync_overlaps_spannercg_fetch_and_local_build_then_merges(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

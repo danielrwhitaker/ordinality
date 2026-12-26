@@ -47,7 +47,7 @@ const TASKS: [&str; 16] = [
     "6.11", "6.12", "6.13", "6.14",
 ];
 
-use crate::common::encoding::sha256_hex;
+use pqvcs_server_sim_test_support::encoding::sha256_hex;
 
 fn producer(index: usize) -> CapabilityProducer {
     if index < 9 {
@@ -82,7 +82,7 @@ fn state_hash(task: &str) -> &'static str {
 }
 
 fn task_index(task: &str) -> usize {
-    crate::common::operations::task_index(&TASKS, task)
+    pqvcs_server_sim_test_support::operations::task_index(&TASKS, task)
 }
 
 fn prerequisites(index: usize) -> &'static [&'static str] {
@@ -265,7 +265,7 @@ fn automation(max_attempts: u32) -> OperationsAutomation {
     .expect("valid operations automation")
 }
 
-use crate::common::storage::mutation_delta;
+use pqvcs_server_sim_test_support::storage::mutation_delta;
 
 struct MismatchedRestoreOperation {
     inner: RealRestoreOperation,

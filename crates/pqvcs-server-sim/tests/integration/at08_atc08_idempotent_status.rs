@@ -18,11 +18,11 @@ use pqvcs_server_ops::envelope_v2::NativeHash;
 use pqvcs_server_ops::group_boundary::{Descriptor, Hwm, StorageRole, Tuple};
 use pqvcs_server_sim::{SimFs, SimStorageFs};
 
-use crate::common::delivery::{frame, intent, paths};
-use crate::common::{root_of, scope, FoldHasher};
+use pqvcs_server_sim_test_support::delivery::{frame, intent, paths};
+use pqvcs_server_sim_test_support::{root_of, scope, FoldHasher};
 
 fn bootstrap_fs() -> SimFs {
-    crate::common::delivery::bootstrap_fs(StorageRole::A)
+    pqvcs_server_sim_test_support::delivery::bootstrap_fs(StorageRole::A)
 }
 type RaceWinner = (RequestIntent, GroupInstallInput, Vec<u8>, SimFs);
 
@@ -82,7 +82,7 @@ impl SharedStorage {
 }
 
 impl StorageFs for SharedStorage {
-    crate::common::storage::delegate_storage_fs!(read_at => self.inner.borrow_mut());
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(read_at => self.inner.borrow_mut());
 
     fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
         self.inner.borrow_mut().stat(path)
@@ -105,7 +105,7 @@ impl StorageFs for SharedStorage {
         self.inner.borrow_mut().create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner.borrow_mut());
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner.borrow_mut());
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         if path.as_bytes() == b"idempotent-status" && self.fail_status_link_sync_once.replace(false)

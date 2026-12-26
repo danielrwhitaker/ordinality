@@ -20,83 +20,8 @@ permissions:
   contents: read
 
 jobs:
-  offline_preflight:
-    name: Offline snapshot contract check
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - name: Run offline snapshot and doc-drift checks
-        run: python3 scripts/automation/stitch_snapshot.py check
-
-  sync_secrets:
-    name: Sync SpannerCG and Stitch (secrets)
-    needs: [offline_preflight]
-    if: github.repository == 'Ordinality-Labs/ordinality' && vars.GCP_WIF_PROVIDER == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    concurrency:
-      group: stitch-loop-sync-${{ github.ref }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - name: Check live sync credentials
-        id: gate
-        shell: bash
-        env:
-          HAS_SPANNERCG_URL: ${{ secrets.SPANNERCG_API_URL != '' }}
-          HAS_STITCH_KEY: ${{ secrets.STITCH_API_KEY != '' }}
-        run: |
-          if [[ "$HAS_SPANNERCG_URL" == "true" && "$HAS_STITCH_KEY" == "true" ]]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            {
-              echo "## Stitch Loop Sync (SKIPPED)"
-              echo ""
-              echo "Live SpannerCG / Stitch sync skipped because repository credentials (\`SPANNERCG_API_URL\` and \`STITCH_API_KEY\`) or GCP OIDC (\`vars.GCP_WIF_PROVIDER\`) are not configured."
-              echo "Offline \`stitch_snapshot.py check\` passed."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Run Stitch Loop sync
-        if: steps.gate.outputs.enabled == 'true'
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_MODE: ${{ inputs.mode }}
-          SPANNERCG_PROJECT: ${{ vars.SPANNERCG_PROJECT || 'ordinality-spannercg' }}
-          SPANNERCG_INSTANCE: ${{ vars.SPANNERCG_INSTANCE || 'spannercg-free' }}
-          SPANNERCG_REPO_ID: ${{ vars.SPANNERCG_REPO_ID || 'Ordinality-Labs/ordinality' }}
-          SPANNERCG_IGNORE_FILE: ${{ vars.SPANNERCG_IGNORE_FILE || '.spannercgignore' }}
-          SPANNERCG_API_URL: ${{ secrets.SPANNERCG_API_URL }}
-          SPANNERCG_ACCESS_TOKEN: ${{ secrets.SPANNERCG_ACCESS_TOKEN }}
-          STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
-          STITCH_API_URL: ${{ vars.STITCH_API_URL }}
-        run: |
-          set -euo pipefail
-          mode_flag="--dry-run"
-          if [[ "$EVENT_NAME" == "push" ]]; then
-            mode_flag="--update"
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$DISPATCH_MODE" == "update" ]]; then
-            mode_flag="--update"
-          fi
-          python3 scripts/stitch_loop_sync.py \
-            "$mode_flag" \
-            --compact \
-            --commit-sha "$GITHUB_SHA" \
-            --telemetry-out "${RUNNER_TEMP}/stitch-loop-telemetry.json" \
-            --step-summary "$GITHUB_STEP_SUMMARY"
-
-  sync_oidc:
-    name: Sync SpannerCG and Stitch (GCP OIDC)
-    needs: [offline_preflight]
-    if: github.repository == 'Ordinality-Labs/ordinality' && vars.GCP_WIF_PROVIDER != ''
+  sync:
+    name: Sync SpannerCG and Stitch
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -104,43 +29,72 @@ jobs:
       id-token: write
     concurrency:
       group: stitch-loop-sync-${{ github.ref }}
-      cancel-in-progress: false
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - name: Check live sync configuration
+      - name: Run offline snapshot and doc-drift checks
+        run: python3 scripts/automation/stitch_snapshot.py check
+      - name: Check live sync credentials
         id: gate
+        if: github.repository == 'Ordinality-Labs/ordinality'
         shell: bash
         env:
+          HAS_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER != '' }}
+          HAS_WIF_SA: ${{ vars.GCP_WIF_SERVICE_ACCOUNT != '' }}
           HAS_SPANNERCG_URL: ${{ secrets.SPANNERCG_API_URL != '' || vars.SPANNERCG_API_URL != '' }}
           HAS_STITCH_KEY: ${{ secrets.STITCH_API_KEY != '' }}
-          HAS_WIF_SA: ${{ vars.GCP_WIF_SERVICE_ACCOUNT != '' }}
         run: |
-          if [[ "$HAS_SPANNERCG_URL" == "true" && "$HAS_STITCH_KEY" == "true" && "$HAS_WIF_SA" == "true" ]]; then
+          set -euo pipefail
+          missing=()
+          if [[ "$HAS_WIF_PROVIDER" == "true" ]]; then
+            auth_mode="oidc"
+            if [[ "$HAS_WIF_SA" != "true" ]]; then
+              missing+=("GCP_WIF_SERVICE_ACCOUNT")
+            fi
+          else
+            auth_mode="secrets"
+          fi
+          if [[ "$HAS_SPANNERCG_URL" != "true" ]]; then
+            missing+=("SPANNERCG_API_URL")
+          fi
+          if [[ "$HAS_STITCH_KEY" != "true" ]]; then
+            missing+=("STITCH_API_KEY")
+          fi
+
+          echo "auth_mode=$auth_mode" >> "$GITHUB_OUTPUT"
+          if (( ${#missing[@]} == 0 )); then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
+            missing_csv=$(IFS=', '; echo "${missing[*]}")
+            echo "::warning::Live SpannerCG / Stitch sync skipped (auth mode: ${auth_mode}); missing required configuration: ${missing_csv}."
             {
               echo "## Stitch Loop Sync (SKIPPED)"
               echo ""
-              echo "GCP OIDC sync skipped because \`GCP_WIF_SERVICE_ACCOUNT\`, \`SPANNERCG_API_URL\`, or \`STITCH_API_KEY\` is not configured."
-              echo "Offline \`stitch_snapshot.py check\` passed."
+              echo "- **Auth mode:** \`${auth_mode}\`"
+              echo "- **Offline preflight:** \`scripts/automation/stitch_snapshot.py check\` passed"
+              echo "- **Missing configuration:**"
+              for var_name in "${missing[@]}"; do
+                echo "  - \`${var_name}\`"
+              done
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Run Stitch Loop sync with GCP OIDC
-        if: steps.gate.outputs.enabled == 'true'
+      - name: Run Stitch Loop sync
+        if: github.repository == 'Ordinality-Labs/ordinality' && steps.gate.outputs.enabled == 'true'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_MODE: ${{ inputs.mode }}
-          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
-          GCP_WIF_SERVICE_ACCOUNT: ${{ vars.GCP_WIF_SERVICE_ACCOUNT }}
+          GCP_WIF_PROVIDER: ${{ steps.gate.outputs.auth_mode == 'oidc' && vars.GCP_WIF_PROVIDER || '' }}
+          GCP_WIF_SERVICE_ACCOUNT: ${{ steps.gate.outputs.auth_mode == 'oidc' && vars.GCP_WIF_SERVICE_ACCOUNT || '' }}
           SPANNERCG_PROJECT: ${{ vars.SPANNERCG_PROJECT || 'ordinality-spannercg' }}
           SPANNERCG_INSTANCE: ${{ vars.SPANNERCG_INSTANCE || 'spannercg-free' }}
           SPANNERCG_REPO_ID: ${{ vars.SPANNERCG_REPO_ID || 'Ordinality-Labs/ordinality' }}
           SPANNERCG_IGNORE_FILE: ${{ vars.SPANNERCG_IGNORE_FILE || '.spannercgignore' }}
           SPANNERCG_API_URL: ${{ secrets.SPANNERCG_API_URL || vars.SPANNERCG_API_URL }}
+          SPANNERCG_ACCESS_TOKEN: ${{ steps.gate.outputs.auth_mode == 'secrets' && secrets.SPANNERCG_ACCESS_TOKEN || '' }}
           STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
           STITCH_API_URL: ${{ vars.STITCH_API_URL }}
         run: |
