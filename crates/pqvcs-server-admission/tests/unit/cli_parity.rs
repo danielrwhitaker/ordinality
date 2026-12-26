@@ -7,7 +7,7 @@ use pqvcs_server_admission::status_mapping::{
     cli_result_for_land_next_action, BoundedRetryAfter, CLI_EXIT_CONFLICT, CLI_EXIT_SUCCESS,
     CLI_EXIT_TRANSIENT,
 };
-use pqvcs_server_hosted::client_land_sync::LandNextAction;
+use pqvcs_server_hosted_types::LandNextAction;
 
 fn inventory() -> CliVerbInventory {
     CliVerbInventory::new(vec![

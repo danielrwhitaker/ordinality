@@ -189,7 +189,7 @@ fn stale_superseded_journal_is_ignored_and_replaced_on_next_delta() {
 }
 
 #[test]
-fn corrupt_base_or_journal_returns_invalid_data_never_empty_state() {
+fn torn_journal_tail_replays_valid_prefix_and_compacts_while_header_and_base_fail_closed() {
     let dir = TestDir::new();
     let base_path = dir.0.join(FILE_NAME);
     let jpath = dir.0.join(JOURNAL_FILE_NAME);
@@ -218,6 +218,7 @@ fn corrupt_base_or_journal_returns_invalid_data_never_empty_state() {
         }),
     );
     base.save_to(&dir.0).unwrap();
+    let base_bytes = fs::read(&base_path).unwrap();
 
     let mut loaded = WcState::load_from(&base_path).unwrap();
     let conflict_rec = rec(PathState::ConflictWritten {
@@ -241,55 +242,81 @@ fn corrupt_base_or_journal_returns_invalid_data_never_empty_state() {
     loaded.save_with_delta_to(&dir.0, Some(&d2)).unwrap();
 
     let good_journal = fs::read(&jpath).unwrap();
-    assert_eq!(WcState::load_from(&base_path).unwrap(), loaded);
+    let clean = WcState::load_from(&base_path).unwrap();
+    assert_eq!(clean, loaded);
+    assert!(!clean.journal_had_truncated_tail());
 
-    // Corrupting every single byte of the journal must fail closed with InvalidData.
-    for i in 0..good_journal.len() {
+    let assert_corrupt_meta = |err: CliError, ctx: &str| {
+        assert!(
+            matches!(&err, CliError::CorruptLocalMetadata { .. }),
+            "{ctx}: expected CorruptLocalMetadata, got {err:?}"
+        );
+        let diag = err.diagnostic();
+        let hint = diag.hint.as_deref().unwrap_or("");
+        assert!(
+            hint.contains("ord doctor") && hint.contains("ord verify --repair"),
+            "{ctx}: {hint}"
+        );
+    };
+
+    // Corrupting any byte of the 40-byte header fails closed.
+    for i in 0..JOURNAL_HEADER_LEN {
         let mut bad = good_journal.clone();
         bad[i] ^= 0x01;
         fs::write(&jpath, &bad).unwrap();
-        let err = WcState::load_from(&base_path).unwrap_err();
-        assert!(
-            matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-            "byte flip at offset {i} must return InvalidData, got {err:?}"
-        );
+        assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "header flip");
     }
 
-    // Truncating the journal to every strict prefix except the exact
-    // frame-1 boundary must fail closed.
-    for n in 0..good_journal.len() {
+    // Truncating header or empty 40-byte journal fails closed.
+    for n in 0..=JOURNAL_HEADER_LEN {
         fs::write(&jpath, &good_journal[..n]).unwrap();
-        if n == first_frame_end {
-            assert_eq!(WcState::load_from(&base_path).unwrap(), after_first_frame);
-        } else {
-            let err = WcState::load_from(&base_path).unwrap_err();
-            assert!(
-                matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-                "truncation at {n} must return InvalidData, got {err:?}"
-            );
-        }
+        assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "header trunc");
     }
 
-    // Trailing garbage byte must fail closed.
-    let mut trailing = good_journal.clone();
-    trailing.push(0x42);
-    fs::write(&jpath, &trailing).unwrap();
-    let err = WcState::load_from(&base_path).unwrap_err();
-    assert!(
-        matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-        "trailing byte must return InvalidData, got {err:?}"
-    );
+    // Truncating any byte of the final frame replays frame 1 and sets needs_compaction.
+    for n in (first_frame_end + 1)..good_journal.len() {
+        fs::write(&jpath, &good_journal[..n]).unwrap();
+        let recovered = WcState::load_from(&base_path).unwrap();
+        assert_eq!(recovered, after_first_frame, "truncation at {n}");
+        assert!(recovered.journal_had_truncated_tail(), "truncation at {n}");
+    }
 
-    // Corrupting the base file must fail closed.
-    fs::write(&jpath, &good_journal).unwrap();
-    let mut bad_base = fs::read(&base_path).unwrap();
+    // Corrupting the final frame CRC replays frame 1, sets needs_compaction, and compacts on next save.
+    let mut bad_tail_crc = good_journal.clone();
+    *bad_tail_crc.last_mut().unwrap() ^= 0xff;
+    fs::write(&jpath, &bad_tail_crc).unwrap();
+    let mut recovered = WcState::load_from(&base_path).unwrap();
+    assert_eq!(recovered, after_first_frame);
+    assert!(recovered.journal_had_truncated_tail());
+    let d3 = WcStateDelta::TimestampOnly { written_ms: 4_000 };
+    recovered.written_ms = 4_000;
+    recovered.save_with_delta_to(&dir.0, Some(&d3)).unwrap();
+    assert!(
+        !jpath.exists(),
+        "next save must compact and remove torn journal"
+    );
+    assert!(!recovered.journal_had_truncated_tail());
+    assert_ne!(fs::read(&base_path).unwrap(), base_bytes);
+    assert_eq!(WcState::load_from(&base_path).unwrap(), recovered);
+
+    // Invalid payload inside a checksum-valid frame fails closed.
+    fs::write(&base_path, &base_bytes).unwrap();
+    let mut bad_payload_journal = good_journal[..JOURNAL_HEADER_LEN].to_vec();
+    let mut bad_frame = Vec::new();
+    bad_frame.extend_from_slice(&1u32.to_be_bytes());
+    bad_frame.push(99u8); // unknown frame kind
+    let crc = pqvcs_kernel::crc32c(&bad_frame);
+    bad_frame.extend_from_slice(&crc.to_be_bytes());
+    bad_payload_journal.extend_from_slice(&bad_frame);
+    fs::write(&jpath, &bad_payload_journal).unwrap();
+    assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "bad payload");
+
+    // Corrupting the base file fails closed with structured metadata error.
+    let _ = fs::remove_file(&jpath);
+    let mut bad_base = base_bytes;
     bad_base[5] ^= 0xff;
     fs::write(&base_path, &bad_base).unwrap();
-    let err = WcState::load_from(&base_path).unwrap_err();
-    assert!(
-        matches!(&err, CliError::Io { source, .. } if source.kind() == io::ErrorKind::InvalidData),
-        "corrupt base must return InvalidData, got {err:?}"
-    );
+    assert_corrupt_meta(WcState::load_from(&base_path).unwrap_err(), "corrupt base");
 }
 
 #[test]

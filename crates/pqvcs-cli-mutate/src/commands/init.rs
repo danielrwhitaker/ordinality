@@ -379,7 +379,7 @@ pub fn format_init_summary(
         style.revision_id_unique(key_prefix),
         style.header("tracked files:"),
         style.header("next:"),
-        style.dim("ord status, ord save -m \"<message>\", ord verify"),
+        style.dim("ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify"),
     )
 }
 

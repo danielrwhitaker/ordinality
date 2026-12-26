@@ -23,7 +23,7 @@ fn format_init_summary_preserves_plain_and_emits_ansi_when_colored() {
             "  signing profile: default\n",
             "  device key: 000000000001\n",
             "  tracked files: 3\n",
-            "next: ord status, ord save -m \"<message>\", ord verify\n",
+            "next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n",
         )
     );
     assert!(!plain.contains('\x1b'));
@@ -42,6 +42,9 @@ fn format_init_summary_preserves_plain_and_emits_ansi_when_colored() {
     assert!(colored.contains("\x1b[1mgit colocation:\x1b[0m \x1b[1;32mactive\x1b[0m"));
     assert!(colored.contains("\x1b[1;34m000000000001\x1b[0m"));
     assert!(colored.contains("\x1b[1mnext:\x1b[0m"));
+    assert!(colored.contains(
+        "\x1b[2mord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\x1b[0m"
+    ));
 
     let off = format_init_summary(
         root,

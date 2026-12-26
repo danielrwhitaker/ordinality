@@ -16,6 +16,7 @@ bench = false
 aws-lc-rs.workspace = true
 pqvcs-server-error.workspace = true
 pqvcs-server-foundation.workspace = true
+pqvcs-server-hosted-types.workspace = true
 pqvcs-server-identity.workspace = true
 pqvcs-server-ops.workspace = true
 pqvcs-server-proofs.workspace = true

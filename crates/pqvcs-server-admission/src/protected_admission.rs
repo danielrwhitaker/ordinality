@@ -24,7 +24,7 @@ use crate::sealed_install::{SealedInstallError, SealedInstallInput, SealedInstal
 use pqvcs_server_error::error::ErrorClass;
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_governance::request_index::RequestScope;
-use pqvcs_server_hosted::git_closure_privacy::{
+use pqvcs_server_hosted_types::git_closure_privacy::{
     GitClosureAdmission, GitClosurePrivacyError, GitClosurePrivacyInput,
 };
 use pqvcs_server_identity::hard_authorization::{AuthorizationError, LandAuthorizationInput};

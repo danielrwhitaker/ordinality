@@ -1,5 +1,5 @@
 use pqvcs_server_foundation::rec_codec::TypedId;
-use pqvcs_server_hosted::prepare::HeadPosition;
+use pqvcs_server_hosted_types::prepare::HeadPosition;
 use pqvcs_server_ops::envelope_v2::NativeHash;
 
 use super::{

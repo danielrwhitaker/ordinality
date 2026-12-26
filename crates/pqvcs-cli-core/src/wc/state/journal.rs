@@ -83,10 +83,22 @@ pub struct JournalMeta {
     pub(super) journal_exists: bool,
     pub(super) journal_len: u64,
     pub(super) journal_frames: usize,
+    pub(super) needs_compaction: bool,
+}
+
+/// Outcome of replaying a matching `.ord/wc-state.journal` onto a base state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct JournalReplay {
+    pub(super) valid_len: u64,
+    pub(super) frames: usize,
+    pub(super) truncated_tail: bool,
 }
 
 impl JournalMeta {
     pub(super) fn should_compact(&self, frame_len: usize) -> bool {
+        if self.needs_compaction {
+            return true;
+        }
         let added = u64::try_from(frame_len).unwrap_or(u64::MAX);
         let new_len = if self.journal_exists {
             self.journal_len.saturating_add(added)
@@ -204,20 +216,22 @@ pub fn encode_frame(delta: &WcStateDelta) -> Result<Vec<u8>, KernelError> {
 /// Validates and replays `bytes` onto `state`.
 ///
 /// Returns:
-/// - `Ok(Some((journal_len, frame_count)))` when the journal matches the base
-///   generation and all frames decoded cleanly.
+/// - `Ok(Some(JournalReplay))` when the journal matches the base generation.
+///   All complete CRC32C-verified frames are replayed; if trailing bytes after
+///   the 40-byte header are incomplete or fail the final frame's CRC32C check,
+///   those tail bytes are discarded and `truncated_tail` is set to `true`.
 /// - `Ok(None)` when the journal has a valid checksummed header bound to a
 ///   different (superseded) base generation.
-/// - `Err(_)` on any corruption (truncated header/frame, bad magic, bad CRC,
-///   empty journal, invalid record/path, or trailing bytes).
-#[doc(hidden)]
-pub fn replay_journal(
+/// - `Err(_)` on header corruption (truncated header, bad magic, bad header
+///   CRC, empty journal), mid-journal frame checksum mismatch, or invalid
+///   payload inside a checksum-valid frame.
+pub(super) fn replay_journal(
     state: &mut WcState,
     base_len: u64,
     base_written_ms: u64,
     base_crc32c: u32,
     bytes: &[u8],
-) -> Result<Option<(u64, usize)>, DecodeError> {
+) -> Result<Option<JournalReplay>, DecodeError> {
     let Some((hdr, mut rest)) = bytes.split_at_checked(JOURNAL_HEADER_LEN) else {
         return Err(DecodeError::Truncated);
     };
@@ -250,33 +264,59 @@ pub fn replay_journal(
         return Err(invalid("wc-state journal empty"));
     }
     let mut frames = 0usize;
+    let mut valid_len = JOURNAL_HEADER_LEN as u64;
+    let mut truncated_tail = false;
     while !rest.is_empty() {
         let Some((len_slice, after_len)) = rest.split_at_checked(4) else {
-            return Err(DecodeError::Truncated);
+            truncated_tail = true;
+            break;
         };
-        let len_arr: [u8; 4] = len_slice.try_into().map_err(|_| DecodeError::Truncated)?;
-        let payload_len = usize::try_from(u32::from_be_bytes(len_arr))
-            .map_err(|_| DecodeError::LengthExceedsInput)?;
+        let Ok(len_arr) = <[u8; 4]>::try_from(len_slice) else {
+            truncated_tail = true;
+            break;
+        };
+        let Ok(payload_len) = usize::try_from(u32::from_be_bytes(len_arr)) else {
+            truncated_tail = true;
+            break;
+        };
         let Some((payload, after_payload)) = after_len.split_at_checked(payload_len) else {
-            return Err(DecodeError::Truncated);
+            truncated_tail = true;
+            break;
         };
         let Some((crc_slice, next_rest)) = after_payload.split_at_checked(4) else {
-            return Err(DecodeError::Truncated);
+            truncated_tail = true;
+            break;
         };
-        let crc_arr: [u8; 4] = crc_slice.try_into().map_err(|_| DecodeError::Truncated)?;
+        let Ok(crc_arr) = <[u8; 4]>::try_from(crc_slice) else {
+            truncated_tail = true;
+            break;
+        };
         let expected_crc = u32::from_be_bytes(crc_arr);
-        let covered_len = payload_len
-            .checked_add(4)
-            .ok_or(DecodeError::LengthExceedsInput)?;
-        let covered = rest.get(..covered_len).ok_or(DecodeError::Truncated)?;
+        let Some(covered_len) = payload_len.checked_add(4) else {
+            truncated_tail = true;
+            break;
+        };
+        let Some(covered) = rest.get(..covered_len) else {
+            truncated_tail = true;
+            break;
+        };
         if pqvcs_kernel::crc32c(covered) != expected_crc {
+            if next_rest.is_empty() {
+                truncated_tail = true;
+                break;
+            }
             return Err(invalid("wc-state journal frame checksum"));
         }
         apply_frame_payload(state, payload)?;
         rest = next_rest;
+        valid_len = bytes.len().saturating_sub(rest.len()) as u64;
         frames = frames.saturating_add(1);
     }
-    Ok(Some((bytes.len() as u64, frames)))
+    Ok(Some(JournalReplay {
+        valid_len,
+        frames,
+        truncated_tail,
+    }))
 }
 
 fn apply_frame_payload(state: &mut WcState, payload: &[u8]) -> Result<(), DecodeError> {

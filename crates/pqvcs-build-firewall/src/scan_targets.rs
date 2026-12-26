@@ -2,7 +2,7 @@
 //! boundary checks.
 
 #[doc(hidden)]
-pub const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
+pub const PRODUCTION_SCAN_TARGETS: [&str; 33] = [
     "pqvcs-path-guard",
     "pqvcs-kernel",
     "pqvcs-keystore",
@@ -26,6 +26,7 @@ pub const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
     "pqvcs-server-foundation",
     "pqvcs-server-governance",
     "pqvcs-server-hosted",
+    "pqvcs-server-hosted-types",
     "pqvcs-server-identity",
     "pqvcs-server-ops",
     "pqvcs-server-proofs",
@@ -33,6 +34,23 @@ pub const PRODUCTION_SCAN_TARGETS: [&str; 32] = [
     "pqvcs-server",
     "pqvcs-client",
     "pqvcs-witness",
+    "pqvcs-wire",
+    "pqvcs-wire-proofs",
+];
+
+pub(crate) const SERVER_CORE_CRATES: [&str; 14] = [
+    "pqvcs-path-guard",
+    "pqvcs-server-admission",
+    "pqvcs-server-concealment",
+    "pqvcs-server-error",
+    "pqvcs-server-foundation",
+    "pqvcs-server-governance",
+    "pqvcs-server-hosted",
+    "pqvcs-server-hosted-types",
+    "pqvcs-server-identity",
+    "pqvcs-server-ops",
+    "pqvcs-server-proofs",
+    "pqvcs-server-qualification",
     "pqvcs-wire",
     "pqvcs-wire-proofs",
 ];

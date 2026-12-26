@@ -470,6 +470,7 @@ run_naming_guard() {
     step "naming hygiene guard" without_hook_git_environment "$python_bin" scripts/naming-guard.py "$@"
 }
 
+unset ORD_WORKER_SKIP_NAMING_GUARD
 if [ "$has_new_commits" = "true" ] || [ "$privacy_fail_open" = "true" ]; then
     if ! python_bin="$(resolve_python)"; then
         printf 'FAILED [pre-push]: Python (python3 or python) is required for privacy, action-pin, automation, and isolated full checks but was not found on PATH.\n' >&2
@@ -477,6 +478,7 @@ if [ "$has_new_commits" = "true" ] || [ "$privacy_fail_open" = "true" ]; then
     fi
     run_privacy_guard
     run_naming_guard
+    export ORD_WORKER_SKIP_NAMING_GUARD=1
 elif [ "$has_non_delete_push" = "true" ]; then
     printf '==> [pre-push] no new commits or file changes in pushed refs; skipping checks\n'
     exit 0
@@ -556,7 +558,7 @@ if [ "$needs_rust" = "false" ]; then
         trap 'cleanup_deps_metadata; exit 143' TERM
 
         step "cargo metadata (shared dependency graph)" generate_deps_cargo_metadata "$deps_metadata_json"
-        step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- --metadata-path "$deps_metadata_json" .
+        step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall -- --metadata-path "$deps_metadata_json" .
 
         if ! command -v cargo-deny >/dev/null 2>&1; then
             printf 'FAILED [pre-push]: cargo-deny is required for dependency policy checks but was not found on PATH.\n' >&2

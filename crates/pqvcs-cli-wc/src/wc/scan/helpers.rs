@@ -404,7 +404,11 @@ pub(super) fn finalize_state_delta(
         .collect();
     let records_changed = !upserts.is_empty() || !deletes.is_empty();
     let gains_freshness = !records_changed && gains_freshness;
-    let save_state = changed || !state_existed || records_changed || gains_freshness;
+    let save_state = changed
+        || !state_existed
+        || records_changed
+        || gains_freshness
+        || old_state.journal_had_truncated_tail();
     let state_delta = if save_state {
         let upserts_vec: Vec<(Vec<u8>, WcRecord)> = upserts.into_iter().collect();
         old_state.written_ms = started;

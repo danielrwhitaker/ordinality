@@ -19,7 +19,7 @@ test = false
 bench = false
 
 [features]
-default = ["provenance"]
+default = []
 provenance = ["dep:aws-lc-rs"]
 
 [dependencies]

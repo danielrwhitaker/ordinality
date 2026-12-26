@@ -17,7 +17,7 @@ use pqvcs_server_foundation::storage::{
     FenceToken, PublishMode, PublishReceipt, StorageFs, StorageObjectMetadata, StoragePath,
 };
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::{HeadPosition, IfMatch};
+use pqvcs_server_hosted_types::prepare::{HeadPosition, IfMatch};
 use pqvcs_server_ops::envelope_v2::NativeHash;
 use std::collections::BTreeMap;
 

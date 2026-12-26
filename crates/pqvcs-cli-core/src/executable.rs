@@ -128,6 +128,60 @@ pub fn command_for(program: &OsStr, current_dir: Option<&Path>) -> Command {
     command
 }
 
+/// Finds a PowerShell interpreter on `PATH`, preferring `pwsh` over
+/// `powershell` and honoring thread-local environment overrides.
+#[doc(hidden)]
+pub fn find_powershell() -> Option<PathBuf> {
+    find_on_path(OsStr::new("pwsh")).or_else(|| find_on_path(OsStr::new("powershell")))
+}
+
+/// Builds a [`Command`] that executes a PowerShell `.ps1` script via `pwsh`
+/// (or `powershell` fallback) with `-NoProfile -ExecutionPolicy Bypass -File`
+/// followed by `script_path`, applying thread-local environment overrides.
+pub fn powershell_command(script_path: &Path) -> io::Result<Command> {
+    let interpreter = find_powershell().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "PowerShell interpreter (pwsh or powershell) not found on PATH",
+        )
+    })?;
+    let mut command = Command::new(interpreter);
+    command
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(script_path);
+    crate::env::apply_to_command(&mut command);
+    Ok(command)
+}
+
+/// Builds a [`Command`] for `program` resolved against `current_dir`, applying
+/// thread-local environment overrides, setting `current_dir` when provided, and
+/// dispatching `.ps1` scripts on Windows through [`powershell_command`].
+///
+/// Never invokes a shell (`cmd.exe` or `sh`) for arbitrary commands so argument
+/// quoting and injection safety remain intact.
+pub fn command_for_script(program: &OsStr, current_dir: Option<&Path>) -> io::Result<Command> {
+    let resolved =
+        resolve_executable(program, current_dir).unwrap_or_else(|| PathBuf::from(program));
+    #[cfg(windows)]
+    if resolved
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ps1"))
+    {
+        let mut command = powershell_command(&resolved)?;
+        if let Some(dir) = current_dir {
+            command.current_dir(dir);
+        }
+        return Ok(command);
+    }
+    let mut command = Command::new(&resolved);
+    crate::env::apply_to_command(&mut command);
+    if let Some(dir) = current_dir {
+        command.current_dir(dir);
+    }
+    Ok(command)
+}
+
 /// Finds a bare program name on `PATH`, applying Windows `PATHEXT` lookup when
 /// running on Windows.
 pub fn find_on_path(program: &OsStr) -> Option<PathBuf> {

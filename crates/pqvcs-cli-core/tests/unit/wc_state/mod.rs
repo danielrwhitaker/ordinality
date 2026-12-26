@@ -1,7 +1,7 @@
 use journal::WcStateDelta;
 use journal::JOURNAL_FILE_NAME;
 use pqvcs_cli_core::error::CliError;
-use pqvcs_cli_core::wc::state::journal::JOURNAL_MAX_FRAMES;
+use pqvcs_cli_core::wc::state::journal::{JOURNAL_HEADER_LEN, JOURNAL_MAX_FRAMES};
 use pqvcs_cli_core::wc::state::{
     encode_opt_id, journal, reason, records, Entry, PathState, WcFingerprint, WcRecord, WcState,
     FILE_NAME,
@@ -12,7 +12,6 @@ use pqvcs_kernel::history::EntryKind;
 use pqvcs_kernel::DecodeError;
 use records::WcRecords;
 use std::fs::{self};
-use std::io::{self};
 
 use pqvcs_cli_core::ops::test_support::TestDir;
 

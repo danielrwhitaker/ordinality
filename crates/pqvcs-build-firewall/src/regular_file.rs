@@ -246,6 +246,7 @@ fn read_file_bounded_with_len(file: File, len: u64, max_bytes: u64) -> io::Resul
 ///
 /// Verifies descriptor metadata, rejects files larger than `max_bytes` with
 /// [`io::ErrorKind::InvalidData`], and caps the read with [`Read::take`].
+#[cfg(feature = "provenance")]
 pub(crate) fn read_file_bounded(file: File, max_bytes: u64) -> io::Result<Vec<u8>> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {

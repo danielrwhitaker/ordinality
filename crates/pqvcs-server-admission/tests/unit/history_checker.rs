@@ -13,8 +13,8 @@ use pqvcs_server_admission::real_process_recorder::{
 use pqvcs_server_foundation::rec_codec::HashAlg;
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::HeadPosition;
-use pqvcs_server_hosted::prepare::IfMatch;
+use pqvcs_server_hosted_types::prepare::HeadPosition;
+use pqvcs_server_hosted_types::prepare::IfMatch;
 
 fn token(value: u64) -> RequestToken {
     RequestToken::from_u64(value)

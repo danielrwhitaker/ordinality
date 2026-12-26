@@ -389,6 +389,11 @@ fn dead_end_cli_errors_include_actionable_next_command_hints() {
             "ord workspace list",
         ),
         ("NothingToSave", CliError::NothingToSave, "ord status"),
+        (
+            "ProofNothingToCapture",
+            CliError::ProofNothingToCapture,
+            "ord status",
+        ),
         ("NothingToUndo", CliError::NothingToUndo, "ord op log"),
         ("NothingToRedo", CliError::NothingToRedo, "ord op log"),
         (
@@ -568,6 +573,11 @@ fn every_direct_cli_error_variant_produces_plain_user_language() {
             true,
         ),
         ("NothingToSave", CliError::NothingToSave, true),
+        (
+            "ProofNothingToCapture",
+            CliError::ProofNothingToCapture,
+            true,
+        ),
         ("AgentNoVerify", CliError::AgentNoVerify, true),
         ("AgentGcForce", CliError::AgentGcForce, true),
         (
@@ -844,7 +854,7 @@ fn every_direct_cli_error_variant_produces_plain_user_language() {
         ("DoctorExit", CliError::DoctorExit { exit_code: 1 }, false),
     ];
 
-    assert_eq!(cases.len(), 71);
+    assert_eq!(cases.len(), 72);
     for (label, err, require_hint) in cases {
         let diag = err.diagnostic();
         assert_plain_user_diagnostic(label, &diag, require_hint);
