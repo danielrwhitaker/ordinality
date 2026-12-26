@@ -290,25 +290,6 @@ fn doctor_detects_all_seven_orphan_classes_and_never_mutates_ord() {
 }
 
 #[test]
-fn doctor_does_not_hang_behind_active_writer_lock() {
-    let ord = OrdHarness::new("doctor-nonblocking-lock");
-    assert_ok(&ord.run(["init", "--no-git"]), "init");
-    fs::write(ord.work().join("a.txt"), b"hello\n").unwrap();
-    assert_ok(&ord.run(["save", "-m", "initial"]), "save");
-
-    // Hold an exclusive write lock on `.ord/lock` while invoking `ord doctor --json`.
-    let _write_lock = Repo::open(&ord.work(), LockMode::Write).unwrap();
-    let out = ord.run(["doctor", "--json"]);
-    assert_ok(&out, "doctor --json while write lock held");
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(
-        stdout.contains("\"class\":\"stale_lock_or_root\""),
-        "{stdout}"
-    );
-    assert!(stdout.contains("\".ord/lock\""), "{stdout}");
-}
-
-#[test]
 fn gc_refuses_when_orphans_or_markers_exist_and_deletes_zero_files() {
     let ord = OrdHarness::new("gc-refuse-guard");
     assert_ok(&ord.run(["init", "--no-git"]), "init");
@@ -585,6 +566,71 @@ fn doctor_colocated_git_reports_reachability_for_exported_and_parked_commits() {
         stdout.contains("\"class\":\"unpublished_revision\"")
             && stdout.contains("local-only-branch"),
         "expected local-only-branch to be reported as unpublished_revision:\n{stdout}"
+    );
+}
+
+#[test]
+fn doctor_handles_outside_nested_and_corrupt_config_repositories() {
+    let ord = OrdHarness::new("doctor-outside-nested-corrupt");
+
+    // 1. Outside a repository: `in_repository: false`, `healthy: true`, info check.
+    let outside = ord.run(["doctor", "--json"]);
+    assert_ok(&outside, "doctor --json outside repo");
+    let outside_stdout = String::from_utf8(outside.stdout).unwrap();
+    assert!(
+        outside_stdout.contains("\"in_repository\":false")
+            && outside_stdout.contains("\"healthy\":true")
+            && outside_stdout.contains("\"name\":\"repository\",\"status\":\"info\",\"message\":\"not inside an ord repository\""),
+        "unexpected doctor output outside repo:\n{outside_stdout}"
+    );
+
+    // 2. Inside a 4-level nested subdirectory with repo-local preferences.
+    assert_ok(&ord.run(["init", "--no-git"]), "init");
+    assert_ok(
+        &ord.run(["config", "set", "--local", "user.name", "Doctor Tester"]),
+        "config set --local user.name",
+    );
+    let nested = ord.work().join("a").join("b").join("c").join("d");
+    fs::create_dir_all(&nested).unwrap();
+
+    let inside = ord
+        .command(["doctor", "--json"])
+        .current_dir(&nested)
+        .output()
+        .unwrap();
+    assert_ok(&inside, "doctor --json from nested subdir");
+    let inside_stdout = String::from_utf8(inside.stdout).unwrap();
+    assert!(
+        inside_stdout.contains("\"in_repository\":true")
+            && inside_stdout.contains("\"healthy\":true")
+            && inside_stdout.contains("\"name\":\"repository\",\"status\":\"ok\"")
+            && inside_stdout.contains("user.name configured"),
+        "unexpected doctor output from nested subdir:\n{inside_stdout}"
+    );
+
+    // 3. Corrupt `.ord/config`: reports `in_repository: true`, `healthy: false`, and error check.
+    fs::write(ord.work().join(".ord/config"), b"corrupt config payload\n").unwrap();
+
+    let corrupt_json = ord
+        .command(["doctor", "--json"])
+        .current_dir(&nested)
+        .output()
+        .unwrap();
+    assert_eq!(corrupt_json.status.code(), Some(1));
+    let corrupt_stdout = String::from_utf8(corrupt_json.stdout).unwrap();
+    assert!(
+        corrupt_stdout.contains("\"in_repository\":true")
+            && corrupt_stdout.contains("\"healthy\":false")
+            && corrupt_stdout.contains("\"name\":\"repository\",\"status\":\"error\""),
+        "unexpected doctor --json output on corrupt config:\n{corrupt_stdout}"
+    );
+
+    let corrupt_human = ord.run(["doctor"]);
+    assert_eq!(corrupt_human.status.code(), Some(1));
+    let corrupt_human_stdout = String::from_utf8(corrupt_human.stdout).unwrap();
+    assert!(
+        corrupt_human_stdout.contains("[error] repository:"),
+        "expected [error] repository in human output:\n{corrupt_human_stdout}"
     );
 }
 
@@ -921,8 +967,9 @@ fn doctor_stale_lock_and_root_guidance_avoids_circular_or_unix_only_commands() {
             !locked_stdout.contains("next: run 'ord doctor'"),
             "active writer lock must not emit circular ord doctor hint:\n{locked_stdout}"
         );
+        let expected_pid = std::process::id();
         assert!(
-            locked_stdout.contains("next: wait for the active ord process to finish, then retry"),
+            locked_stdout.contains(&format!("next: wait for pid {expected_pid} to finish")),
             "expected manual guidance for active writer lock:\n{locked_stdout}"
         );
     }

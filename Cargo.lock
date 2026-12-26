@@ -921,7 +921,6 @@ dependencies = [
  "hex",
  "pqvcs-cli-core",
  "pqvcs-kernel",
- "rand",
  "rustix",
 ]
 
@@ -1137,10 +1136,10 @@ dependencies = [
  "crc32c",
  "fastcdc",
  "hex",
+ "libc",
  "lz4_flex",
  "pqvcs-path-guard",
  "proptest",
- "rand",
  "rustix",
  "syn",
  "thiserror",
@@ -1332,7 +1331,6 @@ dependencies = [
  "pqvcs-server-foundation",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
- "pqvcs-server-qualification",
  "pqvcs-wire",
  "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",

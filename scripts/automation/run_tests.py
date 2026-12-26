@@ -80,6 +80,12 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_workflow_concurrency",
     ),
     ".github/workflows/storefront-drift.yml": ("test_storefront_audit",),
+    ".github/workflows/refresh-windows-shard-weights.yml": (
+        "test_check_action_pins",
+        "test_windows_shard_weights",
+        "test_workflow_concurrency",
+        "test_workflow_permissions",
+    ),
     ".github/workflows/repro.yml": (
         "test_aws_lc_prefix",
         "test_repro_paths",
@@ -143,6 +149,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "Dockerfile": ("test_ci_runner",),
     "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks_launcher_env"),
     "scripts/check.sh": (
+        "test_check_archive_bin_allowlist",
         "test_check_debuginfo",
         "test_check_static_workers",
         "test_ci_scope_push_doctest",
@@ -153,6 +160,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_worker_overlap",
     ),
     "scripts/check.ps1": (
+        "test_check_archive_bin_allowlist",
         "test_check_debuginfo",
         "test_check_ps1",
         "test_check_static_workers",
@@ -163,10 +171,16 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/generate-firewall-graph.py": ("test_generate_firewall_graph",),
     ".config/linux-shard-weights.json": ("test_ci_scope",),
     ".config/windows-shard-weights.json": ("test_check_ps1", "test_windows_shard_weights"),
+    ".config/nextest-archive-bins.txt": (
+        "test_check_archive_bin_allowlist",
+        "test_check_debuginfo",
+        "test_check_static_workers",
+    ),
     "scripts/update-windows-shard-weights.py": ("test_windows_shard_weights",),
     "scripts/check-action-pins.py": ("test_check_action_pins", "test_githooks_guards"),
     "scripts/check-cli-docs-coverage.py": ("test_cli_docs_coverage",),
     "scripts/check-cli-mldsa-cfg.py": ("test_check_cli_mldsa_cfg",),
+    "scripts/check-archive-bin-allowlist.py": ("test_check_archive_bin_allowlist",),
     "scripts/check-file-size-ratchet.py": ("test_file_size_ratchet",),
     "scripts/file-size-ratchet-baseline.json": ("test_file_size_ratchet",),
     "scripts/check-visibility-ratchet.py": ("test_visibility_ratchet",),
@@ -214,6 +228,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/installed_tool.py": ("test_repair_worker",),
     "scripts/automation/resolve_registry.py": ("test_resolve_registry",),
     "scripts/automation/stitch_snapshot.py": ("test_stitch_snapshot",),
+    "scripts/automation/stitch_snapshot_support.py": ("test_stitch_snapshot",),
     "scripts/automation/stitch_workspace_map.py": ("test_stitch_snapshot",),
     "scripts/automation/stitch_workspace_map_test.py": ("test_stitch_snapshot",),
     "scripts/automation/ci_scope_conformance_test.py": ("test_ci_scope",),
@@ -222,6 +237,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/automation/storefront_audit.py": ("test_storefront_audit",),
     "scripts/automation/agent_hook_hygiene_test.py": ("test_agent_navigation_hygiene",),
     "scripts/automation/check_ps1_fault_workers_test.py": ("test_check_ps1",),
+    "scripts/automation/check_ps1_partitioner_test.py": ("test_check_ps1",),
     "scripts/automation/prune_target_cache_clippy_test.py": ("test_prune_target_cache",),
     "scripts/automation/prune_target_cache_macos_test.py": ("test_prune_target_cache",),
     "scripts/automation/check_ps1_worker_mode_test.py": ("test_check_ps1",),
@@ -232,7 +248,10 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_githooks_pre_commit",
         "test_githooks_pre_push",
     ),
-    "scripts/automation/githooks_parallel_test.py": ("test_githooks_pre_commit",),
+    "scripts/automation/githooks_parallel_test.py": (
+        "test_githooks_pre_commit",
+        "test_githooks_pre_push",
+    ),
     "scripts/automation/githooks_rustfmt_test.py": ("test_githooks_pre_commit",),
     "scripts/automation/githooks_test_support.py": (
         *GITHOOKS_MODULES,
@@ -240,6 +259,10 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_docs_static_scope",
         "test_run_tests",
         "test_worker_overlap",
+    ),
+    "scripts/automation/workflow_cache_keys_support.py": (
+        "test_ci_scope_workflow_contracts",
+        "test_workflow_cache_keys",
     ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
