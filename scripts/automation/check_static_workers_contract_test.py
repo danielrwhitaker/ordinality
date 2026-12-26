@@ -1,7 +1,3 @@
-"""Contract test mixin for scripts/check.sh and scripts/check.ps1 static workers."""
-
-from __future__ import annotations
-
 import re
 from pathlib import Path
 
