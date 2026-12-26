@@ -51,3 +51,6 @@ path = "src/main.rs"
 required-features = ["postgres"]
 test = false
 bench = false
+
+[lints]
+workspace = true

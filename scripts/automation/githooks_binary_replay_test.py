@@ -36,7 +36,7 @@ def _git(repo, *args):
     return result.stdout.strip()
 
 
-class BinaryReplayHooksMixin:
+class PreCommitBinaryReplayHooksMixin:
     def test_pre_commit_binary_replay_scripts_skip_cargo_and_compile_existing_files(self):
         self.init_hook_repo(cargo_env_fails=True)
         bin_dir = self.make_cargo_stubs()
@@ -104,9 +104,11 @@ class BinaryReplayHooksMixin:
         self.assertIn("binary replay syntax check", res.stdout)
         self.assertTrue(cargo_log.exists())
         log_text = cargo_log.read_text(encoding="utf-8")
-        self.assertIn("clippy --locked -p pqvcs-cli --all-targets -- -D warnings", log_text)
+        self.assertIn("clippy --locked -p pqvcs-cli --lib --bins --tests --examples -- -D warnings", log_text)
         self.assertNotIn("--workspace", log_text)
 
+
+class PrePushBinaryReplayHooksMixin:
     def test_pre_push_binary_replay_scripts_skip_worker_and_run_unittest_or_py_compile(self):
         self.init_hook_repo()
         bin_dir = self.tmp_root / "replay_push_bin"
@@ -250,3 +252,7 @@ class BinaryReplayHooksMixin:
         self.assertNotEqual(res_bad.returncode, 0)
         self.assertIn("FAILED [pre-push]: binary replay syntax check", res_bad.stderr)
         self.assertFalse(check_log_bad.exists())
+
+
+class BinaryReplayHooksMixin(PreCommitBinaryReplayHooksMixin, PrePushBinaryReplayHooksMixin):
+    pass

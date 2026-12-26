@@ -770,6 +770,24 @@ cat "{caches_file.as_posix()}"
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
 
+    def test_classify_and_prune_cargo_registry_packed_caches(self) -> None:
+        mod = _load_prune_gha_module()
+        platforms = ("Linux-X64", "macOS-ARM64", "Windows-X64")
+        for plat in platforms:
+            self.assertEqual(mod.classify_cache_key(f"cargo-registry-packed-{plat}-tc1-lock1"), ("cargo-registry-packed", f"cargo-registry-packed-{plat}"))
+            self.assertIsNone(mod.classify_cache_key(f"cargo-registry-packed-{plat}"))
+        self.assertIn("cargo-registry-packed", mod.FAMILY_ORDER)
+        caches = [self._cache_entry(8200 + i * 10 + j, "refs/heads/main", f"cargo-registry-packed-{p}-tc1-lock{j}", f"2026-12-2{j}T01:00:00Z", f"2026-12-2{j}T01:00:00Z", 50_000_000) for i, p in enumerate(platforms) for j in (1, 2)]
+        plan = mod.plan_cache_pruning(caches, target_ref="refs/heads/main", keep=1, now=mod.parse_iso_timestamp("2026-12-23T12:00:00Z"))
+        self.assertEqual({e["id"] for e in plan.kept}, {8202, 8212, 8222})
+        self.assertEqual({a.entry["id"] for a in plan.to_delete}, {8201, 8211, 8221})
+        self.assertTrue(all(a.family == "cargo-registry-packed" for a in plan.to_delete))
+        env, deleted_log = self.make_gh_stub(caches)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--now", "2026-12-23T12:00:00Z")
+        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        self.assertIn("family=cargo-registry-packed: keeping 3 (", live.stdout)
+        self.assertEqual(set(deleted_log.read_text(encoding="utf-8").splitlines()), {"8201", "8211", "8221"})
+
     def test_sccache_classification_budget_eviction_and_pr_cleanup(self) -> None:
         mod, mib = _load_prune_gha_module(), 1024 * 1024
         self.assertEqual(mod.classify_cache_key("sccache/a/b/obj1"), ("sccache-gha", "sccache/"))
