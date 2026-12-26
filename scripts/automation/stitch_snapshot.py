@@ -38,6 +38,7 @@ CLI_SCHEMA = "ordinality.cli.v1"
 DEFAULT_REPO_NAME = "ordinality"
 DEFAULT_RECENT_COMMITS = 20
 COMPACT_RECENT_COMMITS = 5
+COMPACT_COMMIT_LINE_MAX = 72
 SNAPSHOT_INDEX_DIRS: tuple[tuple[str, str], ...] = (
     ("docsIndex", "docs"), ("artifactsIndex", "artifacts"),
     ("workflowsIndex", ".github/workflows"), ("scriptsIndex", "scripts"),
@@ -69,17 +70,11 @@ REPO_PATH_ROOTS = frozenset({
     "crates", "docs", "scripts", "infra", "artifacts", "actions", "examples",
     "sidecars", "supply-chain", "src", ".github", ".githooks", ".cargo", ".config",
 })
-FORBIDDEN_SPANNERCG_KEYS = frozenset(
-    {"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"}
-)
+FORBIDDEN_SPANNERCG_KEYS = frozenset({"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"})
 UNHEALTHY_SPANNERCG_STATUSES = frozenset({"error", "failed", "missing", "unavailable"})
 READY_SPANNERCG_STATUSES = frozenset({"ready", "ok", "indexed", "healthy", "complete", "completed"})
-TOP_DOC_CANDIDATES = (
-    "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md",
-)
-REQUIRED_STATUS_DATA_KEYS = (
-    "working_copy", "changes", "conflicts", "rescues", "portability_warnings",
-)
+TOP_DOC_CANDIDATES = ("README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md")
+REQUIRED_STATUS_DATA_KEYS = ("working_copy", "changes", "conflicts", "rescues", "portability_warnings")
 
 
 def default_repo_root() -> Path:
@@ -756,8 +751,12 @@ def build_snapshot(
         doc_drift_errors = check_context_doc_drift(repo_root, expected_hashes=doc_hashes, workspace_crates=crates, actual_hashes=doc_hashes)
         ord_cli = collect_ord_cli(repo_root, ord_bin=ord_bin)
         git = _assemble_git_state(status_proc, log_proc, log_args) if status_proc is not None else collect_git_state(repo_root, recent_commits=commit_limit)
-        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list) and len(git["recent_commits"]) > commit_limit:
-            git = {**git, "recent_commits": git["recent_commits"][:commit_limit]}
+        if isinstance(git, dict) and isinstance(git.get("recent_commits"), list):
+            commits = git["recent_commits"][:commit_limit]
+            if compact:
+                commits = [(c[: COMPACT_COMMIT_LINE_MAX - 3] + "...") if isinstance(c, str) and len(c) > COMPACT_COMMIT_LINE_MAX else c for c in commits]
+            if commits != git["recent_commits"]:
+                git = {**git, "recent_commits": commits}
         dir_indexes: dict[str, dict[str, Any]] | None = None
         if ls_proc is not None:
             try:
