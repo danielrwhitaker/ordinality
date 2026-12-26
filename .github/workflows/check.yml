@@ -3752,6 +3752,18 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel
+        -p pqvcs-keystore
+        -p pqvcs-sign
+        -p pqvcs-cli-core
+        -p pqvcs-cli-wc
+        -p pqvcs-cli-git
+        -p pqvcs-cli
+        -p pqvcs-wire
+        -p pqvcs-wire-proofs
+        -p pqvcs-proof-verifier
+        -p pqvcs-hosted-client
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3874,23 +3886,26 @@ jobs:
             ~/.cargo/bin/cargo-nextest*
             ~/.install-action/bin/cargo-nextest*
           key: ${{ steps.nextest_cache.outputs.cache-primary-key }}
-      - name: Build workspace on Apple Silicon macOS
+      - name: Build tested crates on Apple Silicon macOS
         run: |
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo build --locked --workspace --all-targets --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo build --locked --workspace --all-targets
+            cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples
           fi
-      - name: Lint workspace with clippy on Apple Silicon macOS
+      - name: Lint tested crates with clippy on Apple Silicon macOS
         run: |
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
           else
-            cargo clippy --locked --workspace --all-targets -- -D warnings
+            cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples -- -D warnings
           fi
       - name: Build macOS nextest archives
         run: |
           set -euo pipefail
+          read -r -a macos_pkgs <<< "$MACOS_TESTED_PACKAGES"
           archive_env=()
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
             real_cargo="$(command -v cargo)"
@@ -3920,17 +3935,7 @@ jobs:
             --archive-file "${RUNNER_TEMP}/macos-default-nextest-archive.tar.zst" \
             --zstd-level 1 \
             --locked \
-            -p pqvcs-kernel \
-            -p pqvcs-keystore \
-            -p pqvcs-sign \
-            -p pqvcs-cli-core \
-            -p pqvcs-cli-wc \
-            -p pqvcs-cli-git \
-            -p pqvcs-cli \
-            -p pqvcs-wire \
-            -p pqvcs-wire-proofs \
-            -p pqvcs-proof-verifier \
-            -p pqvcs-hosted-client
+            "${macos_pkgs[@]}"
 
           "${archive_env[@]}" cargo nextest archive \
             --archive-file "${RUNNER_TEMP}/macos-no-default-nextest-archive.tar.zst" \

@@ -612,7 +612,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             ("actions/setup-rust-toolchain/action.yml\n", "true"),
             ("actions/cargo-registry-cache/action.yml\n", "true"),
             ("scripts/check.ps1\n", "false"),
-            ("scripts/sccache-probe.sh\n", "false"),
+            (".config/linux-shard-weights.json\n", "false"),
+            ("scripts/sccache-probe.sh\n", "true"),
+            ("scripts/aws-lc-prefix.py\n", "true"),
             ("README.md\n", "false"),
             ("docs/onramp/README.md\n", "false"),
             ("", "true"),
@@ -661,6 +663,9 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             ("scripts/check.sh\n", "true"),
             ("scripts/cargo-env.sh\n", "true"),
             ("scripts/onramp-action-test.sh\n", "true"),
+            ("scripts/sccache-probe.sh\n", "true"),
+            ("scripts/aws-lc-prefix.py\n", "true"),
+            (".config/linux-shard-weights.json\n", "false"),
             ("crates/pqvcs-cli/src/main.rs\n", "false"),
             ("README.md\n", "false"),
             ("", "true"),
@@ -676,8 +681,24 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             macos_build_body,
         )
         self.assertNotIn("mold", macos_build_body)
-        self.assertIn("cargo clippy --locked --workspace --all-targets", macos_build_body)
-        self.assertIn("-- -D warnings", macos_build_body)
+        self.assertNotIn("--workspace --all-targets", macos_build_body)
+        self.assertIn("MACOS_TESTED_PACKAGES:", macos_build_body)
+        self.assertIn(
+            'cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics >> "$CARGO_ACTIVE_UNITS_FILE"',
+            macos_build_body,
+        )
+        self.assertIn(
+            'cargo build --locked "${macos_pkgs[@]}" --lib --bins --tests --examples',
+            macos_build_body,
+        )
+        self.assertIn(
+            'cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"',
+            macos_build_body,
+        )
+        self.assertIn(
+            'cargo clippy --locked "${macos_pkgs[@]}" --lib --bins --tests --examples -- -D warnings',
+            macos_build_body,
+        )
         self.assertNotIn("cargo test --locked --no-run", macos_build_body)
         self.assertIn("cargo nextest archive", macos_build_body)
         for crate in (

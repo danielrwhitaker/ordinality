@@ -238,19 +238,21 @@ classify_paths() {
                     linux_rust=true
                     path_rust=true
                     ;;
-                scripts/check.sh|scripts/cargo-env.sh|scripts/onramp-action-test.sh)
+                scripts/check.sh|scripts/cargo-env.sh|scripts/onramp-action-test.sh|scripts/sccache-probe.sh)
                     linux_rust=true
                     macos_rust=true
                     macos_specific=true
                     path_rust=true
                     ;;
-                scripts/sccache-probe.sh|.config/linux-shard-weights.json)
+                .config/linux-shard-weights.json)
                     linux_rust=true
                     path_rust=true
                     ;;
                 scripts/aws-lc-prefix.py)
                     linux_rust=true
                     windows_rust=true
+                    macos_rust=true
+                    macos_specific=true
                     path_rust=true
                     ;;
                 scripts/check.ps1|scripts/sccache-probe.ps1|.config/windows-shard-weights.json|actions/configure-windows-lld-link/action.yml)
