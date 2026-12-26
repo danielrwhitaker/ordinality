@@ -686,7 +686,7 @@ pub fn scan_revision_with_store_at(
 
 /// Full working-copy scan over a caller-supplied object store and [`GitWcRules`].
 #[allow(clippy::too_many_arguments)]
-pub fn scan_revision_with_store_and_rules(
+pub(crate) fn scan_revision_with_store_and_rules(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],

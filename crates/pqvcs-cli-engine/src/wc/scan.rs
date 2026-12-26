@@ -12,9 +12,9 @@ use pqvcs_kernel::store::ObjectStore;
 #[cfg(any(test, debug_assertions))]
 pub use pqvcs_cli_wc::wc::scan::{file_open_count, reset_file_open_count};
 pub use pqvcs_cli_wc::wc::scan::{
-    record_scan, record_scan_returning_state, scan_revision_with_rules,
-    scan_revision_with_store_and_rules, snapshot_with_rules, snapshot_with_rules_and_options,
-    verify_wc_matches_state, RevisionScan, SnapshotReport, Warning,
+    record_scan, record_scan_returning_state, scan_revision_with_rules, snapshot_with_rules,
+    snapshot_with_rules_and_options, verify_wc_matches_state, RevisionScan, SnapshotReport,
+    Warning,
 };
 
 /// Reads the working copy and records a snapshot Operation if it changed
@@ -193,7 +193,7 @@ pub fn scan_revision_with_store_and_context(
 
 /// Like [`scan_revision_with_store_and_context`], controlling whether the
 /// intermediate snapshot `Change` and `View` objects are persisted to `scan_store`.
-pub(crate) fn scan_revision_for_save_with_context(
+pub fn scan_revision_for_save_with_context(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
@@ -218,7 +218,7 @@ pub(crate) fn scan_revision_for_save_with_context(
 
 /// Read-only variant of [`scan_revision_for_save_with_context`] for pre-editor
 /// scans under `LockMode::Read` that must not write `.ord/git/config-cache`.
-pub(crate) fn scan_revision_for_save_read_only(
+pub fn scan_revision_for_save_read_only(
     repo: &Repo,
     idx: &OpIndex,
     include: &[Vec<u8>],
