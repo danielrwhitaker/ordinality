@@ -44,7 +44,6 @@ syn.workspace = true
 [dev-dependencies]
 pqvcs-kernel-test-support.workspace = true
 proptest.workspace = true
-rand.workspace = true
 
 [[test]]
 name = "integration"

@@ -921,7 +921,6 @@ dependencies = [
  "hex",
  "pqvcs-cli-core",
  "pqvcs-kernel",
- "rand",
  "rustix",
 ]
 
@@ -1141,7 +1140,6 @@ dependencies = [
  "pqvcs-kernel-test-support",
  "pqvcs-path-guard",
  "proptest",
- "rand",
  "rustix",
  "syn",
  "thiserror",
