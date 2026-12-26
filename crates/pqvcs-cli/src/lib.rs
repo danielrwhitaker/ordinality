@@ -40,20 +40,28 @@ pub use pqvcs_cli_core::test_tmp;
 pub use pqvcs_cli_core::{CliDiagnostic, CliError};
 
 pub use pqvcs_cli_git::git;
+pub use pqvcs_cli_git::BridgeContextGitExt;
 
 pub use pqvcs_cli_runtime::json;
 pub use pqvcs_cli_runtime::term;
 pub use pqvcs_cli_runtime::trust;
 
-pub use pqvcs_cli_engine::proof;
 pub use pqvcs_cli_engine::revset;
 pub use pqvcs_cli_engine::wc;
+pub use pqvcs_cli_proof::proof;
 
 pub use cli::{run_binary, run_in_process, InProcessOutput};
 
-/// Registers the `pqvcs-cli-agent` dead-run cleanup callback in `pqvcs-cli-engine`.
-pub(crate) fn ensure_dead_run_closer_registered() {
+/// Registers the `pqvcs-cli-git` bridge provider and the `pqvcs-cli-agent`
+/// dead-run cleanup callback.
+#[doc(hidden)]
+pub fn register_runtime_hooks() {
+    pqvcs_cli_git::register_bridge_provider();
     pqvcs_cli_engine::commands::register_dead_run_closer(
         pqvcs_cli_agent::commands::close_dead_runs_hook,
     );
+}
+
+pub(crate) fn ensure_dead_run_closer_registered() {
+    register_runtime_hooks();
 }

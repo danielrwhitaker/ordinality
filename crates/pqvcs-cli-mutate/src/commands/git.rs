@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 
 use clap::{Args, Subcommand};
+use pqvcs_cli_git::BridgeContextGitExt;
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_keystore::KeyStore;
 
@@ -646,8 +647,8 @@ fn run_delegated_git_subcommand(
 
 pub(crate) use super::git_notices::format_colocation_interop_notices;
 #[cfg(test)]
-use pqvcs_cli_engine::commands::git_remotes::is_excluded_trunk;
-use pqvcs_cli_engine::commands::git_remotes::{
+use pqvcs_cli_git::git::remotes::is_excluded_trunk;
+use pqvcs_cli_git::git::remotes::{
     collect_stack_branches, current_attached_branch, resolve_push_remote,
 };
 

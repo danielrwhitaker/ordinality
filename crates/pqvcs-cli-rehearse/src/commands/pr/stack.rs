@@ -9,11 +9,11 @@ use pqvcs_kernel::history::{Change, View};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
-use crate::commands::git_remotes::{is_excluded_trunk, resolve_remote_trunk};
 use crate::error::CliError;
 use crate::git::binary::Git;
 use crate::ops::OpIndex;
 use crate::repo::Repo;
+use pqvcs_cli_git::git::remotes::{is_excluded_trunk, resolve_remote_trunk};
 
 #[derive(Debug, Clone)]
 pub(super) struct StackEntry {

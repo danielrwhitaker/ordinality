@@ -70,17 +70,11 @@ REPO_PATH_ROOTS = frozenset({
     "crates", "docs", "scripts", "infra", "artifacts", "actions", "examples",
     "sidecars", "supply-chain", "src", ".github", ".githooks", ".cargo", ".config",
 })
-FORBIDDEN_SPANNERCG_KEYS = frozenset(
-    {"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"}
-)
+FORBIDDEN_SPANNERCG_KEYS = frozenset({"token", "api_key", "apikey", "secret", "password", "authorization", "credentials"})
 UNHEALTHY_SPANNERCG_STATUSES = frozenset({"error", "failed", "missing", "unavailable"})
 READY_SPANNERCG_STATUSES = frozenset({"ready", "ok", "indexed", "healthy", "complete", "completed"})
-TOP_DOC_CANDIDATES = (
-    "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md",
-)
-REQUIRED_STATUS_DATA_KEYS = (
-    "working_copy", "changes", "conflicts", "rescues", "portability_warnings",
-)
+TOP_DOC_CANDIDATES = ("README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "M8_AUTONOMOUS_EXECUTION_PLAN.md")
+REQUIRED_STATUS_DATA_KEYS = ("working_copy", "changes", "conflicts", "rescues", "portability_warnings")
 
 
 def default_repo_root() -> Path:
