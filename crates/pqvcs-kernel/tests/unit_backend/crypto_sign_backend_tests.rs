@@ -20,8 +20,8 @@ fn field(text: &str, name: &str) -> Vec<u8> {
     hex::decode(line.split_once(" = ").unwrap().1).unwrap()
 }
 
-const COMPOSITE: &str = include_str!("../../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt");
-const MLDSA87: &str = include_str!("../../../vectors/rfc10073/id-ml-dsa-87.txt");
+const COMPOSITE: &str = include_str!("../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt");
+const MLDSA87: &str = include_str!("../../vectors/rfc10073/id-ml-dsa-87.txt");
 
 fn rfc_key_pair(alg: SigAlgorithm) -> KeyPair {
     let sk = field(COMPOSITE, "sk");

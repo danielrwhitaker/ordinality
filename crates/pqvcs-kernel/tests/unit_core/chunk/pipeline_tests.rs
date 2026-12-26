@@ -221,7 +221,7 @@ fn store_file_reader_pipelined_parity_across_stores() {
     assert_eq!(read_file(&mem, &mem_id).unwrap(), data);
 
     // FsStore.
-    let dir_fs = crate::unit::test_dir::TestDir::new("chunk-reader-pipelined-fs");
+    let dir_fs = crate::test_dir::TestDir::new("chunk-reader-pipelined-fs");
     let fs_store = pqvcs_kernel::store::FsStore::new(dir_fs.path(), HashAlgorithm::Sha384);
     let (fs_id, fs_len) = store_file_reader(
         &fs_store,
@@ -236,7 +236,7 @@ fn store_file_reader_pipelined_parity_across_stores() {
     assert_eq!(read_file(&fs_store, &fs_id).unwrap(), data);
 
     // FsStoreBatch.
-    let dir_batch = crate::unit::test_dir::TestDir::new("chunk-reader-pipelined-batch");
+    let dir_batch = crate::test_dir::TestDir::new("chunk-reader-pipelined-batch");
     let fs_store_b = pqvcs_kernel::store::FsStore::new(dir_batch.path(), HashAlgorithm::Sha384);
     let batch = fs_store_b.batch();
     let (batch_id, batch_len) =
@@ -298,7 +298,7 @@ fn store_file_reader_rejects_mismatched_algorithm_across_stores() {
         Err(KernelError::InvalidParams(_))
     ));
 
-    let dir = crate::unit::test_dir::TestDir::new("chunk-reader-alg-mismatch-fs");
+    let dir = crate::test_dir::TestDir::new("chunk-reader-alg-mismatch-fs");
     let fs_store = pqvcs_kernel::store::FsStore::new(dir.path(), HashAlgorithm::Sha512);
     assert!(matches!(
         store_file_reader(

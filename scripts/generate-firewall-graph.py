@@ -24,6 +24,24 @@ TREE_SCOPES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("--workspace",),
         ("syn@3.0.10", "rand@0.10.4", "pqvcs-wire", "pqvcs-wire-proofs", "rustix@1.1.6"),
     ),
+    "workspace-no-build": (
+        ("--workspace", "-e", "no-build"),
+        ("libc@0.2.191",),
+    ),
+    "interim-clippy": (
+        (
+            "-p",
+            "pqvcs-kernel",
+            "-p",
+            "pqvcs-sign",
+            "-p",
+            "pqvcs-keystore",
+            "--no-default-features",
+            "-e",
+            "no-build",
+        ),
+        ("libc@0.2.191",),
+    ),
     "interim": (
         (
             "-p",
