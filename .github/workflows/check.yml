@@ -1091,6 +1091,60 @@ jobs:
           else
             echo "mold unavailable; using the default linker"
           fi
+      - name: Cache sccache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/sccache*
+            ~/.install-action/bin/sccache*
+          key: sccache-${{ runner.os }}-${{ runner.arch }}-0.21.0
+      - name: Check preinstalled sccache
+        id: preinstalled_sccache
+        if: runner.environment == 'github-hosted'
+        run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/sccache" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
+          if [[ "$(sccache --version 2>/dev/null)" == "sccache 0.21.0"* ]]; then
+            echo "sccache=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install sccache
+        if: runner.environment == 'github-hosted' && steps.preinstalled_sccache.outputs.sccache != 'true'
+        continue-on-error: true
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: sccache@0.21.0
+      - name: Export GitHub Actions cache env
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        uses: ./actions/export-gha-cache-env
+      - name: Configure sccache
+        id: sccache
+        env:
+          SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
+          SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+        run: scripts/sccache-probe.sh
+      - name: Compute AWS-LC prefix cache key
+        id: aws_lc_key
+        if: runner.environment == 'github-hosted'
+        run: python3 scripts/aws-lc-prefix.py cache-key --os "${{ runner.os }}" --arch "${{ runner.arch }}" --github-output "$GITHUB_OUTPUT"
+      - name: Restore AWS-LC static prefix cache
+        id: aws_lc_cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/aws-lc-prefix
+          key: ${{ steps.aws_lc_key.outputs.key }}
+      - name: Activate AWS-LC static prefix
+        id: aws_lc_prefix
+        if: runner.environment == 'github-hosted' && steps.aws_lc_cache.outputs.cache-hit == 'true'
+        run: python3 scripts/aws-lc-prefix.py verify --prefix ~/.cache/aws-lc-prefix --os "${{ runner.os }}" --arch "${{ runner.arch }}" --allow-missing --github-env "$GITHUB_ENV" --github-output "$GITHUB_OUTPUT"
       - name: Restore target cache
         id: target_cache
         if: runner.environment == 'github-hosted'
@@ -1105,14 +1159,40 @@ jobs:
       - name: Restore source mtimes from target cache
         if: runner.environment == 'github-hosted'
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
-      - name: Prepare throwaway signing key and sample fixtures
-        id: prepare
+      - name: Prepare bootstrap placeholder for source-build
+        id: bootstrap
         shell: bash
         run: |
           set -euo pipefail
+          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/sign-action-smoke.XXXXXX")"
+          printf 'bootstrap\n' > "$smoke_dir/bootstrap.bin"
+          fixture_dir="$(basename "$smoke_dir")"
+          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+      - name: Build pqvcs-sign via actions/sign (source-build bootstrap)
+        id: sign_source_bootstrap
+        continue-on-error: true
+        uses: ./actions/sign
+        with:
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap.bin
+          key: pqvcs-secret-key-v1:00
+          upload: none
+          cache: "true"
+          build-from-source: "true"
+      - name: Prepare throwaway signing key and sample fixtures
+        id: prepare
+        shell: bash
+        env:
+          FIXTURE_DIR: ${{ steps.bootstrap.outputs.fixture-dir }}
+        run: |
+          set -euo pipefail
+          pqvcs_sign_bin="$RUNNER_TEMP/pqvcs-sign-target/release-dist/pqvcs-sign"
+          if [[ ! -x "$pqvcs_sign_bin" ]]; then
+            echo "Source-build bootstrap did not produce $pqvcs_sign_bin" >&2
+            exit 1
+          fi
           key_file="$RUNNER_TEMP/smoke-key"
           rm -f "$key_file"
-          keygen_out="$(cargo run --locked -q -p pqvcs-sign -- keygen --profile default --out "$key_file")"
+          keygen_out="$("$pqvcs_sign_bin" keygen --profile default --out "$key_file")"
           key="$(cat "$key_file")"
           echo "::add-mask::$key"
           rm -f "$key_file"
@@ -1122,16 +1202,16 @@ jobs:
             exit 1
           fi
 
-          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/sign-action-smoke.XXXXXX")"
+          smoke_dir="${GITHUB_WORKSPACE}/${FIXTURE_DIR}"
+          rm -f "$smoke_dir/bootstrap.bin" "$smoke_dir/bootstrap.bin.pqsig"
           mkdir -p "$smoke_dir/nested"
           printf 'ordinality smoke binary payload\n' > "$smoke_dir/sample.bin"
           printf 'ordinality smoke nested fixture\n' > "$smoke_dir/nested/note.txt"
-          fixture_dir="$(basename "$smoke_dir")"
 
           {
             echo "key=$key"
             echo "key-id=$key_id"
-            echo "fixture-dir=$fixture_dir"
+            echo "fixture-dir=$FIXTURE_DIR"
           } >> "$GITHUB_OUTPUT"
       - name: Run actions/sign
         id: sign
@@ -1223,6 +1303,10 @@ jobs:
           path: ${{ runner.temp }}/sign-cold-fixtures
           retention-days: 1
           if-no-files-found: error
+      - name: sccache stats
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        continue-on-error: true
+        run: sccache --show-stats
 
   linux_sign_action_cold:
     name: check (linux sign action cold runner)
@@ -1468,19 +1552,43 @@ jobs:
       - name: Restore source mtimes from target cache
         if: runner.environment == 'github-hosted'
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
-      - name: Prepare sample valid and refused proof bundles
-        id: prepare
+      - name: Prepare bootstrap placeholder for source-build
+        id: bootstrap
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked -q -p pqvcs-cli --bin ord
-          ord_bin="$PWD/target/debug/ord"
+          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-proof-smoke.XXXXXX")"
+          printf 'bootstrap\n' > "$smoke_dir/bootstrap.ocp"
+          mkdir -p "$smoke_dir/bootstrap-signers"
+          fixture_dir="$(basename "$smoke_dir")"
+          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+      - name: Build ord via actions/verify-proof (source-build bootstrap)
+        id: verify_source_bootstrap
+        continue-on-error: true
+        uses: ./actions/verify-proof
+        with:
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap-signers
+          build-from-source: "true"
+      - name: Prepare sample valid and refused proof bundles
+        id: prepare
+        shell: bash
+        env:
+          FIXTURE_DIR: ${{ steps.bootstrap.outputs.fixture-dir }}
+        run: |
+          set -euo pipefail
+          ord_bin="$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord"
+          if [[ ! -x "$ord_bin" ]]; then
+            echo "Source-build bootstrap did not produce $ord_bin" >&2
+            exit 1
+          fi
           smoke_home="$RUNNER_TEMP/verify-proof-home"
           smoke_repo="$RUNNER_TEMP/verify-proof-repo"
           rm -rf "$smoke_home" "$smoke_repo"
           mkdir -p "$smoke_home" "$smoke_repo"
 
-          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-proof-smoke.XXXXXX")"
+          smoke_dir="${GITHUB_WORKSPACE}/${FIXTURE_DIR}"
+          rm -rf "$smoke_dir/bootstrap.ocp" "$smoke_dir/bootstrap-signers"
           (
             cd "$smoke_repo"
             HOME="$smoke_home" "$ord_bin" init --no-git >/dev/null
@@ -1499,8 +1607,7 @@ jobs:
           path.write_bytes(data)
           PY
 
-          fixture_dir="$(basename "$smoke_dir")"
-          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+          echo "fixture-dir=$FIXTURE_DIR" >> "$GITHUB_OUTPUT"
       - name: Run actions/verify-proof (accepted path)
         id: verify_accept
         uses: ./actions/verify-proof
@@ -1549,7 +1656,7 @@ jobs:
           FIXTURE_DIR: ${{ steps.prepare.outputs.fixture-dir }}
         run: |
           set -euo pipefail
-          ord_bin="$PWD/target/debug/ord"
+          ord_bin="$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord"
           special_dir="${FIXTURE_DIR}/special"
           mkdir -p "$special_dir"
           accepted_name=$'-n_ok%25:a,b|c`d`\n::warning::accepted-injected.ocp'

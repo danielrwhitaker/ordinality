@@ -457,9 +457,10 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         self.assertIn("upload: none", sign_lines)
         self.assertIn('echo "::add-mask::$key"', sign_body)
         self.assertIn(
-            'cargo run --locked -q -p pqvcs-sign -- keygen --profile default --out "$key_file"',
+            '"$pqvcs_sign_bin" keygen --profile default --out "$key_file"',
             sign_body,
         )
+        self.assertNotIn("cargo run ", sign_body)
 
         linux_body = self._extract_check_workflow_job_body(workflow_text, "linux")
         needs_match = re.search(r"^    needs:\s*\[([^\]]+)\]", linux_body, flags=re.MULTILINE)

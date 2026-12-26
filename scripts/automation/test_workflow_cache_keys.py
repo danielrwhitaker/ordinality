@@ -699,6 +699,70 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/benches'", text)
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
+        restore_step = re.search(
+            r"    - name: Restore pqvcs-cli build cache\n(.*?)(?=    - name:|\Z)",
+            text,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(restore_step)
+        assert restore_step is not None
+        self.assertIn("path: ${{ runner.temp }}/ord-verify-proof-target", restore_step.group(1))
+        self.assertNotIn("ord-verify-proof-target/release-dist/ord", restore_step.group(1))
+        self.assertIn("restore-keys:", restore_step.group(1))
+        self.assertIn(
+            "ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-",
+            restore_step.group(1),
+        )
+        save_step = re.search(
+            r"    - name: Save pqvcs-cli build cache\n(.*?)(?=    - name:|\Z)",
+            text,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(save_step)
+        assert save_step is not None
+        self.assertIn("path: ${{ runner.temp }}/ord-verify-proof-target", save_step.group(1))
+        self.assertNotIn("ord-verify-proof-target/release-dist/ord", save_step.group(1))
+        self.assertNotIn("refs/heads/main", save_step.group(1))
+
+    def test_sign_action_hashes_pqvcs_sign_closure_and_checks_local_stamp(self) -> None:
+        import tomllib
+
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        text = by_rel["actions/sign/action.yml"].read_text(encoding="utf-8")
+        ws_deps: dict[str, set[str]] = {}
+        for manifest in sorted((ROOT / "crates").glob("*/Cargo.toml")):
+            parsed = tomllib.loads(manifest.read_text(encoding="utf-8"))
+            pkg_name = parsed["package"]["name"]
+            deps: set[str] = set()
+            for section in ("dependencies", "build-dependencies"):
+                for dep_name, spec in parsed.get(section, {}).items():
+                    if isinstance(spec, dict) and ("path" in spec or spec.get("workspace")):
+                        deps.add(dep_name)
+            ws_deps[pkg_name] = deps
+        closure: set[str] = set()
+        stack = ["pqvcs-sign"]
+        while stack:
+            cur = stack.pop()
+            if cur in closure:
+                continue
+            closure.add(cur)
+            for dep in ws_deps.get(cur, ()):
+                if dep in ws_deps:
+                    stack.append(dep)
+        self.assertEqual(
+            sorted(closure),
+            ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-path-guard", "pqvcs-sign"],
+        )
+        self.assertNotIn("LC_ALL=C find Cargo.toml crates ", text)
+        for crate_name in sorted(closure):
+            self.assertIn(f"crates/{crate_name}", text)
+        self.assertIn("local-bin-hit=", text)
+        self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
+        self.assertIn("pqvcs-sign.cache-stamp", text)
+        self.assertIn("-path 'crates/*/tests'", text)
+        self.assertIn("-path 'crates/*/benches'", text)
+        self.assertIn("-path 'crates/*/examples'", text)
+        self.assertIn("-prune -o", text)
 
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
@@ -718,10 +782,26 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             self.assertIn(f"uses: {CARGO_REGISTRY_CACHE_ACTION}", body)
             self.assertIn("key: mold-${{ runner.os }}-${{ runner.arch }}-3.0.0", body)
             self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold", body)
+            self.assertIn("uses: ./actions/export-gha-cache-env", body)
+            self.assertIn("run: scripts/sccache-probe.sh", body)
+            self.assertIn("run: sccache --show-stats", body)
+            self.assertIn("scripts/aws-lc-prefix.py cache-key", body)
+            self.assertIn("scripts/aws-lc-prefix.py verify", body)
+            self.assertLess(
+                body.index("- name: Activate AWS-LC static prefix"),
+                body.index("- name: Restore target cache"),
+            )
+            self.assertLess(
+                body.index("- name: Configure sccache"),
+                body.index("- name: Restore target cache"),
+            )
             self.assertIn(f"uses: actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA}", body)
             self.assertIn("key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-", body)
             self.assertIn("python3 scripts/prune-target-cache.py --restore-mtimes --target target", body)
             self.assertIn('build-from-source: "true"', body)
+            self.assertNotIn("cargo run ", body)
+            self.assertNotIn("cargo build ", body)
+            self.assertNotIn("$PWD/target/debug/ord", body)
             if job_name == "linux_sign_action":
                 self.assertIn('cache: "true"', body)
 
