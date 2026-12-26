@@ -13,8 +13,8 @@ use pqvcs_kernel::history::{Change, ChangeId, View};
 use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 
-use crate::cli_git_colocate::git_ok;
 use pqvcs_cli_test_support::git::colocated_repo;
+use pqvcs_cli_test_support::git::git_ok;
 use pqvcs_cli_test_support::{
     agent_signer as build_agent_signer, current_view, key_store, stderr, stdout, OrdHarness,
 };
