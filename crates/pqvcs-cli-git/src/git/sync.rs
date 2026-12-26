@@ -29,7 +29,7 @@ use super::drift::{branch_for_ref, tag_for_ref};
 use super::export::ExportReport;
 use super::index::{self, CaptureOutcome, MarkOutcome, PendingReset, ResetOutcome, ResetTarget};
 use super::mapping::Mapping;
-use super::objects::{loose_object_exists, CatFile, CatFileCheck};
+use super::objects::{check_object_type, loose_object_exists, CatFile, CatFileCheck};
 use super::refs::{self, GitState, HeadUpdate, RefUpdate};
 use super::{GitUnavailablePolicy, MAX_EXPORT_MARKER_BYTES};
 use crate::bridge_context::{BridgeContext, DesiredHead};
@@ -1799,18 +1799,7 @@ fn commit_exists(
     if loose_object_exists(git, id) {
         return Ok(true);
     }
-    let reader = match reader {
-        Some(reader) => reader,
-        slot => slot.insert(CatFile::start_with_config(git, cfg)?),
-    };
-    if let Some(kind) = reader.check_in_process(id) {
-        return Ok(kind == GitObjectType::Commit);
-    }
-    let checker = match checker {
-        Some(checker) => checker,
-        slot => slot.insert(CatFileCheck::start(git)?),
-    };
-    Ok(checker.check(id)? == Some(GitObjectType::Commit))
+    Ok(check_object_type(git, cfg, reader, checker, id)? == Some(GitObjectType::Commit))
 }
 
 /// Finishes the interrupted export's transaction under the compare-and-swap
@@ -1838,8 +1827,7 @@ fn finish_interrupted_refs(
         );
     }
     let planned_refs = sync_ref_map(planned);
-    let mut reader: Option<CatFile> = None;
-    let mut checker: Option<CatFileCheck> = None;
+    let (mut reader, mut checker) = (None, None);
     let mut updates = Vec::new();
     let mut barrier_refs: BTreeSet<Vec<u8>> = BTreeSet::new();
     if let Some(before_refs) = &marker.before_refs {
@@ -1921,8 +1909,7 @@ fn finish_interrupted_refs(
         HeadState::Detached(id) => commit_exists(git, cfg, &mut reader, &mut checker, id)?,
         HeadState::Unborn(_) => true,
     };
-    drop(reader);
-    drop(checker);
+    drop((reader, checker));
     let mut head_update = None;
     let mut barrier_head = false;
     if current.head != planned.head {

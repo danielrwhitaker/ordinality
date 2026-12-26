@@ -274,6 +274,29 @@ impl CatFileCheck {
     }
 }
 
+/// Checks an object's type in-process from local packfiles when allowed,
+/// falling back to `git cat-file --batch-check` only when needed.
+pub(crate) fn check_object_type(
+    git: &Git,
+    cfg: &GitConfig,
+    reader: &mut Option<CatFile>,
+    checker: &mut Option<CatFileCheck>,
+    id: &GitId,
+) -> Result<Option<GitObjectType>, CliError> {
+    let reader = match reader {
+        Some(reader) => reader,
+        slot => slot.insert(CatFile::start_with_config(git, cfg)?),
+    };
+    if let Some(kind) = reader.check_in_process(id) {
+        return Ok(Some(kind));
+    }
+    let checker = match checker {
+        Some(checker) => checker,
+        slot => slot.insert(CatFileCheck::start(git)?),
+    };
+    checker.check(id)
+}
+
 #[doc(hidden)]
 pub fn read_cat_file_header(input: &mut impl BufRead) -> Result<Vec<u8>, CliError> {
     let mut header = Vec::with_capacity(CAT_FILE_HEADER_LIMIT);

@@ -30,21 +30,17 @@ const PACK_MAGIC: [u8; 4] = *b"PACK";
 const PACK_HEADER_LEN: u64 = 12;
 
 /// Maximum `.idx` file size loaded into memory (64 MiB).
-#[doc(hidden)]
-pub const MAX_PACK_IDX_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PACK_IDX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Maximum compressed payload bytes read for a single packfile object.
-#[doc(hidden)]
-pub const MAX_PACK_INFLATE_COMPRESSED_BYTES: usize = MAX_LOOSE_INFLATE_COMPRESSED_BYTES as usize;
+const MAX_PACK_INFLATE_COMPRESSED_BYTES: usize = MAX_LOOSE_INFLATE_COMPRESSED_BYTES as usize;
 
 /// Maximum uncompressed object or delta size decoded in-process from a packfile.
 /// Always bounded by [`CAT_FILE_OBJECT_LIMIT`].
-#[doc(hidden)]
-pub const MAX_PACK_INFLATE_UNCOMPRESSED_BYTES: usize = MAX_LOOSE_INFLATE_UNCOMPRESSED_BYTES;
+const MAX_PACK_INFLATE_UNCOMPRESSED_BYTES: usize = MAX_LOOSE_INFLATE_UNCOMPRESSED_BYTES;
 
 /// Maximum delta chain depth followed in-process before falling back to Git.
-#[doc(hidden)]
-pub const MAX_PACK_DELTA_DEPTH: usize = 64;
+const MAX_PACK_DELTA_DEPTH: usize = 64;
 
 /// Maximum initial bytes read for an entry header (type/size varint +
 /// OFS_DELTA varint or 32-byte REF_DELTA base OID).

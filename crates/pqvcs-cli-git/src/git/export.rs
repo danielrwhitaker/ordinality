@@ -19,8 +19,9 @@ use super::convert::{self, AttributeScratch, Cleaned, FilterReusePolicy, FilterS
 use super::drift::{ref_for_branch, ref_for_tag};
 use super::mapping::Mapping;
 use super::objects::{
-    commit_body, loose_object_exists, parse_tree, read_blob_source, read_loose_stored_object,
-    tree_body, CatFile, CatFileCheck, GitTreeEntry, LooseWriter, NewCommit,
+    check_object_type, commit_body, loose_object_exists, parse_tree, read_blob_source,
+    read_loose_stored_object, tree_body, CatFile, CatFileCheck, GitTreeEntry, LooseWriter,
+    NewCommit,
 };
 use super::refs::{self, GitState, RefUpdate};
 use crate::bridge_context::DesiredHead;
@@ -139,9 +140,7 @@ pub(crate) fn stage_export_with_batch(
         .warnings
         .extend(std::mem::take(&mut exporter.warnings));
     report.commits = std::mem::take(&mut exporter.commits);
-    let writer = exporter.objects.writer;
-    let reader = exporter.objects.reader;
-    Ok((report, writer, reader))
+    Ok((report, exporter.objects.writer, exporter.objects.reader))
 }
 
 fn load_from<T: Canonical>(store: &dyn ObjectStore, id: &ObjectId) -> Result<T, CliError> {
@@ -524,24 +523,7 @@ impl Objects<'_> {
         if loose_object_exists(self.git, id) {
             return Ok(true);
         }
-        let reader = match &mut self.reader {
-            Some(reader) => reader,
-            slot => slot.insert(CatFile::start_with_config(self.git, self.cfg)?),
-        };
-        if let Some(kind) = reader.check_in_process(id) {
-            return if kind == expected {
-                Ok(true)
-            } else {
-                Err(CliError::GitData(
-                    "unexpected Git object type during export",
-                ))
-            };
-        }
-        let checker = match &mut self.checker {
-            Some(checker) => checker,
-            slot => slot.insert(CatFileCheck::start(self.git)?),
-        };
-        match checker.check(id)? {
+        match check_object_type(self.git, self.cfg, &mut self.reader, &mut self.checker, id)? {
             Some(kind) if kind == expected => Ok(true),
             Some(_) => Err(CliError::GitData(
                 "unexpected Git object type during export",
