@@ -3329,7 +3329,21 @@ textarea.hunk-card-editor:focus-visible {
 }
 
 #view-working-copy .diff-lines.is-reverted {
-  opacity: 0.55;
+  background: var(--reverted-bg);
+}
+
+#view-working-copy .diff-lines.is-reverted .diff-line {
+  background: var(--reverted-bg);
+  color: var(--reverted-fg);
+}
+
+#view-working-copy .diff-lines.is-reverted .line-num,
+#view-working-copy .diff-lines.is-reverted .line-num.is-add,
+#view-working-copy .diff-lines.is-reverted .line-num.is-del {
+  color: var(--reverted-num);
+}
+
+#view-working-copy .diff-lines.is-reverted .line-code {
   text-decoration: line-through;
 }
 

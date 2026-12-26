@@ -40,9 +40,9 @@ mod work {
             .expect("valid ledger path")
     }
 
-    pub(super) use crate::common::charge;
+    pub(super) use pqvcs_server_sim_test_support::charge;
 
-    pub(super) use crate::common::unpublished_work::{
+    pub(super) use pqvcs_server_sim_test_support::unpublished_work::{
         input, latch_input, open_latched, open_ledger, open_with_limits, small_finite_limits,
     };
 }

@@ -1,4 +1,4 @@
-use crate::common::{b, list};
+use pqvcs_server_sim_test_support::{b, list};
 // Feature: m4-server-core, Property AT-C18: HTTP proof export parity is established by independently verified closure, hashes, interruption behavior and exact retry bytes, not by returned HTTP status alone.
 
 use aws_lc_rs::digest;
@@ -96,7 +96,9 @@ fn request_for(body: &[u8], ctx: Ctx) -> HttpRequest {
     }
 }
 
-use crate::common::operations::{http_export_ctx as ctx, http_export_scope as scope};
+use pqvcs_server_sim_test_support::operations::{
+    http_export_ctx as ctx, http_export_scope as scope,
+};
 
 #[derive(Clone, Debug)]
 struct ExportFixture {
@@ -280,7 +282,10 @@ impl OfflineBundleExportSpool for MemorySpool {
     }
 
     fn publish_no_replace(&mut self) -> Result<PublishReceipt, StorageFailure> {
-        crate::common::storage::publish_no_replace_mem(&self.staged, &mut self.published)
+        pqvcs_server_sim_test_support::storage::publish_no_replace_mem(
+            &self.staged,
+            &mut self.published,
+        )
     }
 
     fn sync_parent(&mut self) -> Result<(), StorageFailure> {
