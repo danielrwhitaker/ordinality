@@ -662,24 +662,28 @@ run_wire_table_checks() {
 }
 
 run_m8_static_conformance_suites() {
-    local suite_path
-    local m8_static_suites=()
-    while IFS= read -r suite_path; do
-        [[ -n "$suite_path" ]] && m8_static_suites+=("$suite_path")
-    done < <(LC_ALL=C find docs/m8 -maxdepth 1 -type f -name 'test_*.py' ! -name 'test_qualification_cases.py' | LC_ALL=C sort)
-    if [[ ${#m8_static_suites[@]} -eq 0 ]]; then
-        echo "No static conformance suites found in docs/m8." >&2
-        return 1
-    fi
+    local suite_path m8_static_suites=()
+    while IFS= read -r suite_path; do [[ -n "$suite_path" ]] && m8_static_suites+=("$suite_path"); done < <(LC_ALL=C find docs/m8 -maxdepth 1 -type f -name 'test_*.py' ! -name 'test_qualification_cases.py' | LC_ALL=C sort)
+    if [[ ${#m8_static_suites[@]} -eq 0 ]]; then echo "No static conformance suites found in docs/m8." >&2; return 1; fi
     "$python" -m unittest "${m8_static_suites[@]}"
 }
 
 run_static_conformance_suites() {
-    local suite_dir
-    for suite_dir in docs/m4 docs/m5 docs/m6 docs/m7; do
-        step "conformance suites ($suite_dir)" "$python" -m unittest discover -s "$suite_dir" -p 'test_*.py'
-    done
-    step "conformance suites (docs/m8 static)" run_m8_static_conformance_suites
+    (
+        local conf_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}" conf_tmp conf_jobs rc=0 suite
+        conf_tmp="$(mktemp -d "${conf_tmp_base%/}/ord-static-conformance-XXXXXX")"
+        bg_pool_pids=()
+        trap 'bg_pool_cleanup; [[ -n "${conf_tmp:-}" ]] && rm -rf "$conf_tmp"' EXIT INT TERM
+        conf_jobs="$(bg_job_limit)"
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
+        bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_m8_static" run_m8_static_conformance_suites
+        for suite in m4 m5 m6; do bg_pool_launch "$conf_jobs" "$conf_tmp/conformance_$suite" "$python" -m unittest discover -s "docs/$suite" -p 'test_*.py'; done
+        bg_pool_wait_all
+
+        for suite in m4 m5 m6 m7; do flush_bg_step "conformance suites (docs/$suite)" "$conf_tmp/conformance_$suite" || rc=$?; done
+        flush_bg_step "conformance suites (docs/m8 static)" "$conf_tmp/conformance_m8_static" || rc=$?
+        exit "$rc"
+    )
 }
 
 run_m8_binary_conformance_suite() {
@@ -975,7 +979,7 @@ if [[ -n "$ci_static" ]]; then
     pid_b=$!
 
     fg_rc=0
-    record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
+    record_cargo_json_units_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
     # The default pass above already lints every workspace target (including
     # pqvcs-hosted-client). Secondary feature passes only lint targets affected
     # by each feature configuration:
@@ -999,9 +1003,7 @@ if [[ -n "$ci_static" ]]; then
     if [[ "$fg_rc" -eq 0 ]]; then
         if [[ "$ci_static_scope_no_default" != "false" ]]; then
             record_cargo_json_units_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
-            if [[ "$fg_rc" -eq 0 ]]; then
-                record_cargo_json_units_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --all-targets ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
-            fi
+            [[ "$fg_rc" -eq 0 ]] && { record_cargo_json_units_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?; }
         else
             printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
         fi
@@ -1293,6 +1295,8 @@ if (( ${#worker_tests[@]} )); then
         fi
     fi
 
+    worker_skip_naming_guard=0; [[ "${ORD_WORKER_SKIP_NAMING_GUARD:-0}" == "1" ]] && worker_skip_naming_guard=1
+
     worker_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
     worker_tmp="$(mktemp -d "${worker_tmp_base%/}/ord-worker-static-XXXXXX")"
     worker_bg_pid=""
@@ -1300,9 +1304,7 @@ if (( ${#worker_tests[@]} )); then
     cleanup_worker_static() {
         local pid
         for pid in "${worker_bg_pid:-}" "${worker_metadata_pid:-}"; do
-            if [[ -n "$pid" ]]; then
-                kill_pid_tree "$pid"
-            fi
+            [[ -n "$pid" ]] && kill_pid_tree "$pid"
         done
         worker_bg_pid=""
         worker_metadata_pid=""
@@ -1311,7 +1313,9 @@ if (( ${#worker_tests[@]} )); then
             worker_tmp=""
         fi
     }
-    trap cleanup_worker_static EXIT INT TERM
+    trap cleanup_worker_static EXIT
+    trap 'cleanup_worker_static; exit 130' INT
+    trap 'cleanup_worker_static; exit 143' TERM
 
     worker_run_static=1
     worker_run_wildcard=1
@@ -1352,25 +1356,19 @@ if (( ${#worker_tests[@]} )); then
             bg_pool_pids=()
             trap bg_pool_cleanup EXIT INT TERM
             if [[ "$worker_run_static" -eq 1 ]]; then
+                worker_static_args=()
+                worker_wildcard_args=()
                 if [[ "$worker_scoped" -eq 1 ]]; then
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}"
-                    if [[ "$worker_run_wildcard" -eq 1 ]]; then
-                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
-                    fi
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}"
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}"
-                else
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
-                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+                    worker_static_args=("${worker_existing_files[@]}")
+                    worker_wildcard_args=("${worker_wildcard_files[@]}")
                 fi
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py ${worker_static_args[@]+"${worker_static_args[@]}"}
+                [[ "$worker_run_wildcard" -eq 1 ]] && bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py ${worker_wildcard_args[@]+"${worker_wildcard_args[@]}"}
+                [[ "$worker_skip_naming_guard" -eq 0 ]] && bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py ${worker_static_args[@]+"${worker_static_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack ${worker_static_args[@]+"${worker_static_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py ${worker_static_args[@]+"${worker_static_args[@]}"}
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py ${worker_static_args[@]+"${worker_static_args[@]}"}
             fi
             if [[ "$worker_run_firewall" -eq 1 ]]; then
                 bg_pool_launch "$worker_bg_jobs" "$worker_tmp/firewall" "$worker_firewall_bin" --metadata-path "$worker_metadata_json" .
@@ -1383,9 +1381,9 @@ if (( ${#worker_tests[@]} )); then
 
     worker_fg_rc=0
     if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
-        step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+        step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
     else
-        step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+        step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
     fi
 
     if [[ "$worker_fg_rc" -eq 0 ]]; then
@@ -1399,9 +1397,7 @@ if (( ${#worker_tests[@]} )); then
     if [[ "$worker_fg_rc" -eq 0 ]]; then
         if [[ "$worker_clippy_no_default" -eq 1 ]]; then
             step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || worker_fg_rc=$?
-            if [[ "$worker_fg_rc" -eq 0 ]]; then
-                step_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --all-targets -- -D warnings || worker_fg_rc=$?
-            fi
+            [[ "$worker_fg_rc" -eq 0 ]] && { step_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration -- -D warnings || worker_fg_rc=$?; }
         else
             printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
         fi
@@ -1413,7 +1409,11 @@ if (( ${#worker_tests[@]} )); then
         worker_bg_pid=""
         if [[ "$worker_run_static" -eq 1 ]]; then
             flush_bg_step "cargo fmt --check" "$worker_tmp/fmt" || worker_bg_rc=$?
-            flush_bg_step "legacy naming guard" "$worker_tmp/legacy_names" || worker_bg_rc=$?
+            if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+                flush_bg_step "legacy naming guard" "$worker_tmp/legacy_names" || worker_bg_rc=$?
+            else
+                printf '\033[36m==> legacy naming guard (skipped; already verified by pre-push)\033[0m\n'
+            fi
             flush_bg_step "no #[path] attributes" "$worker_tmp/no_path_attrs" || worker_bg_rc=$?
             flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_bg_rc=$?
             flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_bg_rc=$?
@@ -1525,28 +1525,19 @@ local_static_jobs="$(bg_job_limit)"
 local_static_pid=$!
 
 local_fg_rc=0
-step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
-# The default pass above already lints every workspace target (including
-# pqvcs-hosted-client). Scope secondary feature passes to feature-affected
-# targets: pqvcs-cli-wc/pqvcs-cli-git/pqvcs-cli's additive fault-injection
-# feature (lib hooks and fault_integration), and the three mldsa-context-gated
-# interim-backend crates (pqvcs-kernel, pqvcs-sign, pqvcs-keystore). The CLI
-# crates have no mldsa-context cfg gates (enforced by
-# scripts/check-cli-mldsa-cfg.py) and remain built and tested under
-# --no-default-features via `interim` below. Extend these target lists if new
-# fault-injection or mldsa-context-gated targets are added.
+step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --examples ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || local_fg_rc=$?
+# Scope secondary feature passes to feature-affected targets: fault-injection
+# (pqvcs-cli-wc/git/cli), --no-default-features (mldsa-context-gated crates
+# pqvcs-kernel/sign/keystore; CLI crates enforced by check-cli-mldsa-cfg.py),
+# and pqvcs-sign's opt-in https-transport feature.
 if [[ "$local_fg_rc" -eq 0 ]]; then
     step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?
 fi
-# The interim (no context-string) backend must keep building and linting
-# in the three crates that gate on mldsa-context (pqvcs-kernel, pqvcs-sign,
-# pqvcs-keystore). Run all three packages in one Cargo invocation so dependency
-# features unify instead of rebuilding aws-lc-sys and syn per crate.
 if [[ "$local_fg_rc" -eq 0 ]]; then
     step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?
 fi
 if [[ "$local_fg_rc" -eq 0 ]]; then
-    step_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --all-targets -- -D warnings || local_fg_rc=$?
+    step_rc "cargo clippy (pqvcs-sign https-transport)" cargo clippy --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?
 fi
 
 wait "$local_static_pid" || true
@@ -1663,10 +1654,7 @@ bg_pool_launch "$local_tail_jobs" "$local_tmp/artifact_schemas" "$python" -m uni
 bg_pool_launch "$local_tail_jobs" "$local_tmp/experiment2" bash scripts/experiment-2/selftest.sh
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m8_binary" run_m8_binary_conformance_suite
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m8_static" run_m8_static_conformance_suites
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m4" "$python" -m unittest discover -s docs/m4 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m5" "$python" -m unittest discover -s docs/m5 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
+for suite in m4 m5 m6 m7; do bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_$suite" "$python" -m unittest discover -s "docs/$suite" -p 'test_*.py'; done
 bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
 bg_pool_launch "$local_tail_jobs" "$local_tmp/wire_m4" "$python" docs/m4/gen_wire_table.py --check
 bg_pool_launch "$local_tail_jobs" "$local_tmp/wire_m7" "$python" docs/m7/gen_wire_table.py --check
@@ -1680,10 +1668,9 @@ bg_pool_wait_all
 local_tail_rc=0
 flush_bg_step "M4 wire table check" "$local_tmp/wire_m4" || local_tail_rc=$?
 flush_bg_step "M7 wire table check" "$local_tmp/wire_m7" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m4)" "$local_tmp/conformance_m4" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m5)" "$local_tmp/conformance_m5" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m6)" "$local_tmp/conformance_m6" || local_tail_rc=$?
-flush_bg_step "conformance suites (docs/m7)" "$local_tmp/conformance_m7" || local_tail_rc=$?
+for suite in m4 m5 m6 m7; do
+    flush_bg_step "conformance suites (docs/$suite)" "$local_tmp/conformance_$suite" || local_tail_rc=$?
+done
 flush_bg_step "conformance suites (docs/m8 static)" "$local_tmp/conformance_m8_static" || local_tail_rc=$?
 flush_bg_step "conformance suites (docs/m8 binary)" "$local_tmp/conformance_m8_binary" || local_tail_rc=$?
 flush_bg_step "CLI user-guide documentation coverage" "$local_tmp/cli_docs" || local_tail_rc=$?

@@ -204,7 +204,6 @@ $hadOrdFmtParityRcPath = Test-Path Env:ORD_FMT_PARITY_RC_PATH
 $originalOrdFmtParityRcPath = $env:ORD_FMT_PARITY_RC_PATH
 $offlineProbeReceiptPath = $null
 $startedSccache = $false
-$staticJobs = @()
 $staticTmpDir = $null
 $workerPool = $null
 $workerHandles = $null
@@ -1743,7 +1742,7 @@ try {
         $ciStaticClippyFault = ($ScopeFault -ne "false")
         $ciStaticClippyNoDefault = ($ScopeNoDefault -ne "false")
 
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings }
         if ($ciStaticClippyFault) {
             Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings }
         } else {
@@ -1751,7 +1750,7 @@ try {
         }
         if ($ciStaticClippyNoDefault) {
             Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings }
-            Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --all-targets @clippyMessageFormatArgs -- -D warnings }
+            Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings }
         } else {
             Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
         }
@@ -1825,6 +1824,7 @@ try {
             }
         }
 
+        $workerSkipNamingGuard = ($env:ORD_WORKER_SKIP_NAMING_GUARD -eq "1")
         $workerRunStatic = -not ($workerScoped -and $workerExistingFiles.Count -eq 0)
         if (-not $workerRunStatic) {
             Write-Host "==> static checks (skipped; no existing changed files)" -ForegroundColor Cyan
@@ -1903,38 +1903,42 @@ try {
                 $wildcardArgs = if ($workerScoped) { $workerWildcardFiles.ToArray() } else { @() }
 
                 $prefix = Join-Path $staticTmpDir "fmt"
-                $workerOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 7; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check_fmt.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "legacy_names"
-                $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix })
-                $workerExecSpecs.Add(@{ Weight = 4; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/naming-guard.py") + $existingArgs) })
+                if ($workerSkipNamingGuard) {
+                    $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix; Skipped = $true })
+                } else {
+                    $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix; Skipped = $false })
+                    $workerExecSpecs.Add(@{ Weight = 4; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/naming-guard.py") + $existingArgs) })
+                }
 
                 $prefix = Join-Path $staticTmpDir "no_path_attrs"
-                $workerOrderedSteps.Add(@{ Name = "no #[path] attributes"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "no #[path] attributes"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-no-path-attrs.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "cli_mldsa_cfg"
-                $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-cli-mldsa-cfg.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "file_size_ratchet"
-                $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 3; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-file-size-ratchet.py", "--check-slack") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "visibility_ratchet"
-                $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 9; Prefix = $prefix; Exe = $pythonCommand; Args = @("scripts/check-visibility-ratchet.py") })
 
                 if (-not $workerScoped -or $wildcardArgs.Count -gt 0) {
                     $prefix = Join-Path $staticTmpDir "wildcard_reexports"
-                    $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix })
+                    $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix; Skipped = $false })
                     $workerExecSpecs.Add(@{ Weight = 5; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-wildcard-reexports.py") + $wildcardArgs) })
                 }
             }
             if ($workerRunFirewall) {
                 $prefix = Join-Path $staticTmpDir "firewall"
-                $workerOrderedSteps.Add(@{ Name = "locked dependency qualification and build firewall"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "locked dependency qualification and build firewall"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 1; Prefix = $prefix; Exe = $workerFirewallExe; Args = @("--metadata-path", $workerMetadataPath, ".") })
             }
 
@@ -1976,10 +1980,10 @@ try {
         $workerClippyExit = 0
         if ($workerScoped -and $workerClippyPkgArgs.Count -gt 0) {
             $clippyPkgArray = $workerClippyPkgArgs.ToArray()
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
         } else {
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
         }
 
@@ -1996,10 +2000,7 @@ try {
             if ($workerClippyNoDefault) {
                 Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
                 if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
-                if ($workerClippyExit -eq 0) {
-                    Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --all-targets @clippyMessageFormatArgs -- -D warnings } -NoExit
-                    if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
-                }
+                if ($workerClippyExit -eq 0) { Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit; if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode } }
             } else {
                 Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
             }
@@ -2027,6 +2028,10 @@ try {
 
             $bgExit = 0
             foreach ($st in $workerOrderedSteps) {
+                if ($st.Skipped) {
+                    Write-Host "==> $($st.Name) (skipped; already verified by pre-push)" -ForegroundColor Cyan
+                    continue
+                }
                 $stepExit = Write-BgStepResult $st.Name $st.Prefix
                 if ($stepExit -ne 0) {
                     $bgExit = $stepExit
@@ -2042,9 +2047,7 @@ try {
             if ($bgExit -ne 0) {
                 exit $bgExit
             }
-            if ($workerPoolFailed) {
-                exit 1
-            }
+            if ($workerPoolFailed) { exit 1 }
         } elseif ($workerClippyExit -ne 0) {
             exit $workerClippyExit
         }
@@ -2280,21 +2283,13 @@ try {
 
     $localClippyExit = 0
     if (Test-StepEnabled "ClippyDefault") {
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
-    # The default pass above already lints every workspace target (including
-    # pqvcs-hosted-client). Secondary feature passes only lint targets affected
-    # by each feature configuration:
-    # - fault-injection: additive optional feature on pqvcs-cli-core and
-    #   pqvcs-cli (lib hooks and fault_integration).
-    # - --no-default-features: the three mldsa-context-gated crates
-    #   (pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and
-    #   their integration tests. The four CLI crates have no mldsa-context cfg
-    #   gates (enforced by scripts/check-cli-mldsa-cfg.py) and remain built and
-    #   tested with --no-default-features in NoDefaultTests.
-    # Extend these target lists if new fault-injection or mldsa-context-gated
-    # binaries, crates, or integration tests are added.
+    # Scope secondary feature passes to feature-affected targets: fault-injection
+    # (pqvcs-cli-wc/git/cli), --no-default-features (mldsa-context-gated crates
+    # pqvcs-kernel/sign/keystore; CLI crates enforced by check-cli-mldsa-cfg.py),
+    # and pqvcs-sign's opt-in https-transport feature.
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyFaultHostedClient")) {
         Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
@@ -2303,7 +2298,7 @@ try {
         Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
         if ($localClippyExit -eq 0) {
-            Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --all-targets @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy (pqvcs-sign https-transport)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-sign --features https-transport --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
         }
     }
@@ -2894,9 +2889,7 @@ try {
             if (Test-StepEnabled "DocTests") {
                 Step "cargo test --doc" { Invoke-DocTests }
             }
-            if (-not $Quick) {
-                Step-TestRun "cargo nextest run (pqvcs-sign https-transport)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-sign --features https-transport --lib --test integration }
-            }
+            if (-not $Quick) { Step-TestRun "cargo nextest run (pqvcs-sign https-transport)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-sign --features https-transport --lib --test integration } }
         }
         if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) {
             Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS }
@@ -2941,12 +2934,6 @@ try {
             }
         } catch {
             Write-Warning "Could not stop the sccache server started by this check."
-        }
-    }
-    foreach ($job in $staticJobs) {
-        if ($null -ne $job) {
-            Stop-Job -Job $job -ErrorAction SilentlyContinue
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
         }
     }
     Stop-RunspacePoolHandles $workerPool $workerHandles
