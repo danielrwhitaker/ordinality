@@ -703,7 +703,7 @@ fn read_git_object(
     }
     let reader = match cat_file {
         Some(reader) => reader,
-        slot => slot.insert(CatFile::start_with_allow_loose(git, true)),
+        slot => slot.insert(CatFile::start_with_allow_in_process(git, true)),
     };
     let (kind, body) = reader.read(id).ok()??;
     if kind != expected_kind {

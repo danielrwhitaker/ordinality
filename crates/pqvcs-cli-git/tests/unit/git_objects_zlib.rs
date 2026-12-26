@@ -352,7 +352,7 @@ fn cat_file_falls_back_on_packed_replaced_oversized_and_corrupt_loose_objects() 
     )
     .unwrap();
 
-    // 2. Packed objects after `git gc` must fall back to git cat-file --batch.
+    // 2. Packed objects after `git gc` are decoded in-process without spawning git cat-file.
     git.run(
         &[
             OsStr::new("gc"),
@@ -369,7 +369,7 @@ fn cat_file_falls_back_on_packed_replaced_oversized_and_corrupt_loose_objects() 
         packed_reader.read(&blob_a_id).unwrap(),
         Some((GitObjectType::Blob, blob_a_body.clone()))
     );
-    assert_eq!(take_cat_file_starts(), 1);
+    assert_eq!(take_cat_file_starts(), 0);
 
     // 3. Corrupt loose object backed by a packed object falls back to git cat-file --batch.
     let corrupt_path = loose_path(&objects_dir, &blob_b_id);
