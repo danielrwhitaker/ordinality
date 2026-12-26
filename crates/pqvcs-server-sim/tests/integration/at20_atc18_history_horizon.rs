@@ -5,10 +5,6 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::common::closure_backup::{
-    fixture as closure_fixture, paths as backup_paths, verification_input, GENERATION,
-};
-use crate::common::stop_observation as stop;
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::config::Profile;
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
@@ -45,8 +41,12 @@ use pqvcs_server_proofs::offline_bundle::{
     OfflineBundleExportSpool, OfflineBundleInput, OfflineBundleSectionInput, StorageObjectBytes,
 };
 use pqvcs_server_sim::{SimFs, SimStorageFs};
+use pqvcs_server_sim_test_support::closure_backup::{
+    fixture as closure_fixture, paths as backup_paths, verification_input, GENERATION,
+};
+use pqvcs_server_sim_test_support::stop_observation as stop;
 
-use crate::common::{b, charge, list, AcceptMarkers};
+use pqvcs_server_sim_test_support::{b, charge, list, AcceptMarkers};
 fn fact(case: HorizonCase, observation: HorizonObservation) -> HorizonCaseFact {
     HorizonCaseFact { case, observation }
 }
@@ -393,7 +393,7 @@ fn cut_request(nonce_byte: u8) -> ExactCutRequest {
     }
 }
 
-use crate::common::operations::challenge;
+use pqvcs_server_sim_test_support::operations::challenge;
 
 fn monitor_pins<'a>(fixture: &'a stop::MonitorFixture) -> MonitorPins<'a> {
     MonitorPins {
@@ -477,7 +477,7 @@ impl StorageFs for MutationProbeFs<'_> {
     fn max_object_bytes(&self) -> usize {
         self.inner.max_object_bytes()
     }
-    crate::common::storage::delegate_storage_fs!(read_at => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(read_at => self.inner);
     fn stat(&mut self, path: &StoragePath) -> Result<StorageObjectMetadata, StorageFailure> {
         self.inner.stat(path)
     }
@@ -641,7 +641,7 @@ fn backup_charge() -> GroupCharge {
     }
 }
 
-use crate::common::closure_backup::FixtureReceipts as AcceptReceipts;
+use pqvcs_server_sim_test_support::closure_backup::FixtureReceipts as AcceptReceipts;
 
 fn hold_and_backup_fact() -> HorizonCaseFact {
     let id = ReservationId::from_u64(70);
@@ -793,7 +793,7 @@ impl OfflineBundleChunkSink for SimFsSpool {
 }
 
 impl OfflineBundleExportSpool for SimFsSpool {
-    crate::common::storage::delegate_sync_data!();
+    pqvcs_server_sim_test_support::storage::delegate_sync_data!();
     fn staged_len(&mut self) -> Result<u64, StorageFailure> {
         u64::try_from(self.staged.len()).map_err(|_| StorageFailure::BoundsExceeded)
     }

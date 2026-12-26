@@ -22,15 +22,15 @@ use pqvcs_kernel::git::ObjectFormat;
 use pqvcs_kernel::history::View;
 use proptest::prelude::*;
 
-use crate::git_common::{init_git, isolate_git, test_git_shim};
-use crate::reference::drift_model::{
-    self, branch_for_ref, Commit, CommitGraph, Head, Input, State,
-};
 use pqvcs_cli_test_support::fixture::copy_dir_linking_objects;
 use pqvcs_cli_test_support::git::{
     git_id_from_hex as git_id, git_ok, git_refs as refs, git_sync_in_process,
     init_default_in_process, save_message_in_process, try_git_sync_in_process,
     try_save_with_git_shim_in_process, write_loose_commit,
+};
+use pqvcs_cli_test_support::git::{init_git, isolate_git, test_git_shim};
+use pqvcs_cli_test_support::reference::drift_model::{
+    self, branch_for_ref, Commit, CommitGraph, Head, Input, State,
 };
 use pqvcs_cli_test_support::run_property_shard;
 use pqvcs_cli_test_support::{current_view as load_view, trimmed_text as text, OrdHarness};
