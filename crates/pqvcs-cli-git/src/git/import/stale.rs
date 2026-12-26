@@ -23,7 +23,7 @@ use crate::git::mapping::{self, Mapping};
 /// Returns `Ok(false)` if the repository is not colocated or if Git is
 /// unavailable or refuses ownership.
 pub fn has_pending_import(repo: &Repo, idx: &OpIndex) -> Result<bool, CliError> {
-    has_pending_import_inner(repo, idx, None)
+    has_pending_import_inner(repo, idx, None, None)
 }
 
 /// Like [`has_pending_import`], but reuses an already-loaded [`Mapping`]
@@ -34,7 +34,7 @@ pub fn has_pending_import_with_mapping(
     idx: &OpIndex,
     mapping: &Mapping,
 ) -> Result<bool, CliError> {
-    has_pending_import_inner(repo, idx, Some(mapping))
+    has_pending_import_inner(repo, idx, Some(mapping), None)
 }
 
 /// Strictly read-only colocated Git drift check that reuses and populates
@@ -157,17 +157,28 @@ fn has_pending_import_inner(
     repo: &Repo,
     idx: &OpIndex,
     existing_mapping: Option<&Mapping>,
+    existing_bridge: Option<colocate::BridgeConfig>,
 ) -> Result<bool, CliError> {
-    if !colocate::is_colocated(repo) {
-        return Ok(false);
-    }
+    let bridge = match existing_bridge {
+        Some(bridge) => bridge,
+        None => match colocate::read_config(repo)? {
+            Some(bridge) => bridge,
+            None => return Ok(false),
+        },
+    };
     let git_dirs = colocate::resolve_git_dirs(repo.root())?;
     let mut loaded_mapping: Option<Mapping> = None;
     let mut cached_sync: Option<GitSyncRecord> = None;
     if existing_mapping.is_none() && !idx.git_sync_entries().is_empty() {
-        match mapping::load_cached_sync_point(repo, idx)? {
+        match mapping::load_cached_sync_point_with_format(repo, idx, Some(bridge.object_format))? {
             Some(sync) => cached_sync = Some(sync),
-            None => loaded_mapping = Some(mapping::load_read_only(repo, idx)?),
+            None => {
+                loaded_mapping = Some(mapping::load_read_only_with_format(
+                    repo,
+                    idx,
+                    Some(bridge.object_format),
+                )?);
+            }
         }
     }
     let mapping_ref = existing_mapping.or(loaded_mapping.as_ref());
@@ -175,27 +186,25 @@ fn has_pending_import_inner(
         .and_then(Mapping::sync_point)
         .or(cached_sync.as_ref());
     let mut fast_fallback = None;
-    if let Some(bridge) = colocate::read_config(repo)? {
-        match fast_files_state_with_mapping(
-            repo,
-            &git_dirs.git_dir,
-            &git_dirs.common_dir,
-            bridge.object_format,
-            mapping_ref,
-            effective_sync,
-        ) {
-            FastFilesRead::State(state) => {
-                return Ok(state_is_stale(&state, effective_sync));
-            }
-            FastFilesRead::Fallback {
-                git_dir,
-                common_dir,
-                format,
-            } => {
-                fast_fallback = Some((git_dir, common_dir, format));
-            }
-            FastFilesRead::Skipped => {}
+    match fast_files_state_with_mapping(
+        repo,
+        &git_dirs.git_dir,
+        &git_dirs.common_dir,
+        bridge.object_format,
+        mapping_ref,
+        effective_sync,
+    ) {
+        FastFilesRead::State(state) => {
+            return Ok(state_is_stale(&state, effective_sync));
         }
+        FastFilesRead::Fallback {
+            git_dir,
+            common_dir,
+            format,
+        } => {
+            fast_fallback = Some((git_dir, common_dir, format));
+        }
+        FastFilesRead::Skipped => {}
     }
     let (git, cfg) = match config::find_and_read_read_only(repo) {
         Ok(FoundGitConfig::Ready(git, cfg)) => (git, *cfg),
@@ -243,6 +252,24 @@ pub fn stale_git_warning_with_mapping(
 pub fn warn_if_git_stale(repo: &Repo, idx: &OpIndex) {
     if let Some(warning) = stale_git_warning(repo, idx) {
         print_warning(warning);
+    }
+}
+
+/// Like [`warn_if_git_stale`], reusing an already-read
+/// [`BridgeConfig`](colocate::BridgeConfig) and an optional already-loaded
+/// [`Mapping`] so callers do not re-read `.ord/git/config` or
+/// `.ord/git/mapping-cache`.
+pub fn warn_if_git_stale_with_bridge(
+    repo: &Repo,
+    idx: &OpIndex,
+    mapping: Option<&Mapping>,
+    bridge: colocate::BridgeConfig,
+) {
+    if matches!(
+        has_pending_import_inner(repo, idx, mapping, Some(bridge)),
+        Ok(true)
+    ) {
+        print_warning(STALE_GIT_WARNING);
     }
 }
 
