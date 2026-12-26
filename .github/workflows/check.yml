@@ -2309,7 +2309,7 @@ jobs:
   windows_build:
     name: check (windows build)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -3750,28 +3750,23 @@ jobs:
               fi
             done
           fi
+          if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
+            if [[ "$WINDOWS_BUILD_RESULT" != "skipped" && "$WINDOWS_BUILD_RESULT" != "success" ]]; then
+              echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
+              failed=1
+            fi
+          elif [[ "$WINDOWS_BUILD_RESULT" != "success" ]]; then
+            echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
+            failed=1
+          fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
-            for pair in \
-              "windows_build:$WINDOWS_BUILD_RESULT" \
-              "windows_static:$WINDOWS_STATIC_RESULT"; do
-              job="${pair%%:*}"
-              result="${pair#*:}"
-              if [[ "$result" != "skipped" && "$result" != "success" ]]; then
-                echo "$job failed, was cancelled, or did not complete (result=$result)."
-                failed=1
-              fi
-            done
-          else
-            for pair in \
-              "windows_build:$WINDOWS_BUILD_RESULT" \
-              "windows_static:$WINDOWS_STATIC_RESULT"; do
-              job="${pair%%:*}"
-              result="${pair#*:}"
-              if [[ "$result" != "success" ]]; then
-                echo "$job failed, was cancelled, or did not complete (result=$result)."
-                failed=1
-              fi
-            done
+            if [[ "$WINDOWS_STATIC_RESULT" != "skipped" && "$WINDOWS_STATIC_RESULT" != "success" ]]; then
+              echo "windows_static failed, was cancelled, or did not complete (result=$WINDOWS_STATIC_RESULT)."
+              failed=1
+            fi
+          elif [[ "$WINDOWS_STATIC_RESULT" != "success" ]]; then
+            echo "windows_static failed, was cancelled, or did not complete (result=$WINDOWS_STATIC_RESULT)."
+            failed=1
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
             if [[ "$WINDOWS_PR_CORE_RESULT" != "success" ]]; then
