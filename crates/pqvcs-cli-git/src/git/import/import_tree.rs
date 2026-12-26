@@ -1,4 +1,11 @@
-use super::*;
+use std::collections::BTreeMap;
+
+#[cfg(debug_assertions)]
+use super::record_flatten_tree_call;
+use super::{
+    join, validate_ord_tree_budget_cached, CliError, Entry, EntryKind, ObjectId, ObjectStore,
+    TreeBudget, TreeCache,
+};
 
 #[doc(hidden)]
 pub fn flatten_tree(

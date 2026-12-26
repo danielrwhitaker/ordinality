@@ -1,7 +1,7 @@
 use super::*;
 use crate::real_process_recorder::{RealProcessIdentity, RealProcessRole, ResponseObservation};
 use pqvcs_server_foundation::rec_codec::HashAlg;
-use pqvcs_server_hosted::prepare::IfMatch;
+use pqvcs_server_hosted_types::prepare::IfMatch;
 
 fn token(value: u64) -> RequestToken {
     RequestToken::from_u64(value)
