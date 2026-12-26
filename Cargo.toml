@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pqvcs-path-guard", "crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-sign-test-support", "crates/pqvcs-cli-core", "crates/pqvcs-cli-wc", "crates/pqvcs-cli-git", "crates/pqvcs-cli-runtime", "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate", "crates/pqvcs-cli", "crates/pqvcs-cli-test-support", "crates/pqvcs-hosted-client", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs", "crates/pqvcs-wire-test-support", "crates/pqvcs-proof-verifier", "crates/pqvcs-server-admission", "crates/pqvcs-server-concealment", "crates/pqvcs-server-foundation", "crates/pqvcs-server-governance", "crates/pqvcs-server-hosted", "crates/pqvcs-server-identity", "crates/pqvcs-server-ops", "crates/pqvcs-server-proofs", "crates/pqvcs-server-sim", "crates/pqvcs-server-sim-test-support", "crates/pqvcs-nextest-adapter-common", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service", "crates/pqvcs-m8-production-adapter", "crates/pqvcs-m8-production-service", "crates/pqvcs-test-git-shim"]
+members = ["crates/pqvcs-path-guard", "crates/pqvcs-kernel", "crates/pqvcs-bench", "crates/pqvcs-sign", "crates/pqvcs-sign-test-support", "crates/pqvcs-cli-core", "crates/pqvcs-cli-wc", "crates/pqvcs-cli-git", "crates/pqvcs-cli-runtime", "crates/pqvcs-cli-hosted", "crates/pqvcs-cli-engine", "crates/pqvcs-cli-proof", "crates/pqvcs-cli-rehearse", "crates/pqvcs-cli-agent", "crates/pqvcs-cli-inspect", "crates/pqvcs-cli-mutate", "crates/pqvcs-cli", "crates/pqvcs-cli-test-support", "crates/pqvcs-hosted-client", "crates/pqvcs-keystore", "crates/pqvcs-build-firewall", "crates/pqvcs-server-error", "crates/pqvcs-server-qualification", "crates/pqvcs-wire", "crates/pqvcs-wire-proofs", "crates/pqvcs-wire-test-support", "crates/pqvcs-proof-verifier", "crates/pqvcs-server-admission", "crates/pqvcs-server-concealment", "crates/pqvcs-server-foundation", "crates/pqvcs-server-governance", "crates/pqvcs-server-hosted", "crates/pqvcs-server-hosted-types", "crates/pqvcs-server-identity", "crates/pqvcs-server-ops", "crates/pqvcs-server-proofs", "crates/pqvcs-server-sim", "crates/pqvcs-server-sim-test-support", "crates/pqvcs-nextest-adapter-common", "crates/pqvcs-e5-test-adapter", "crates/pqvcs-feature-qualification-adapter", "crates/pqvcs-evidence-gate-adapter", "crates/pqvcs-hosted-store", "crates/pqvcs-hosted-net", "crates/pqvcs-hosted-service", "crates/pqvcs-m8-production-adapter", "crates/pqvcs-m8-production-service", "crates/pqvcs-test-git-shim"]
 default-members = [
     "crates/pqvcs-path-guard",
     "crates/pqvcs-kernel",
@@ -25,6 +25,7 @@ default-members = [
     "crates/pqvcs-proof-verifier",
     "crates/pqvcs-server-foundation",
     "crates/pqvcs-server-hosted",
+    "crates/pqvcs-server-hosted-types",
     "crates/pqvcs-server-identity",
     "crates/pqvcs-server-ops",
     "crates/pqvcs-server-proofs",
@@ -38,6 +39,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
+
+[workspace.lints.clippy]
+wildcard_imports = "deny"
 
 # Exact pins. Chunk boundaries, encodings and signature formats are part of the
 # open file-format spec, so dependency upgrades must be deliberate.
@@ -92,6 +96,7 @@ pqvcs-server-concealment = { path = "crates/pqvcs-server-concealment" }
 pqvcs-server-foundation = { path = "crates/pqvcs-server-foundation" }
 pqvcs-server-governance = { path = "crates/pqvcs-server-governance" }
 pqvcs-server-hosted = { path = "crates/pqvcs-server-hosted" }
+pqvcs-server-hosted-types = { path = "crates/pqvcs-server-hosted-types" }
 pqvcs-server-identity = { path = "crates/pqvcs-server-identity" }
 pqvcs-server-ops = { path = "crates/pqvcs-server-ops" }
 pqvcs-server-proofs = { path = "crates/pqvcs-server-proofs" }

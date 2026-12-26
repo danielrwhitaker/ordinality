@@ -20,3 +20,6 @@ provenance = ["dep:aws-lc-rs"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
+
+[lints]
+workspace = true
