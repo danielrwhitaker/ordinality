@@ -12,7 +12,7 @@ use pqvcs_kernel::store::ObjectStore;
 use super::git_probe::{GitAccess, GitCtx};
 use crate::commands::integrate::{empty_tree_id, load_change, merge_base_tree};
 use crate::error::CliError;
-use crate::git::import::{convert_git_tree, Converted};
+use crate::git::import::{convert_git_tree, Converted, OverlayTreeCaches};
 use crate::repo::Repo;
 use crate::wc::tree::TreeCache;
 use crate::wc::tree_merge::merge_trees;
@@ -29,6 +29,7 @@ struct GitSide<'a> {
     ctx: &'a GitCtx,
     base_commit: String,
     base_converted: Converted,
+    caches: OverlayTreeCaches,
 }
 
 enum Side<'a> {
@@ -96,6 +97,7 @@ impl<'a> Loader<'a> {
         };
         let commit = git_id(ctx, base_head)?;
         let tree = ctx.commit_tree(&commit)?;
+        let mut caches = OverlayTreeCaches::new(out, repo, &ctx.config)?;
         let base_converted = ctx.with_cat_file(|reader| {
             convert_git_tree(
                 out,
@@ -106,6 +108,7 @@ impl<'a> Loader<'a> {
                 &tree,
                 None,
                 &commit,
+                &mut caches,
             )
         })?;
         Ok(Self {
@@ -118,6 +121,7 @@ impl<'a> Loader<'a> {
                 ctx,
                 base_commit: base_head.to_owned(),
                 base_converted,
+                caches,
             })),
         })
     }
@@ -147,6 +151,7 @@ impl<'a> Loader<'a> {
                     ctx,
                     base_commit,
                     base_converted,
+                    caches,
                 } = &mut **git;
                 if head.contains(':') {
                     return Err(kind_error(false));
@@ -163,6 +168,7 @@ impl<'a> Loader<'a> {
                         &tree,
                         Some(base_converted),
                         &commit,
+                        caches,
                     )
                 })?;
                 let base = match ctx.merge_base(base_commit, head)? {
@@ -180,6 +186,7 @@ impl<'a> Loader<'a> {
                                 &mb_tree,
                                 Some(base_converted),
                                 &mb_commit,
+                                caches,
                             )
                         })?
                         .tree
