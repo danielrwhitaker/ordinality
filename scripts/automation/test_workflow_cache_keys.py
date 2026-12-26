@@ -883,44 +883,23 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
             test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
             assert step_match is not None
             step_body = step_match.group(1)
-            test_case.assertIn(
-                "if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''",
-                step_body,
-            )
+            test_case.assertIn("if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''", step_body)
             if job_name in windows_jobs:
                 test_case.assertIn("shell: cmd", step_body)
                 test_case.assertNotIn("shell: pwsh", step_body)
-                test_case.assertIn(
-                    "run: python scripts/prune-target-cache.py --restore-mtimes --target target",
-                    step_body,
-                )
+                test_case.assertIn("run: python scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
             else:
-                test_case.assertIn(
-                    "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
-                    step_body,
-                )
+                test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", step_body)
 
     bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
-    bencher_step = re.search(
-        r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)",
-        bencher_text,
-        flags=re.MULTILINE,
-    )
+    bencher_step = re.search(r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)", bencher_text, flags=re.MULTILINE)
     test_case.assertIsNotNone(bencher_step, "missing mtime restore step in bencher.yml")
     assert bencher_step is not None
-    test_case.assertIn(
-        "if: steps.target_cache.outputs.cache-matched-key != ''",
-        bencher_step.group(1),
-    )
-    test_case.assertIn(
-        "run: python3 scripts/prune-target-cache.py --restore-mtimes --target target",
-        bencher_step.group(1),
-    )
+    test_case.assertIn("if: steps.target_cache.outputs.cache-matched-key != ''", bencher_step.group(1))
+    test_case.assertIn("run: python3 scripts/prune-target-cache.py --restore-mtimes --target target", bencher_step.group(1))
 
 
-def assert_secondary_jobs_restore_cargo_nextest_cache(
-    test_case: unittest.TestCase,
-) -> None:
+def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCase) -> None:
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     expected_restore_step = (
@@ -932,15 +911,9 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
         "      - name: Check preinstalled cargo-nextest\n"
     )
-    for job_name in (
-        "linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build",
-    ):
+    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
         with test_case.subTest(nextest_restore_job=job_name):
-            match = re.search(
-                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                workflow_text,
-                flags=re.MULTILINE | re.DOTALL,
-            )
+            match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
             test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             body = match.group(1)
@@ -948,9 +921,7 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
             test_case.assertNotIn("- name: Cache cargo-nextest", body)
 
 
-def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
-    test_case: unittest.TestCase,
-) -> None:
+def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(test_case: unittest.TestCase) -> None:
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     match = re.search(
