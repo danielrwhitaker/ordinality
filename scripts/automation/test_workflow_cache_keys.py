@@ -853,32 +853,22 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_secondary_fault_build", "windows_secondary_no_default_build",
     }
     target_cache_jobs = (
-        "linux_build",
-        "linux_static",
-        "linux_secondary",
-        "windows_build",
-        "windows_static",
-        "windows_e5",
-        "windows_pr_core",
-        "windows_secondary_fault_build",
-        "windows_secondary_no_default_build",
-        "macos_build",
-        "macos_clippy",
-        "macos_secondary",
+        "linux_build", "linux_static", "linux_secondary",
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        "macos_build", "macos_clippy", "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
             match = re.search(
                 rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                check_text,
-                flags=re.MULTILINE | re.DOTALL,
+                check_text, flags=re.MULTILINE | re.DOTALL,
             )
             test_case.assertIsNotNone(match, f"missing job {job_name} in check.yml")
             assert match is not None
             step_match = re.search(
                 r"^      - name: Restore source mtimes from target cache\n((?:        [^\n]*\n)+)",
-                match.group(1),
-                flags=re.MULTILINE,
+                match.group(1), flags=re.MULTILINE,
             )
             test_case.assertIsNotNone(step_match, f"missing mtime restore step in {job_name}")
             assert step_match is not None
