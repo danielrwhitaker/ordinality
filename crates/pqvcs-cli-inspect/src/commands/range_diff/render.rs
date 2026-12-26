@@ -201,7 +201,11 @@ pub(super) fn render_range_diff_text(
 }
 
 fn render_interdiff_styled(out: &mut String, hunks: &str, style: Style) {
-    for line in hunks.lines() {
+    if hunks.is_empty() {
+        return;
+    }
+    let trimmed = hunks.strip_suffix('\n').unwrap_or(hunks);
+    for line in trimmed.split('\n') {
         if line.starts_with("@@ ") {
             let _ = writeln!(out, "    {}", style.branch_badge(line));
         } else if line.starts_with("\\ ") {

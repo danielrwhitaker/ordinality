@@ -12,6 +12,7 @@ use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
+use super::diff::PatchRenderMode;
 use super::integrate::after_snapshot;
 use super::save::{id_prefix, write_stdout};
 use super::undo_engine::{
@@ -68,8 +69,7 @@ pub fn undo_run(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError> {
     // Requirement 8.1 comes first even though the undo-by-run design lists
     // run lookup first: recovery, dead-run closure and the automatic Snapshot
     // are every writing command's first repository changes.
-    let (report, mut bridge) =
-        crate::commands::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = crate::commands::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
     let snapshot_op = report.op.clone();
 
@@ -122,8 +122,14 @@ pub fn undo_run(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError> {
     }
     let mut diff_cache = PlanDiffCache::new(repo.store(), &prepared.plans);
     if !ctx.is_json() && (args.stat || args.patch) {
-        let extra = render_preview_diffs(&mut diff_cache, args.stat, args.patch, style)
-            .map_err(|e| after_snapshot(snapshot_op.as_ref(), e))?;
+        let extra = render_preview_diffs(
+            &mut diff_cache,
+            args.stat,
+            args.patch,
+            style,
+            PatchRenderMode::from_context(ctx),
+        )
+        .map_err(|e| after_snapshot(snapshot_op.as_ref(), e))?;
         if let Err(e) = write_stdout(ctx, &extra) {
             return Err(after_snapshot(snapshot_op.as_ref(), e));
         }
@@ -253,7 +259,13 @@ fn undo_run_dry_run(args: &UndoArgs, ctx: &RunContext) -> Result<(), CliError> {
         write_stdout(ctx, &preview)?;
         if args.stat || args.patch {
             let mut diff_cache = PlanDiffCache::new(state.overlay, &prepared.plans);
-            let extra = render_preview_diffs(&mut diff_cache, args.stat, args.patch, style)?;
+            let extra = render_preview_diffs(
+                &mut diff_cache,
+                args.stat,
+                args.patch,
+                style,
+                PatchRenderMode::from_context(ctx),
+            )?;
             write_stdout(ctx, &extra)?;
         }
         Ok(())

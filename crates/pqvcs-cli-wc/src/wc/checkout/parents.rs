@@ -6,7 +6,19 @@ use std::io;
 #[cfg(unix)]
 use rustix::fs::{mkdirat, Mode as FsMode};
 
-use super::*;
+#[cfg(not(unix))]
+use super::dir_cache::note_ancestor_lookup;
+use super::dir_cache::note_dir_cache_invalidation;
+#[cfg(unix)]
+use super::dir_cache::DirLookup;
+#[cfg(not(unix))]
+use super::is_real_dir;
+#[cfg(unix)]
+use super::os_name;
+use super::{
+    abs_path, ancestors, fault, is_busy, reason, reason_of, split_last, wait_for_retry, CliError,
+    Ctx, Point, Problem, BACKOFF_MS,
+};
 
 impl<'a> Ctx<'a> {
     /// Invalidates cached ancestor directory entries at and below `rel`,

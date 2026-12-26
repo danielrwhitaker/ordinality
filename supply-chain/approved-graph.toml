@@ -981,6 +981,13 @@ license = "Apache-2.0"
 features = []
 
 [[package]]
+name = "pqvcs-server-hosted-types"
+version = "0.1.0"
+kind = "workspace"
+license = "Apache-2.0"
+features = []
+
+[[package]]
 name = "pqvcs-server-identity"
 version = "0.1.0"
 kind = "workspace"
@@ -1027,7 +1034,7 @@ name = "pqvcs-sign"
 version = "0.1.0"
 kind = "workspace"
 license = "Apache-2.0"
-features = ["default", "mldsa-context"]
+features = ["default", "https-transport", "mldsa-context"]
 
 [[package]]
 name = "pqvcs-sign-test-support"

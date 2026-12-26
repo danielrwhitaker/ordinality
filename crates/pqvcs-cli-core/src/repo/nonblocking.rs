@@ -70,6 +70,14 @@ impl Repo {
             let Some(dir_subject) = probe_repo_dir(&dir) else {
                 continue;
             };
+            if let Some(res) = crate::repo_workspace::try_open_secondary_workspace_nonblocking(
+                root,
+                &dir,
+                &dir_subject,
+                &mut check_owner,
+            ) {
+                return res;
+            }
             let config_path = dir.join("config");
             let (config_file, config_meta) =
                 match open_file_nofollow(&config_path, FileAccess::Read) {
@@ -92,18 +100,7 @@ impl Repo {
 
             let config = read_config_from_file(&config_path, config_file)?;
             let lock_path = dir.join("lock");
-            let (lock, probe_status) = match open_file_nofollow(&lock_path, FileAccess::Read) {
-                Ok((lock_file, lock_meta)) => {
-                    check_file_owner(&lock_path, &lock_file, &lock_meta, &mut check_owner)?;
-                    match lock_file.try_lock_shared() {
-                        Ok(()) => (Some(lock_file), LockProbeStatus::Available),
-                        Err(TryLockError::WouldBlock) => (None, LockProbeStatus::WriterActive),
-                        Err(TryLockError::Error(e)) => return Err(CliError::io(&lock_path, e)),
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (None, LockProbeStatus::Missing),
-                Err(e) => return Err(CliError::io(&lock_path, e)),
-            };
+            let (lock, probe_status) = probe_lock_file_nonblocking(&lock_path, &mut check_owner)?;
             let repo = Self {
                 root: root.to_path_buf(),
                 dir: dir.clone(),
@@ -112,11 +109,31 @@ impl Repo {
                 store: FsStore::new(&dir, config.hash),
                 config,
                 mode: LockMode::Read,
+                lock_info: None,
                 _lock: lock,
                 oplog_owner_checked: AtomicBool::new(true),
             };
             return Ok((repo, probe_status));
         }
         Err(CliError::NoRepository)
+    }
+}
+
+/// Strictly read-only, non-blocking shared lock probe on `lock_path`.
+pub(crate) fn probe_lock_file_nonblocking(
+    lock_path: &Path,
+    check_owner: &mut impl FnMut(&Path, &OwnerCheckSubject) -> Result<(), CliError>,
+) -> Result<(Option<std::fs::File>, LockProbeStatus), CliError> {
+    match open_file_nofollow(lock_path, FileAccess::Read) {
+        Ok((lock_file, lock_meta)) => {
+            check_file_owner(lock_path, &lock_file, &lock_meta, check_owner)?;
+            match lock_file.try_lock_shared() {
+                Ok(()) => Ok((Some(lock_file), LockProbeStatus::Available)),
+                Err(TryLockError::WouldBlock) => Ok((None, LockProbeStatus::WriterActive)),
+                Err(TryLockError::Error(e)) => Err(CliError::io(lock_path, e)),
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((None, LockProbeStatus::Missing)),
+        Err(e) => Err(CliError::io(lock_path, e)),
     }
 }
