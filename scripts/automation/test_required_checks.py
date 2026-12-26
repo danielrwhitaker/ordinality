@@ -447,7 +447,7 @@ class RequiredChecksContractTest(unittest.TestCase):
             "windows_build",
             "windows_static",
             "windows_secondary_build",
-            "macos",
+            "macos_build",
         }
         self.assertTrue(
             expected_jobs.issubset(checked_jobs),

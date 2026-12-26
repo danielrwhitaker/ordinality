@@ -8,11 +8,11 @@ use pqvcs_server_proofs::publication_pair::{
 };
 use pqvcs_server_sim::SimFs;
 
-use crate::common::publication::{
+use pqvcs_server_sim_test_support::publication::{
     cut, pair_input as input, publication_paths as paths, publication_pins,
     publisher as pub_publisher,
 };
-use crate::common::RingNativeHasher as Hasher;
+use pqvcs_server_sim_test_support::RingNativeHasher as Hasher;
 
 fn pins() -> PublicationPins {
     publication_pins(DOMAIN, IDENTITY_LOG, JOURNAL_LOG, ORIGIN)
@@ -23,7 +23,16 @@ fn publisher(fs: &mut SimFs) -> PublicationPairPublisher<&mut SimFs> {
 }
 
 fn pair(s: u64, pos: u64, t: u64, r: u8) -> (Vec<u8>, Vec<u8>) {
-    crate::common::publication::pair(DOMAIN, ORIGIN, IDENTITY_LOG, JOURNAL_LOG, s, pos, t, r)
+    pqvcs_server_sim_test_support::publication::pair(
+        DOMAIN,
+        ORIGIN,
+        IDENTITY_LOG,
+        JOURNAL_LOG,
+        s,
+        pos,
+        t,
+        r,
+    )
 }
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
