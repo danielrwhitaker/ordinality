@@ -45,6 +45,7 @@ impl OpsTestDir {
     }
 
     pub fn new_named(prefix: &str) -> Self {
+        pqvcs_cli::register_runtime_hooks();
         let n = OPS_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = pqvcs_cli::test_tmp::temp_root().join(format!(
             "{prefix}-{}-{n}-{}",
@@ -195,6 +196,7 @@ impl GitTestDir {
     /// `/dev/shm` when `/dev/shm` exists and is writable unless
     /// `ORD_TEST_DISK_TMP` is set, falling back to [`Self::new_executable`].
     pub fn new(name: &str) -> Self {
+        pqvcs_cli::register_runtime_hooks();
         let n = GIT_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = pqvcs_cli::test_tmp::temp_root()
             .join(format!("pqvcs-git-ext-{}-{n}-{name}", std::process::id()));
@@ -209,6 +211,7 @@ impl GitTestDir {
     /// scripts and Git hooks can execute even when Linux `/dev/shm` is mounted
     /// `noexec`.
     pub fn new_executable(name: &str) -> Self {
+        pqvcs_cli::register_runtime_hooks();
         let n = GIT_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = pqvcs_cli::test_tmp::executable_root()
             .join(format!("pqvcs-git-ext-{}-{n}-{name}", std::process::id()));
@@ -350,6 +353,7 @@ pub fn read(f: &Fixture, path: &str) -> Option<Vec<u8>> {
 
 /// Snapshots the working copy and returns the [`SnapshotReport`].
 pub fn snap_report(f: &mut Fixture) -> SnapshotReport {
+    pqvcs_cli::register_runtime_hooks();
     snapshot_with(&f.repo, &mut f.idx, f.device, &[]).unwrap()
 }
 

@@ -20,7 +20,6 @@ use self::proof::{append_proof_summary, load_and_verify_proof_for_branch};
 use self::stack::{
     branch_revision_and_description, collect_ordered_stack, git_rev_parse_head, split_description,
 };
-use super::git_remotes::{collect_stack_branches, current_attached_branch, resolve_remote_trunk};
 use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
@@ -33,6 +32,9 @@ use crate::forge::{
 use crate::git::binary::Git;
 use crate::json::{self, Json};
 use crate::repo::LockMode;
+use pqvcs_cli_git::git::remotes::{
+    collect_stack_branches, current_attached_branch, resolve_remote_trunk,
+};
 
 const DEFAULT_LIST_LIMIT: usize = 30;
 const MAX_LIST_LIMIT: usize = 1000;
