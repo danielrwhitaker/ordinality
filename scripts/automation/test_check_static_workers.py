@@ -901,10 +901,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 
@@ -913,54 +910,45 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         adapter_log = self.tmp_root / "e5-adapter.log"
         m8_log = self.tmp_root / "m8-replay.log"
 
-        # Fail immediately if `cargo` is invoked at all during archive-based E5.
-        cargo_fail = bin_dir / "cargo"
-        cargo_fail.write_text("#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n", encoding="utf-8")
-        cargo_fail.chmod(0o755)
+        def write_exec(path: Path, body: str) -> None:
+            path.write_text(textwrap.dedent(body), encoding="utf-8")
+            path.chmod(0o755)
 
-        nextest_stub = bin_dir / "cargo-nextest"
-        nextest_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nextest_stub.chmod(0o755)
+        # Fail immediately if `cargo` is invoked at all during archive-based E5.
+        write_exec(bin_dir / "cargo", "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n")
+        write_exec(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
 
         adapter_bin = self.tmp_root / "pqvcs-e5-test-adapter"
-        adapter_bin.write_text(
-            textwrap.dedent(
-                """\
-                #!/usr/bin/env bash
-                set -euo pipefail
-                printf '%s\\n' "$@" > "$E5_ADAPTER_LOG"
-                extract_dir=""
-                while [[ $# -gt 0 ]]; do
-                  if [[ "$1" == "--extract-to" ]]; then
-                    extract_dir="$2"
-                    shift 2
-                  else
-                    shift
-                  fi
-                done
-                mkdir -p "$extract_dir/target/debug"
-                printf '#!/bin/sh\\nexit 0\\n' > "$extract_dir/target/debug/ord"
-                chmod +x "$extract_dir/target/debug/ord"
-                echo "E5 execution verified: stub"
-                """
-            ),
-            encoding="utf-8",
+        write_exec(
+            adapter_bin,
+            """\
+            #!/usr/bin/env bash
+            set -euo pipefail
+            printf '%s\\n' "$@" > "$E5_ADAPTER_LOG"
+            extract_dir=""
+            while [[ $# -gt 0 ]]; do
+              if [[ "$1" == "--extract-to" ]]; then
+                extract_dir="$2"
+                shift 2
+              else
+                shift
+              fi
+            done
+            mkdir -p "$extract_dir/target/debug"
+            printf '#!/bin/sh\\nexit 0\\n' > "$extract_dir/target/debug/ord"
+            chmod +x "$extract_dir/target/debug/ord"
+            echo "E5 execution verified: stub"
+            """,
         )
-        adapter_bin.chmod(0o755)
-
-        python_stub = bin_dir / "python3"
-        python_stub.write_text(
-            textwrap.dedent(
-                """\
-                #!/usr/bin/env bash
-                set -euo pipefail
-                printf '%s|%s\\n' "${ORD_M8_REPLAY_BIN:-}" "$*" > "$M8_REPLAY_LOG"
-                test -x "${ORD_M8_REPLAY_BIN:-}"
-                """
-            ),
-            encoding="utf-8",
+        write_exec(
+            bin_dir / "python3",
+            """\
+            #!/usr/bin/env bash
+            set -euo pipefail
+            printf '%s|%s\\n' "${ORD_M8_REPLAY_BIN:-}" "$*" > "$M8_REPLAY_LOG"
+            test -x "${ORD_M8_REPLAY_BIN:-}"
+            """,
         )
-        python_stub.chmod(0o755)
 
         env = os.environ.copy()
         env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
@@ -970,24 +958,15 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         env["M8_REPLAY_LOG"] = str(m8_log)
         env.pop("ORD_M8_REPLAY_BIN", None)
 
-        proc = subprocess.run(
-            ["bash", str(check_sh_copy), "--ci-lane", "E5", "--archive-file", str(archive_file)],
-            cwd=repo,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
+        proc = subprocess.run(["bash", str(check_sh_copy), "--ci-lane", "E5", "--archive-file", str(archive_file)], cwd=repo, env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Linux CI lane E5 checks passed.", proc.stdout)
         self.assertNotIn("==> cargo test --doc", proc.stdout)
 
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
-        self.assertIn("--profile", adapter_args)
-        self.assertIn("ci", adapter_args)
-        self.assertIn("--e5-only", adapter_args)
-        self.assertIn("--archive-file", adapter_args)
+        for expected_arg in ("--profile", "ci", "--e5-only", "--archive-file", "--extract-to"):
+            self.assertIn(expected_arg, adapter_args)
         self.assertEqual(adapter_args[adapter_args.index("--archive-file") + 1], str(archive_file))
-        self.assertIn("--extract-to", adapter_args)
         extract_dir = adapter_args[adapter_args.index("--extract-to") + 1]
 
         m8_record = m8_log.read_text(encoding="utf-8").strip()
