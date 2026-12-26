@@ -35,7 +35,11 @@ workspace crates retain their `pqvcs-*` package identifiers (`pqvcs-kernel`,
   ```
 - Git 2.34 or newer for Git colocation.
 - Python 3 for privacy, action-pin, and automation checks.
-- **Linux/POSIX:** Bash for `scripts/check.sh`.
+- **Linux:** `cmake`, a C compiler (`gcc` or `clang` for `aws-lc-sys`), and Bash
+  for `scripts/check.sh`.
+- **Apple Silicon macOS (`aarch64-apple-darwin`):** `cmake`, Xcode Command Line
+  Tools, and Bash for `scripts/check.sh`. Intel macOS (`x86_64-apple-darwin`) is
+  not supported natively (use the Linux evaluation container).
 - **Windows:** Visual Studio 2022 Build Tools with the **Desktop development
   with C++** workload (MSVC x64 compiler and linker) and PowerShell 7 (`pwsh`)
   for `scripts/check.ps1`.
@@ -45,8 +49,6 @@ workspace crates retain their `pqvcs-*` package identifiers (`pqvcs-kernel`,
   cargo install --locked cargo-deny --version 0.22.3
   cargo install --locked cargo-nextest --version 0.9.152
   ```
-
-Note: macOS is not a supported platform for the local `ord` CLI in this preview.
 
 **Entropy source configuration:** `.cargo/config.toml` sets
 `AWS_LC_SYS_NO_JITTER_ENTROPY = "1"` (without `force = true`) so workspace and
