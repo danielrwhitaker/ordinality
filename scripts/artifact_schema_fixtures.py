@@ -847,4 +847,3 @@ SCHEMA_BUILDERS = {
     "artifacts/public-release-gate/public-release-packet.schema.json": build_public_release_packet,
     "artifacts/verifier-admission-checkpoint/verifier-admission-packet.schema.json": build_verifier_admission_packet,
 }
-
