@@ -105,7 +105,7 @@ pub(crate) use pqvcs_cli_engine::commands::diff_core::{
     compute_tree_diffs, diff_path_entries, is_regular_file, plan_tree_diffs, render_name_only,
     render_name_status_styled, render_patches_styled, render_patches_styled_with_options,
     render_stat_entries_styled, render_stat_summary_styled, write_diff_files, write_diff_summary,
-    DiffDetail, DiffOptions, FileDiff,
+    DiffDetail, DiffOptions, FileDiff, PatchRenderMode,
 };
 
 /// Shows unified diffs or file stats for the working copy or between revisions
@@ -222,7 +222,13 @@ pub fn diff(args: &DiffArgs, ctx: &RunContext) -> Result<(), CliError> {
     } else if args.name_status {
         render_name_status_styled(&mut out, &diffs, style);
     } else {
-        render_patches_styled_with_options(&mut out, &diffs, style, args.word_diff);
+        render_patches_styled_with_options(
+            &mut out,
+            &diffs,
+            style,
+            args.word_diff,
+            PatchRenderMode::from_context(ctx),
+        );
     }
     ctx.print_paged(&out)
 }

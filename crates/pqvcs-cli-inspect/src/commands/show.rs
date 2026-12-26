@@ -19,6 +19,7 @@ use pqvcs_kernel::KernelError;
 use super::diff::{
     compute_tree_diffs, render_patches_styled_with_options, render_stat_entries_styled,
     render_stat_summary_styled, write_diff_files, write_diff_summary, DiffDetail, DiffOptions,
+    PatchRenderMode,
 };
 use super::file_diff::DEFAULT_CONTEXT_LINES;
 use super::integrate::load_change;
@@ -297,7 +298,13 @@ pub fn show(args: &ShowArgs, ctx: &RunContext) -> Result<(), CliError> {
             render_stat_summary_styled(&mut out, &diffs, style);
         }
     } else {
-        render_patches_styled_with_options(&mut out, &diffs, style, args.word_diff);
+        render_patches_styled_with_options(
+            &mut out,
+            &diffs,
+            style,
+            args.word_diff,
+            PatchRenderMode::from_context(ctx),
+        );
     }
 
     ctx.print_paged(&out)

@@ -290,17 +290,14 @@ fn diff_handles_binary_modes_conflicts_and_escape_sequences() {
     let r2_prefix = hex::encode(r2.digest())[..12].to_owned();
     let ord = b.finish();
 
-    // Plain output: zero 0x1b bytes even though ansi.txt contains raw ESC bytes.
+    // Piped/redirected plain output emits raw unified patch bytes verbatim while
+    // still keeping binary files opaque and showing mode/conflict metadata.
     let plain = ord.run_in_process(["--color=never", "diff", "-r", &r2_prefix]);
     assert_eq!(plain.status.code(), Some(0), "{}", stderr(&plain));
-    assert!(
-        !plain.stdout.contains(&0x1b),
-        "raw ESC byte leaked into plain diff output"
-    );
     let plain_text = stdout(&plain);
     assert!(
-        plain_text.contains("+\\x1b[31minjected\\x1b[0m"),
-        "{plain_text}"
+        plain_text.contains("+\x1b[31minjected\x1b[0m\n"),
+        "{plain_text:?}"
     );
     assert!(
         plain_text.contains("Binary files a/blob.bin and b/blob.bin differ"),
@@ -317,11 +314,20 @@ fn diff_handles_binary_modes_conflicts_and_escape_sequences() {
         "{plain_text}"
     );
 
-    // Colored output emits ANSI SGR and strips back to the exact plain text.
+    // Colored output enters TerminalSanitized mode, neutralizing untrusted ESC
+    // sequences in hunk lines before applying semantic ANSI SGR styling.
     let colored = ord.run_in_process(["--color=always", "diff", "-r", &r2_prefix]);
     assert_eq!(colored.status.code(), Some(0), "{}", stderr(&colored));
     assert!(colored.stdout.contains(&0x1b));
-    assert_eq!(strip_ansi(&stdout(&colored)), plain_text);
+    let stripped = strip_ansi(&stdout(&colored));
+    assert!(
+        stripped.contains("+\\x1b[31minjected\\x1b[0m"),
+        "{stripped}"
+    );
+    assert!(
+        !stripped.contains('\x1b'),
+        "raw ESC leaked after stripping SGR: {stripped:?}"
+    );
 
     // Stat output flags binary, mode change, and conflict.
     let stat = ord.run_in_process(["--color=never", "diff", "--stat", "-r", &r2_prefix]);
@@ -839,4 +845,144 @@ fn diff_historical_at_revsets_scoped_wc_and_renames() {
     let copy_ns = ord.run(["--color=never", "diff", "-c", "--name-status"]);
     assert_eq!(copy_ns.status.code(), Some(0), "{}", stderr(&copy_ns));
     assert_eq!(stdout(&copy_ns), "C a/move_me.txt -> b/moved.txt\n");
+}
+
+#[test]
+fn diff_and_show_emit_raw_when_piped_and_sanitize_for_color_tty_and_pager() {
+    let mut b = Built::new_default("diff-show-render-mode");
+    let before = b.blob(b"\tctx\\dir\r\nold\\line\r\n");
+    let after = b.blob("\tctx\\dir\r\n\x1b[31minj\x1b[0m\u{202e}\\new\r\n".as_bytes());
+
+    let t1 = b.tree(&[(b"win.txt", EntryKind::File, &before)]);
+    let r1 = b.change_with_parents(ChangeId([1; 16]), &[], &t1, b"base", 1_700_000_000_000);
+    b.record_wc(By::You, op_type::INIT, &r1);
+
+    let t2 = b.tree(&[(b"win.txt", EntryKind::File, &after)]);
+    let r2 = b.change_with_parents(
+        ChangeId([2; 16]),
+        &[&r1],
+        &t2,
+        b"hostile crlf",
+        1_700_000_060_000,
+    );
+    b.record_wc(By::You, op_type::SNAPSHOT, &r2);
+
+    let r2_prefix = hex::encode(r2.digest())[..12].to_owned();
+    let ord = b.finish();
+
+    // Piped/redirected `ord diff` and `ord show` emit raw verbatim patch bytes.
+    for args in [
+        vec!["--color=never", "diff", "-r", &r2_prefix],
+        vec!["--color=never", "show", &r2_prefix],
+    ] {
+        let out = ord.run_in_process(args);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        let text = stdout(&out);
+        assert!(text.contains(" \tctx\\dir\r\n"), "{text:?}");
+        assert!(text.contains("-old\\line\r\n"), "{text:?}");
+        assert!(
+            text.contains("+\x1b[31minj\x1b[0m\u{202e}\\new\r\n"),
+            "{text:?}"
+        );
+    }
+
+    // Forced color (`--color=always`) sanitizes hunk lines in both `diff` and `show`.
+    for args in [
+        vec!["--color=always", "diff", "-r", &r2_prefix],
+        vec!["--color=always", "show", &r2_prefix],
+    ] {
+        let out = ord.run_in_process(args);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        let stripped = strip_ansi(&stdout(&out));
+        assert!(!stripped.contains('\x1b'), "{stripped:?}");
+        assert!(!stripped.contains('\r'), "{stripped:?}");
+        assert!(!stripped.contains('\u{202e}'), "{stripped:?}");
+        assert!(stripped.contains(" \tctx\\\\dir\\x0d\n"), "{stripped:?}");
+        assert!(stripped.contains("-old\\\\line\\x0d\n"), "{stripped:?}");
+        assert!(
+            stripped.contains("+\\x1b[31minj\\x1b[0m\\xe2\\x80\\xae\\\\new\\x0d\n"),
+            "{stripped:?}"
+        );
+    }
+
+    // Real PTY and pager invocations sanitize even with `--color=never`.
+    #[cfg(unix)]
+    {
+        let base = ord.command(["--version"]);
+        let bin = base.get_program().to_os_string();
+        let base_envs: Vec<_> = base
+            .get_envs()
+            .map(|(k, v)| (k.to_os_string(), v.map(std::ffi::OsStr::to_os_string)))
+            .collect();
+        let py = r#"
+import os, pty, select, subprocess, sys
+master, slave = pty.openpty()
+proc = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+buf = bytearray()
+while True:
+    r, _, _ = select.select([master], [], [], 5.0)
+    if not r:
+        break
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf.extend(chunk)
+os.close(master)
+rc = proc.wait(timeout=10)
+sys.stdout.buffer.write(buf)
+sys.exit(rc)
+"#;
+        for (pager_env, extra_args) in [
+            (
+                None,
+                vec!["--no-pager", "--color=never", "diff", "-r", &r2_prefix],
+            ),
+            (Some("cat"), vec!["--color=never", "diff", "-r", &r2_prefix]),
+            (
+                None,
+                vec!["--no-pager", "--color=never", "show", &r2_prefix],
+            ),
+            (Some("cat"), vec!["--color=never", "show", &r2_prefix]),
+        ] {
+            let mut cmd = std::process::Command::new("python3");
+            cmd.arg("-c").arg(py).arg(&bin).args(&extra_args);
+            cmd.current_dir(ord.work());
+            for (k, v) in &base_envs {
+                if let Some(val) = v {
+                    cmd.env(k, val);
+                } else {
+                    cmd.env_remove(k);
+                }
+            }
+            if let Some(p) = pager_env {
+                cmd.env("ORD_PAGER", p);
+            } else {
+                cmd.env_remove("ORD_PAGER");
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "pty run failed: {}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                !text.contains('\x1b'),
+                "raw ESC leaked on PTY/pager for {extra_args:?}: {text:?}"
+            );
+            assert!(
+                !text.contains('\u{202e}'),
+                "raw bidi leaked on PTY/pager for {extra_args:?}: {text:?}"
+            );
+            assert!(
+                text.contains("+\\x1b[31minj\\x1b[0m\\xe2\\x80\\xae\\\\new\\x0d"),
+                "expected sanitized hunk on PTY/pager for {extra_args:?}: {text:?}"
+            );
+        }
+    }
 }

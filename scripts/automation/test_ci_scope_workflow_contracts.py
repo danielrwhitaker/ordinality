@@ -11,14 +11,14 @@ from ci_scope_test_support import (
     CiScopeTestBase,
     GRAPH_HELPER,
     ROOT,
-    assert_setup_rust_toolchain_action_unified_bash_contract,
     expected_check_outputs,
     git,
     parse_kv,
 )
+from ci_scope_workflow_actions_test import CiScopeWorkflowActionsMixin
 
 
-class CiScopeWorkflowContractsTest(CiScopeTestBase):
+class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase):
     def test_classify_stdin_cache_pruning_scope(self) -> None:
         trigger_paths = (
             ".github/workflows/check.yml",
@@ -69,7 +69,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
-            "windows_secondary_build",
+            "windows_secondary_fault_build",
+            "windows_secondary_no_default_build",
             "macos_build",
             "macos_clippy",
             "macos_secondary",
@@ -584,18 +585,28 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             in_fail_closed = graph._matches_any(path, graph.FAIL_CLOSED_PATTERNS)
             in_allowlist = graph._matches_any(path, graph.NON_RUST_ALLOWLIST_PATTERNS)
             in_replay = graph._matches_any(path, graph.E5_BINARY_REPLAY_PATTERNS)
+            in_fixture = graph._match_single_crate_fixture(path) is not None
             if is_non_rust:
                 if in_fail_closed:
                     if self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]) != {"fault": "true", "no_default": "true", "e5": "true", "doctest": "true"}:
                         fail_closed_leaks.append(path)
                 elif not in_allowlist or self.classify_graph_in_process(["crates/pqvcs-bench/src/lib.rs", path]) != {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"}:
                     missing_from_allowlist.append(path)
-            elif in_allowlist and not in_fail_closed and not in_replay:
+            elif in_allowlist and not in_fail_closed and not in_replay and not in_fixture:
                 unexpected_allowlisted.append(path)
 
         self.assertEqual(missing_from_allowlist, [], "Non-Rust tracked files missing from NON_RUST_ALLOWLIST_PATTERNS in scripts/ci-scope-graph.py")
         self.assertEqual(fail_closed_leaks, [], "FAIL_CLOSED_PATTERNS files did not fail closed in scripts/ci-scope-graph.py")
         self.assertEqual(unexpected_allowlisted, [], "Rust/deps/replay tracked files matched NON_RUST_ALLOWLIST_PATTERNS")
+
+        self.assertEqual(
+            self.classify_graph_in_process(["docs/onramp/format.md"]),
+            {"fault": "false", "no_default": "true", "e5": "false", "doctest": "false"},
+        )
+        self.assertEqual(
+            self.classify_graph_in_process(["artifacts/m5-handoff/m5-handoff-packet.schema.json"]),
+            {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
+        )
 
         for synced_script in (
             "scripts/naming-guard.py",
@@ -865,7 +876,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_static",
             "windows_e5",
             "windows_pr_core",
-            "windows_secondary_build",
+            "windows_secondary_fault_build",
+            "windows_secondary_no_default_build",
             "windows_sentry_sidecar",
             "macos_build",
             "macos_clippy",
@@ -916,51 +928,6 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
     def test_secondary_jobs_restore_cargo_nextest_cache_before_probing(self) -> None:
         import test_workflow_cache_keys  # noqa: E402
         test_workflow_cache_keys.assert_secondary_jobs_restore_cargo_nextest_cache(self)
-
-    def test_setup_rust_toolchain_action_unified_bash_contract(self) -> None:
-        assert_setup_rust_toolchain_action_unified_bash_contract(self)
-
-    def test_cargo_registry_cache_action_and_consumer_contract(self) -> None:
-        self.assertTrue((ROOT / "actions" / "cargo-registry-cache" / "action.yml").is_file())
-        try:
-            from scripts.automation import test_workflow_cache_keys
-        except ModuleNotFoundError:
-            import test_workflow_cache_keys
-        test_workflow_cache_keys.assert_cargo_registry_cache_contract(self)
-
-    def test_ignore_and_spannercgignore_route_to_navigation_hygiene_without_rust(self) -> None:
-        try:
-            from scripts.automation import run_tests
-        except ModuleNotFoundError:
-            import run_tests
-
-        for path in (".ignore", ".spannercgignore"):
-            with self.subTest(path=path):
-                for mode in ("check", "codeql"):
-                    parsed = self.run_classify_stdin(
-                        f"{path}\n", mode=mode, include_metadata=True
-                    )
-                    self.assertEqual(parsed["rust"], "false")
-                    self.assertEqual(parsed["linux_rust"], "false")
-                    self.assertEqual(parsed["windows_rust"], "false")
-                    self.assertEqual(parsed["deps"], "false")
-                    self.assertEqual(parsed["automation"], "true")
-                    self.assertEqual(parsed["tier"], "automation")
-
-                selected = run_tests.select_modules_for_paths([path])
-                self.assertEqual(selected, ["test_agent_navigation_hygiene"])
-
-                graph_proc = subprocess.run(
-                    [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)],
-                    input=f"{path}\n",
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                )
-                self.assertEqual(
-                    parse_kv(graph_proc.stdout),
-                    {"fault": "false", "no_default": "false", "e5": "false", "doctest": "false"},
-                )
 
 
 if __name__ == "__main__":
