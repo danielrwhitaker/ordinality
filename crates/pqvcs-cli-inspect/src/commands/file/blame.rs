@@ -44,8 +44,15 @@ impl PartialOrd for QueueItem {
     }
 }
 
+/// Path lookup parameters threaded through the blame DAG walk.
+#[derive(Clone, Copy)]
+pub(super) struct BlamePath<'a> {
+    pub(super) names: &'a [Vec<u8>],
+    pub(super) case_insensitive: bool,
+}
+
 /// Walks the revision DAG lazily in descending `(change.time, rev_id)` order
-/// to attribute every line in `target_range` of `names` at `target_rev` to the
+/// to attribute every line in `target_range` of `path` at `target_rev` to the
 /// revision that introduced it, memoizing `Change`, `Tree`, and `BlameNode`
 /// lookups across the invocation.
 pub(super) fn blame_dag(
@@ -54,7 +61,7 @@ pub(super) fn blame_dag(
     tree_cache: &mut TreeCache<'_>,
     blob_cache: &mut BlobCache,
     target_rev: &ObjectId,
-    names: &[Vec<u8>],
+    path: BlamePath<'_>,
     target_range: Range<usize>,
 ) -> Result<Vec<Option<ObjectId>>, CliError> {
     let blame_len = target_range.end.saturating_sub(target_range.start);
@@ -102,7 +109,7 @@ pub(super) fn blame_dag(
         if !nodes.contains_key(&rev_id) {
             let change = get_or_load_change(store, change_cache, &rev_id)?;
             let Some((kind, blob_id)) =
-                get_or_lookup_entry(tree_cache, &mut entry_cache, &rev_id, &change.tree, names)?
+                get_or_lookup_entry(tree_cache, &mut entry_cache, &rev_id, &change.tree, path)?
             else {
                 continue;
             };
@@ -116,7 +123,7 @@ pub(super) fn blame_dag(
                 &mut entry_cache,
                 &rev_id,
                 &change.parents,
-                names,
+                path,
             )?;
             nodes.insert(
                 rev_id.clone(),
@@ -231,12 +238,12 @@ fn get_or_lookup_entry(
     entry_cache: &mut HashMap<ObjectId, TreeEntry>,
     rev_id: &ObjectId,
     tree_id: &ObjectId,
-    names: &[Vec<u8>],
+    path: BlamePath<'_>,
 ) -> Result<TreeEntry, CliError> {
     if let Some(cached) = entry_cache.get(rev_id) {
         return Ok(cached.clone());
     }
-    let entry = tree_path::lookup_cached(tree_cache, tree_id, names)?;
+    let entry = tree_path::lookup_cached(tree_cache, tree_id, path.names, path.case_insensitive)?;
     entry_cache.insert(rev_id.clone(), entry.clone());
     Ok(entry)
 }
@@ -297,7 +304,7 @@ fn resolve_file_parents(
     entry_cache: &mut HashMap<ObjectId, TreeEntry>,
     child_rev: &ObjectId,
     direct_parents: &[ObjectId],
-    names: &[Vec<u8>],
+    path: BlamePath<'_>,
 ) -> Result<Vec<ObjectId>, CliError> {
     let mut valid_parents = Vec::new();
     let mut added_parents: HashSet<ObjectId> = HashSet::new();
@@ -310,7 +317,7 @@ fn resolve_file_parents(
         }
         let cand_change = get_or_load_change(store, change_cache, &cand_id)?;
         let Some((p_kind, _)) =
-            get_or_lookup_entry(tree_cache, entry_cache, &cand_id, &cand_change.tree, names)?
+            get_or_lookup_entry(tree_cache, entry_cache, &cand_id, &cand_change.tree, path)?
         else {
             continue;
         };

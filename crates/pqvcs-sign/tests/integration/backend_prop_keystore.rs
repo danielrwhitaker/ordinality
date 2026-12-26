@@ -114,10 +114,11 @@ proptest! {
             .map(|e| e.unwrap().file_name())
             .collect();
         names.sort();
-        let mut expected = vec![
-            OsString::from("signing-key"),
-            OsString::from(pqvcs_keystore::durability_marker_name("signing-key")),
-        ];
+        let mut expected = vec![OsString::from("signing-key")];
+        #[cfg(unix)]
+        expected.push(OsString::from(pqvcs_keystore::durability_marker_name(
+            "signing-key",
+        )));
         expected.sort();
         prop_assert_eq!(names, expected);
     }
@@ -167,10 +168,11 @@ proptest! {
                 .map(|e| e.unwrap().file_name())
                 .collect();
             names.sort();
-            let mut expected = vec![
-                OsString::from("signing-key"),
-                OsString::from(pqvcs_keystore::durability_marker_name("signing-key")),
-            ];
+            let mut expected = vec![OsString::from("signing-key")];
+            #[cfg(unix)]
+            expected.push(OsString::from(pqvcs_keystore::durability_marker_name(
+                "signing-key",
+            )));
             expected.sort();
             prop_assert_eq!(names, expected);
             let sig = tool.dir().join(format!("artifact-{}.pqsig", n + 1));

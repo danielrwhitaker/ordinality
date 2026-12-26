@@ -43,3 +43,6 @@ path = "tests/integration/main.rs"
 [[test]]
 name = "prop_primitives"
 path = "tests/integration/main_props.rs"
+
+[lints]
+workspace = true

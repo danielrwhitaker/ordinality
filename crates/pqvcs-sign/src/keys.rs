@@ -664,15 +664,10 @@ fn laptop_key(
 ) -> Result<SelectedKey, ToolError> {
     let store = locate_store(env, mode)?;
     let path = store.path(KEY_FILE_NAME);
-    let (pair, created) = match store
-        .load_key_pair(KEY_FILE_NAME)
+    let (pair, created) = match load_confirmed_laptop_key(&store, KEY_FILE_NAME)
         .map_err(|e| store_error(e, &path, mode))?
     {
-        Some(pair) => {
-            confirm_key_durability(&store, KEY_FILE_NAME, pair.key_id())
-                .map_err(|e| store_error(e, &path, mode))?;
-            (pair, Created::Existing)
-        }
+        Some(pair) => (pair, Created::Existing),
         None if ci => return Err(ToolError::CiNeedsKey),
         None => store
             .load_or_create_key_pair(KEY_FILE_NAME, profile)
@@ -747,20 +742,18 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
 }
 
 #[cfg(not(all(test, unix)))]
-fn confirm_key_durability(
+fn load_confirmed_laptop_key(
     store: &KeyStore,
     entry: &str,
-    key_id: KeyId,
-) -> Result<(), KeyStoreError> {
-    store.confirm_durability_for(entry, key_id)
+) -> Result<Option<KeyPair>, KeyStoreError> {
+    store.load_confirmed_key_pair(entry)
 }
 
 #[cfg(all(test, unix))]
-fn confirm_key_durability(
+fn load_confirmed_laptop_key(
     store: &KeyStore,
     entry: &str,
-    key_id: KeyId,
-) -> Result<(), KeyStoreError> {
+) -> Result<Option<KeyPair>, KeyStoreError> {
     if tests::take_confirm_durability_fault(store.dir()) {
         return Err(KeyStoreError::PublicationUncertain {
             entry: entry.to_owned(),
@@ -768,7 +761,7 @@ fn confirm_key_durability(
             source: io::Error::other("injected directory flush failure"),
         });
     }
-    store.confirm_durability_for(entry, key_id)
+    store.load_confirmed_key_pair(entry)
 }
 
 #[cfg(all(test, unix))]

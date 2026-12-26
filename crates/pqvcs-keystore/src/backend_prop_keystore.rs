@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Property 7 of M2 (design.md, "Correctness Properties"). Task 4.2.
 //!
 //! Runs on Linux and, through `scripts/windows-check.sh`, on Windows.
@@ -13,7 +14,9 @@ use std::sync::{Arc, Barrier};
 use pqvcs_kernel_primitives::crypto::{default_composite_algorithm, KeyId, Profile, SigAlgorithm};
 use proptest::prelude::*;
 
-use crate::{device_entry_name, durability_marker_name, Created, KeyStore, KeyStoreError};
+#[cfg(unix)]
+use crate::durability_marker_name;
+use crate::{device_entry_name, Created, KeyStore, KeyStoreError};
 
 /// A directory under the system temp dir, removed on drop (no `tempfile`
 /// crate is pinned; as in `crates/pqvcs-kernel/tests/test_dir.rs`).
@@ -90,10 +93,9 @@ fn names(dir: &Path) -> Vec<OsString> {
 }
 
 fn expected_confirmed_names(entry: &str) -> Vec<OsString> {
-    let mut expected = vec![
-        OsString::from(entry),
-        OsString::from(durability_marker_name(entry)),
-    ];
+    let mut expected = vec![OsString::from(entry)];
+    #[cfg(unix)]
+    expected.push(OsString::from(durability_marker_name(entry)));
     expected.sort();
     expected
 }

@@ -60,3 +60,6 @@ path = "tests/integration/main_history_git.rs"
 [[test]]
 name = "integration_props"
 path = "tests/integration/main_props.rs"
+
+[lints]
+workspace = true

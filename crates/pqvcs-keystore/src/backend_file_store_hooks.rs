@@ -717,3 +717,84 @@ fn confirm_durability_for_flushes_and_updates_on_mismatched_marker() {
     // Clean up unused fault on this thread.
     let _ = crate::file::sync_dir(&dir);
 }
+
+/// `load_confirmed_key_pair` confirms durability through the same open
+/// directory handle: returns `Ok(None)` when missing, skips `sync_dir_and_parents`
+/// when confirmed, and flushes/records when unconfirmed or stale.
+#[cfg(unix)]
+#[test]
+fn load_confirmed_key_pair_reuses_dir_handle_for_durability_confirmation() {
+    let t = TestDir::new("load-confirmed-key-pair");
+    let dir = t.path().join("keys");
+    let store = KeyStore::file(&dir);
+    let entry = "device-key-strict";
+
+    assert!(store.load_confirmed_key_pair(entry).unwrap().is_none());
+    assert!(!dir.exists());
+
+    let (created_pair, created) = store
+        .load_or_create_key_pair(entry, Profile::Strict)
+        .unwrap();
+    assert_eq!(created, Created::New);
+    let marker_path = store.durability_marker_path(entry);
+    assert!(marker_path.is_file());
+
+    // Warm load with valid marker skips sync_dir_and_parents.
+    fail_next_dir_sync_for_test(&dir, DirSyncFault::Flush);
+    fail_next_dir_sync_for_test(t.path(), DirSyncFault::Flush);
+    let loaded = store.load_confirmed_key_pair(entry).unwrap().unwrap();
+    assert_eq!(loaded.key_id(), created_pair.key_id());
+
+    // Removing the marker triggers sync_dir_and_parents and hits the queued faults.
+    std::fs::remove_file(&marker_path).unwrap();
+    let err = store.load_confirmed_key_pair(entry).unwrap_err();
+    assert!(
+        matches!(err, KeyStoreError::PublicationUncertain { .. }),
+        "{err:?}"
+    );
+    assert!(!marker_path.exists());
+
+    // Drain the remaining fault on `dir`.
+    let err2 = store.load_confirmed_key_pair(entry).unwrap_err();
+    assert!(
+        matches!(err2, KeyStoreError::PublicationUncertain { .. }),
+        "{err2:?}"
+    );
+    assert!(!marker_path.exists());
+
+    // Retry succeeds and recreates the marker.
+    let loaded = store.load_confirmed_key_pair(entry).unwrap().unwrap();
+    assert_eq!(loaded.key_id(), created_pair.key_id());
+    assert!(marker_path.is_file());
+}
+
+/// On non-Unix targets, durability confirmation is a no-op: no `.durable`
+/// marker is created, and any pre-existing `.durable` file is left untouched.
+#[cfg(not(unix))]
+#[test]
+fn non_unix_durability_confirmation_is_a_noop_and_preserves_existing_markers() {
+    let t = TestDir::new("non-unix-durability-noop");
+    let dir = t.path().join("keys");
+    let store = KeyStore::file(&dir);
+    let entry = "device-key-strict";
+
+    let (pair, created) = store
+        .load_or_create_key_pair(entry, Profile::Strict)
+        .unwrap();
+    assert_eq!(created, Created::New);
+    let marker_path = store.durability_marker_path(entry);
+    assert!(!marker_path.exists());
+
+    store.confirm_durability(entry).unwrap();
+    store.confirm_durability_for(entry, pair.key_id()).unwrap();
+    let loaded = store.load_confirmed_key_pair(entry).unwrap().unwrap();
+    assert_eq!(loaded.key_id(), pair.key_id());
+    assert!(!marker_path.exists());
+
+    // Pre-existing `.durable` file must be ignored and left untouched.
+    let preexisting = b"preexisting-marker-bytes\n";
+    std::fs::write(&marker_path, preexisting).unwrap();
+    store.confirm_durability(entry).unwrap();
+    store.confirm_durability_for(entry, pair.key_id()).unwrap();
+    assert_eq!(std::fs::read(&marker_path).unwrap(), preexisting);
+}
