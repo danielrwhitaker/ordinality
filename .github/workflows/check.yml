@@ -3822,11 +3822,8 @@ jobs:
           fi
       - name: Lint workspace with clippy on Apple Silicon macOS
         run: |
-          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo clippy --locked --workspace --all-targets --message-format=json-render-diagnostics -- -D warnings >> "$CARGO_ACTIVE_UNITS_FILE"
-          else
+          CARGO_TARGET_DIR="${RUNNER_TEMP}/macos-secondary-target" \
             cargo clippy --locked --workspace --all-targets -- -D warnings
-          fi
       - name: Test CLI, colocation, wire, and proof crates (default features)
         run: |
           cargo nextest run --locked --profile ci \
@@ -3857,16 +3854,12 @@ jobs:
           fi
       - name: Test interim backend (--no-default-features)
         run: |
-          cargo nextest run --locked --profile ci -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test backend_integration -E 'test(backend_)'
-          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test backend_integration >> "$CARGO_ACTIVE_UNITS_FILE"
-          fi
+          CARGO_TARGET_DIR="${RUNNER_TEMP}/macos-secondary-target" \
+            cargo nextest run --locked --profile ci -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test backend_integration -E 'test(backend_)'
       - name: Test fault injection (pqvcs-cli)
         run: |
-          cargo nextest run --locked --profile ci -p pqvcs-cli --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
-          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-cli --features fault-injection --test fault_integration >> "$CARGO_ACTIVE_UNITS_FILE"
-          fi
+          CARGO_TARGET_DIR="${RUNNER_TEMP}/macos-secondary-target" \
+            cargo nextest run --locked --profile ci -p pqvcs-cli --features fault-injection --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
       - name: Ensure Bash 4+ and jq for macOS smoke tests
         run: |
           set -euo pipefail

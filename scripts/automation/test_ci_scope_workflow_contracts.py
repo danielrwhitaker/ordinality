@@ -687,6 +687,20 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         self.assertIn("pqvcs/proof-refusal/v1", macos_body)
         self.assertIn("--no-default-features", macos_body)
         self.assertIn("--features fault-injection", macos_body)
+        for step_name in (
+            "Lint workspace with clippy on Apple Silicon macOS",
+            "Test interim backend (--no-default-features)",
+            "Test fault injection (pqvcs-cli)",
+        ):
+            step_match = re.search(
+                rf"^      - name: {re.escape(step_name)}\n(.*?)(?=^      - |\Z)",
+                macos_body,
+                flags=re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(step_match, f"missing macos step {step_name}")
+            assert step_match is not None
+            self.assertIn('CARGO_TARGET_DIR="${RUNNER_TEMP}/', step_match.group(1))
+            self.assertNotIn("CARGO_ACTIVE_UNITS_FILE", step_match.group(1))
 
         pr_core_match = re.search(
             r"^  windows_pr_core:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
