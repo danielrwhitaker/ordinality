@@ -20,6 +20,8 @@ mod fast_path_tests;
 mod help;
 mod in_process;
 #[cfg(test)]
+mod shallow_help_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod version_tests;

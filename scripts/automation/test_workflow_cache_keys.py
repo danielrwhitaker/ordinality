@@ -430,7 +430,10 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core_build", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
+        for job_name in (
+            "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
+            "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        ):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -543,15 +546,13 @@ class WorkflowCacheKeysTest(unittest.TestCase):
             windows_build,
         )
         self.assertIn("${{ runner.temp }}/windows-nextest-list.json", windows_build)
-        self.assertIn("id: prune_target_cache", windows_build)
-        self.assertIn(
-            "hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')",
-            windows_build,
-        )
-        self.assertIn(
-            "steps.prune_target_cache.outputs.should_save == 'true'",
-            windows_build,
-        )
+        for guarded_job in ("linux_build", "windows_build", "windows_secondary_fault_build", "windows_secondary_no_default_build"):
+            body = job_body(guarded_job)
+            self.assertIn("id: prune_target_cache", body)
+            self.assertIn(
+                "steps.prune_target_cache.outputs.should_save == 'true'",
+                body,
+            )
 
         windows_shard = job_body("windows_shard")
         self.assertIn(

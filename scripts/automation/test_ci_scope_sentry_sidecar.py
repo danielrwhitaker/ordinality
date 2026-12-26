@@ -384,7 +384,7 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
             "WINDOWS_STATIC_RESULT": "skipped",
             "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_BUILD_RESULT": "skipped",
-            "WINDOWS_PR_CORE_RESULT": "skipped",
+            "WINDOWS_PR_CORE_SHARD_RESULT": "skipped",
             "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
             "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
             "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped",
@@ -408,7 +408,7 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
                 "WINDOWS_SECONDARY_LANES": "[]",
                 "WINDOWS_STATIC_RESULT": "success",
                 "WINDOWS_PR_CORE_BUILD_RESULT": "success",
-                "WINDOWS_PR_CORE_RESULT": "success",
+                "WINDOWS_PR_CORE_SHARD_RESULT": "success",
                 "WINDOWS_SENTRY_SIDECAR_RESULT": "success",
             }, 0),
             ("rust_and_sidecar_fails_on_sidecar_error", {
@@ -421,7 +421,7 @@ class SentrySidecarCiScopeTest(unittest.TestCase):
                 "WINDOWS_SECONDARY_LANES": "[]",
                 "WINDOWS_STATIC_RESULT": "success",
                 "WINDOWS_PR_CORE_BUILD_RESULT": "success",
-                "WINDOWS_PR_CORE_RESULT": "success",
+                "WINDOWS_PR_CORE_SHARD_RESULT": "success",
                 "WINDOWS_SENTRY_SIDECAR_RESULT": "failure",
             }, 1),
         )

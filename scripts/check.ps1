@@ -13,9 +13,8 @@
 #                 debug=0)
 #   -Worker       local static checks plus targeted nextest runs with
 #                 PROPTEST_CASES=16, not full CI (counterpart of check.sh --worker).
-#   -CiBuild      build the workspace nextest archive at -ArchiveFile for
-#                 Windows CI shards (or the FaultTests / NoDefaultTests archive
-#                 when combined with -CiLane FaultTests or NoDefaultTests).
+#   -CiBuild      build the workspace nextest archive at -ArchiveFile for Windows CI shards
+#                 (or FaultTests / NoDefaultTests / PR core archive with -CiLane or -CiPrCore).
 #   -CiStatic     run the Windows CI static checks (default workspace Clippy
 #                 and scoped secondary Clippy passes; OS-independent
 #                 formatting, cargo-deny, firewall, and Python checks are
@@ -27,14 +26,11 @@
 #                 values).
 #   -CiDoctests   run workspace doctests (cargo test --doc) for doctest-enabled
 #                 crates.
-#   -CiPrCore     build and/or run core Windows runtime tests for standard pull
-#                 requests (pqvcs-kernel, pqvcs-keystore, pqvcs-sign,
-#                 pqvcs-cli-core, pqvcs-cli-wc, pqvcs-cli-git, pqvcs-cli, and
-#                 pqvcs-proof-verifier) with PROPTEST_CASES=32 by default. May
-#                 be combined with -CiBuild, -ArchiveFile, and -TestListJson to
-#                 build a shared archive and precomputed test list, or with
-#                 -CiShard, -CiShardCount, -ArchiveFile, and -TestListJson to
-#                 run a weighted bin-packed archive shard.
+#   -CiPrCore     build/run core Windows runtime tests for standard PRs (kernel, keystore,
+#                 sign, cli-core, cli-wc, cli-git, cli, proof-verifier, test-git-shim) with
+#                 PROPTEST_CASES=32. Combine with -CiBuild/-ArchiveFile/-TestListJson to
+#                 build a shared archive + list, or -CiShard/-CiShardCount/-ArchiveFile/
+#                 -TestListJson to run a weighted bin-packed archive shard.
 #   -CiLane       run a single Windows CI secondary test suite (FaultTests,
 #                 NoDefaultTests, or E5). FaultTests and NoDefaultTests may also
 #                 be combined with -CiBuild and -ArchiveFile to build a shared
@@ -45,10 +41,8 @@
 #                 or of FaultTests / NoDefaultTests when combined with -CiLane.
 #                 The default 0 runs everything locally.
 #   -CiShardCount total number of Windows CI shards (default 4, minimum 1).
-#   -ArchiveFile  path to the nextest .tar.zst archive to write (with -CiBuild)
-#                 or execute via --archive-file and --workspace-remap (with
-#                 -CiShard, optionally combined with -CiLane FaultTests or
-#                 NoDefaultTests).
+#   -ArchiveFile  path to the nextest .tar.zst archive to write (-CiBuild) or run via
+#                 --archive-file/--workspace-remap (-CiShard, with -CiPrCore or -CiLane).
 #   -TestListJson optional path to the precomputed nextest list JSON to write
 #                 (with -CiBuild) or read (with -CiShard) so shards skip
 #                 re-running `cargo-nextest nextest list`.
@@ -88,7 +82,7 @@ param(
 
 $isArchiveCapableLane = ($CiLane -eq "FaultTests" -or $CiLane -eq "NoDefaultTests")
 $isLaneArchiveBuild = ($CiBuild -and $isArchiveCapableLane)
-$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore)
+$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore -and $CiLane -eq "")
 $isShardedLane = (($isArchiveCapableLane -or $CiPrCore) -and $CiShard -ne 0)
 if ($CiBuild -and $CiShard -ne 0) {
     throw "-CiBuild cannot be combined with -CiShard."
@@ -101,7 +95,7 @@ if ($CiPrCore -and -not $isPrCoreArchiveBuild) { $ciModeCount++ }
 if ($CiLane -ne "" -and -not $isLaneArchiveBuild) { $ciModeCount++ }
 if ($CiShard -ne 0 -and -not $isShardedLane) { $ciModeCount++ }
 if ($ciModeCount -gt 1) {
-    throw "-CiBuild, -CiStatic, -CiDoctests, -CiPrCore, -CiLane, and -CiShard cannot be combined (except -CiLane FaultTests or NoDefaultTests, or -CiPrCore, with -CiBuild or -CiShard)."
+    throw "-CiBuild, -CiStatic, -CiDoctests, -CiPrCore, -CiLane, and -CiShard cannot be combined (except -CiPrCore or -CiLane FaultTests/NoDefaultTests with -CiBuild or -CiShard)."
 }
 if ($CiShard -ne 0 -and $CiShard -gt $CiShardCount) {
     throw "-CiShard ($CiShard) cannot exceed -CiShardCount ($CiShardCount)."
@@ -120,7 +114,7 @@ if ($Worker -and ($WorkerArgs.Count -eq 0 -or -not (Get-Command cargo-nextest -E
     exit 2
 }
 if ($ArchiveFile -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
-    throw "-ArchiveFile requires -CiBuild (optionally with -CiLane FaultTests or NoDefaultTests) or -CiShard <1-N> (optionally with -CiLane FaultTests or NoDefaultTests and -CiShardCount <N>)."
+    throw "-ArchiveFile requires -CiBuild (optionally with -CiPrCore or -CiLane FaultTests or NoDefaultTests) or -CiShard <1-N> (optionally with -CiPrCore or -CiLane FaultTests or NoDefaultTests and -CiShardCount <N>)."
 }
 if ($ArchiveFile -ne "" -and $CiLane -ne "" -and -not $isArchiveCapableLane) {
     throw "-ArchiveFile cannot be combined with -CiLane $CiLane."
@@ -140,6 +134,7 @@ if ($TestListJson -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
 if ($TestListJson -ne "" -and $CiLane -ne "") {
     throw "-TestListJson cannot be combined with -CiLane $CiLane."
 }
+if ($TestListJson -ne "" -and $CiPrCore) { throw "-TestListJson cannot be combined with -CiPrCore." }
 if ($TestListJson -ne "" -and -not [IO.Path]::IsPathRooted($TestListJson)) {
     $TestListJson = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $TestListJson))
 }
@@ -149,6 +144,7 @@ if ($FirewallGraphJson -ne "" -and -not $CiBuild -and $CiShard -eq 0) {
 if ($FirewallGraphJson -ne "" -and $CiLane -ne "") {
     throw "-FirewallGraphJson cannot be combined with -CiLane $CiLane."
 }
+if ($FirewallGraphJson -ne "" -and $CiPrCore) { throw "-FirewallGraphJson cannot be combined with -CiPrCore." }
 if ($FirewallGraphJson -ne "" -and -not [IO.Path]::IsPathRooted($FirewallGraphJson)) {
     $FirewallGraphJson = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $FirewallGraphJson))
 }
@@ -604,6 +600,7 @@ try {
         WildcardReexports = "static"
         PythonImports = "static"
         CliMldsaCfg = "static"
+        ArchiveBinAllowlist = "static"
         FileSizeRatchet = "static"
         VisibilityRatchet = "static"
         BuildFirewall = "static"
@@ -634,7 +631,7 @@ try {
     $isCiMode = $CiBuild -or $CiStatic -or $CiDoctests -or $CiPrCore -or $CiLane -ne "" -or $CiShard -ne 0
     function Test-StepEnabled([string]$name) {
         if ($Worker) {
-            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
+            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "ArchiveBinAllowlist", "FileSizeRatchet", "VisibilityRatchet", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
         }
         if (-not $isCiMode) {
             if ($Quick -and ($name -eq "WireTables" -or $name -eq "ConformanceStatic" -or $name -eq "ConformanceBinary" -or $name -eq "M8Lab" -or $name -eq "SnapshotTests" -or $name -eq "SnapshotDrift" -or $name -eq "ArtifactSchemas" -or $name -eq "CheckFmtTests")) {
@@ -939,9 +936,9 @@ try {
         }
     }
 
-    $isDeferred8WayArchiveShard = ($CiShard -ne 0 -and $CiLane -eq "" -and $ArchiveFile -ne "" -and $CiShardCount -eq 8)
+    $isDeferred8WayArchiveShard = ($CiShard -ne 0 -and $CiLane -eq "" -and -not $CiPrCore -and $ArchiveFile -ne "" -and $CiShardCount -eq 8)
     $hasPrecomputedFirewallGraph = $false
-    if ($CiShard -ne 0 -and $CiLane -eq "") {
+    if ($CiShard -ne 0 -and $CiLane -eq "" -and -not $CiPrCore) {
         if ($FirewallGraphJson -ne "") {
             if (-not (Test-Path -LiteralPath $FirewallGraphJson -PathType Leaf)) {
                 throw "Precomputed firewall graph not found: $FirewallGraphJson"
@@ -1045,6 +1042,11 @@ try {
         }
     }
 
+    function Test-RequiresM7OfflineProbe([string]$packageName, [string]$binaryId, [string]$testName) {
+        $isServerSim = ($packageName -eq "pqvcs-server-sim" -or $binaryId -eq "pqvcs-server-sim" -or $binaryId.StartsWith("pqvcs-server-sim::"))
+        return ($isServerSim -and ($testName -match '(^|::)(m6_export|m6_journey|m6_pilot)(::|_|$)'))
+    }
+
     function Get-ShardPreflightRequirements {
         param(
             [string]$listJson = "",
@@ -1059,11 +1061,10 @@ try {
                 $binaryId = if ($entry.BinaryId) { [string]$entry.BinaryId } else { "" }
                 $testName = if ($entry.TestName) { [string]$entry.TestName } else { "" }
                 $isBuildFirewall = ($packageName -eq "pqvcs-build-firewall" -or $binaryId -eq "pqvcs-build-firewall" -or $binaryId.StartsWith("pqvcs-build-firewall::"))
-                $isServerSim = ($packageName -eq "pqvcs-server-sim" -or $binaryId -eq "pqvcs-server-sim" -or $binaryId.StartsWith("pqvcs-server-sim::"))
                 if ($isBuildFirewall) {
                     $needsOfflineMetadata = $true
                 }
-                if ($isServerSim -and ($testName -match '(^|::)(m6_export|m6_journey|m6_pilot)(::|_|$)')) {
+                if (Test-RequiresM7OfflineProbe -packageName $packageName -binaryId $binaryId -testName $testName) {
                     $needsM7OfflineProbe = $true
                 }
             }
@@ -1245,6 +1246,7 @@ try {
         $moduleWeights = [System.Collections.Generic.Dictionary[string, long]]::new([System.StringComparer]::Ordinal)
         $shardOverhead = [System.Collections.Generic.Dictionary[int, long]]::new()
         $defaultWeightMs = [long]250
+        $m7ProbeOverheadMs = [long]8000
 
         if (-not (Test-Path -LiteralPath $weightsPath -PathType Leaf)) {
             Write-Warning "Windows shard weights manifest not found at '$weightsPath'; falling back to default weight (0.25s) and deterministic hash tie-breaking."
@@ -1253,12 +1255,16 @@ try {
                 TestWeights = $testWeights
                 ModuleWeights = $moduleWeights
                 ShardOverhead = $shardOverhead
+                M7ProbeOverheadMs = $m7ProbeOverheadMs
             }
         }
 
         $raw = [IO.File]::ReadAllText($weightsPath) | ConvertFrom-Json
         if ($null -ne $raw.default_weight_secs) {
             $defaultWeightMs = ConvertTo-WeightMs ([double]$raw.default_weight_secs) 1
+        }
+        if ($null -ne $raw.m7_probe_overhead_secs) {
+            $m7ProbeOverheadMs = ConvertTo-WeightMs ([double]$raw.m7_probe_overhead_secs) 0
         }
         if ($null -ne $raw.test_weights_secs) {
             foreach ($prop in $raw.test_weights_secs.PSObject.Properties) {
@@ -1284,6 +1290,7 @@ try {
             TestWeights = $testWeights
             ModuleWeights = $moduleWeights
             ShardOverhead = $shardOverhead
+            M7ProbeOverheadMs = $m7ProbeOverheadMs
         }
     }
 
@@ -1425,14 +1432,24 @@ try {
         return ""
     }
 
+    function Resolve-WindowsShardRunnerThreads {
+        foreach ($rawValue in @($env:ORD_WINDOWS_SHARD_RUNNER_THREADS, $env:NEXTEST_TEST_THREADS)) {
+            $parsed = 0
+            if (-not [string]::IsNullOrWhiteSpace($rawValue) -and [int]::TryParse($rawValue.Trim(), [ref]$parsed) -and $parsed -ge 1) { return $parsed }
+        }
+        return [Math]::Max(1, [Environment]::ProcessorCount)
+    }
+
     function Resolve-WindowsShardPartition([string]$listJson, [int]$shard, [int]$shardCount, [string]$workspaceRoot, [int]$runnerThreads = 4) {
         $weights = Get-WindowsShardWeights -workspaceRoot $workspaceRoot
         $groupConfig = Get-WindowsShardTestGroupConfig -workspaceRoot $workspaceRoot
         $listed = $listJson | ConvertFrom-Json
         $effectiveRunnerThreads = [Math]::Max(1, $runnerThreads)
         $groupNames = @($groupConfig.GroupLimits.Keys | Sort-Object)
+        $m7ProbeOverheadMs = if ($null -ne $weights.M7ProbeOverheadMs) { [long]$weights.M7ProbeOverheadMs } else { [long]0 }
 
         $shardOverheads = [long[]]::new($shardCount + 1)
+        $shardHasM7Probe = [bool[]]::new($shardCount + 1)
         $shardGlobalSlots = [object[]]::new($shardCount + 1)
         $shardGlobalMakespans = [long[]]::new($shardCount + 1)
         $shardGroupSlots = [object[]]::new($shardCount + 1)
@@ -1443,11 +1460,8 @@ try {
         $shardBuckets = [object[]]::new($shardCount + 1)
         for ($s = 1; $s -le $shardCount; $s++) {
             $overheadMs = [long]0
-            if ($weights.ShardOverhead.TryGetValue($s, [ref]$overheadMs)) {
-                $shardOverheads[$s] = $overheadMs
-            } else {
-                $shardOverheads[$s] = [long]0
-            }
+            $shardOverheads[$s] = if ($weights.ShardOverhead.TryGetValue($s, [ref]$overheadMs)) { $overheadMs } else { [long]0 }
+            $shardHasM7Probe[$s] = $false
             $shardGlobalSlots[$s] = [long[]]::new($effectiveRunnerThreads)
             $shardGlobalMakespans[$s] = [long]0
             $gSlots = [System.Collections.Generic.Dictionary[string, long[]]]::new([System.StringComparer]::Ordinal)
@@ -1473,36 +1487,27 @@ try {
             if ($null -ne $listed.'rust-suites') {
                 foreach ($suiteProp in $listed.'rust-suites'.PSObject.Properties) {
                     $suite = $suiteProp.Value
-                    if ($suite.status -ne "listed" -or $null -eq $suite.testcases) {
-                        continue
-                    }
+                    if ($suite.status -ne "listed" -or $null -eq $suite.testcases) { continue }
                     $packageName = if ($suite.'package-name') { [string]$suite.'package-name' } else { "" }
                     $binaryId = if ($suite.'binary-id') { [string]$suite.'binary-id' } else { [string]$suiteProp.Name }
 
                     foreach ($tcProp in $suite.testcases.PSObject.Properties) {
                         $tc = $tcProp.Value
-                        if ($null -eq $tc.'filter-match' -or $tc.'filter-match'.status -ne "matches") {
-                            continue
-                        }
+                        if ($null -eq $tc.'filter-match' -or $tc.'filter-match'.status -ne "matches") { continue }
                         $testName = [string]$tcProp.Name
                         $weightMs = Get-WindowsShardTestWeightMs -binaryId $binaryId -packageName $packageName -testName $testName -weights $weights
                         $testGroup = Resolve-WindowsShardTestGroup -packageName $packageName -binaryId $binaryId -testName $testName -groupConfig $groupConfig
                         $groupLimit = if (-not [string]::IsNullOrEmpty($testGroup)) { [int]$groupConfig.GroupLimits[$testGroup] } else { $effectiveRunnerThreads }
+                        $requiresM7Probe = Test-RequiresM7OfflineProbe -packageName $packageName -binaryId $binaryId -testName $testName
                         $hashInput = [System.Text.Encoding]::UTF8.GetBytes("${binaryId}::${testName}")
                         $hashBytes = $sha256.ComputeHash($hashInput)
                         $tieHex = ([System.BitConverter]::ToString($hashBytes, 0, 8)).Replace("-", "").ToLowerInvariant()
                         [uint32]$bucketWord = (([uint32]$hashBytes[0] -shl 24) -bor ([uint32]$hashBytes[1] -shl 16) -bor ([uint32]$hashBytes[2] -shl 8) -bor [uint32]$hashBytes[3])
                         $preferredShard = [int]($bucketWord % [uint32]$shardCount) + 1
                         $unpinned.Add([PSCustomObject]@{
-                            BinaryId = $binaryId
-                            PackageName = $packageName
-                            TestName = $testName
-                            WeightMs = $weightMs
-                            TestGroup = $testGroup
-                            GroupLimit = $groupLimit
-                            TieHex = $tieHex
-                            PreferredShard = $preferredShard
-                            Pinned = $false
+                            BinaryId = $binaryId; PackageName = $packageName; TestName = $testName; WeightMs = $weightMs
+                            TestGroup = $testGroup; GroupLimit = $groupLimit; RequiresM7Probe = $requiresM7Probe
+                            TieHex = $tieHex; PreferredShard = $preferredShard; Pinned = $false
                         })
                     }
                 }
@@ -1533,6 +1538,7 @@ try {
         foreach ($entry in $unpinned) {
             $w = [long]$entry.WeightMs
             $group = [string]$entry.TestGroup
+            $requiresM7Probe = [bool]$entry.RequiresM7Probe
             $bestShard = 1
             $bestPeak = [long]::MaxValue
             $bestGroupWork = [long]::MaxValue
@@ -1541,74 +1547,63 @@ try {
             $bestDist = [int]::MaxValue
             $bestGlobalIdx = 0
             $bestGroupIdx = 0
+            $bestFinishTime = [long]0
 
             for ($s = 1; $s -le $shardCount; $s++) {
                 $gSlotsArr = $shardGlobalSlots[$s]
                 $minGlobalIdx = 0
                 $minGlobalVal = $gSlotsArr[0]
                 for ($i = 1; $i -lt $gSlotsArr.Length; $i++) {
-                    if ($gSlotsArr[$i] -lt $minGlobalVal) {
-                        $minGlobalVal = $gSlotsArr[$i]
-                        $minGlobalIdx = $i
-                    }
-                }
-                $candGlobalMakespan = $minGlobalVal + $w
-                if ($shardGlobalMakespans[$s] -gt $candGlobalMakespan) {
-                    $candGlobalMakespan = $shardGlobalMakespans[$s]
+                    if ($gSlotsArr[$i] -lt $minGlobalVal) { $minGlobalVal = $gSlotsArr[$i]; $minGlobalIdx = $i }
                 }
 
-                $candWorkMakespan = $candGlobalMakespan
-                $candGroupWork = [long]0
                 $minGroupIdx = 0
+                $candGroupWork = [long]0
+                if (-not [string]::IsNullOrEmpty($group)) {
+                    $grpArr = $shardGroupSlots[$s][$group]
+                    $minGroupVal = $grpArr[0]
+                    for ($i = 1; $i -lt $grpArr.Length; $i++) {
+                        if ($grpArr[$i] -lt $minGroupVal) { $minGroupVal = $grpArr[$i]; $minGroupIdx = $i }
+                    }
+                    $startTime = if ($minGlobalVal -gt $minGroupVal) { $minGlobalVal } else { $minGroupVal }
+                    $finishTime = $startTime + $w
+                    $candGroupWork = $shardGroupWork[$s][$group] + $w
+                } else {
+                    $finishTime = $minGlobalVal + $w
+                }
+
+                $candGlobalMakespan = if ($shardGlobalMakespans[$s] -gt $finishTime) { $shardGlobalMakespans[$s] } else { $finishTime }
+                $candWorkMakespan = $candGlobalMakespan
                 $sGroupMakespans = $shardGroupMakespans[$s]
                 foreach ($gName in $groupNames) {
                     $gm = $sGroupMakespans[$gName]
                     if ($gName -eq $group) {
-                        $grpArr = $shardGroupSlots[$s][$gName]
-                        $minGroupIdx = 0
-                        $minGroupVal = $grpArr[0]
-                        for ($i = 1; $i -lt $grpArr.Length; $i++) {
-                            if ($grpArr[$i] -lt $minGroupVal) {
-                                $minGroupVal = $grpArr[$i]
-                                $minGroupIdx = $i
-                            }
-                        }
-                        $candGrpMakespan = $minGroupVal + $w
-                        if ($gm -gt $candGrpMakespan) {
-                            $candGrpMakespan = $gm
-                        }
-                        if ($candGrpMakespan -gt $candWorkMakespan) {
-                            $candWorkMakespan = $candGrpMakespan
-                        }
-                        $candGroupWork = $shardGroupWork[$s][$gName] + $w
+                        $candGrpMakespan = if ($gm -gt $finishTime) { $gm } else { $finishTime }
+                        if ($candGrpMakespan -gt $candWorkMakespan) { $candWorkMakespan = $candGrpMakespan }
                     } elseif ($gm -gt $candWorkMakespan) {
                         $candWorkMakespan = $gm
                     }
                 }
 
-                $candMakespan = $shardOverheads[$s] + $candWorkMakespan
+                $candM7Overhead = if ($shardHasM7Probe[$s] -or $requiresM7Probe) { $m7ProbeOverheadMs } else { [long]0 }
+                $candMakespan = $shardOverheads[$s] + $candM7Overhead + $candWorkMakespan
                 $candPeak = if ($candMakespan -gt $globalMaxMakespan) { $candMakespan } else { $globalMaxMakespan }
                 $candTotalWork = $shardTotalWork[$s] + $w
                 $candDist = ($s - $entry.PreferredShard + $shardCount) % $shardCount
 
-                $isBetter = $false
-                if ($candPeak -lt $bestPeak) {
-                    $isBetter = $true
-                } elseif ($candPeak -eq $bestPeak) {
-                    if ($candGroupWork -lt $bestGroupWork) {
-                        $isBetter = $true
-                    } elseif ($candGroupWork -eq $bestGroupWork) {
-                        if ($candTotalWork -lt $bestTotalWork) {
-                            $isBetter = $true
-                        } elseif ($candTotalWork -eq $bestTotalWork) {
-                            if ($candMakespan -lt $bestMakespan) {
-                                $isBetter = $true
-                            } elseif ($candMakespan -eq $bestMakespan -and $candDist -lt $bestDist) {
-                                $isBetter = $true
-                            }
-                        }
-                    }
-                }
+                $isBetter = ($candPeak -lt $bestPeak) -or (
+                    $candPeak -eq $bestPeak -and (
+                        ($candGroupWork -lt $bestGroupWork) -or (
+                            $candGroupWork -eq $bestGroupWork -and (
+                                ($candTotalWork -lt $bestTotalWork) -or (
+                                    $candTotalWork -eq $bestTotalWork -and (
+                                        ($candMakespan -lt $bestMakespan) -or ($candMakespan -eq $bestMakespan -and $candDist -lt $bestDist)
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
 
                 if ($isBetter) {
                     $bestShard = $s
@@ -1619,22 +1614,22 @@ try {
                     $bestDist = $candDist
                     $bestGlobalIdx = $minGlobalIdx
                     $bestGroupIdx = $minGroupIdx
+                    $bestFinishTime = $finishTime
                 }
             }
 
             $shardBuckets[$bestShard].Add($entry)
-            $shardGlobalSlots[$bestShard][$bestGlobalIdx] += $w
-            if ($shardGlobalSlots[$bestShard][$bestGlobalIdx] -gt $shardGlobalMakespans[$bestShard]) {
-                $shardGlobalMakespans[$bestShard] = $shardGlobalSlots[$bestShard][$bestGlobalIdx]
+            $shardGlobalSlots[$bestShard][$bestGlobalIdx] = $bestFinishTime
+            if ($bestFinishTime -gt $shardGlobalMakespans[$bestShard]) {
+                $shardGlobalMakespans[$bestShard] = $bestFinishTime
             }
             if (-not [string]::IsNullOrEmpty($group)) {
                 $grpArr = $shardGroupSlots[$bestShard][$group]
-                $grpArr[$bestGroupIdx] += $w
-                if ($grpArr[$bestGroupIdx] -gt $shardGroupMakespans[$bestShard][$group]) {
-                    $shardGroupMakespans[$bestShard][$group] = $grpArr[$bestGroupIdx]
-                }
+                $grpArr[$bestGroupIdx] = $bestFinishTime
+                if ($bestFinishTime -gt $shardGroupMakespans[$bestShard][$group]) { $shardGroupMakespans[$bestShard][$group] = $bestFinishTime }
                 $shardGroupWork[$bestShard][$group] += $w
             }
+            if ($requiresM7Probe) { $shardHasM7Probe[$bestShard] = $true }
             $shardTotalWork[$bestShard] += $w
             $shardMakespans[$bestShard] = $bestMakespan
             if ($bestMakespan -gt $globalMaxMakespan) {
@@ -1754,7 +1749,7 @@ try {
             Write-Host "==> cargo clippy (fault-injection) (skipped; outside fault closure)" -ForegroundColor Cyan
         }
         if ($ciStaticClippyNoDefault) {
-            Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings }
+            Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core @clippyMessageFormatArgs -- -D warnings }
         } else {
             Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
         }
@@ -1926,6 +1921,10 @@ try {
                 $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-cli-mldsa-cfg.py") + $existingArgs) })
 
+                $prefix = Join-Path $staticTmpDir "archive_bin_allowlist"
+                $workerOrderedSteps.Add(@{ Name = "archive binary allowlist"; Prefix = $prefix })
+                $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-archive-bin-allowlist.py") + $existingArgs) })
+
                 $prefix = Join-Path $staticTmpDir "file_size_ratchet"
                 $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 3; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-file-size-ratchet.py", "--check-slack") + $existingArgs) })
@@ -2002,7 +2001,7 @@ try {
 
         if ($workerClippyExit -eq 0) {
             if ($workerClippyNoDefault) {
-                Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
+                Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core @clippyMessageFormatArgs -- -D warnings } -NoExit
                 if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
             } else {
                 Write-Host "==> cargo clippy (no default features) (skipped; outside no_default closure)" -ForegroundColor Cyan
@@ -2071,12 +2070,13 @@ try {
     $runWildcardReexports = Test-StepEnabled "WildcardReexports"
     $runPythonImports = Test-StepEnabled "PythonImports"
     $runCliMldsaCfg = Test-StepEnabled "CliMldsaCfg"
+    $runArchiveBinAllowlist = Test-StepEnabled "ArchiveBinAllowlist"
     $runFileSizeRatchet = Test-StepEnabled "FileSizeRatchet"
     $runVisibilityRatchet = Test-StepEnabled "VisibilityRatchet"
     $runBuildFirewall = Test-StepEnabled "BuildFirewall"
     $runCargoDeny = Test-StepEnabled "CargoDeny"
     $needsLocalSharedMetadata = $runFormat -or $runBuildFirewall -or $runCargoDeny
-    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runBuildFirewall -or $runCargoDeny
+    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runArchiveBinAllowlist -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runBuildFirewall -or $runCargoDeny
 
     $localWorkspaceRoot = (Get-Location).Path
     $localPreClippyOrderedSteps = [System.Collections.Generic.List[object]]::new()
@@ -2157,7 +2157,7 @@ try {
         }
 
         $localPreClippyPython = $null
-        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet) {
+        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runArchiveBinAllowlist -or $runFileSizeRatchet -or $runVisibilityRatchet) {
             $localPreClippyPython = Resolve-PythonCommand "the static Python guard and formatting checks"
         }
 
@@ -2192,6 +2192,11 @@ try {
             $prefix = Join-Path $localPreClippyTmpDir "cli_mldsa_cfg"
             $localPreClippyOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix })
             $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-cli-mldsa-cfg.py") })
+        }
+        if ($runArchiveBinAllowlist) {
+            $prefix = Join-Path $localPreClippyTmpDir "archive_bin_allowlist"
+            $localPreClippyOrderedSteps.Add(@{ Name = "archive binary allowlist"; Prefix = $prefix })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-archive-bin-allowlist.py") })
         }
         if ($runFileSizeRatchet) {
             $prefix = Join-Path $localPreClippyTmpDir "file_size_ratchet"
@@ -2306,7 +2311,7 @@ try {
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyNoDefault")) {
-        Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
+        Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration --test unit_backend --test unit_core @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "BuildFirewall")) {
@@ -2504,14 +2509,8 @@ try {
         throw "cargo-nextest is required for Windows CI build, PR core, lane, and shard execution."
     }
     $prCorePackages = @(
-        "-p", "pqvcs-kernel",
-        "-p", "pqvcs-keystore",
-        "-p", "pqvcs-sign",
-        "-p", "pqvcs-cli-core",
-        "-p", "pqvcs-cli-wc",
-        "-p", "pqvcs-cli-git",
-        "-p", "pqvcs-cli",
-        "-p", "pqvcs-proof-verifier"
+        "-p", "pqvcs-kernel", "-p", "pqvcs-keystore", "-p", "pqvcs-sign", "-p", "pqvcs-cli-core",
+        "-p", "pqvcs-cli-wc", "-p", "pqvcs-cli-git", "-p", "pqvcs-cli", "-p", "pqvcs-proof-verifier", "-p", "pqvcs-test-git-shim"
     )
     $e5ExcludeArgs = @(
         "--exclude", "pqvcs-server-admission", "--exclude", "pqvcs-server-concealment",
@@ -2561,7 +2560,8 @@ try {
                 $listJson = (cargo-nextest nextest list --archive-file $ArchiveFile --extract-to $extractDir --workspace-remap $workspaceRoot --profile ci-windows-shard @ListFilterArgs --message-format json | Out-String)
                 if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $ListFailLabel" -ForegroundColor Red; exit $LASTEXITCODE }
             }
-            $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+            $shardRunnerThreads = Resolve-WindowsShardRunnerThreads
+            $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot -runnerThreads $shardRunnerThreads
             $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
             $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
             Write-Host "==> $LogLabel $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
@@ -2607,9 +2607,9 @@ try {
                 Record-CargoJsonUnits "record active Cargo units (fault injection)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-cli --features fault-injection --test fault_integration }
             }
         } elseif ($CiLane -eq "NoDefaultTests") {
-            Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }
+            Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test unit_backend --test backend_integration }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test backend_integration }
+                Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test unit_backend --test backend_integration }
             }
         } elseif ($CiPrCore) {
             Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }
@@ -2619,14 +2619,20 @@ try {
                     if ($LASTEXITCODE -eq 0) { Write-TextUtf8NoBom $TestListJson $listOut }
                 }
             }
-            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
-            }
+            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs } }
         } else {
-            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs }
+            $archiveBinAllowlistPath = ".config/nextest-archive-bins.txt"
+            if (-not (Test-Path -LiteralPath $archiveBinAllowlistPath -PathType Leaf)) { throw "Missing archive binary allowlist: $archiveBinAllowlistPath" }
+            $archiveTargetArgs = @("--lib", "--tests")
+            foreach ($rawBinLine in Get-Content -LiteralPath $archiveBinAllowlistPath) {
+                $binName = ($rawBinLine -replace '#.*$', '').Trim()
+                if ($binName -ne "") { $archiveTargetArgs += @("--bin", $binName) }
+            }
+            if ($archiveTargetArgs.Count -le 2) { throw "Archive binary allowlist is empty: $archiveBinAllowlistPath" }
+            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
             if ($TestListJson -ne "") {
                 Step "cargo nextest list (precomputed windows shard list)" {
-                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs --message-format json | Out-String)
+                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs --message-format json | Out-String)
                     if ($LASTEXITCODE -eq 0) { Write-TextUtf8NoBom $TestListJson $listOut }
                 }
             }
@@ -2639,7 +2645,7 @@ try {
                 Step "generate precomputed firewall graph" { & $pythonCommand @genArgs }
             }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @featureArgs }
+                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
             }
         }
     } elseif ($CiStatic) {
@@ -2665,11 +2671,13 @@ try {
                 -StepLabel "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" `
                 -ListFailLabel "cargo nextest list (archive, Windows PR core crates)$prCoreShardSuffix" `
                 -ListFilterArgs @("-E", "not test(/prop_/)")
+        } elseif ($ArchiveFile -ne "") {
+            if (-not (Test-Path -LiteralPath $ArchiveFile -PathType Leaf)) { throw "Nextest archive not found: $ArchiveFile" }
+            $workspaceRoot = (Get-Location).Path
+            Step-TestRun "cargo nextest run (archive, Windows PR core crates)$prCoreShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --workspace-remap $workspaceRoot @nextestProfileArgs @prCorePartitionArgs -E "not test(/prop_/)" }
         } else {
             Step-TestRun "cargo nextest run (Windows PR core crates)$prCoreShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @prCorePartitionArgs @prCorePackages @featureArgs -E "not test(/prop_/)" }
-            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs }
-            }
+            if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) { Record-CargoJsonUnits "record active Cargo units (Windows PR core crates)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @prCorePackages @featureArgs } }
         }
     } elseif ($CiLane -ne "") {
         if (Test-StepEnabled "E5") {
@@ -2696,9 +2704,9 @@ try {
                 $workspaceRoot = (Get-Location).Path
                 Step-TestRun "cargo nextest run (archive, no default features, backend_ tests)$nextestShardSuffix" { cargo-nextest nextest run --archive-file $ArchiveFile --workspace-remap $workspaceRoot @nextestProfileArgs @noDefaultPartitionArgs -E 'test(backend_)' }
             } else {
-                Step-TestRun "cargo nextest run (no default features, backend_ tests)$nextestShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @noDefaultPartitionArgs @interim --lib --test integration --test backend_integration -E 'test(backend_)' }
+                Step-TestRun "cargo nextest run (no default features, backend_ tests)$nextestShardSuffix" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs @noDefaultPartitionArgs @interim --lib --test integration --test unit_backend --test backend_integration -E 'test(backend_)' }
                 if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                    Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test backend_integration }
+                    Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test unit_backend --test backend_integration }
                 }
             }
         }
@@ -2792,7 +2800,8 @@ try {
                             exit $LASTEXITCODE
                         }
                     }
-                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot
+                    $shardRunnerThreads = Resolve-WindowsShardRunnerThreads
+                    $partition = Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot -runnerThreads $shardRunnerThreads
                     $estLoadSecs = [Math]::Round($partition.EstimatedLoadMs / 1000.0, 2)
                     $estSpreadSecs = [Math]::Round($partition.EstimatedSpreadMs / 1000.0, 2)
                     Write-Host "==> shard $CiShard/$CiShardCount bin-packed: $($partition.AssignedTests.Count) tests (est. ${estLoadSecs}s; spread est. ${estSpreadSecs}s across $CiShardCount shards)" -ForegroundColor Cyan
@@ -2898,7 +2907,7 @@ try {
         if ($Quick) {
             Write-Host "==> skipping the no-default-features and checkout crash-safety test runs (-Quick)" -ForegroundColor Yellow
         } else {
-            Step-TestRun "cargo test (no default features, backend_ tests)" { cargo test @cargoWrapperArgs --locked @interim --lib --test integration --test backend_integration backend_ }
+            Step-TestRun "cargo test (no default features, backend_ tests)" { cargo test @cargoWrapperArgs --locked @interim --lib --test integration --test unit_backend --test backend_integration backend_ }
             Step-TestRun "cargo test (checkout, bridge and export fault injection)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env }
             Step-TestRun "cargo test (pqvcs-build-firewall provenance)" { cargo test @cargoWrapperArgs --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads }
         }
