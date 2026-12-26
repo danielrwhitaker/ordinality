@@ -27,7 +27,7 @@ use pqvcs_server_sim::real_os_scenario::{
 };
 use pqvcs_server_sim::{RealFs, RealFsArtifactScan};
 
-use crate::common::RealOsTestDir;
+use pqvcs_server_sim_test_support::RealOsTestDir;
 
 fn real_os_dir(label: &str) -> RealOsTestDir {
     RealOsTestDir::new("pqvcs-real-os", label)
@@ -162,7 +162,7 @@ fn artifact_observation(scan: RealFsArtifactScan) -> RealOsArtifactObservation {
     }
 }
 
-use crate::common::storage::read_all;
+use pqvcs_server_sim_test_support::storage::read_all;
 
 fn recovered_object(root: &Path) -> Option<RealOsRecoveredObject> {
     let mut storage = RealFs::new(root.to_path_buf());
@@ -296,7 +296,9 @@ fn positive_real_os_process_kill_matrix_matches_crash_oracle() {
         .flat_map(|target| stages.into_iter().map(move |stage| (target, stage)))
         .collect();
     let next = AtomicUsize::new(0);
-    let worker_count = crate::common::workers().min(cases.len()).max(1);
+    let worker_count = pqvcs_server_sim_test_support::workers()
+        .min(cases.len())
+        .max(1);
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
             scope.spawn(|| loop {

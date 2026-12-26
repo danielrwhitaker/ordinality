@@ -14,11 +14,11 @@ use pqvcs_server_ops::group_boundary::{Descriptor, Hwm, StorageRole, Tuple};
 use pqvcs_server_ops::log_bootstrap::{header_bytes, LogBootstrap, LogBootstrapPaths};
 use pqvcs_server_sim::SimFs;
 
-use crate::common::delivery::{frame, make_installer, paths, Rfc9162Roots};
-use crate::common::root_of;
+use pqvcs_server_sim_test_support::delivery::{frame, make_installer, paths, Rfc9162Roots};
+use pqvcs_server_sim_test_support::root_of;
 
 fn bootstrap_fs() -> SimFs {
-    crate::common::delivery::bootstrap_fs(StorageRole::A)
+    pqvcs_server_sim_test_support::delivery::bootstrap_fs(StorageRole::A)
 }
 
 pub(crate) fn installer(fs: SimFs) -> GroupInstaller<SimFs, Rfc9162Roots> {

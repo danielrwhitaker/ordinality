@@ -18,6 +18,8 @@ mod fixture_built;
 pub mod git;
 pub mod git_in_process;
 pub mod lib_fixture;
+pub mod m9_support;
+pub mod reference;
 pub mod rng;
 
 #[allow(unused_imports)]
@@ -48,7 +50,6 @@ static SHARED_KEYS: LazyLock<OrdHarness> = LazyLock::new(|| OrdHarness::key_hold
 /// Returns a process-wide read-only [`OrdHarness`] key holder initialized once
 /// per test binary, for tests that do not mutate or inspect device key
 /// creation.
-#[allow(dead_code)]
 pub fn shared_keys() -> &'static OrdHarness {
     &SHARED_KEYS
 }
@@ -168,7 +169,6 @@ impl OrdHarness {
     /// property tests to share through [`OrdHarness::sharing_keys`]. Creating the key
     /// once, before any case runs, means parallel cases never race to create
     /// it and no case pays for a key of its own.
-    #[allow(dead_code)]
     pub fn key_holder(name: &str) -> Self {
         let holder = Self::new(name);
         key_store(&holder)
@@ -193,7 +193,6 @@ impl OrdHarness {
 
     /// A fresh environment sharing the process-wide read-only key directories
     /// from [`shared_keys`].
-    #[allow(dead_code)]
     pub fn shared(name: &str) -> Self {
         Self::sharing_keys(name, shared_keys())
     }

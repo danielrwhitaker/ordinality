@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use pqvcs_cli::wc::ignore::IgnoreRules;
 use proptest::prelude::*;
 
-use crate::reference::ignore::{ignored, RefFile};
+use pqvcs_cli_test_support::reference::ignore::{ignored, RefFile};
 
 /// Whole segments, from plain names to every kind of glob.
 const SEGMENTS: &[&str] = &[

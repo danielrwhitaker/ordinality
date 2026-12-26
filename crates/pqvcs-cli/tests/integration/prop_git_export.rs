@@ -28,7 +28,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 use proptest::prelude::*;
 
-use crate::git_common::{cat_file_batch, RepoTemplate};
+use pqvcs_cli_test_support::git::{cat_file_batch, RepoTemplate};
 use pqvcs_cli_test_support::git::{git_ok, ord_ok, sync_records};
 use pqvcs_cli_test_support::{self as common, load, OrdHarness};
 

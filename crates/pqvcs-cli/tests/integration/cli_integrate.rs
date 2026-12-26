@@ -16,8 +16,8 @@ use pqvcs_kernel::record::op_type;
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_keystore::KeyStore;
 
-use crate::cli_git_colocate::git_ok;
 use pqvcs_cli_test_support::fixture::Hist;
+use pqvcs_cli_test_support::git::git_ok;
 use pqvcs_cli_test_support::git::{colocated_repo, ok_ord_in_process};
 use pqvcs_cli_test_support::{
     current_view, inspect_read_only, load_change as load_change_from_repo, read_work, text,
