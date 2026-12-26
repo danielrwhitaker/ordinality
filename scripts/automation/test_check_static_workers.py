@@ -10,9 +10,11 @@ import unittest
 from pathlib import Path
 
 try:
+    from scripts.automation.check_static_script_only_test import CheckShCiStaticScriptOnlyMixin
     from scripts.automation.check_static_workers_contract_test import CheckStaticWorkersContractMixin
     from scripts.automation.harness_helpers import write_stub_binary as _write_python_stub_binary
 except ModuleNotFoundError:
+    from check_static_script_only_test import CheckShCiStaticScriptOnlyMixin
     from check_static_workers_contract_test import CheckStaticWorkersContractMixin
     from harness_helpers import write_stub_binary as _write_python_stub_binary
 
@@ -93,7 +95,7 @@ class CheckStaticWorkersContractTest(CheckStaticWorkersContractMixin, unittest.T
     pass
 
 
-class CheckShCiStaticBehaviorTest(unittest.TestCase):
+class CheckShCiStaticBehaviorTest(CheckShCiStaticScriptOnlyMixin, unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -345,13 +347,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             env["CARGO_TARGET_DIR"] = str(target_dir)
             env["STUB_PYTHON_LOG"] = str(py_log)
             env.pop("CI", None)
-            return subprocess.run(
-                ["bash", str(repo / "scripts" / "check.sh"), "--ci-static", *extra_args],
-                cwd=repo,
-                env=env,
-                capture_output=True,
-                text=True,
-            )
+            return subprocess.run(["bash", str(repo / "scripts" / "check.sh"), "--ci-static", *extra_args], cwd=repo, env=env, capture_output=True, text=True)
 
         cases = (
             ("omitted_runs_both", [], True, True),
