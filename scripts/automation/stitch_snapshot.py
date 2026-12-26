@@ -876,12 +876,17 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         "check": ({"command": "check", "repo_root": default_repo_root()}, {"--repo-root": ("repo_root", Path)}, {}, None),
         "workspace-map": ({"command": "workspace-map", "repo_root": default_repo_root(), "compact": False}, {"--repo-root": ("repo_root", Path)}, {"--compact": "compact"}, None),
         "build": (
-            {"command": "build", "repo_root": default_repo_root(), "spannercg_json": None, "ord_bin": None, "allow_dirty": False, "allow_missing_spannercg": False, "compact": False, "recent_commits": None, "output": None},
-            {"--repo-root": ("repo_root", Path), "--spannercg-json": ("spannercg_json", Path), "--ord-bin": ("ord_bin", str), "--recent-commits": ("recent_commits", int), "--output": ("output", Path)},
+            {"command": "build", "repo_root": default_repo_root(), "spannercg_json": None, "ord_bin": None,
+             "allow_dirty": False, "allow_missing_spannercg": False, "compact": False, "recent_commits": None, "output": None},
+            {"--repo-root": ("repo_root", Path), "--spannercg-json": ("spannercg_json", Path),
+             "--ord-bin": ("ord_bin", str), "--recent-commits": ("recent_commits", int), "--output": ("output", Path)},
             {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg", "--compact": "compact"},
             None,
         ),
-        "validate": ({"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False}, {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot"),
+        "validate": (
+            {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
+        ),
     }
     if cmd not in specs:
         return None
@@ -894,10 +899,10 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
             if "=" in tok and tok.startswith("--"):
                 flag, raw_val, step = *tok.split("=", 1), 1
-            elif idx + 1 < len(rest):
-                flag, raw_val, step = tok, rest[idx + 1], 2
             else:
-                return None
+                if idx + 1 >= len(rest):
+                    return None
+                flag, raw_val, step = tok, rest[idx + 1], 2
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -942,16 +947,22 @@ def _parse_args_argparse(argv: list[str] | None) -> Any:
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
+    args = _fast_parse_args(raw_argv)
+    if args is None:
+        args = _parse_args_argparse(raw_argv)
+
     if args.command == "check":
         errors = run_offline_check(args.repo_root.resolve())
         if errors:
-            sys.stderr.writelines(f"error: {err}\n" for err in errors)
+            for err in errors:
+                print(f"error: {err}", file=sys.stderr)
             return 1
         print("OK: workspace crates, context docs, and snapshot schema checks passed.")
         return 0
+
     if args.command == "workspace-map":
         return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
+
     if args.command == "build":
         import json
 
@@ -959,8 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -968,6 +978,7 @@ def main(argv: list[str] | None = None) -> int:
         rendered = (json.dumps(payload, separators=(",", ":")) if args.compact else json.dumps(payload, indent=2)) + "\n"
         args.output.write_text(rendered, encoding="utf-8") if args.output is not None else sys.stdout.write(rendered)
         return 0
+
     if args.command == "validate":
         import json
 
@@ -975,10 +986,12 @@ def main(argv: list[str] | None = None) -> int:
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
         errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
         if errors:
-            sys.stderr.writelines(f"error: {err}\n" for err in errors)
+            for err in errors:
+                print(f"error: {err}", file=sys.stderr)
             return 1
         print("OK: snapshot payload is valid.")
         return 0
+
     return 2
 
 

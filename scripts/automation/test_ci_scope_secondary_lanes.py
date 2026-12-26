@@ -936,20 +936,19 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                 },
                 1,
             ),
-            (
-                "static_scripts_only_with_windows_static_success_passes",
-                {"SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false", "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false", "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]", "WINDOWS_BUILD_RESULT": "skipped", "WINDOWS_STATIC_RESULT": "success", "WINDOWS_SECONDARY_RESULT": "skipped", "WINDOWS_SHARD_RESULT": "skipped"},
-                0,
-            ),
-            (
-                "static_scripts_only_with_windows_static_skipped_passes",
-                {"SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false", "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false", "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]", "WINDOWS_BUILD_RESULT": "skipped", "WINDOWS_STATIC_RESULT": "skipped", "WINDOWS_SECONDARY_RESULT": "skipped", "WINDOWS_SHARD_RESULT": "skipped"},
-                0,
-            ),
-            (
-                "static_scripts_only_with_windows_static_failure_fails",
-                {"SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false", "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false", "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]", "WINDOWS_BUILD_RESULT": "skipped", "WINDOWS_STATIC_RESULT": "failure", "WINDOWS_SECONDARY_RESULT": "skipped", "WINDOWS_SHARD_RESULT": "skipped"},
-                1,
+            *(
+                (
+                    f"static_scripts_only_with_windows_static_{outcome}_{'passes' if rc == 0 else 'fails'}",
+                    {
+                        "SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false",
+                        "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false",
+                        "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]", "WINDOWS_BUILD_RESULT": "skipped",
+                        "WINDOWS_STATIC_RESULT": outcome, "WINDOWS_SECONDARY_RESULT": "skipped",
+                        "WINDOWS_SHARD_RESULT": "skipped",
+                    },
+                    rc,
+                )
+                for outcome, rc in (("success", 0), ("skipped", 0), ("failure", 1))
             ),
         )
 
@@ -957,12 +956,18 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             windows_gate_script,
             [(label, env_overrides, expected_rc, None) for label, env_overrides, expected_rc in windows_cases],
             base_env={
-                "SCOPE_DOCTEST": "false", "WINDOWS_E5_RESULT": "skipped", "WINDOWS_PR_CORE_RESULT": "skipped",
-                "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped", "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
-                "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped", "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
-                "SCOPE_SENTRY_SIDECAR": "false", "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped",
+                "SCOPE_DOCTEST": "false",
+                "WINDOWS_E5_RESULT": "skipped",
+                "WINDOWS_PR_CORE_RESULT": "skipped",
+                "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
+                "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
+                "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped",
+                "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
+                "SCOPE_SENTRY_SIDECAR": "false",
+                "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped",
             },
-            use_github_output=False, subtest_key="windows_gate_case",
+            use_github_output=False,
+            subtest_key="windows_gate_case",
         )
 
 
