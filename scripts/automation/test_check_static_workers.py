@@ -183,7 +183,6 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
 
     def test_check_ps1_record_cargo_json_units_and_local_overlap_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
-
         record_block = _extract_block(
             text,
             "    function Record-CargoJsonUnits(",

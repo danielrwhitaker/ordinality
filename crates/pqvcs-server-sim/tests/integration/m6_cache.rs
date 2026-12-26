@@ -2,12 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 
-use crate::common::hosted::python_executable;
-use crate::common::m6_signed_proof::trust_anchors_from_signer_keys;
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_STRICT_M6_DEVICE_KEY};
 use crate::m6_export::{
     executable_on_path, hex_bytes, ord_binary, workspace_root, ProducedProof,
     LINUX_READ_ONLY_BOOTSTRAP,
@@ -19,33 +15,21 @@ use pqvcs_server_proofs::change_proof::{
 use pqvcs_server_proofs::offline_bundle::{
     read_change_proof_bundle, OfflineBundleBudget, SliceBundleBytes,
 };
+use pqvcs_server_sim_test_support::hosted::python_executable;
+use pqvcs_server_sim_test_support::m6_signed_proof::trust_anchors_from_signer_keys;
+use pqvcs_server_sim_test_support::m6_signed_proof_cache::{
+    atomic_write_file, unhex_bytes, unhex_digest,
+};
+pub(crate) use pqvcs_server_sim_test_support::m6_signed_proof_cache::{
+    m6_cache_dir, SignerKeyPairs,
+};
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_STRICT_M6_DEVICE_KEY};
 use pqvcs_wire::hosted_enrollment::EvidenceClass;
 
-static CACHE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) type SignerKeyPairs = Vec<(Vec<u8>, Vec<u8>)>;
 pub(crate) type LinuxUnshareCandidate = Option<(Vec<String>, &'static str)>;
 
 const PRODUCED_PROOF_CACHE_VERSION: u32 = 2;
 const LINUX_UNSHARE_CACHE_VERSION: u32 = 1;
-
-pub(crate) fn unhex_bytes(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
-    if !bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.as_chunks::<2>().0 {
-        let hi = (pair[0] as char).to_digit(16)? as u8;
-        let lo = (pair[1] as char).to_digit(16)? as u8;
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
-}
-
-pub(crate) fn unhex_digest(text: &str) -> Option<[u8; 48]> {
-    unhex_bytes(text)?.try_into().ok()
-}
 
 pub(crate) fn warrant_eval_time(proof_bytes: &[u8]) -> Option<String> {
     let envelope = decode_change_proof(proof_bytes).ok()?;
@@ -213,38 +197,6 @@ pub(crate) fn target_dir() -> PathBuf {
 
 pub(crate) fn target_tmp_dir() -> PathBuf {
     target_dir().join("tmp")
-}
-
-pub(crate) fn m6_cache_dir() -> PathBuf {
-    target_tmp_dir().join("m6-cache")
-}
-
-pub(crate) fn atomic_write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("cache");
-    let seq = CACHE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
-    let write_result = (|| -> std::io::Result<()> {
-        fs::write(&tmp_path, bytes)?;
-        #[allow(clippy::disallowed_methods)]
-        match fs::rename(&tmp_path, path) {
-            Ok(()) => Ok(()),
-            Err(err) if cfg!(windows) && err.kind() == std::io::ErrorKind::AlreadyExists => {
-                let _ = fs::remove_file(path);
-                #[allow(clippy::disallowed_methods)]
-                fs::rename(&tmp_path, path)
-            }
-            Err(err) => Err(err),
-        }
-    })();
-    if write_result.is_err() {
-        let _ = fs::remove_file(&tmp_path);
-    }
-    write_result
 }
 
 fn produced_proof_cache_path(cache_dir: &Path, ord_sha384_hex: &str) -> PathBuf {
