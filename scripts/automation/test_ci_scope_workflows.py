@@ -322,8 +322,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
 
         worker_lines = auto_step_lines("Test worker helpers")
         self.assertIn("if: needs.scope.outputs.automation == 'true'", worker_lines)
-        self.assertIn("EVENT_NAME: ${{ github.event_name }}", worker_lines)
-        self.assertIn('if [[ "$EVENT_NAME" == "pull_request" ]]; then', worker_lines)
+        self.assertIn("AUTOMATION_EVENT_NAME: ${{ github.event_name }}", worker_lines)
+        self.assertIn('if [[ "$AUTOMATION_EVENT_NAME" == "pull_request" ]]; then', worker_lines)
         self.assertIn(
             "git diff --name-only HEAD^1 HEAD | python3 scripts/automation/run_tests.py --paths-stdin",
             worker_lines,

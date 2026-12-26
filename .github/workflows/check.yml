@@ -111,10 +111,10 @@ jobs:
         if: needs.scope.outputs.automation == 'true'
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          AUTOMATION_EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+          if [[ "$AUTOMATION_EVENT_NAME" == "pull_request" ]]; then
             git diff --name-only HEAD^1 HEAD | python3 scripts/automation/run_tests.py --paths-stdin
           else
             python3 scripts/automation/run_tests.py
