@@ -70,7 +70,7 @@ inputs:
     description: "true verifies the downloaded release archive's GitHub build provenance attestation via gh attestation verify."
     default: "true"
   cache:
-    description: "Opt-in Cargo registry and `pqvcs-sign` target caching via SHA-pinned `actions/cache` (only used with `build-from-source: true`). Defaults to false for clean uncached builds."
+    description: "Opt-in caching of the compiled `pqvcs-sign` release binary via SHA-pinned `actions/cache` (only used with `build-from-source: true`). Defaults to false for clean uncached builds."
     default: "false"
   timestamp-url:
     description: Optional RFC 3161 TSA URL for binding a timestamp token to OIDC attestations.
@@ -179,7 +179,12 @@ runs:
         cargo_lock_hash="$(sha256sum "$action_repo/Cargo.lock" | awk '{print $1}')"
         source_hash="$(
           cd "$action_repo"
-          LC_ALL=C find Cargo.toml crates -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) \
+          LC_ALL=C find Cargo.toml \
+            crates/pqvcs-sign \
+            crates/pqvcs-kernel \
+            crates/pqvcs-keystore \
+            crates/pqvcs-path-guard \
+            -type f \( -name 'Cargo.toml' -o -name '*.rs' -o -name 'build.rs' \) \
             | LC_ALL=C sort \
             | xargs sha256sum \
             | sha256sum \
@@ -196,14 +201,8 @@ runs:
       if: inputs.cache == 'true' && steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-          ${{ runner.temp }}/pqvcs-sign-target
+        path: ${{ runner.temp }}/pqvcs-sign-target/release-dist/pqvcs-sign
         key: pqvcs-sign-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-${{ steps.cache_keys.outputs.source-hash }}
-        restore-keys: |
-          pqvcs-sign-build-${{ runner.os }}-${{ runner.arch }}-release-dist-${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-
 
     - name: Build pqvcs-sign (from source)
       id: build
@@ -236,15 +235,17 @@ runs:
         echo "bin=$bin" >> "$GITHUB_OUTPUT"
 
     - name: Save pqvcs-sign build cache (opt-in)
-      if: inputs.cache == 'true' && steps.prebuilt.outputs.prebuilt-hit != 'true' && steps.preview_prebuilt.outputs.used-binary != 'true' && steps.download.outputs.used-binary != 'true' && steps.build_cache.outputs.cache-hit != 'true'
+      if: >-
+        inputs.cache == 'true' &&
+        steps.prebuilt.outputs.prebuilt-hit != 'true' &&
+        steps.preview_prebuilt.outputs.used-binary != 'true' &&
+        steps.download.outputs.used-binary != 'true' &&
+        steps.build_cache.outputs.cache-hit != 'true' &&
+        (github.repository != 'Ordinality-Labs/ordinality' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       continue-on-error: true
       with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-          ${{ runner.temp }}/pqvcs-sign-target
+        path: ${{ runner.temp }}/pqvcs-sign-target/release-dist/pqvcs-sign
         key: ${{ steps.build_cache.outputs.cache-primary-key }}
 
     - name: Sign, verify and attach
