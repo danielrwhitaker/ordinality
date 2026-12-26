@@ -96,7 +96,6 @@ FAIL_CLOSED_PATTERNS = (
     "scripts/ci-scope.sh",
     "scripts/ci-scope-graph.py",
     ".github/workflows/check.yml",
-    "sidecars/*",
 )
 
 # Non-crate fixture paths consumed exclusively by a single crate's tests/.
@@ -209,6 +208,7 @@ NON_RUST_ALLOWLIST_PATTERNS = (
     "scripts/fetch-release-binary.sh",
     "scripts/test_preview_release.py",
     "scripts/test_release_distribution.py",
+    "sidecars/sentry-telemetry/*",
 )
 
 # Dependency-only subtrees that Cargo never compiles when a crate is only used
