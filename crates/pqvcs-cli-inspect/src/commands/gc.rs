@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use clap::Args;
 
@@ -14,7 +15,7 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::log::OpLogFile;
 use pqvcs_kernel::object::{inspect_object, ChildExpect, ChildRef};
 use pqvcs_kernel::record::LocalOperationRecord;
-use pqvcs_kernel::store::{FsStore, PackIndexSnapshot, PreparedObject};
+use pqvcs_kernel::store::{BatchWorkerPool, FsStore, PackIndexSnapshot, PreparedObject};
 use pqvcs_kernel::{DecodeError, KernelError};
 
 mod compact;
@@ -40,8 +41,8 @@ pub const DEFAULT_KEEP_DISCARDED_DAYS: u64 = 7;
 
 const MS_PER_DAY: u64 = 86_400_000;
 
-/// Minimum number of unseen objects in a frontier batch before spawning
-/// scoped worker threads.
+/// Minimum number of unseen objects in a frontier batch before dispatching
+/// to the walk's reusable worker pool.
 const PARALLEL_OBJECT_THRESHOLD: usize = 4;
 /// Upper bound on concurrent object-inspection workers so simultaneous
 /// in-flight reads of large objects stay within predictable memory limits.
@@ -206,7 +207,12 @@ fn gc_repo_with_key_store(
     let store = repo.store();
     let loose = store.list_loose_objects()?;
     let pack_snapshot = store.pack_index_snapshot()?;
-    let loose_ids: HashSet<ObjectId> = loose.iter().map(|(id, _)| id.clone()).collect();
+    let loose_ids = Arc::new(
+        loose
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<HashSet<ObjectId>>(),
+    );
 
     let (reachable, retained_loose) = collect_reachable(
         repo,
@@ -409,12 +415,13 @@ struct WalkEntry {
 fn collect_reachable(
     repo: &Repo,
     ops: &[LocalOperationRecord],
-    loose_ids: &HashSet<ObjectId>,
+    loose_ids: &Arc<HashSet<ObjectId>>,
     pack_snapshot: &PackIndexSnapshot,
     verify: bool,
     retain_loose: bool,
 ) -> Result<(HashSet<ObjectId>, Vec<PreparedObject>), CliError> {
     let store = repo.store();
+    let pool = BatchWorkerPool::new(MAX_OBJECT_WALK_WORKERS);
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut stack: Vec<ObjectId> = Vec::new();
     let mut retained_loose: Vec<PreparedObject> = Vec::new();
@@ -456,19 +463,17 @@ fn collect_reachable(
         }
 
         let retain_this_batch = retain_loose && retained_bytes < MAX_RETAINED_LOOSE_BYTES;
-        let fetched =
-            fetch_and_inspect_batch(store, &batch, loose_ids, pack_snapshot, retain_this_batch);
+        let fetched = fetch_and_inspect_batch(
+            &pool,
+            store,
+            std::mem::take(&mut batch),
+            loose_ids,
+            pack_snapshot,
+            retain_this_batch,
+        )?;
 
         for outcome in fetched {
-            let entry = match outcome {
-                Some(res) => res?,
-                None => {
-                    return Err(KernelError::Io(io::Error::other(
-                        "missing parallel gc worker output",
-                    ))
-                    .into());
-                }
-            };
+            let entry = outcome?;
             if let Some(prepared) = entry.retained {
                 let len = prepared.as_bytes().len();
                 if let Some(next_total) = retained_bytes.checked_add(len)
@@ -530,87 +535,37 @@ fn inspect_gc_object(
     })
 }
 
-fn inspect_slice(
-    store: &FsStore,
-    ids: &[ObjectId],
-    loose_ids: &HashSet<ObjectId>,
-    pack_snapshot: &PackIndexSnapshot,
-    retain_loose: bool,
-    out: &mut [Option<Result<WalkEntry, CliError>>],
-) {
-    for (id, slot) in ids.iter().zip(out.iter_mut()) {
-        *slot = Some(inspect_gc_object(
-            store,
-            id,
-            loose_ids,
-            pack_snapshot,
-            retain_loose,
-        ));
-    }
-}
-
 fn fetch_and_inspect_batch(
+    pool: &BatchWorkerPool,
     store: &FsStore,
-    ids: &[ObjectId],
-    loose_ids: &HashSet<ObjectId>,
+    ids: Vec<ObjectId>,
+    loose_ids: &Arc<HashSet<ObjectId>>,
     pack_snapshot: &PackIndexSnapshot,
     retain_loose: bool,
-) -> Vec<Option<Result<WalkEntry, CliError>>> {
+) -> Result<Vec<Result<WalkEntry, CliError>>, CliError> {
     if ids.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut results: Vec<Option<Result<WalkEntry, CliError>>> =
-        (0..ids.len()).map(|_| None).collect();
-    let workers = if ids.len() < PARALLEL_OBJECT_THRESHOLD {
-        1
-    } else {
-        std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(1)
-            .min(MAX_OBJECT_WALK_WORKERS)
-            .min(ids.len())
-    };
-    if workers <= 1 {
-        inspect_slice(
-            store,
-            ids,
-            loose_ids,
-            pack_snapshot,
-            retain_loose,
-            &mut results,
-        );
-        return results;
-    }
-    let chunk_size = ids.len().div_ceil(workers);
-    std::thread::scope(|scope| {
-        let mut in_chunks = ids.chunks(chunk_size);
-        let mut out_chunks = results.chunks_mut(chunk_size);
-        let last_in = in_chunks.next_back();
-        let last_out = out_chunks.next_back();
-        for (in_chunk, out_chunk) in in_chunks.zip(out_chunks) {
-            scope.spawn(move || {
-                inspect_slice(
-                    store,
-                    in_chunk,
-                    loose_ids,
-                    pack_snapshot,
-                    retain_loose,
-                    out_chunk,
-                );
-            });
-        }
-        if let (Some(in_chunk), Some(out_chunk)) = (last_in, last_out) {
-            inspect_slice(
+    if ids.len() < PARALLEL_OBJECT_THRESHOLD || pool.max_workers() <= 1 {
+        let mut results = Vec::with_capacity(ids.len());
+        for id in &ids {
+            results.push(inspect_gc_object(
                 store,
-                in_chunk,
+                id,
                 loose_ids,
                 pack_snapshot,
                 retain_loose,
-                out_chunk,
-            );
+            ));
         }
-    });
-    results
+        return Ok(results);
+    }
+    let store = store.clone();
+    let loose_ids = Arc::clone(loose_ids);
+    let pack_snapshot = pack_snapshot.clone();
+    pool.map_owned(ids, move |id| {
+        inspect_gc_object(&store, id, &loose_ids, &pack_snapshot, retain_loose)
+    })
+    .map_err(CliError::from)
 }
 
 fn split_child_refs(refs: Vec<ChildRef>) -> (Vec<ObjectId>, Vec<ObjectId>) {
@@ -874,7 +829,8 @@ pub(crate) fn write_summary_json<S: json::JsonSink>(
                             locs.str(loc);
                         }
                     });
-                    o.field_str("recovery_command", &item.recovery_command);
+                    o.field_opt_str("recovery_command", item.recovery.command.as_deref());
+                    o.field_str("recovery_guidance", &item.recovery.guidance);
                     o.field_bool("blocks_gc", item.blocks_gc);
                 });
             }

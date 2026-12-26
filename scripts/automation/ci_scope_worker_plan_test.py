@@ -91,3 +91,72 @@ class CiScopeWorkerPlanMixin:
                 self.assertEqual([ln for ln in fc_lines if ln.startswith("CRATE=")], [])
                 self.assertEqual([ln for ln in fc_lines if ln.startswith("EXISTING=")], [])
                 self.assertEqual([ln for ln in fc_lines if ln.startswith("WILDCARD=")], [])
+
+    def test_worker_plan_single_crate_fixtures_and_non_rust_files(self) -> None:
+        # 1. docs/onramp/format.md scopes to pqvcs-sign (no_default=true only, FAIL_CLOSED=0).
+        format_lines = self._run_worker_plan("docs/onramp/format.md\n")
+        self.assertIn("fault=false", format_lines)
+        self.assertIn("no_default=true", format_lines)
+        self.assertIn("e5=false", format_lines)
+        self.assertIn("doctest=false", format_lines)
+        self.assertIn("FAIL_CLOSED=0", format_lines)
+        self.assertIn("CLIPPY_NO_DEFAULT=1", format_lines)
+        self.assertEqual(
+            [ln for ln in format_lines if ln.startswith("CRATE=")],
+            ["CRATE=pqvcs-sign"],
+        )
+        self.assertEqual(
+            [ln for ln in format_lines if ln.startswith("EXISTING=")],
+            ["EXISTING=docs/onramp/format.md"],
+        )
+        self.assertEqual([ln for ln in format_lines if ln.startswith("WILDCARD=")], [])
+
+        # 2. artifacts/*/*.schema.json scopes to pqvcs-evidence-gate-adapter (all secondary lanes false, FAIL_CLOSED=0).
+        schema_path = "artifacts/m5-handoff/m5-handoff-packet.schema.json"
+        schema_lines = self._run_worker_plan(f"{schema_path}\n")
+        self.assertIn("fault=false", schema_lines)
+        self.assertIn("no_default=false", schema_lines)
+        self.assertIn("e5=false", schema_lines)
+        self.assertIn("doctest=false", schema_lines)
+        self.assertIn("FAIL_CLOSED=0", schema_lines)
+        self.assertIn("CLIPPY_NO_DEFAULT=0", schema_lines)
+        self.assertEqual(
+            [ln for ln in schema_lines if ln.startswith("CRATE=")],
+            ["CRATE=pqvcs-evidence-gate-adapter"],
+        )
+        self.assertEqual(
+            [ln for ln in schema_lines if ln.startswith("EXISTING=")],
+            [f"EXISTING={schema_path}"],
+        )
+        self.assertEqual([ln for ln in schema_lines if ln.startswith("WILDCARD=")], [])
+
+        # 3. All 11 non-Rust files resolve with FAIL_CLOSED=0 and no crates.
+        non_rust_paths = (
+            "deploy/appliance/.env.example",
+            "deploy/appliance/Dockerfile",
+            "deploy/appliance/README.md",
+            "deploy/appliance/docker-compose.yml",
+            "packaging/homebrew/ordinality.rb.tmpl",
+            "pyproject.toml",
+            "scripts/__init__.py",
+            "scripts/render-homebrew-formula.py",
+            "scripts/fetch-release-binary.sh",
+            "scripts/test_preview_release.py",
+            "scripts/test_release_distribution.py",
+            "actions/fetch-preview-binary.sh",
+        )
+        non_rust_lines = self._run_worker_plan("\n".join(non_rust_paths) + "\n")
+        self.assertIn("fault=false", non_rust_lines)
+        self.assertIn("no_default=false", non_rust_lines)
+        self.assertIn("e5=false", non_rust_lines)
+        self.assertIn("doctest=false", non_rust_lines)
+        self.assertIn("FAIL_CLOSED=0", non_rust_lines)
+        self.assertEqual([ln for ln in non_rust_lines if ln.startswith("CRATE=")], [])
+
+        # 4. Missing mapped fixture crate manifest fails closed.
+        missing_root = ROOT / "scripts" / "automation"
+        plan = self._ci_scope_graph.compute_worker_plan(
+            missing_root, ["docs/onramp/format.md"]
+        )
+        self.assertTrue(plan.fail_closed)
+        self.assertEqual(plan.crates, ())

@@ -7,7 +7,7 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::Change;
 use pqvcs_kernel::object::{inspect_object, ChildExpect, InspectedObject, ObjectKind};
 use pqvcs_kernel::record::OpLogCheckpoint;
-use pqvcs_kernel::store::{FsStore, ObjectStore};
+use pqvcs_kernel::store::{BatchWorkerPool, FsStore, ObjectStore};
 use pqvcs_kernel::{DecodeError, KernelError};
 
 use crate::error::CliError;
@@ -76,8 +76,8 @@ impl From<ChildExpect> for Expect {
     }
 }
 
-/// Minimum number of unseen objects in a frontier batch before spawning
-/// scoped worker threads.
+/// Minimum number of unseen objects in a frontier batch before dispatching
+/// to the walk's reusable worker pool.
 const PARALLEL_OBJECT_THRESHOLD: usize = 4;
 /// Upper bound on concurrent object-verification workers so simultaneous
 /// in-flight reads of large chunks (up to 16 MiB) stay within predictable
@@ -114,6 +114,7 @@ type FetchOutcome = Result<Result<InspectedEntry, String>, CliError>;
 /// records/changes so `check_bridge` needs no extra disk reads.
 pub(super) struct Walk<'a> {
     repo: &'a Repo,
+    pool: BatchWorkerPool,
     pub(super) seen: HashMap<ObjectId, SeenObject>,
     pub(super) not_decoded: u64,
     pub(super) git_commits: Vec<(usize, ObjectId)>,
@@ -129,6 +130,7 @@ impl<'a> Walk<'a> {
     pub(super) fn new(repo: &'a Repo) -> Self {
         Self {
             repo,
+            pool: BatchWorkerPool::new(MAX_OBJECT_VERIFY_WORKERS),
             seen: HashMap::new(),
             not_decoded: 0,
             git_commits: Vec::new(),
@@ -189,7 +191,11 @@ impl<'a> Walk<'a> {
                 continue;
             }
 
-            let mut fetched = fetch_and_inspect_batch(store, &to_fetch);
+            let mut fetched: Vec<Option<FetchOutcome>> =
+                fetch_and_inspect_batch(&self.pool, store, std::mem::take(&mut to_fetch))?
+                    .into_iter()
+                    .map(Some)
+                    .collect();
 
             for (id, expect) in pending.drain(..) {
                 if id.alg() != alg {
@@ -307,44 +313,24 @@ fn inspect_stored_object(store: &FsStore, id: &ObjectId) -> FetchOutcome {
     Ok(Ok(entry))
 }
 
-fn inspect_slice(store: &FsStore, ids: &[ObjectId], out: &mut [Option<FetchOutcome>]) {
-    for (id, slot) in ids.iter().zip(out.iter_mut()) {
-        *slot = Some(inspect_stored_object(store, id));
-    }
-}
-
-fn fetch_and_inspect_batch(store: &FsStore, ids: &[ObjectId]) -> Vec<Option<FetchOutcome>> {
+fn fetch_and_inspect_batch(
+    pool: &BatchWorkerPool,
+    store: &FsStore,
+    ids: Vec<ObjectId>,
+) -> Result<Vec<FetchOutcome>, CliError> {
     if ids.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let mut results: Vec<Option<FetchOutcome>> = (0..ids.len()).map(|_| None).collect();
-    let workers = if ids.len() < PARALLEL_OBJECT_THRESHOLD {
-        1
-    } else {
-        std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(1)
-            .min(MAX_OBJECT_VERIFY_WORKERS)
-            .min(ids.len())
-    };
-    if workers <= 1 {
-        inspect_slice(store, ids, &mut results);
-        return results;
+    if ids.len() < PARALLEL_OBJECT_THRESHOLD || pool.max_workers() <= 1 {
+        let mut results = Vec::with_capacity(ids.len());
+        for id in &ids {
+            results.push(inspect_stored_object(store, id));
+        }
+        return Ok(results);
     }
-    let chunk_size = ids.len().div_ceil(workers);
-    std::thread::scope(|scope| {
-        let mut in_chunks = ids.chunks(chunk_size);
-        let mut out_chunks = results.chunks_mut(chunk_size);
-        let last_in = in_chunks.next_back();
-        let last_out = out_chunks.next_back();
-        for (in_chunk, out_chunk) in in_chunks.zip(out_chunks) {
-            scope.spawn(move || inspect_slice(store, in_chunk, out_chunk));
-        }
-        if let (Some(in_chunk), Some(out_chunk)) = (last_in, last_out) {
-            inspect_slice(store, in_chunk, out_chunk);
-        }
-    });
-    results
+    let store = store.clone();
+    pool.map_owned(ids, move |id| inspect_stored_object(&store, id))
+        .map_err(CliError::from)
 }
 
 /// Extracts child references, chunk length, and retained bridge metadata from
