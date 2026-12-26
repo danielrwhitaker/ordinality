@@ -480,15 +480,15 @@ fn direct_workspace_runs_execute_sequential_phases_without_archives() {
         let call = &call.args;
         assert!(!call.iter().any(|arg| arg == "--workspace"));
         assert!(call.iter().any(|arg| arg == "--no-default-features"));
-        assert!(call
-            .windows(2)
-            .any(|window| window[0] == "-p" && window[1] == "pqvcs-kernel"));
+        assert!(call.windows(2).any(|w| w == ["-p", "pqvcs-kernel"]));
         assert!(call.iter().any(|arg| arg == "--lib"));
-        // Every interim backend test binary must be explicitly selected.
-        for target in ["integration", "unit_backend", "backend_integration"] {
-            assert!(call
-                .windows(2)
-                .any(|window| window[0] == "--test" && window[1] == target));
+        for target in [
+            "integration",
+            "integration_prop",
+            "unit_backend",
+            "backend_integration",
+        ] {
+            assert!(call.windows(2).any(|w| w == ["--test", target]));
         }
     }
     // Phase 3: FaultInjection.

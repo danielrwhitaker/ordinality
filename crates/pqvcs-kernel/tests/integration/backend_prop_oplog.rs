@@ -4,9 +4,9 @@
 //! file is reopened only after every handle to it is dropped, and paths stay
 //! short.
 
-use crate::reference;
-use crate::strategies;
-use crate::test_dir;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::strategies;
+use pqvcs_kernel_test_support::test_dir;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ fn sidecars(dir: &Path) -> Vec<PathBuf> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(100)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100)))]
 
     // Feature: m2-local-daily-driver, Property 6: Operation log files are durable and never drop bytes
     #[test]

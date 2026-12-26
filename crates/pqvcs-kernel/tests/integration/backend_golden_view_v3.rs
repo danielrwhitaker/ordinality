@@ -1,6 +1,6 @@
 //! Golden vectors for `pqvcs/view/v3` objects (`vectors/history/view-v3.txt`).
 
-use crate::vector_file::{parse, Case};
+use pqvcs_kernel_test_support::vector_file::{parse, Case};
 
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};

@@ -46,7 +46,7 @@ pub fn object_ids(ids: &[ObjectId]) -> Field {
 }
 
 /// A list of byte strings.
-pub fn byte_list(items: &[Vec<u8>]) -> Field {
+pub(crate) fn byte_list(items: &[Vec<u8>]) -> Field {
     Field::List(
         items
             .iter()
@@ -56,12 +56,12 @@ pub fn byte_list(items: &[Vec<u8>]) -> Field {
 }
 
 /// A list of integers.
-pub fn u64_list(items: &[u64]) -> Field {
+pub(crate) fn u64_list(items: &[u64]) -> Field {
     Field::List(items.iter().map(|v| vec![Field::U64(*v)]).collect())
 }
 
 /// An optional byte string: absent is a zero-length byte string.
-pub fn optional(b: &Option<Vec<u8>>) -> Field {
+pub(crate) fn optional(b: &Option<Vec<u8>>) -> Field {
     match b {
         Some(b) => Field::Bytes(b.clone()),
         None => Field::Absent,
@@ -69,7 +69,7 @@ pub fn optional(b: &Option<Vec<u8>>) -> Field {
 }
 
 /// The spec's profile ID.
-pub fn profile_id(p: Profile) -> &'static str {
+pub(crate) fn profile_id(p: Profile) -> &'static str {
     match p {
         Profile::Default => spec::PROFILE_DEFAULT,
         Profile::Strict => spec::PROFILE_STRICT,
@@ -113,7 +113,7 @@ pub fn header(h: &SignedHeader) -> Vec<Field> {
 }
 
 /// Action type codes from design.md (Requirement 8.5).
-pub fn action_type_code(t: ActionType) -> u64 {
+pub(crate) fn action_type_code(t: ActionType) -> u64 {
     match t {
         ActionType::Land => 1,
         ActionType::Review => 2,

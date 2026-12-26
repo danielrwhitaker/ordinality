@@ -14,12 +14,12 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::DecodeError;
 use proptest::prelude::*;
 
-use crate::reference;
-use crate::reference::encoding::{encode_record, Field};
-use crate::reference::git as spec;
-use crate::spec_git::spec_format;
-use crate::spec_records::alg_name;
-use crate::strategies::{
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::reference::encoding::{encode_record, Field};
+use pqvcs_kernel_test_support::reference::git as spec;
+use pqvcs_kernel_test_support::spec_git::spec_format;
+use pqvcs_kernel_test_support::spec_records::alg_name;
+use pqvcs_kernel_test_support::strategies::{
     byte_string, git_commit_record_for, git_id_for, git_link_for, git_record, git_sync_record_for,
     managed_ref_name, object_format,
 };

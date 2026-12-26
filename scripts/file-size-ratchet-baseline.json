@@ -2,7 +2,7 @@
   "max_lines": 1000,
   "allowlist": {
     ".opencode/plugin/entire.ts": 1262,
-    "crates/pqvcs-build-firewall/src/firewall.rs": 1460,
+    "crates/pqvcs-build-firewall/src/firewall.rs": 1458,
     "crates/pqvcs-build-firewall/src/qualification.rs": 1175,
     "crates/pqvcs-cli-agent/src/commands/agent.rs": 1518,
     "crates/pqvcs-cli-core/src/ops.rs": 1074,
@@ -160,7 +160,6 @@
     "crates/pqvcs-hosted-service/tests/integration/m8_operators.rs": 1494,
     "crates/pqvcs-hosted-service/tests/integration/m8_transactional_control_plane.rs": 1704,
     "crates/pqvcs-hosted-service/tests/integration/rollout_drill.rs": 1332,
-    "crates/pqvcs-kernel/tests/integration/strategies.rs": 1570,
     "crates/pqvcs-m8-production-service/src/m8_service_ext/tests.rs": 4376,
     "crates/pqvcs-server-sim/tests/integration/at06_at18_warm_artifact.rs": 1061,
     "crates/pqvcs-server-sim/tests/integration/at09_at15_atc19_fenced_sealed_install.rs": 2226,

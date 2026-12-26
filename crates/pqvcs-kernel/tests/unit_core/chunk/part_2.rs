@@ -68,7 +68,7 @@ fn store_file_pipelined_matches_serial_and_single_chunk_manifests() {
     assert_eq!(read_file(&mem, &mem_id).unwrap(), data);
 
     // Pipelined FsStore.
-    let dir_fs = crate::test_dir::TestDir::new("chunk-pipelined-fs");
+    let dir_fs = pqvcs_kernel_test_support::unit_test_dir::TestDir::new("chunk-pipelined-fs");
     let fs_store = pqvcs_kernel::store::FsStore::new(dir_fs.path(), HashAlgorithm::Sha384);
     let fs_id = store_file(&fs_store, HashAlgorithm::Sha384, &data, &params).unwrap();
     assert_eq!(fs_id, expected_id);
@@ -76,7 +76,7 @@ fn store_file_pipelined_matches_serial_and_single_chunk_manifests() {
     assert_eq!(read_file(&fs_store, &fs_id).unwrap(), data);
 
     // Pipelined FsStoreBatch.
-    let dir_batch = crate::test_dir::TestDir::new("chunk-pipelined-batch");
+    let dir_batch = pqvcs_kernel_test_support::unit_test_dir::TestDir::new("chunk-pipelined-batch");
     let fs_store_b = pqvcs_kernel::store::FsStore::new(dir_batch.path(), HashAlgorithm::Sha384);
     let batch = fs_store_b.batch();
     let batch_id = store_file(&batch, HashAlgorithm::Sha384, &data, &params).unwrap();
@@ -149,7 +149,7 @@ fn store_file_chunked_rejects_mismatched_algorithm_across_stores() {
         Err(KernelError::InvalidParams(_))
     ));
 
-    let dir = crate::test_dir::TestDir::new("chunk-alg-mismatch-fs");
+    let dir = pqvcs_kernel_test_support::unit_test_dir::TestDir::new("chunk-alg-mismatch-fs");
     let fs_store = pqvcs_kernel::store::FsStore::new(dir.path(), HashAlgorithm::Sha512);
     assert!(matches!(
         store_file(&fs_store, HashAlgorithm::Sha384, &data, &params),
@@ -573,7 +573,7 @@ fn store_file_reader_and_read_file_to_writer_batch_error_paths() {
     );
 
     // Deterministic lowest-index corruption error across multiple corrupt chunks in FsStore.
-    let dir = crate::test_dir::TestDir::new("chunk-rftw-corrupt-lowest");
+    let dir = pqvcs_kernel_test_support::unit_test_dir::TestDir::new("chunk-rftw-corrupt-lowest");
     let fs_store = pqvcs_kernel::store::FsStore::new(dir.path(), HashAlgorithm::Sha384);
     let fs_id = store_file(&fs_store, HashAlgorithm::Sha384, &data, &params).unwrap();
     let manifest = FileManifest::decode(&fs_store.get(&fs_id).unwrap()).unwrap();

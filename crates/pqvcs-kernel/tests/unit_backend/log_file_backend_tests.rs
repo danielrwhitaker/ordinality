@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::fs;
 
 use crate::log_backend_tests::entry;
-use crate::test_dir::TestDir;
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 /// A log file path in a fresh directory.
 fn log_path(dir: &TestDir) -> PathBuf {

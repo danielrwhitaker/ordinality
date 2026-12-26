@@ -1,13 +1,13 @@
 //! Round trips of M2's formats (M2 design.md, "Correctness Properties").
 
-use crate::strategies;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::record::LocalOperationRecord;
 use proptest::prelude::*;
 use strategies::{history_record, stored_operation};
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(256)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256)))]
 
     // Feature: m2-local-daily-driver, Property 1: M2 formats round trip
     #[test]

@@ -2,8 +2,8 @@
 //! "Correctness Properties"): Artifact_Statement, Signature_File, Secret_Key
 //! and Artifact_Digest.
 
-use crate::reference;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::artifact::{ArtifactDigest, ArtifactStatement, SignatureFile};
 use pqvcs_kernel::crypto::SecretKey;
@@ -15,7 +15,7 @@ use strategies::{
 };
 
 fn encoding() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(256))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256))
 }
 
 proptest! {

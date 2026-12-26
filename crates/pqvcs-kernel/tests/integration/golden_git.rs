@@ -29,12 +29,14 @@ use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
 use pqvcs_kernel::object::ObjectKind;
 use pqvcs_kernel::record::{op_id, op_type, LocalOperationRecord, Payload, SignedRecord};
 
-use crate::golden::{check_reference, header, ids, one_spec_id, spec_header, spec_ids, Out};
-use crate::reference::encoding::{object_id, Field};
-use crate::reference::git as spec;
-use crate::reference::hash::digest_by_name;
-use crate::reference::history as spec_history;
-use crate::vector_file::{self, parse, Case};
+use pqvcs_kernel_test_support::golden::{
+    check_reference, header, ids, one_spec_id, spec_header, spec_ids, Out,
+};
+use pqvcs_kernel_test_support::reference::encoding::{object_id, Field};
+use pqvcs_kernel_test_support::reference::git as spec;
+use pqvcs_kernel_test_support::reference::hash::digest_by_name;
+use pqvcs_kernel_test_support::reference::history as spec_history;
+use pqvcs_kernel_test_support::vector_file::{self, parse, Case};
 
 const COMMIT_RECORDS: &str = include_str!("../../vectors/git/commit-records.txt");
 const SYNC_RECORDS: &str = include_str!("../../vectors/git/sync-records.txt");

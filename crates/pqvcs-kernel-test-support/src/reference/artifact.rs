@@ -29,9 +29,9 @@ pub const TAG_SECRET_KEY: &str = "pqvcs/secretkey/v1";
 pub const SECRET_KEY_TEXT_PREFIX: &str = "pqvcs-secret-key-v1:";
 
 /// Bytes before the scalar in the fixed 64-byte RFC 5915 `ECPrivateKey`.
-pub const RFC5915_PREFIX: [u8; 7] = [0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30];
+pub(crate) const RFC5915_PREFIX: [u8; 7] = [0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30];
 /// Bytes after the scalar: `[0]` holding the `secp384r1` OID, no public key.
-pub const RFC5915_SUFFIX: [u8; 9] = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
+pub(crate) const RFC5915_SUFFIX: [u8; 9] = [0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
 
 /// The SecretKey encoding.
 pub fn secret_key(alg_id: &str, private_key: &[u8], key_id: &[u8]) -> Vec<u8> {

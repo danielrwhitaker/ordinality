@@ -17,11 +17,10 @@
 //! honest ones with the bytes spliced in. A spliced certificate is also
 //! re-signed by the test root, so the certificate decoder, the Log_Key and
 //! validity checks and the checkpoint signature see the damaged bytes too.
-use crate::strategies;
+use pqvcs_kernel_test_support::strategies;
 
 use std::sync::Arc;
 
-use crate::test_root::TestRootSigner;
 use pqvcs_kernel::clock::FixedClock;
 use pqvcs_kernel::crypto::sign::VerifyScratch;
 use pqvcs_kernel::crypto::{
@@ -46,11 +45,12 @@ use pqvcs_kernel::root::{
     RootSigner, SignedLogKeyCertificate,
 };
 use pqvcs_kernel::verify::Verifier;
+use pqvcs_kernel_test_support::test_root::TestRootSigner;
 use proptest::prelude::*;
 use proptest::sample::Index;
 
 fn config() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(256))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256))
 }
 
 const T0: u64 = 1_000_000;

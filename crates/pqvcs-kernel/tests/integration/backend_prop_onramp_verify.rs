@@ -1,8 +1,8 @@
 //! Verification properties of the signing on-ramp (design.md, "Correctness
 //! Properties"). Each case signs with a fresh Exportable_Key.
 
-use crate::reference;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::artifact::{
     verify_artifact, ArtifactDigest, Claims, SignatureFile, VerifiedArtifact, VerifyOptions,
@@ -16,7 +16,7 @@ use reference::hash::digest_by_name;
 use strategies::{artifact_bytes, claims, exportable_key, hash_algorithm, secret_key_alg};
 
 fn signing() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(100))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(100))
 }
 
 /// Claims that always carry an artifact name.

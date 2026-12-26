@@ -8,7 +8,7 @@
 //!   and have the same Entry_ID;
 //! - an ECDSA half that is not strict DER is rejected (Requirement 6.9).
 
-use crate::der;
+use pqvcs_kernel_test_support::der;
 
 use der::{der_int, der_sig, ecdsa_half, parse_der, sub, tlv, with_ecdsa, P384_N};
 use pqvcs_kernel::crypto::{verify_signature, KeyPair, Profile};

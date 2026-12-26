@@ -129,7 +129,7 @@ class CheckPs1ActiveUnitsTest(
             text,
         )
         self.assertIn(
-            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test unit_backend --test backend_integration",
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test integration_prop --test unit_backend --test backend_integration",
             text,
         )
 

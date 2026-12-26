@@ -93,6 +93,10 @@
       "unreferenced_pub": 89,
       "own_test_only_pub": 189
     },
+    "pqvcs-kernel-test-support": {
+      "unreferenced_pub": 2,
+      "own_test_only_pub": 0
+    },
     "pqvcs-keystore": {
       "unreferenced_pub": 3,
       "own_test_only_pub": 0

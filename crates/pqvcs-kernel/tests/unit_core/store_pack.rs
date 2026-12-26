@@ -3,7 +3,6 @@ use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use std::fs::{self};
 use std::io::{self};
 
-use crate::test_dir::TestDir;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
 use pqvcs_kernel::object::Blob;
@@ -13,6 +12,7 @@ use pqvcs_kernel::store::pack::{
     ENTRY_CRC_LEN, ENTRY_HEADER_LEN, HEADER_LEN, MAX_DELTA_CHAIN_DEPTH, TRAILER_LEN,
 };
 use pqvcs_kernel::store::{FsStore, ObjectStore};
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 #[test]
 fn round_trip_compressed_and_raw_objects() {

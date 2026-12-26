@@ -1138,12 +1138,23 @@ dependencies = [
  "hex",
  "libc",
  "lz4_flex",
+ "pqvcs-kernel-test-support",
  "pqvcs-path-guard",
  "proptest",
  "rustix",
  "syn",
  "thiserror",
  "zeroize",
+]
+
+[[package]]
+name = "pqvcs-kernel-test-support"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "hex",
+ "pqvcs-kernel",
+ "proptest",
 ]
 
 [[package]]

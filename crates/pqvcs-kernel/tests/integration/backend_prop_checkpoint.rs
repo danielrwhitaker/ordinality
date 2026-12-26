@@ -6,13 +6,12 @@
 //! checkpoint time is in the window. The expected checkpoint bytes come from
 //! the reference encoder and the reference Merkle tree.
 
-use crate::fixtures::reference_checkpoint;
-use crate::reference;
-use crate::spec_records::alg_name;
+use pqvcs_kernel_test_support::fixtures::reference_checkpoint;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::spec_records::alg_name;
 
 use std::sync::Arc;
 
-use crate::test_root::TestRootSigner;
 use pqvcs_kernel::clock::FixedClock;
 use pqvcs_kernel::crypto::sign::VerifyScratch;
 use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, PublicKey, Signature};
@@ -28,11 +27,12 @@ use pqvcs_kernel::root::{
     issue_log_key_certificate, log_key_certificate_digest, LogKeyCertificate, RootSigner,
     SignedLogKeyCertificate,
 };
+use pqvcs_kernel_test_support::test_root::TestRootSigner;
 use proptest::prelude::*;
 use reference::merkle;
 
 fn signing() -> ProptestConfig {
-    ProptestConfig::with_cases(crate::cases::cases(300))
+    ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(300))
 }
 
 // ---- Fixture ----------------------------------------------------------------

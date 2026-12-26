@@ -5,10 +5,10 @@ use super::{
     action, addition, append, clock, config, delegation, enrollment, key, repo, signed, world,
     BatchBlock, CountingStorage, ReleaseOnDrop, ALG, P,
 };
-use crate::test_helpers::{approval, identity_rec};
 use pqvcs_kernel::crypto::keys::PublicKey;
 use pqvcs_kernel::identity::MAX_DELEGATION_MS;
 use pqvcs_kernel::record::{ApproverRole, IdentityChange, SignedHeader};
+use pqvcs_kernel_test_support::unit_test_helpers::{approval, identity_rec};
 
 #[test]
 fn concurrent_identity_appends_coalesce_into_append_batch_and_pass_verifier() {

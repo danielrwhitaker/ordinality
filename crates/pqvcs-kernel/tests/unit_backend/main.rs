@@ -1,9 +1,5 @@
 //! Consolidated backend-dependent unit tests for `pqvcs-kernel`.
 
-mod test_dir;
-mod test_helpers;
-mod test_root;
-
 mod artifact_backend_tests;
 mod crypto_backend_backend_tests;
 mod crypto_keys_backend_tests;

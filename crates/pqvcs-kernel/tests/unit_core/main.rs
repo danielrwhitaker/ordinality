@@ -1,8 +1,5 @@
 //! Consolidated core (backend-independent) unit tests for `pqvcs-kernel`.
 
-mod test_dir;
-mod test_helpers;
-
 mod atomic_rename;
 mod chunk;
 mod clock;

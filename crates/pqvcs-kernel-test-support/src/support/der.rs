@@ -34,7 +34,7 @@ pub fn parse_der(sig: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (ints.remove(0), ints.remove(0))
 }
 
-pub fn strip(v: &[u8]) -> &[u8] {
+pub(crate) fn strip(v: &[u8]) -> &[u8] {
     let i = v.iter().position(|&b| b != 0).unwrap_or(v.len());
     &v[i..]
 }

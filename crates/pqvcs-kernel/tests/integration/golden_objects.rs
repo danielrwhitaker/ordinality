@@ -5,7 +5,7 @@
 //! These files are part of the open format spec: if this test fails, the
 //! format changed.
 
-use crate::vector_file;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::chunk::ChunkerParams;
 use pqvcs_kernel::encoding::Canonical;

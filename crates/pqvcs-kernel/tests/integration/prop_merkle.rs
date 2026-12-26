@@ -1,6 +1,6 @@
 //! Property tests for the Merkle tree (design.md Properties 19 to 21).
-use crate::reference;
-use crate::strategies;
+use pqvcs_kernel_test_support::reference;
+use pqvcs_kernel_test_support::strategies;
 
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::merkle::{leaf_hash, verify_consistency, verify_inclusion, MerkleTree};
@@ -32,7 +32,7 @@ fn build(alg: HashAlgorithm, leaves: &[Vec<u8>]) -> MerkleTree {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(crate::cases::cases(256)))]
+    #![proptest_config(ProptestConfig::with_cases(pqvcs_kernel_test_support::cases::cases(256)))]
 
     // Feature: m1-trust-kernel, Property 19: Merkle roots match the RFC 9162 reference
     #[test]

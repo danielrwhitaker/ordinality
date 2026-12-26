@@ -2,11 +2,11 @@ use pqvcs_kernel::error::KernelError;
 use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::store::{FsStore, MemoryStore, ObjectStore};
 
-use crate::test_dir::TestDir;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::object::{Blob, Chunk};
 use pqvcs_kernel::store::{try_map_parallel, BatchWorkerPool, PreparedObject};
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 fn random_id(alg: HashAlgorithm) -> ObjectId {
     let mut d = vec![0u8; alg.len()];

@@ -139,7 +139,7 @@ pub fn account_of<'a>(accepted: &'a [Event], key: &[u8]) -> Option<&'a Id> {
 }
 
 /// At least `threshold` distinct policy admins approved `entry_id` as org admins.
-pub fn admins_approve(policy: &Policy, entry_id: &[u8], approvals: &[Approval]) -> bool {
+pub(crate) fn admins_approve(policy: &Policy, entry_id: &[u8], approvals: &[Approval]) -> bool {
     let mut seen: Vec<&Id> = Vec::new();
     for a in approvals {
         if a.org_admin
@@ -275,7 +275,7 @@ pub struct Scope {
 }
 
 /// Seven days in milliseconds (Requirement 11.8).
-pub const SEVEN_DAYS_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+pub(crate) const SEVEN_DAYS_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What a delegation is for and what an agent action claims (Requirement 11.18).
 #[derive(Debug, Clone, PartialEq, Eq)]

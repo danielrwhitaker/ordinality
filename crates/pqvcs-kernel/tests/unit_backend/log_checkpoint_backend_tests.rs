@@ -1,4 +1,3 @@
-use crate::test_root::TestRootSigner;
 use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, PublicKey};
 use pqvcs_kernel::error::{DecodeError, KernelError};
 use pqvcs_kernel::log::{
@@ -6,6 +5,7 @@ use pqvcs_kernel::log::{
     MemoryLogStorage, VerifiedLogKeyCertificate,
 };
 use pqvcs_kernel::record::SignedRecord;
+use pqvcs_kernel_test_support::test_root::TestRootSigner;
 
 use std::sync::Arc;
 

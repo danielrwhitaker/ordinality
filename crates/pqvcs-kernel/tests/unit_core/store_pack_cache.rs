@@ -5,11 +5,11 @@ use std::fs;
 use std::io;
 use std::sync::Arc;
 
-use crate::test_dir::TestDir;
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::object::Blob;
 use pqvcs_kernel::store::pack_cache::PackCache;
+use pqvcs_kernel_test_support::unit_test_dir::TestDir;
 
 fn make_blob(content: &[u8]) -> (ObjectId, Vec<u8>) {
     let encoded = Blob {

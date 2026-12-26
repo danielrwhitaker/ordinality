@@ -8,10 +8,10 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
 use proptest::prelude::*;
 
-use crate::reference::encoding::{object_id as spec_object_id, Field};
-use crate::reference::git as spec;
-use crate::spec_git::{spec_format, spec_head, spec_origin};
-use crate::strategies::{
+use pqvcs_kernel_test_support::reference::encoding::{object_id as spec_object_id, Field};
+use pqvcs_kernel_test_support::reference::git as spec;
+use pqvcs_kernel_test_support::spec_git::{spec_format, spec_head, spec_origin};
+use pqvcs_kernel_test_support::strategies::{
     self, git_commit_record, git_id_for, git_link, object_format, object_ids, tree, GitRecord,
 };
 

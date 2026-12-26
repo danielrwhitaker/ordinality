@@ -3,7 +3,7 @@
 //! The expected IDs were computed outside the kernel. If this test fails, the
 //! Key_ID formula changed, and with it every signed payload's header.
 
-use crate::vector_file;
+use pqvcs_kernel_test_support::vector_file;
 
 use pqvcs_kernel::crypto::{KeyId, PublicKey, SigAlgorithm, SigAlgorithmComponent};
 use pqvcs_kernel::encoding::Canonical;

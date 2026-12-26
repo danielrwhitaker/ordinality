@@ -9,10 +9,10 @@ use pqvcs_kernel::record::agent_change_warrant::{
 };
 use pqvcs_kernel::record::ActionType;
 
-use crate::test_helpers::strict_header;
 use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::Payload;
+use pqvcs_kernel_test_support::unit_test_helpers::strict_header;
 
 fn object(byte: u8) -> ObjectId {
     ObjectId::of_encoded(HashAlgorithm::Sha384, &[byte])
