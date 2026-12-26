@@ -108,6 +108,7 @@ struct BitReader<'a> {
     data: &'a [u8],
     byte_pos: usize,
     bit_pos: u8,
+    eof: bool,
 }
 
 impl<'a> BitReader<'a> {
@@ -116,11 +117,15 @@ impl<'a> BitReader<'a> {
             data,
             byte_pos: 0,
             bit_pos: 0,
+            eof: false,
         }
     }
 
     fn read_bit(&mut self) -> Option<u32> {
-        let byte = *self.data.get(self.byte_pos)?;
+        let Some(&byte) = self.data.get(self.byte_pos) else {
+            self.eof = true;
+            return None;
+        };
         let bit = u32::from((byte >> self.bit_pos) & 1);
         self.bit_pos = self.bit_pos.saturating_add(1);
         if self.bit_pos == 8 {
@@ -146,15 +151,31 @@ impl<'a> BitReader<'a> {
     }
 
     fn read_u16_le(&mut self) -> Option<u16> {
-        let lo = *self.data.get(self.byte_pos)?;
-        let hi = *self.data.get(self.byte_pos.checked_add(1)?)?;
+        let Some(&lo) = self.data.get(self.byte_pos) else {
+            self.eof = true;
+            return None;
+        };
+        let Some(next) = self.byte_pos.checked_add(1) else {
+            self.eof = true;
+            return None;
+        };
+        let Some(&hi) = self.data.get(next) else {
+            self.eof = true;
+            return None;
+        };
         self.byte_pos = self.byte_pos.checked_add(2)?;
         Some(u16::from_le_bytes([lo, hi]))
     }
 
     fn read_slice(&mut self, len: usize) -> Option<&'a [u8]> {
-        let end = self.byte_pos.checked_add(len)?;
-        let slice = self.data.get(self.byte_pos..end)?;
+        let Some(end) = self.byte_pos.checked_add(len) else {
+            self.eof = true;
+            return None;
+        };
+        let Some(slice) = self.data.get(self.byte_pos..end) else {
+            self.eof = true;
+            return None;
+        };
         self.byte_pos = end;
         Some(slice)
     }
@@ -545,6 +566,69 @@ fn inflate_zlib_full(compressed: &[u8], max_out: usize) -> io::Result<Vec<u8>> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "trailing bytes after zlib stream",
+        ));
+    }
+    let (first, second) = adler32_update(1, 0, &out);
+    let expected_adler = ((second << 16) | first).to_be_bytes();
+    if trailer != expected_adler {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "zlib adler32 mismatch",
+        ));
+    }
+    Ok(out)
+}
+
+/// Inflates a zlib stream embedded inside a larger buffer (such as a Git
+/// packfile entry), allowing trailing bytes after the 4-byte Adler-32 trailer.
+///
+/// Returns `ErrorKind::UnexpectedEof` if `compressed` ended before the stream
+/// and its Adler-32 trailer completed, allowing callers to read more bytes and
+/// retry.
+pub(super) fn inflate_zlib_embedded(
+    compressed: &[u8],
+    expected_out: usize,
+    max_out: usize,
+) -> io::Result<Vec<u8>> {
+    if expected_out > max_out {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "zlib expected output exceeds limit",
+        ));
+    }
+    if compressed.len() < 6 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "truncated zlib stream",
+        ));
+    }
+    let body = validate_zlib_header(compressed)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid zlib header"))?;
+    let mut reader = BitReader::new(body);
+    let mut out = Vec::with_capacity(expected_out);
+    if inflate_deflate(&mut reader, &mut out, expected_out, false).is_none() {
+        if reader.eof {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "truncated deflate stream",
+            ));
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid deflate stream",
+        ));
+    }
+    reader.align_byte();
+    let Some(trailer) = reader.read_slice(4) else {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "truncated zlib adler32",
+        ));
+    };
+    if out.len() != expected_out {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "zlib output size mismatch",
         ));
     }
     let (first, second) = adler32_update(1, 0, &out);
