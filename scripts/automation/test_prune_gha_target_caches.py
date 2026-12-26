@@ -798,6 +798,56 @@ cat "{caches_file.as_posix()}"
         deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.assertEqual(set(deleted_ids), {"8001", "8002", "8011"})
 
+    def test_classify_and_prune_sentry_sidecar_caches(self) -> None:
+        mod = _load_prune_gha_module()
+        for key, expected_group in (
+            ("sentry-sidecar-target-Linux-X64-tc1-lock1-prune1-mf1-2026-12-26", "sentry-sidecar-target-Linux-X64"),
+            ("sentry-sidecar-target-Windows-X64-tc1-lock1-src1", "sentry-sidecar-target-Windows-X64"),
+            ("sentry-sidecar-cargo-registry-Linux-X64-tc1-lock1", "sentry-sidecar-cargo-registry-Linux-X64"),
+            ("sentry-sidecar-cargo-registry-Linux-X64-src-tc1-lock1", "sentry-sidecar-cargo-registry-Linux-X64"),
+            ("sentry-sidecar-cargo-registry-Windows-X64-src-tc1-lock1", "sentry-sidecar-cargo-registry-Windows-X64"),
+        ):
+            self.assertEqual(mod.classify_cache_key(key), ("sentry-sidecar", expected_group))
+        for unmanaged in (
+            "sentry-sidecar-target-Linux-X64",
+            "sentry-sidecar-cargo-registry-Linux-X64",
+            "sentry-sidecar-other-Linux-X64-abc",
+        ):
+            self.assertIsNone(mod.classify_cache_key(unmanaged), unmanaged)
+        self.assertIn("sentry-sidecar", mod.FAMILY_ORDER)
+
+        caches = [
+            # Linux sidecar target on main -> keep newest (9002), delete superseded (9001)
+            self._cache_entry(9001, "refs/heads/main", "sentry-sidecar-target-Linux-X64-tc1-lock1-oldsrc", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 120_000_000),
+            self._cache_entry(9002, "refs/heads/main", "sentry-sidecar-target-Linux-X64-tc1-lock1-prune1-mf1-2026-12-26", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 115_000_000),
+            # Windows sidecar target on main -> keep newest (9012), delete superseded (9011)
+            self._cache_entry(9011, "refs/heads/main", "sentry-sidecar-target-Windows-X64-tc1-lock1-oldsrc", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 130_000_000),
+            self._cache_entry(9012, "refs/heads/main", "sentry-sidecar-target-Windows-X64-tc1-lock1-prune1-mf1-2026-12-26", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 125_000_000),
+            # Linux sidecar registry: legacy key + new -src- key group together -> keep newest (9022), delete legacy (9021)
+            self._cache_entry(9021, "refs/heads/main", "sentry-sidecar-cargo-registry-Linux-X64-tc1-lock1", "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z", 26_000_000),
+            self._cache_entry(9022, "refs/heads/main", "sentry-sidecar-cargo-registry-Linux-X64-src-tc1-lock1", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 35_000_000),
+            # Windows sidecar registry on main -> keep single newest (9031)
+            self._cache_entry(9031, "refs/heads/main", "sentry-sidecar-cargo-registry-Windows-X64-src-tc1-lock1", "2026-12-26T01:00:00Z", "2026-12-26T01:00:00Z", 36_000_000),
+            # Stale PR sidecar target caches: closed PR (9101) and inactive open PR > 3d (9102) -> deleted; active open PR (9103) -> kept
+            self._cache_entry(9101, "refs/pull/888/merge", "sentry-sidecar-target-Linux-X64-tc1-lock1-pr1", "2026-12-26T00:00:00Z", "2026-12-26T00:00:00Z", 120_000_000),
+            self._cache_entry(9102, "refs/pull/889/merge", "sentry-sidecar-target-Windows-X64-tc1-lock1-pr2", "2026-12-20T00:00:00Z", "2026-12-20T00:00:00Z", 120_000_000),
+            self._cache_entry(9103, "refs/pull/890/merge", "sentry-sidecar-target-Linux-X64-tc1-lock1-pr3", "2026-12-25T18:00:00Z", "2026-12-25T18:00:00Z", 120_000_000),
+        ]
+        now_iso = "2026-12-26T12:00:00Z"
+        pr_states = {888: "closed", 889: "open", 890: "open"}
+        plan = mod.plan_cache_pruning(caches, target_ref="refs/heads/main", keep=1, pr_states=pr_states, now=mod.parse_iso_timestamp(now_iso))
+        self.assertEqual({entry["id"] for entry in plan.kept}, {9002, 9012, 9022, 9031, 9103})
+        self.assertEqual({action.entry["id"] for action in plan.to_delete}, {9001, 9011, 9021, 9101, 9102})
+        self.assertEqual({action.entry["id"] for action in plan.to_delete if action.family == "sentry-sidecar"}, {9001, 9011, 9021})
+        self.assertEqual({action.entry["id"] for action in plan.to_delete if action.family == "stale-pr"}, {9101, 9102})
+
+        env, deleted_log = self.make_gh_stub(caches, pr_states=pr_states)
+        live = self.run_script(env, "--ref", "refs/heads/main", "--keep", "1", "--now", now_iso)
+        self.assertEqual(live.returncode, 0, live.stdout + live.stderr)
+        self.assertIn("family=sentry-sidecar: keeping 4 (", live.stdout)
+        deleted_ids = [line.strip() for line in deleted_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(set(deleted_ids), {"9001", "9011", "9021", "9101", "9102"})
+
     def test_list_caches_sorts_by_created_at_and_deduplicates_duplicate_ids_under_keep_one(self) -> None:
         mod = _load_prune_gha_module()
         # Simulate pagination overlap: sole main cache 9002 appears twice (second copy has fresher

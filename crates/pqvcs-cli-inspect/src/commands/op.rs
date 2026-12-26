@@ -216,6 +216,7 @@ fn op_show(args: &OpShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         None
     };
 
+    let target_created = listing.idx.created_revisions(target.position);
     if ctx.is_json() {
         let stat_bytes = diffs.as_ref().map_or(0, |files| {
             files.iter().fold(0usize, |acc, f| {
@@ -224,7 +225,7 @@ fn op_show(args: &OpShowArgs, ctx: &RunContext) -> Result<(), CliError> {
             })
         });
         let capacity = 768usize
-            .saturating_add(target.created.len().saturating_mul(224))
+            .saturating_add(target_created.len().saturating_mul(224))
             .saturating_add(branches.len().saturating_mul(256))
             .saturating_add(stat_bytes);
         let before_str = before_wc.as_ref().map(ObjectId::render);
@@ -233,7 +234,7 @@ fn op_show(args: &OpShowArgs, ctx: &RunContext) -> Result<(), CliError> {
             w.object(|obj| -> Result<(), CliError> {
                 write_op_metadata_fields(obj, &mut listing, &target)?;
                 obj.field_array("created_revisions", |arr| -> Result<(), CliError> {
-                    for rev_id in &target.created {
+                    for rev_id in listing.idx.created_revisions(target.position) {
                         let change = listing.change(rev_id)?;
                         let change_id = change.id.render();
                         let rev_str = rev_id.render();
@@ -319,7 +320,7 @@ fn op_show(args: &OpShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         let _ = writeln!(out, "{}     {summary}", style.header("git sync:"));
     }
 
-    if target.created.is_empty() {
+    if target_created.is_empty() {
         let _ = writeln!(
             out,
             "{}      {}",
@@ -330,9 +331,9 @@ fn op_show(args: &OpShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         let _ = writeln!(
             out,
             "{}",
-            style.header(&format!("created ({}):", target.created.len())),
+            style.header(&format!("created ({}):", target_created.len())),
         );
-        for rev_id in &target.created {
+        for rev_id in target_created {
             let change = listing.change(rev_id)?;
             let mut line = format!(
                 "  {} {}",
@@ -774,6 +775,7 @@ pub(super) fn write_op_metadata_fields<S: json::JsonSink>(
         .as_deref()
         .and_then(|run| listing.workload(op, run))
         .map(|w| escape(&w));
+    let created = listing.idx.created_revisions(op.position);
     let git_sync = listing.git_operation_info(op)?;
 
     let op_id = op.op_id.render();
@@ -797,7 +799,7 @@ pub(super) fn write_op_metadata_fields<S: json::JsonSink>(
     obj.field_str("output_view", &output_view);
     obj.field_opt_str("second_input", second_input.as_deref());
     obj.field_array("created", |arr| {
-        for id in &op.created {
+        for id in created {
             let id_str = id.render();
             arr.str(&id_str);
         }
