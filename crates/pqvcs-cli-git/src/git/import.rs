@@ -86,7 +86,6 @@ pub use stale::has_pending_import_with_mapping;
 pub use stale::{
     has_pending_import, stale_git_warning_with_mapping, warn_if_git_stale,
     warn_if_git_stale_with_bridge, warn_if_git_stale_with_mapping,
-    warn_if_git_stale_with_mapping_and_bridge,
 };
 
 #[doc(hidden)]

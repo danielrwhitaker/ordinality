@@ -136,12 +136,18 @@ pub fn warn_if_git_stale(repo: &Repo, idx: &OpIndex) {
     }
 }
 
-/// Like [`warn_if_git_stale`], but reuses an already-read
-/// [`BridgeConfig`](colocate::BridgeConfig) so callers do not re-read
-/// `.ord/git/config`.
-pub fn warn_if_git_stale_with_bridge(repo: &Repo, idx: &OpIndex, bridge: colocate::BridgeConfig) {
+/// Like [`warn_if_git_stale`], reusing an already-read
+/// [`BridgeConfig`](colocate::BridgeConfig) and an optional already-loaded
+/// [`Mapping`] so callers do not re-read `.ord/git/config` or
+/// `.ord/git/mapping-cache`.
+pub fn warn_if_git_stale_with_bridge(
+    repo: &Repo,
+    idx: &OpIndex,
+    mapping: Option<&Mapping>,
+    bridge: colocate::BridgeConfig,
+) {
     if matches!(
-        has_pending_import_inner(repo, idx, None, Some(bridge)),
+        has_pending_import_inner(repo, idx, mapping, Some(bridge)),
         Ok(true)
     ) {
         print_warning(STALE_GIT_WARNING);
@@ -153,22 +159,5 @@ pub fn warn_if_git_stale_with_bridge(repo: &Repo, idx: &OpIndex, bridge: colocat
 pub fn warn_if_git_stale_with_mapping(repo: &Repo, idx: &OpIndex, mapping: &Mapping) {
     if let Some(warning) = stale_git_warning_with_mapping(repo, idx, mapping) {
         print_warning(warning);
-    }
-}
-
-/// Like [`warn_if_git_stale_with_mapping`], also reusing an already-read
-/// [`BridgeConfig`](colocate::BridgeConfig) so neither `.ord/git/config` nor
-/// `.ord/git/mapping-cache` is read again.
-pub fn warn_if_git_stale_with_mapping_and_bridge(
-    repo: &Repo,
-    idx: &OpIndex,
-    mapping: &Mapping,
-    bridge: colocate::BridgeConfig,
-) {
-    if matches!(
-        has_pending_import_inner(repo, idx, Some(mapping), Some(bridge)),
-        Ok(true)
-    ) {
-        print_warning(STALE_GIT_WARNING);
     }
 }

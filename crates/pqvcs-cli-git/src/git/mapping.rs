@@ -156,7 +156,7 @@ pub fn load_read_only(repo: &Repo, idx: &OpIndex) -> Result<Mapping, CliError> {
 
 /// Like [`load_read_only`], reusing a pre-read `.ord/git/config`
 /// [`ObjectFormat`] when the caller already loaded [`BridgeConfig`](colocate::BridgeConfig).
-pub fn load_read_only_with_format(
+pub(crate) fn load_read_only_with_format(
     repo: &Repo,
     idx: &OpIndex,
     config_format: Option<ObjectFormat>,
