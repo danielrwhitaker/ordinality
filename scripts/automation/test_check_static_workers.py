@@ -143,22 +143,12 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
 
     def test_check_ps1_ci_static_delegates_os_independent_checks_and_scopes_clippy(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
-        ci_static_block = _extract_block(
-            text,
-            "    if ($CiStatic) {\n",
-            "    if ($Worker) {\n",
-        )
+        ci_static_block = _extract_block(text, "    if ($CiStatic) {\n", "    if ($Worker) {\n")
 
         # OS-independent formatting, cargo-deny, firewall, and Python suites are owned by linux_static.
         for removed_token in (
-            "check_fmt.py",
-            "cargo deny",
-            "pqvcs-build-firewall",
-            "CreateRunspacePool",
-            "Start-Job",
-            "scripts/m8-lab",
-            "scripts/naming-guard.py",
-            "docs/m9",
+            "check_fmt.py", "cargo deny", "pqvcs-build-firewall", "CreateRunspacePool",
+            "Start-Job", "scripts/m8-lab", "scripts/naming-guard.py", "docs/m9",
         ):
             self.assertNotIn(removed_token, ci_static_block)
 
@@ -196,19 +186,11 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
     def test_check_ps1_record_cargo_json_units_and_local_overlap_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
 
-        record_block = _extract_block(
-            text,
-            "    function Record-CargoJsonUnits(",
-            "    $isDeferred8WayArchiveShard =",
-        )
+        record_block = _extract_block(text, "    function Record-CargoJsonUnits(", "    $isDeferred8WayArchiveShard =")
         self.assertNotIn("ForEach-Object", record_block)
         self.assertIn("[IO.File]::AppendAllLines($ActiveUnitsFile", record_block)
 
-        local_block = _extract_block(
-            text,
-            '    $runFormat = Test-StepEnabled "Format"',
-            "    function Invoke-BinaryConformanceSuites {",
-        )
+        local_block = _extract_block(text, '    $runFormat = Test-StepEnabled "Format"', "    function Invoke-BinaryConformanceSuites {")
         self.assertIn("Invoke-StaticCargoMetadata $localStaticMetadataPath", local_block)
         self.assertIn("CreateRunspacePool", local_block)
         self.assertIn('"scripts/check_fmt.py", "--metadata-path", $localStaticMetadataPath', local_block)
