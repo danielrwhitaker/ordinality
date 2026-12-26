@@ -132,6 +132,16 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                     expected_save_if += " && steps.prune_target_cache.outputs.should_save == 'true'"
                 self.assertEqual(save_if, expected_save_if)
 
+        pr_core_build_prune_body = self._extract_check_workflow_job_body(workflow_text, "windows_pr_core_build")
+        for needle in (
+            "- name: Prepare target cache pruning",
+            "- name: Prune stale target artifacts",
+            "needs.scope.outputs.cache_pruning == 'true'",
+            "--dry-run",
+        ):
+            self.assertIn(needle, pr_core_build_prune_body)
+        self.assertNotIn("- name: Save target cache", pr_core_build_prune_body)
+
         bencher_text = (ROOT / ".github" / "workflows" / "bencher.yml").read_text(encoding="utf-8")
         for needle in ("--prepare --skip-atime-rewind", "CARGO_ACTIVE_UNITS_FILE=", "--message-format=json-render-diagnostics", "--active-units"):
             self.assertIn(needle, bencher_text)
@@ -822,27 +832,14 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
                 )
                 self.assertEqual(res.returncode, expected_rc, res.stdout + res.stderr)
 
+        pr_core_if = "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')"
         pr_core_build_body = self._extract_check_workflow_job_body(workflow_text, "windows_pr_core_build")
-        self.assertIn("runs-on: windows-latest", pr_core_build_body)
-        self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
-            pr_core_build_body,
-        )
-        self.assertIn('./scripts/check.ps1 -CiBuild -CiPrCore -ArchiveFile "$env:RUNNER_TEMP\\windows-pr-core-archive.tar.zst"', pr_core_build_body)
-        self.assertIn("name: windows-pr-core-archive", pr_core_build_body)
-        self.assertIn("compression-level: 0", pr_core_build_body)
-        self.assertIn("retention-days: 1", pr_core_build_body)
+        for needle in ("runs-on: windows-latest", pr_core_if, "./scripts/check.ps1 -CiPrCore -CiBuild", "name: windows-pr-core-archive", "compression-level: 0", "retention-days: 1"):
+            self.assertIn(needle, pr_core_build_body)
 
         pr_core_shard_body = self._extract_check_workflow_job_body(workflow_text, "windows_pr_core_shard")
-        self.assertIn("needs: [scope, windows_pr_core_build]", pr_core_shard_body)
-        self.assertIn("runs-on: windows-latest", pr_core_shard_body)
-        self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')",
-            pr_core_shard_body,
-        )
-        self.assertIn("PROPTEST_CASES: 32", pr_core_shard_body)
-        self.assertIn("name: windows-pr-core-archive", pr_core_shard_body)
-        self.assertIn('./scripts/check.ps1 -CiPrCore -CiShard ${{ matrix.shard }} -CiShardCount 3 -ArchiveFile "$env:RUNNER_TEMP\\windows-pr-core-archive.tar.zst"', pr_core_shard_body)
+        for needle in ("needs: [scope, windows_pr_core_build]", "runs-on: windows-latest", pr_core_if, "PROPTEST_CASES: 32", "name: windows-pr-core-archive", "./scripts/check.ps1 -CiPrCore", "-ArchiveFile", "-TestListJson"):
+            self.assertIn(needle, pr_core_shard_body)
 
         toolchain_action = (
             ROOT / "actions" / "setup-rust-toolchain" / "action.yml"
