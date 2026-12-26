@@ -87,8 +87,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
                 self.assertIn(pr_clause, prep_match.group(1))
                 self.assertIn("--prepare", prep_match.group(1))
                 self.assertIn("CARGO_ACTIVE_UNITS_FILE=", prep_match.group(1))
-                if not job_name.startswith("windows_"):
-                    self.assertIn("--skip-atime-rewind", prep_match.group(1))
+                self.assertIn("--skip-atime-rewind", prep_match.group(1))
                 if job_name.startswith("linux_"):
                     self.assertIn('--active-units-file "${CARGO_ACTIVE_UNITS_FILE:-}"', body)
                 if job_name == "macos":

@@ -1101,7 +1101,7 @@ jobs:
             rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
             rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Restore source mtimes from target cache
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
       - name: Prepare throwaway signing key and sample fixtures
         id: prepare
@@ -1464,7 +1464,7 @@ jobs:
             rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
             rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Restore source mtimes from target cache
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
         run: python3 scripts/prune-target-cache.py --restore-mtimes --target target
       - name: Prepare sample valid and refused proof bundles
         id: prepare
@@ -2396,7 +2396,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Cache cargo-nextest
         if: runner.environment == 'github-hosted'
@@ -2661,7 +2661,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run Windows static checks
         shell: pwsh
@@ -2869,7 +2869,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
@@ -3073,7 +3073,7 @@ jobs:
         run: |
           $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
           Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
+          python scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
           "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
@@ -3841,20 +3841,6 @@ jobs:
             -p pqvcs-wire-proofs \
             -p pqvcs-proof-verifier \
             -p pqvcs-hosted-client
-          if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics \
-              -p pqvcs-kernel \
-              -p pqvcs-keystore \
-              -p pqvcs-sign \
-              -p pqvcs-cli-core \
-              -p pqvcs-cli-wc \
-              -p pqvcs-cli-git \
-              -p pqvcs-cli \
-              -p pqvcs-wire \
-              -p pqvcs-wire-proofs \
-              -p pqvcs-proof-verifier \
-              -p pqvcs-hosted-client >> "$CARGO_ACTIVE_UNITS_FILE"
-          fi
       - name: Test interim backend (--no-default-features)
         run: |
           cargo nextest run --locked --profile ci -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test backend_integration -E 'test(backend_)'
