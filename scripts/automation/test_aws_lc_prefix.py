@@ -561,6 +561,68 @@ class AwsLcPrefixTest(unittest.TestCase):
             self.assertEqual(out_strict.getvalue(), "")
             self.assertIn("does not exist", err_strict.getvalue())
 
+    def test_auto_env_and_seed_local_respect_env_and_never_build(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            repo = tmp / "repo"
+            (repo / ".cargo").mkdir(parents=True)
+            (repo / "Cargo.lock").write_text(self.cargo_lock.read_text(encoding="utf-8"), encoding="utf-8")
+            (repo / "Cargo.toml").write_text(self.cargo_toml.read_text(encoding="utf-8"), encoding="utf-8")
+            (repo / ".cargo" / "config.toml").write_text('[env]\nAWS_LC_SYS_NO_JITTER_ENTROPY = "1"\n', encoding="utf-8")
+            fake_target, fake_cargo_home = self._create_fake_build(target_os="linux")
+            home = tmp / "home"
+            home.mkdir()
+            prefix = home / ".cache" / "aws-lc-prefix"
+
+            # Disabled or CI or pre-set AWS_LC_SYS_SYSTEM_DIR skips seeding.
+            for blocked_env in (
+                {"HOME": str(home), "CARGO_TARGET_DIR": str(fake_target), "CI": "true"},
+                {"HOME": str(home), "CARGO_TARGET_DIR": str(fake_target), "ORD_DISABLE_AWS_LC_PREFIX": "1"},
+                {"HOME": str(home), "CARGO_TARGET_DIR": str(fake_target), "AWS_LC_SYS_SYSTEM_DIR": ""},
+            ):
+                self.assertIsNone(
+                    self.mod.seed_local_prefix(repo_root=repo, runner_os="Linux", runner_arch="X64", env=blocked_env)
+                )
+            self.assertFalse(prefix.exists())
+
+            # Local run seeds default ~/.cache/aws-lc-prefix without building.
+            with mock.patch.dict(os.environ, {"CARGO_HOME": str(fake_cargo_home)}):
+                seeded = self.mod.seed_local_prefix(
+                    repo_root=repo,
+                    runner_os="Linux",
+                    runner_arch="X64",
+                    env={"HOME": str(home), "CARGO_TARGET_DIR": str(fake_target)},
+                )
+            self.assertEqual(seeded, prefix.resolve())
+            self.assertTrue((prefix / "aws-lc-prefix.json").is_file())
+
+            # auto_env_local emits pwsh assignments when enabled and empty when opted out.
+            exports = self.mod.auto_env_local(
+                shell="pwsh", repo_root=repo, runner_os="Linux", runner_arch="X64", env={"HOME": str(home)}
+            )
+            self.assertIn(f"$env:AWS_LC_SYS_SYSTEM_DIR = '{prefix.resolve()}'", exports)
+            self.assertIn("$env:AWS_LC_SYS_STATIC = '1'", exports)
+            self.assertEqual(
+                self.mod.auto_env_local(
+                    shell="pwsh",
+                    repo_root=repo,
+                    runner_os="Linux",
+                    runner_arch="X64",
+                    env={"HOME": str(home), "ORD_DISABLE_AWS_LC_PREFIX": "1"},
+                ),
+                "",
+            )
+            self.assertEqual(
+                self.mod.auto_env_local(
+                    shell="pwsh",
+                    repo_root=repo,
+                    runner_os="Linux",
+                    runner_arch="X64",
+                    env={"HOME": str(home), "AWS_LC_SYS_SYSTEM_DIR": ""},
+                ),
+                "",
+            )
+
     def test_check_yml_wires_aws_lc_prefix_cache_across_linux_and_windows_jobs(self) -> None:
         text = CHECK_YML.read_text(encoding="utf-8")
         restore_jobs = (

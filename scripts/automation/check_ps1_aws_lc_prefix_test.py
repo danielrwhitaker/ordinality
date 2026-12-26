@@ -23,10 +23,10 @@ class CheckPs1AwsLcPrefixMixin:
         for needle in (
             "$hadAwsLcSysSystemDir = Test-Path Env:AWS_LC_SYS_SYSTEM_DIR",
             "$hadAwsLcSysStatic = Test-Path Env:AWS_LC_SYS_STATIC",
-            '$awsLcPrefixDisabled = ($env:ORD_DISABLE_AWS_LC_PREFIX -eq "1")',
-            "$env:ORD_AWS_LC_PREFIX_DIR",
-            "--shell-env pwsh",
+            '$env:ORD_DISABLE_AWS_LC_PREFIX -ne "1"',
+            "auto-env --shell-env pwsh",
             "function Invoke-SeedLocalAwsLcPrefix",
+            "seed-local --repo-root",
             "if ($hadAwsLcSysSystemDir) { $env:AWS_LC_SYS_SYSTEM_DIR = $originalAwsLcSysSystemDir }",
             "if ($hadAwsLcSysStatic) { $env:AWS_LC_SYS_STATIC = $originalAwsLcSysStatic }",
         ):
@@ -36,7 +36,7 @@ class CheckPs1AwsLcPrefixMixin:
         self.assertGreater(seed_idx, -1)
         self.assertGreater(seed_end, seed_idx)
         seed_body = text[seed_idx:seed_end]
-        self.assertIn("extract", seed_body)
+        self.assertIn("seed-local", seed_body)
         self.assertNotIn(
             "--build", seed_body, "local post-build seeding must not trigger an extra build"
         )

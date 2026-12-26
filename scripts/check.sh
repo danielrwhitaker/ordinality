@@ -820,46 +820,8 @@ step_tests() {
     fi
 }
 
-python=python3
-if ! command -v python3 >/dev/null 2>&1; then python=python; fi
-
-# Seed ~/.cache/aws-lc-prefix from just-compiled target/debug artifacts after a
-# local build when no prefix was already active and prefix usage is not disabled.
-# Never triggers an extra build or fails a passing check run.
-seed_local_aws_lc_prefix() {
-    if [[ -n "${CI:-}" || "$ci_mode_count" -ne 0 ]]; then
-        return 0
-    fi
-    if [[ "${ORD_DISABLE_AWS_LC_PREFIX:-0}" == "1" || -n "${AWS_LC_SYS_SYSTEM_DIR+x}" ]]; then
-        return 0
-    fi
-    if ! command -v "$python" >/dev/null 2>&1; then
-        return 0
-    fi
-    local prefix_dir="${ORD_AWS_LC_PREFIX_DIR:-${HOME:+$HOME/.cache/aws-lc-prefix}}"
-    case "$prefix_dir" in
-        "~"|"~/"*)
-            if [[ -n "${HOME:-}" ]]; then
-                prefix_dir="${HOME}${prefix_dir#\~}"
-            fi
-            ;;
-    esac
-    if [[ -z "$prefix_dir" ]]; then
-        return 0
-    fi
-    local seed_target_dir
-    seed_target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
-    if "$python" scripts/aws-lc-prefix.py extract \
-        --prefix "$prefix_dir" \
-        --target-dir "$seed_target_dir" \
-        --profile debug \
-        --cargo-lock Cargo.lock \
-        --cargo-toml Cargo.toml \
-        --cargo-config .cargo/config.toml \
-        --repo-root . >/dev/null 2>&1; then
-        printf '\033[36m==> seeded local AWS-LC static prefix at %s\033[0m\n' "$prefix_dir"
-    fi
-}
+python=python3; command -v python3 >/dev/null 2>&1 || python=python
+seed_local_aws_lc_prefix() { [[ -z "${CI:-}" && "$ci_mode_count" -eq 0 ]] && command -v "$python" >/dev/null 2>&1 && "$python" scripts/aws-lc-prefix.py seed-local --repo-root . 2>/dev/null || true; }
 
 if [[ -n "${CI:-}" ]]; then
     printf -v m7_offline_runner '%q %q run' "$python" "$PWD/scripts/m7-offline.py"
@@ -1477,8 +1439,7 @@ if (( ${#worker_tests[@]} )); then
             -p pqvcs-server-proofs -p pqvcs-server-sim --lib --test unit --test integration \
             -E 'test(/^proof_composition::(tests::)?(at18_mutant_|mismatched_subject_pin_)/) | test(/^(at07_witness_quorum|at02_independent_stop_observation)::/)'
     fi
-    seed_local_aws_lc_prefix
-    printf 'Worker checks passed (targeted tests only; full CI still required).\n'
+    seed_local_aws_lc_prefix; printf 'Worker checks passed (targeted tests only; full CI still required).\n'
     exit 0
 fi
 
@@ -1674,8 +1635,7 @@ else
     step_tests "cargo test (checkout, bridge and export fault injection)" cargo test --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env
 fi
 if [[ -n "$compile_only" ]]; then
-    step "cargo test --doc (compile only)" run_doctests -- --list
-    seed_local_aws_lc_prefix
+    step "cargo test --doc (compile only)" run_doctests -- --list; seed_local_aws_lc_prefix
     exit 0
 fi
 local_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
@@ -1730,7 +1690,6 @@ trap - EXIT INT TERM
 if [[ "$local_tail_rc" -ne 0 ]]; then
     exit "$local_tail_rc"
 fi
-run_onramp_action_tests
-seed_local_aws_lc_prefix
+run_onramp_action_tests; seed_local_aws_lc_prefix
 
 printf '\033[32mAll checks passed.\033[0m\n'

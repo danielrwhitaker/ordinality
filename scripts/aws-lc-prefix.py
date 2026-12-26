@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 try:
@@ -601,6 +602,99 @@ def format_shell_env(shell: str, prefix: Path) -> str:
     raise ValueError(f"unsupported shell export format: {shell!r}")
 
 
+def resolve_local_prefix_dir(env: Mapping[str, str] | None = None) -> Path | None:
+    source = os.environ if env is None else env
+    home_raw = source.get("USERPROFILE") or source.get("HOME")
+    raw_dir = source.get("ORD_AWS_LC_PREFIX_DIR")
+    if raw_dir:
+        if raw_dir == "~" or raw_dir.startswith(("~/", "~\\")):
+            rel = raw_dir[1:].lstrip("/\\")
+            if home_raw:
+                base = Path(home_raw)
+                return (base / rel if rel else base).resolve()
+            return Path(os.path.expanduser(raw_dir)).resolve()
+        return Path(raw_dir).resolve()
+    if home_raw:
+        return (Path(home_raw) / ".cache" / "aws-lc-prefix").resolve()
+    try:
+        return (Path.home() / ".cache" / "aws-lc-prefix").resolve()
+    except RuntimeError:
+        return None
+
+
+def auto_env_local(
+    shell: str,
+    repo_root: Path,
+    profile: str = "debug",
+    runner_os: str | None = None,
+    runner_arch: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    source = os.environ if env is None else env
+    if source.get("ORD_DISABLE_AWS_LC_PREFIX") == "1" or "AWS_LC_SYS_SYSTEM_DIR" in source:
+        return ""
+    prefix = resolve_local_prefix_dir(source)
+    if prefix is None or not prefix.is_dir():
+        return ""
+    root = repo_root.resolve()
+    ok, _ = verify_prefix(
+        prefix=prefix,
+        cargo_lock=root / "Cargo.lock",
+        target_os=normalize_os(runner_os),
+        target_arch=normalize_arch(runner_arch),
+        profile=profile,
+        cargo_toml=root / "Cargo.toml",
+        cargo_config=root / ".cargo" / "config.toml",
+    )
+    if not ok:
+        return ""
+    return format_shell_env(shell, prefix)
+
+
+def seed_local_prefix(
+    repo_root: Path,
+    target_dir: Path | None = None,
+    profile: str = "debug",
+    runner_os: str | None = None,
+    runner_arch: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path | None:
+    source = os.environ if env is None else env
+    if source.get("CI") or source.get("ORD_DISABLE_AWS_LC_PREFIX") == "1" or "AWS_LC_SYS_SYSTEM_DIR" in source:
+        return None
+    prefix = resolve_local_prefix_dir(source)
+    if prefix is None:
+        return None
+    root = repo_root.resolve()
+    if target_dir is None:
+        env_target = source.get("CARGO_TARGET_DIR")
+        if env_target:
+            candidate = Path(env_target)
+            resolved_target = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+        else:
+            resolved_target = (root / "target").resolve()
+    else:
+        resolved_target = target_dir.resolve()
+    try:
+        cargo_home_raw = source.get("CARGO_HOME")
+        extract_prefix(
+            prefix=prefix,
+            target_dir=resolved_target,
+            profile=profile,
+            cargo_lock=root / "Cargo.lock",
+            cargo_home=Path(os.path.expanduser(cargo_home_raw)) if cargo_home_raw else None,
+            repo_root=root,
+            target_os=normalize_os(runner_os),
+            target_arch=normalize_arch(runner_arch),
+            build_if_missing=False,
+            cargo_toml=root / "Cargo.toml",
+            cargo_config=root / ".cargo" / "config.toml",
+        )
+    except Exception:
+        return None
+    return prefix
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Build, extract, and verify a prebuilt AWS-LC static install prefix."
@@ -656,6 +750,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run `cargo build --locked -p aws-lc-sys` if no built archive is found.",
     )
+
+    p_auto = sub.add_parser(
+        "auto-env", help="Emit shell exports for a valid local AWS-LC prefix when enabled."
+    )
+    p_auto.add_argument("--shell-env", choices=("sh", "pwsh"), required=True)
+    p_auto.add_argument("--repo-root", default=".")
+    p_auto.add_argument("--profile", default="debug")
+    p_auto.add_argument("--os", dest="runner_os", default=platform.system())
+    p_auto.add_argument("--arch", dest="runner_arch", default=platform.machine())
+
+    p_seed = sub.add_parser(
+        "seed-local", help="Best-effort seed local AWS-LC prefix from existing target output without building."
+    )
+    p_seed.add_argument("--repo-root", default=".")
+    p_seed.add_argument("--target-dir", default=None)
+    p_seed.add_argument("--profile", default="debug")
+    p_seed.add_argument("--os", dest="runner_os", default=platform.system())
+    p_seed.add_argument("--arch", dest="runner_arch", default=platform.machine())
 
     args = parser.parse_args(argv)
 
@@ -732,6 +844,30 @@ def main(argv: list[str] | None = None) -> int:
             cargo_config=Path(args.cargo_config) if args.cargo_config else None,
         )
         print(f"extracted verified AWS-LC static prefix to {prefix}")
+        return 0
+
+    if args.command == "auto-env":
+        exports = auto_env_local(
+            shell=args.shell_env,
+            repo_root=Path(args.repo_root),
+            profile=args.profile,
+            runner_os=args.runner_os,
+            runner_arch=args.runner_arch,
+        )
+        if exports:
+            sys.stdout.write(exports)
+        return 0
+
+    if args.command == "seed-local":
+        seeded = seed_local_prefix(
+            repo_root=Path(args.repo_root),
+            target_dir=Path(args.target_dir) if args.target_dir else None,
+            profile=args.profile,
+            runner_os=args.runner_os,
+            runner_arch=args.runner_arch,
+        )
+        if seeded is not None:
+            print(f"==> seeded local AWS-LC static prefix at {seeded}")
         return 0
 
     return 2
