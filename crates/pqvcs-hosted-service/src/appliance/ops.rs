@@ -12,9 +12,9 @@ use pqvcs_hosted_net::{
     CancellationToken, Deadline, HostedRequest, HostedScope as WireScope, HostedTransport,
     PeerCredential, PeerRole,
 };
-use pqvcs_kernel::crypto::{Profile, SecretKey};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{Profile, SecretKey};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{HostedPolicyRelease, SignedRecord, StoredRecord};
 use pqvcs_server_foundation::rec_codec::{put_b, put_n};
 use pqvcs_server_foundation::time::TimeIntervalMs;
 use pqvcs_server_hosted::hosted_archive::decode_export_package;

@@ -18,7 +18,7 @@ use std::io;
 
 use crate::chunk::ChunkerParams;
 use crate::encoding::{Canonical, Decoder, DomainTag, Encoder};
-use crate::error::{DecodeError, KernelError};
+use crate::error::{DecodeError, KernelError, PrimitiveError};
 use crate::git::{GitCommitRecord, GitLink, GitSyncRecord};
 use crate::hash::ObjectId;
 use crate::history::{Change, Conflict, MultiConflict, Tree, View};
@@ -140,7 +140,7 @@ pub fn finish_pre_prefixed_content(buf: &mut [u8], tag: DomainTag) -> Result<u64
 }
 
 #[doc(hidden)]
-pub fn encode_content(tag: DomainTag, content: &[u8]) -> Result<Vec<u8>, KernelError> {
+pub fn encode_content(tag: DomainTag, content: &[u8]) -> Result<Vec<u8>, PrimitiveError> {
     let mut e = Encoder::with_capacity(tag, content_encoded_capacity(tag, content.len()));
     e.bytes(content);
     e.finish()
@@ -173,7 +173,7 @@ fn inspect_content_len(bytes: &[u8], tag: DomainTag) -> Result<u64, DecodeError>
 impl Canonical for Blob {
     const TAG: DomainTag = DomainTag::BLOB;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         encode_content(Self::TAG, &self.content)
     }
 
@@ -185,7 +185,7 @@ impl Canonical for Blob {
 impl Canonical for Chunk {
     const TAG: DomainTag = DomainTag::CHUNK;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         encode_content(Self::TAG, &self.content)
     }
 
@@ -202,7 +202,7 @@ fn ranged<T: TryFrom<u64>>(d: &mut Decoder<'_>, field: &'static str) -> Result<T
 impl Canonical for FileManifest {
     const TAG: DomainTag = DomainTag::FILE_MANIFEST;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.bytes(self.chunker_id.as_bytes());
         e.u64(self.params.min.into());

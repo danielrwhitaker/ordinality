@@ -11,9 +11,9 @@ use pqvcs_hosted_net::{
     ServiceListener, TransportError,
 };
 use pqvcs_hosted_service::{payload, ControlPlaneService};
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{self, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_foundation::rec_codec::Reader;
 use pqvcs_server_hosted::hosted_scope::{HostedCaller, HostedOperation};
 use pqvcs_server_proofs::change_proof::{
@@ -50,7 +50,7 @@ fn release(
 ) -> (Vec<u8>, Vec<u8>, [u8; 48]) {
     let policy_bytes = format!("m7-test-policy-{fill}").into_bytes();
     let digest = canonical_policy_digest(&policy_bytes);
-    let record = HostedPolicyRelease {
+    let record = record::HostedPolicyRelease {
         team_id: scope.team_id.to_vec(),
         repository: scope.repository.repository_id.to_vec(),
         branch_or_target: scope.target.clone(),
@@ -629,12 +629,12 @@ fn signed_agent_proof_with_window(
     expiry: u64,
     warrant_seed: u8,
 ) -> (Vec<u8>, Vec<RawTrustKey>) {
-    use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
-    use pqvcs_kernel::record::action::{ActionRecord, ActionScope, ActionType};
-    use pqvcs_kernel::record::agent_change_warrant::{
+    use pqvcs_kernel_primitives::hash::{HashAlgorithm, ObjectId};
+    use pqvcs_kernel_primitives::record::action::{ActionRecord, ActionScope, ActionType};
+    use pqvcs_kernel_primitives::record::agent_change_warrant::{
         compute_use_key, sign_warrant, AgentChangeWarrant,
     };
-    use pqvcs_kernel::record::delegation::{DelegationRecord, DelegationScope};
+    use pqvcs_kernel_primitives::record::delegation::{DelegationRecord, DelegationScope};
     use pqvcs_server_proofs::change_proof::{
         authorization_digest, durability_digest, proposal_digest, warrant_digest, A_AGENT_RUN_ID,
         A_DELEGATION_BYTES, A_DELEGATION_ID, A_DIGEST, D_DIGEST, POLICY_DIGEST, POLICY_EPOCH,

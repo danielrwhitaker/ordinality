@@ -3,7 +3,8 @@
 ## Crates
 
 - `crates/pqvcs-path-guard/` - zero-I/O, zero-crypto portable path-segment guards shared across kernel, CLI, and server crates.
-- `crates/pqvcs-kernel/` - domain types, canonical records, authorization primitives.
+- `crates/pqvcs-kernel-primitives/` - leaf cryptographic, encoding, record, hashing, artifact, delegation, Merkle, and atomic-file primitives without VCS/storage dependencies.
+- `crates/pqvcs-kernel/` - VCS domain types, log/store/history/git/verify engine, and compatibility re-exports of `pqvcs-kernel-primitives`.
 - `crates/pqvcs-sign/` - signing CLI and signature operations.
 - `crates/pqvcs-sign-test-support/` - dev-only shared test helpers and smoke assertions for `pqvcs-sign` tests.
 - `crates/pqvcs-keystore/` - key storage and key lifecycle.
@@ -23,7 +24,7 @@
 - `crates/pqvcs-hosted-client/` - standalone hosted mTLS client transport (`pqvcs-hosted-net` + `pqvcs-wire`) kept out of `pqvcs-cli`.
 - `crates/pqvcs-wire/` - sans-I/O portable wire, policy, and enrollment codecs.
 - `crates/pqvcs-wire-proofs/` - sans-I/O portable proof-carrying change, protected proof, offline bundle, and witness intake reconciliation codecs and verifiers.
-- `crates/pqvcs-proof-verifier/` - shared cached post-quantum proof signature verifier backed by the `pqvcs-kernel` worker pool.
+- `crates/pqvcs-proof-verifier/` - shared cached post-quantum proof signature verifier backed by `pqvcs-kernel-primitives`.
 - `crates/pqvcs-wire-test-support/` - dev-only independent byte encoders for `pqvcs-wire` and `pqvcs-server-*` tests.
 - `crates/pqvcs-server-admission/` - sans-I/O server admission, object transfer, status routing, fault runners, and release closure.
 - `crates/pqvcs-server-concealment/` - sans-I/O server concealment ACL and borrow-checked `ScopePermit`.

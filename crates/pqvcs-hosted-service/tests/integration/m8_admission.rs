@@ -8,7 +8,7 @@ use pqvcs_hosted_service::admission::{
     PinnedApprovalKeys, ScopedAdmissionRequest, ScopedServiceAdmission, ServiceAdmissionError,
     SignedRevisionInputs,
 };
-use pqvcs_kernel::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 use pqvcs_server_foundation::time::TimeIntervalMs;
 use pqvcs_server_hosted::hosted_scope::{
     HostOutcome, HostedCaller, HostedOperation, HostedRequestId, HostedScopeService,

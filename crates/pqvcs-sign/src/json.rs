@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use crate::error::ToolError;
 use crate::output;
-pub use pqvcs_kernel::json::Json;
-pub(crate) use pqvcs_kernel::json::{IoSink, JsonObject, JsonSink, JsonWriter};
+pub use pqvcs_kernel_primitives::json::Json;
+pub(crate) use pqvcs_kernel_primitives::json::{IoSink, JsonObject, JsonSink, JsonWriter};
 
 /// The JSON envelope version. Additive fields do not change it; a breaking
 /// change needs a new value.
@@ -57,7 +57,7 @@ fn write_error_extra<S: JsonSink>(obj: &mut JsonObject<'_, S>, error: &ToolError
 
 /// One success envelope, terminated by a newline.
 pub(crate) fn success(command: &str, data: Json) -> String {
-    pqvcs_kernel::json::success_envelope(SCHEMA, command, data)
+    pqvcs_kernel_primitives::json::success_envelope(SCHEMA, command, data)
 }
 
 /// Streams one minified, newline-terminated success envelope directly into
@@ -67,7 +67,7 @@ pub(crate) fn write_success_stream(
     command: &str,
     write_data: impl FnOnce(&mut JsonWriter<IoSink<io::StdoutLock<'_>>>),
 ) -> Result<(), ToolError> {
-    pqvcs_kernel::json::write_success_envelope_stream(
+    pqvcs_kernel_primitives::json::write_success_envelope_stream(
         io::stdout().lock(),
         SCHEMA,
         command,
@@ -86,7 +86,14 @@ fn error_stream(
     capacity: usize,
     write_extra: impl FnOnce(&mut JsonObject<'_>),
 ) -> String {
-    pqvcs_kernel::json::error_envelope_stream(SCHEMA, command, kind, message, capacity, write_extra)
+    pqvcs_kernel_primitives::json::error_envelope_stream(
+        SCHEMA,
+        command,
+        kind,
+        message,
+        capacity,
+        write_extra,
+    )
 }
 
 /// One runtime-error envelope, terminated by a newline. `message` is a human
@@ -127,7 +134,7 @@ pub(crate) fn error(command: &str, error: &ToolError) -> String {
 /// error; write errors are ignored because there is nowhere left to report them.
 pub fn write_error_stream(command: &str, error: &ToolError) {
     let message = error.to_string();
-    let _ = pqvcs_kernel::json::write_error_envelope_stream(
+    let _ = pqvcs_kernel_primitives::json::write_error_envelope_stream(
         io::stderr().lock(),
         SCHEMA,
         command,
@@ -142,7 +149,7 @@ pub fn write_error_stream(command: &str, error: &ToolError) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pqvcs_kernel::ArtifactError;
+    use pqvcs_kernel_primitives::ArtifactError;
 
     #[test]
     fn success_envelope_is_minified_and_newline_terminated() {
@@ -154,11 +161,12 @@ mod tests {
             dom,
             "{\"schema\":\"ordinality.sign.v1\",\"command\":\"version\",\"ok\":true,\"data\":{\"product\":\"pqvcs-sign\"}}\n"
         );
-        let streamed = pqvcs_kernel::json::success_envelope_stream(SCHEMA, "version", 128, |w| {
-            w.object(|obj| {
-                obj.field_str("product", "pqvcs-sign");
+        let streamed =
+            pqvcs_kernel_primitives::json::success_envelope_stream(SCHEMA, "version", 128, |w| {
+                w.object(|obj| {
+                    obj.field_str("product", "pqvcs-sign");
+                });
             });
-        });
         assert_eq!(streamed, dom);
     }
 

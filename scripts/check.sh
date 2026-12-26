@@ -328,7 +328,7 @@ feature_args=()
 if [[ ${#positional[@]} -gt 0 && -n "${positional[0]}" ]]; then
     feature_args=(--features "pqvcs-kernel/${positional[0]}")
 fi
-interim=(-p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-runtime -p pqvcs-cli-hosted -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-engine -p pqvcs-cli-proof -p pqvcs-cli-rehearse -p pqvcs-cli-agent -p pqvcs-cli-inspect -p pqvcs-cli-mutate -p pqvcs-cli -p pqvcs-keystore --no-default-features)
+interim=(-p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-runtime -p pqvcs-cli-hosted -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli-engine -p pqvcs-cli-proof -p pqvcs-cli-rehearse -p pqvcs-cli-agent -p pqvcs-cli-inspect -p pqvcs-cli-mutate -p pqvcs-cli -p pqvcs-keystore --no-default-features)
 clippy_message_format_args=()
 if [[ -n "$active_units_file" ]]; then
     clippy_message_format_args=(--message-format=json-render-diagnostics)
@@ -1012,12 +1012,12 @@ if [[ -n "$ci_static" ]]; then
     # by each feature configuration:
     # - fault-injection: additive optional feature on pqvcs-cli-core and
     #   pqvcs-cli (lib hooks and fault_integration).
-    # - --no-default-features: the three mldsa-context-gated crates
-    #   (pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and
-    #   their integration tests (kept in one Cargo invocation so dependency
-    #   features remain unified). The four CLI crates have no mldsa-context cfg
-    #   gates (enforced by scripts/check-cli-mldsa-cfg.py) and are still built
-    #   and tested with --no-default-features in NoDefaultBackend.
+    # - --no-default-features: the four mldsa-context-gated crates (pqvcs-kernel-primitives,
+    #   pqvcs-kernel, pqvcs-sign, pqvcs-keystore), the pqvcs-sign binary, and their
+    #   integration tests (kept in one Cargo invocation so dependency features remain
+    #   unified). The CLI crates have no mldsa-context cfg gates (enforced by
+    #   scripts/check-cli-mldsa-cfg.py) and are still built and tested with
+    #   --no-default-features in NoDefaultBackend.
     # Extend these target lists if new fault-injection or mldsa-context-gated
     # binaries, crates, or integration tests are added.
     if [[ "$fg_rc" -eq 0 ]]; then
@@ -1029,7 +1029,7 @@ if [[ -n "$ci_static" ]]; then
     fi
     if [[ "$fg_rc" -eq 0 ]]; then
         if [[ "$ci_static_scope_no_default" != "false" ]]; then
-            record_cargo_json_units_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
+            record_cargo_json_units_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --tests ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
         else
             printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
         fi
@@ -1424,7 +1424,7 @@ if (( ${#worker_tests[@]} )); then
 
     if [[ "$worker_fg_rc" -eq 0 ]]; then
         if [[ "$worker_clippy_no_default" -eq 1 ]]; then
-            step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || worker_fg_rc=$?
+            step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --tests -- -D warnings || worker_fg_rc=$?
         else
             printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
         fi
@@ -1558,18 +1558,18 @@ step_rc "cargo clippy" cargo clippy --locked --workspace --lib --bins --tests --
 # The default pass above already lints every workspace target (including
 # pqvcs-hosted-client). Scope secondary feature passes to feature-affected
 # targets: pqvcs-cli-wc/pqvcs-cli-git/pqvcs-cli's additive fault-injection
-# feature (lib hooks and fault_integration), and the three mldsa-context-gated
-# interim-backend crates (pqvcs-kernel, pqvcs-sign, pqvcs-keystore). The CLI
-# crates have no mldsa-context cfg gates (enforced by
+# feature (lib hooks and fault_integration), and the four mldsa-context-gated
+# interim-backend crates (pqvcs-kernel-primitives, pqvcs-kernel, pqvcs-sign,
+# pqvcs-keystore). The CLI crates have no mldsa-context cfg gates (enforced by
 # scripts/check-cli-mldsa-cfg.py) and remain built and tested under
 # --no-default-features via `interim` below. Extend these target lists if new
 # fault-injection or mldsa-context-gated targets are added.
 if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (fault-injection)" cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings || local_fg_rc=$?; fi
-# The interim (no context-string) backend must keep building and linting
-# in the three crates that gate on mldsa-context (pqvcs-kernel, pqvcs-sign,
-# pqvcs-keystore). Run all three packages in one Cargo invocation so dependency
-# features unify instead of rebuilding aws-lc-sys and syn per crate.
-if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?; fi
+# The interim (no context-string) backend must keep building and linting in the
+# four crates that gate on mldsa-context (pqvcs-kernel-primitives, pqvcs-kernel,
+# pqvcs-sign, pqvcs-keystore). Run all four packages in one Cargo invocation so
+# dependency features unify instead of rebuilding aws-lc-sys and syn per crate.
+if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --tests -- -D warnings || local_fg_rc=$?; fi
 if [[ "$local_fg_rc" -eq 0 ]]; then step_rc "cargo clippy (pqvcs-build-firewall provenance)" cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings || local_fg_rc=$?; fi
 
 wait "$local_static_pid" || true

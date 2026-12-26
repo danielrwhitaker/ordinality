@@ -7,9 +7,9 @@ use crate::common::test_keys::{
 use pqvcs_evidence_gate_adapter::hosted_policy::{
     evaluate_hosted_policy_response, HostedPolicyTrustedKeys, HOSTED_POLICY_ADAPTER_SCHEMA,
 };
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{
     HostedPolicyDecision, HostedPolicyRelease, Signable, SignedRecord, StoredRecord,
 };
 use pqvcs_server_proofs::change_proof::canonical_policy_digest;

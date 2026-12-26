@@ -1049,7 +1049,7 @@ name = "pqvcs-evidence-gate-adapter"
 version = "0.1.0"
 dependencies = [
  "hex",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-server-proofs",
  "pqvcs-server-qualification",
  "pqvcs-wire",
@@ -1096,7 +1096,7 @@ dependencies = [
  "hex",
  "pqvcs-hosted-net",
  "pqvcs-hosted-store",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-proof-verifier",
  "pqvcs-server-error",
  "pqvcs-server-foundation",
@@ -1132,12 +1132,26 @@ name = "pqvcs-kernel"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "aws-lc-sys",
  "crc32c",
  "fastcdc",
  "hex",
  "lz4_flex",
+ "pqvcs-kernel-primitives",
  "pqvcs-path-guard",
+ "proptest",
+ "rustix",
+ "syn",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "pqvcs-kernel-primitives"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "aws-lc-sys",
+ "hex",
  "proptest",
  "rustix",
  "syn",
@@ -1149,7 +1163,7 @@ dependencies = [
 name = "pqvcs-keystore"
 version = "0.1.0"
 dependencies = [
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "proptest",
  "rustix",
  "thiserror",
@@ -1164,7 +1178,7 @@ dependencies = [
  "pqvcs-hosted-net",
  "pqvcs-hosted-service",
  "pqvcs-hosted-store",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-server-hosted",
@@ -1183,7 +1197,7 @@ dependencies = [
  "pqvcs-hosted-net",
  "pqvcs-hosted-service",
  "pqvcs-hosted-store",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-server-error",
  "pqvcs-server-foundation",
  "pqvcs-server-hosted",
@@ -1209,7 +1223,7 @@ version = "0.1.0"
 name = "pqvcs-proof-verifier"
 version = "0.1.0"
 dependencies = [
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-wire-proofs",
 ]
 
@@ -1350,7 +1364,7 @@ dependencies = [
  "aws-lc-rs",
  "getrandom 0.4.3",
  "pqvcs-evidence-gate-adapter",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-server-admission",
  "pqvcs-server-concealment",
  "pqvcs-server-error",
@@ -1372,7 +1386,7 @@ name = "pqvcs-server-sim-test-support"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-server-admission",
  "pqvcs-server-concealment",
  "pqvcs-server-error",
@@ -1394,7 +1408,7 @@ dependencies = [
  "aws-lc-rs",
  "clap",
  "hex",
- "pqvcs-kernel",
+ "pqvcs-kernel-primitives",
  "pqvcs-keystore",
  "pqvcs-sign-test-support",
  "proptest",

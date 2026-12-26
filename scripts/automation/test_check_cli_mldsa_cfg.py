@@ -43,7 +43,7 @@ class CheckCliMldsaCfgTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name)
-        for crate in (*CLI_CRATES, "pqvcs-kernel", "pqvcs-sign", "pqvcs-keystore"):
+        for crate in (*CLI_CRATES, "pqvcs-kernel-primitives", "pqvcs-kernel", "pqvcs-sign", "pqvcs-keystore"):
             src = repo / "crates" / crate / "src"
             src.mkdir(parents=True, exist_ok=True)
             (src / "lib.rs").write_text(CLEAN_LIB_RS, encoding="utf-8")
@@ -117,7 +117,7 @@ class CheckCliMldsaCfgTest(unittest.TestCase):
 
     def test_rejects_aws_lc_sys_context_backend_outside_kernel(self) -> None:
         repo = self._make_repo()
-        for crate in ("pqvcs-cli", "pqvcs-cli-core", "pqvcs-sign", "pqvcs-keystore"):
+        for crate in ("pqvcs-cli", "pqvcs-cli-core", "pqvcs-kernel", "pqvcs-sign", "pqvcs-keystore"):
             target = repo / "crates" / crate / "src" / "lib.rs"
             with self.subTest(crate=crate):
                 try:
@@ -134,7 +134,7 @@ class CheckCliMldsaCfgTest(unittest.TestCase):
 
     def test_allows_kernel_usage_and_ignores_comments_and_strings(self) -> None:
         repo = self._make_repo()
-        (repo / "crates" / "pqvcs-kernel" / "src" / "lib.rs").write_text(
+        (repo / "crates" / "pqvcs-kernel-primitives" / "src" / "lib.rs").write_text(
             '#[cfg(feature = "mldsa-context")]\npub struct AwsLcSysContextBackend;\n',
             encoding="utf-8",
         )

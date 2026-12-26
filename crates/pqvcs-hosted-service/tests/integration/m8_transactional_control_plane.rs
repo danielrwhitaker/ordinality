@@ -19,9 +19,9 @@ use pqvcs_hosted_store::transaction::{
 use pqvcs_hosted_store::{
     HostedAuditReplay, HostedStateStore, PendingResolution, StateCommit, StateSnapshot,
 };
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{self, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_foundation::storage::{FenceToken, StoragePath};
 use pqvcs_server_ops::hosted_operations::{AuditAction, AuditEvent, AuditOutcome};
@@ -480,7 +480,7 @@ fn release(
 ) -> (Vec<u8>, Vec<u8>) {
     let policy_bytes = format!("m8-test-policy-{epoch}").into_bytes();
     let digest = canonical_policy_digest(&policy_bytes);
-    let record = HostedPolicyRelease {
+    let record = record::HostedPolicyRelease {
         team_id: scope.team_id.to_vec(),
         repository: scope.repository.repository_id.to_vec(),
         branch_or_target: scope.target.clone(),

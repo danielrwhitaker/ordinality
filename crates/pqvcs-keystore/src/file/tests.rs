@@ -190,7 +190,7 @@ fn load_metadata_handles_valid_missing_malformed_and_tampered_keys() {
 
     // Construct a composite key with ECDSA scalar = 0.
     {
-        use pqvcs_kernel::encoding::{DomainTag, Encoder};
+        use pqvcs_kernel_primitives::encoding::{DomainTag, Encoder};
         let mut private = vec![0x11u8; 32];
         private.extend_from_slice(&[0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30]);
         private.extend_from_slice(&[0u8; 48]);
@@ -229,7 +229,7 @@ fn load_metadata_handles_valid_missing_malformed_and_tampered_keys() {
         } else {
             assert!(matches!(
                 res,
-                Err(KeyStoreError::Kernel(KernelError::ContextUnavailable))
+                Err(KeyStoreError::Kernel(PrimitiveError::ContextUnavailable))
             ));
         }
     }
@@ -503,7 +503,8 @@ fn load_metadata_confirmed_enforces_symlink_permission_and_ownership_checks() {
         .file_type()
         .is_symlink());
     fs::remove_file(&marker_path).unwrap();
-    pqvcs_kernel::atomic_rename::rename_with_retry(&marker_target, &marker_path).unwrap();
+    pqvcs_kernel_primitives::atomic_rename::rename_with_retry(&marker_target, &marker_path)
+        .unwrap();
 
     // Ownership check on directory handle and marker file via expected_uid.
     let dir_file = open_private_dir(&real_dir).unwrap();

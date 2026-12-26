@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pqvcs_kernel::crypto::{default_composite_algorithm, Profile, SigAlgorithm};
+use pqvcs_kernel_primitives::crypto::{default_composite_algorithm, Profile, SigAlgorithm};
 #[cfg(unix)]
 use pqvcs_keystore::durability_marker_name;
 use pqvcs_keystore::file::MAX_KEY_FILE_LEN;
@@ -469,8 +469,8 @@ fn a_damaged_entry_is_named_and_left_unchanged() {
 
 #[cfg(not(feature = "mldsa-context"))]
 fn rfc10073_composite_secret_text() -> String {
-    use pqvcs_kernel::crypto::PublicKey;
-    use pqvcs_kernel::encoding::{DomainTag, Encoder};
+    use pqvcs_kernel_primitives::crypto::PublicKey;
+    use pqvcs_kernel_primitives::encoding::{DomainTag, Encoder};
 
     fn hex_decode(text: &str) -> Vec<u8> {
         assert!(text.len().is_multiple_of(2));
@@ -528,7 +528,7 @@ fn an_rfc_bound_key_is_context_unavailable_not_damaged_in_an_interim_build() {
     assert!(
         matches!(
             err,
-            KeyStoreError::Kernel(pqvcs_kernel::KernelError::ContextUnavailable)
+            KeyStoreError::Kernel(pqvcs_kernel_primitives::PrimitiveError::ContextUnavailable)
         ),
         "{err:?}"
     );
@@ -685,7 +685,7 @@ fn load_metadata_matches_load_and_skips_key_expansion() {
         .unwrap();
     let mut encoded = secret.encode().unwrap();
     *encoded.last_mut().unwrap() ^= 1;
-    let mismatched_id = pqvcs_kernel::crypto::SecretKey::decode(encoded.as_slice())
+    let mismatched_id = pqvcs_kernel_primitives::crypto::SecretKey::decode(encoded.as_slice())
         .unwrap()
         .key_id();
     assert_ne!(mismatched_id, secret.key_id());
@@ -739,7 +739,7 @@ fn load_metadata_reports_context_unavailable_for_rfc_bound_key_in_interim_build(
     assert!(
         matches!(
             err,
-            KeyStoreError::Kernel(pqvcs_kernel::KernelError::ContextUnavailable)
+            KeyStoreError::Kernel(pqvcs_kernel_primitives::PrimitiveError::ContextUnavailable)
         ),
         "{err:?}"
     );
@@ -932,7 +932,7 @@ fn load_key_pair_reports_context_unavailable_not_damaged_in_an_interim_build() {
         assert!(
             matches!(
                 err,
-                KeyStoreError::Kernel(pqvcs_kernel::KernelError::ContextUnavailable)
+                KeyStoreError::Kernel(pqvcs_kernel_primitives::PrimitiveError::ContextUnavailable)
             ),
             "{err:?}"
         );

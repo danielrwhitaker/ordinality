@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
 
-use pqvcs_kernel::crypto::{default_composite_algorithm, KeyId, Profile, SigAlgorithm};
+use pqvcs_kernel_primitives::crypto::{default_composite_algorithm, KeyId, Profile, SigAlgorithm};
 use proptest::prelude::*;
 
 #[cfg(unix)]

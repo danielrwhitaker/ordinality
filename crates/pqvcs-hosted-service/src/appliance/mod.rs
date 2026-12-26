@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _};
 use pqvcs_hosted_net::tls::cert_digest;
-use pqvcs_kernel::crypto::{KeyPair, Profile, PublicKey};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::PublicKeyFile;
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile, PublicKey};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::PublicKeyFile;
 use pqvcs_server_ops::hosted_terms::G1Signature;
 use pqvcs_wire::hosted_enrollment::HostedScope as CoreScope;
 use rcgen::{

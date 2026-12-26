@@ -21,29 +21,25 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations)]
 
-pub mod artifact;
-pub mod atomic_rename;
+pub use pqvcs_kernel_primitives::{
+    artifact, atomic_rename, clock, crypto, encoding, hash, json, merkle, record, regular_file,
+};
+
 pub mod chunk;
-pub mod clock;
-pub mod crypto;
-pub mod encoding;
 pub mod error;
 pub mod git;
-pub mod hash;
 pub mod history;
 mod history_workspace;
 pub mod identity;
-pub mod json;
 pub mod log;
-pub mod merkle;
 pub mod object;
-pub mod record;
-pub mod regular_file;
 pub mod root;
 pub mod store;
 pub mod verify;
 
-pub use error::{ArtifactError, DecodeError, DelegationError, KernelError, ProofError, SigError};
+pub use error::{
+    ArtifactError, DecodeError, DelegationError, KernelError, PrimitiveError, ProofError, SigError,
+};
 
 /// Computes the Castagnoli CRC-32C checksum of `data`.
 ///

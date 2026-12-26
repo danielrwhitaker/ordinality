@@ -1,7 +1,7 @@
 # 2. Hashing, Object_IDs and stored objects (DRAFT)
 
 > **Status: DRAFT.** Not frozen until M8. Source of truth:
-> `crates/pqvcs-kernel/src/hash.rs`, `object.rs`, `chunk.rs`, `store/`.
+> `crates/pqvcs-kernel-primitives/src/hash.rs`, and `crates/pqvcs-kernel/src/object.rs`, `chunk.rs`, `store/`.
 
 ## 2.1 Hash algorithms
 

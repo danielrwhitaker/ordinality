@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use pqvcs_kernel::crypto::{default_composite_algorithm, Profile};
+use pqvcs_kernel_primitives::crypto::{default_composite_algorithm, Profile};
 
 use crate::file::unsupported_rename_error_for_test;
 #[cfg(unix)]

@@ -492,7 +492,7 @@ impl<S: LogStorage> ActionLog<S> {
         };
         let envelope_bytes = match envelope.encode() {
             Ok(b) => b,
-            Err(e) => return (Err(e), replayed_cached),
+            Err(e) => return (Err(e.into()), replayed_cached),
         };
         if let Err(e) = self.storage.append(&StoredEntry {
             envelope: envelope_bytes.clone(),

@@ -4,9 +4,11 @@ use pqvcs_hosted_store::transaction::{
     CommitInput, OperationIntent, OperationRequest, TransactionCoordinator, TransactionFailure,
 };
 use pqvcs_hosted_store::HostedStateStore;
-use pqvcs_kernel::crypto::keys::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::keys::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{
+    HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord,
+};
 use pqvcs_server_foundation::storage::FenceToken;
 use pqvcs_server_hosted::hosted_scope::{
     HostOutcome, HostedCaller, HostedRequestId, HostedScopeService, ScopedPolicyRelease,

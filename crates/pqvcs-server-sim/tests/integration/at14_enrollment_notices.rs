@@ -8,7 +8,7 @@
 //! enrolled notice key does, and cancellation, replacement and lost-all-factors
 //! states have no fallback.
 
-use pqvcs_kernel::crypto::{verify_signature, KeyPair, Signature};
+use pqvcs_kernel_primitives::crypto::{verify_signature, KeyPair, Signature};
 use pqvcs_server_foundation::id::Digest48;
 use pqvcs_server_governance::enrollment_notices::{
     build_enrollment_notice, evaluate_enrollment_wait, verify_enrollment_notice,

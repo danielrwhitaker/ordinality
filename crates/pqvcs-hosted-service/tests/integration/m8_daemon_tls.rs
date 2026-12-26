@@ -30,7 +30,7 @@ use pqvcs_hosted_service::daemon_witness::{
 };
 use pqvcs_hosted_service::ingress::canonical_scope_digest;
 use pqvcs_hosted_service::operators::{OperatorNoteComponent, OperatorWitnessChallenge};
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     verify_signature, KeyPair, Profile, PublicKey, SigAlgorithm, Signature,
 };
 use pqvcs_server_foundation::time::TimeIntervalMs;

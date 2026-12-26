@@ -1,4 +1,4 @@
-use pqvcs_kernel::crypto::SecretKey;
+use pqvcs_kernel_primitives::crypto::SecretKey;
 use pqvcs_server_governance::local_agent_environment::{
     construct_agent_environment, AgentEnvironment, AgentRunMaterial, EnvironmentError,
     EnvironmentErrorKind, GitConfigSetting, LaunchEssentials, LaunchMode, LaunchRequest,

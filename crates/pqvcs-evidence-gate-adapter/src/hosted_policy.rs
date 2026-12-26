@@ -7,9 +7,9 @@
 //! portable evidence. This module performs no network or filesystem access:
 //! callers supply the response bytes and locally trusted public keys explicitly.
 
-use pqvcs_kernel::crypto::PublicKey;
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{
+use pqvcs_kernel_primitives::crypto::PublicKey;
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{
     HostedPolicyDecision, HostedPolicyRelease, Signable, SignedRecord, StoredRecord,
 };
 use pqvcs_wire::hosted_policy::{

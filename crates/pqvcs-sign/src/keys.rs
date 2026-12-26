@@ -25,8 +25,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand, ValueEnum};
-use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile, SecretKey, SigAlgorithm};
-use pqvcs_kernel::KernelError;
+use pqvcs_kernel_primitives::crypto::{KeyId, KeyPair, Profile, SecretKey, SigAlgorithm};
+use pqvcs_kernel_primitives::PrimitiveError;
 use pqvcs_keystore::error::{DAMAGED, NO_ATOMIC_CREATE, PERMISSIONS, WRONG_OWNER};
 use pqvcs_keystore::file::read_private_key_file;
 use pqvcs_keystore::{
@@ -700,20 +700,20 @@ fn key_from_environment(
         Ok(text) => {
             let text = Zeroizing::new(text);
             if text.is_empty() {
-                Err(KernelError::SecretKey("PQVCS_SIGNING_KEY is set but empty").into())
+                Err(PrimitiveError::SecretKey("PQVCS_SIGNING_KEY is set but empty").into())
             } else {
                 Ok(Some(text))
             }
         }
         Err(raw) => {
             drop(Zeroizing::new(raw.into_encoded_bytes()));
-            Err(KernelError::SecretKey("PQVCS_SIGNING_KEY is not a secret key text").into())
+            Err(PrimitiveError::SecretKey("PQVCS_SIGNING_KEY is not a secret key text").into())
         }
     }
 }
 
 /// Loads a key pair from Secret_Key_Text.
-fn load_text(text: &str) -> Result<KeyPair, KernelError> {
+fn load_text(text: &str) -> Result<KeyPair, PrimitiveError> {
     let (secret, pair) = SecretKey::from_text_with_key_pair(text)?;
     drop(secret);
     Ok(pair)
@@ -738,7 +738,7 @@ fn load_key_file_metadata(
 fn load_key_file_with<T>(
     path: &Path,
     mode: OutputMode,
-    decode: impl FnOnce(&str) -> Result<T, KernelError>,
+    decode: impl FnOnce(&str) -> Result<T, PrimitiveError>,
 ) -> Result<T, ToolError> {
     let bytes = read_private_key_file(path)
         .map_err(|e| store_error(e, path, mode))?
@@ -747,7 +747,7 @@ fn load_key_file_with<T>(
             reason: "is larger than 512 bytes, so it is not a key file",
         })?;
     std::str::from_utf8(&bytes)
-        .map_err(|_| KernelError::SecretKey("not a secret key text"))
+        .map_err(|_| PrimitiveError::SecretKey("not a secret key text"))
         .and_then(decode)
         .map_err(|e| {
             if !mode.is_json() {
@@ -888,7 +888,7 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
             reason: WRONG_OWNER,
         },
         // An RFC-bound key in an Interim_Build is not damage.
-        KeyStoreError::Kernel(KernelError::ContextUnavailable) => {
+        KeyStoreError::Kernel(PrimitiveError::ContextUnavailable) => {
             if !mode.is_json() {
                 errln!(
                     "pqvcs-sign: the laptop key {} uses the RFC 10073 algorithm, which this \
@@ -896,7 +896,7 @@ fn store_error(e: KeyStoreError, key_path: &Path, mode: OutputMode) -> ToolError
                     key_path.display()
                 );
             }
-            KernelError::ContextUnavailable.into()
+            PrimitiveError::ContextUnavailable.into()
         }
         KeyStoreError::Kernel(e) => e.into(),
         KeyStoreError::Io { path, source } => ToolError::Io { path, source },

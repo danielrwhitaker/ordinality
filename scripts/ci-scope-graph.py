@@ -43,6 +43,7 @@ FAULT_ROOTS = frozenset(
 )
 NO_DEFAULT_ROOTS = frozenset(
     {
+        "pqvcs-kernel-primitives",
         "pqvcs-kernel",
         "pqvcs-sign",
         "pqvcs-cli-core",
@@ -63,6 +64,7 @@ NO_DEFAULT_ROOTS = frozenset(
 # Crates that actually gate on `mldsa-context` and are linted by Pass 3 Clippy.
 NO_DEFAULT_CLIPPY_ROOTS = frozenset(
     {
+        "pqvcs-kernel-primitives",
         "pqvcs-kernel",
         "pqvcs-sign",
         "pqvcs-keystore",

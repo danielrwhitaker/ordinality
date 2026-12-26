@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use clap::Args;
-use pqvcs_kernel::artifact::{
+use pqvcs_kernel_primitives::artifact::{
     verify_artifact, ArtifactDigest, ArtifactVerifier, ArtifactVerifyScratch, SignatureFile,
     VerifiedArtifact, VerifyOptions,
 };
-use pqvcs_kernel::crypto::{KeyId, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::{ArtifactError, SigError};
+use pqvcs_kernel_primitives::crypto::{KeyId, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::{ArtifactError, SigError};
 
 use crate::display::escape;
 use crate::error::ToolError;

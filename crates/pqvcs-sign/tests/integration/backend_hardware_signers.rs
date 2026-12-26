@@ -4,7 +4,7 @@
 use std::fs;
 use std::sync::Arc;
 
-use pqvcs_kernel::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 
 use crate::backend_https_helpers::{
     b64_std_decode, extract_json_str, write_private_key, LocalHttpsServer,

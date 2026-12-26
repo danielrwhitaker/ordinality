@@ -604,7 +604,7 @@ fn verify_agent_operations(input: VerificationInput<'_>) -> Result<(), CheckFail
         return Err(failure(0, Reason::MissingDelegator));
     };
     verify_delegation(delegation, profile, delegator)
-        .map_err(|e| failure(0, delegation_failure(e)))?;
+        .map_err(|e| failure(0, delegation_failure(e.into())))?;
     if record.agent_run != run {
         return Err(failure(0, Reason::WrongDelegationRun));
     }

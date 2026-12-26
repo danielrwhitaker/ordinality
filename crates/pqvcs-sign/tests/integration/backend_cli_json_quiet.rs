@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use std::process::{Output, Stdio};
 
 use common::Tool;
-use pqvcs_kernel::artifact::{ArtifactDigest, Claims, SignatureFile};
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::artifact::{ArtifactDigest, Claims, SignatureFile};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
 
 /// Minimal strict RFC 8259 JSON value for validating `pqvcs-sign --json` output
 /// without adding a `serde_json` dependency.

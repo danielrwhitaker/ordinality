@@ -6,7 +6,7 @@
 use aws_lc_rs::digest;
 
 use crate::encoding::{Canonical, Decoder, DomainTag, Encoder};
-use crate::error::{DecodeError, KernelError};
+use crate::error::{DecodeError, KernelError, PrimitiveError};
 use crate::hash::ObjectId;
 use crate::history::ChangeId;
 
@@ -323,7 +323,7 @@ const MIN_FOREIGN_ENTRY_LEN: usize = Decoder::MIN_BYTES_LEN
 impl Canonical for GitCommitRecord {
     const TAG: DomainTag = DomainTag::GIT_COMMIT;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let format = self.id.format();
         let mut e = Encoder::new(Self::TAG);
         e.u64(format.code());
@@ -507,7 +507,7 @@ const MIN_REF_LEN: usize = Decoder::MIN_BYTES_LEN.saturating_add(Decoder::MIN_BY
 impl Canonical for GitSyncRecord {
     const TAG: DomainTag = DomainTag::GIT_SYNC;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.u64(self.format.code());
         let (kind, value) = match &self.head {
@@ -576,7 +576,7 @@ pub struct GitLink {
 impl Canonical for GitLink {
     const TAG: DomainTag = DomainTag::GIT_LINK;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.u64(self.id.format().code());
         e.bytes(self.id.bytes());

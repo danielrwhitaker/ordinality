@@ -9,9 +9,9 @@ use pqvcs_hosted_store::transaction::{
     FencedTransactionStore, TransactionCoordinator, TransactionCoverage,
 };
 use pqvcs_hosted_store::{HostedAuditReplay, HostedStateStore};
-use pqvcs_kernel::crypto::keys::Profile;
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, StoredRecord};
+use pqvcs_kernel_primitives::crypto::keys::Profile;
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{HostedPolicyRelease, PublicKeyFile, StoredRecord};
 use pqvcs_server_foundation::rec_codec::{put_b, put_n, put_u64, Reader};
 use pqvcs_server_hosted::hosted_review::{
     FailureProjection, IngestOutcome, QueueItem, RefusalReportSubmission, ReviewPolicyPin,

@@ -22,9 +22,9 @@ use pqvcs_hosted_net::{
     ServiceListener, TransportError,
 };
 use pqvcs_hosted_service::{payload, ExpectedArchiveInventory, LifecycleWorker};
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::{HostedPolicyRelease, PublicKeyFile, SignedRecord, StoredRecord};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::{self, PublicKeyFile, SignedRecord, StoredRecord};
 use pqvcs_server_foundation::rec_codec::{put_b, Reader};
 use pqvcs_server_hosted::hosted_archive::{
     preview_proof_set, ArchiveObjectInput, ArchiveObjectKind, ProofSetInput,
@@ -765,7 +765,7 @@ fn policy_release(
     predecessor: Option<[u8; 48]>,
 ) -> (Vec<u8>, Vec<u8>, [u8; 48]) {
     let digest = canonical_policy_digest(&policy_bytes);
-    let record = HostedPolicyRelease {
+    let record = record::HostedPolicyRelease {
         team_id: scope.team_id.to_vec(),
         repository: scope.repository.repository_id.to_vec(),
         branch_or_target: scope.target.clone(),

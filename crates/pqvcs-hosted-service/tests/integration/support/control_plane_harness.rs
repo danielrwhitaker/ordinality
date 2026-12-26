@@ -18,7 +18,7 @@ use pqvcs_hosted_service::ControlPlaneService;
 use pqvcs_hosted_store::{
     HostedStateStore, JournalEntry, JournalSnapshot, PendingResolution, StateCommit, StateSnapshot,
 };
-use pqvcs_kernel::crypto::KeyPair;
+use pqvcs_kernel_primitives::crypto::KeyPair;
 use pqvcs_server_error::{BackendError, BackendErrorKind, StorageFailure};
 use pqvcs_server_foundation::rec_codec::Reader;
 use pqvcs_server_foundation::storage::FenceToken;

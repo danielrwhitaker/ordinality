@@ -6,11 +6,11 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use pqvcs_kernel::artifact::SignatureFile;
-use pqvcs_kernel::crypto::{KeyPair, Profile};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::hash::HashAlgorithm;
-use pqvcs_kernel::merkle::leaf_hash;
+use pqvcs_kernel_primitives::artifact::SignatureFile;
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::merkle::leaf_hash;
 use pqvcs_sign::tlog::{render_tlog_proof_json, tlog_checkpoint_payload, tlog_leaf_payload};
 
 use crate::backend_https_helpers::{

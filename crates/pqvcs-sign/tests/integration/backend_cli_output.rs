@@ -6,7 +6,7 @@ use crate::common;
 use std::process::{Output, Stdio};
 
 use common::Tool;
-use pqvcs_kernel::crypto::{KeyPair, Profile};
+use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 
 /// Runs `args` with standard output connected to a pipe whose read end is
 /// already closed, so the first write fails with a broken pipe.

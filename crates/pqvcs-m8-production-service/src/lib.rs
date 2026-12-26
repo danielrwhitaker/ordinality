@@ -65,8 +65,8 @@ use pqvcs_hosted_store::transaction::{
     TransactionFailure,
 };
 use pqvcs_hosted_store::{HostedAuditReplay, HostedStateStore, PgHostedStore, StoreConfig};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::record::PublicKeyFile;
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::record::PublicKeyFile;
 use pqvcs_server_error::StorageFailure;
 use pqvcs_server_foundation::rec_codec::{put_b, put_u64, Reader};
 use pqvcs_server_foundation::storage::FenceToken;
@@ -637,7 +637,7 @@ fn load_public_key(
     base: &Path,
     path: &str,
     field: &str,
-) -> Result<pqvcs_kernel::crypto::PublicKey, String> {
+) -> Result<pqvcs_kernel_primitives::crypto::PublicKey, String> {
     let bytes = read_file(base, path, field)?;
     Ok(PublicKeyFile::decode(&bytes)
         .map_err(|_| format!("ERR_M8_SERVICE_CONFIG: {field} must be a canonical public key file"))?

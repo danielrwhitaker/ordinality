@@ -1,5 +1,5 @@
 use pqvcs_kernel::crypto::{KeyId, Profile};
-use pqvcs_kernel::error::{DelegationError, KernelError};
+use pqvcs_kernel::error::{DelegationError, KernelError, PrimitiveError};
 use pqvcs_kernel::identity::{
     delegation_covers, path_matches, split_scope_patterns, verify_delegation, Approval, KeyState,
     KeyStateModel, RecoveryPolicy, MAX_DELEGATION_MS,
@@ -692,7 +692,7 @@ fn seven_days_is_accepted_and_one_more_millisecond_is_not() {
     let s = SignedRecord::sign(&long, &k, Profile::Strict).unwrap();
     assert!(matches!(
         verify_delegation(&s, Profile::Strict, k.public()),
-        Err(KernelError::Delegation(DelegationError::TooLong))
+        Err(PrimitiveError::Delegation(DelegationError::TooLong))
     ));
 }
 
@@ -702,10 +702,10 @@ fn delegation_signed_by_the_wrong_key_is_rejected() {
     let other = KeyPair::generate(Profile::Strict).unwrap();
     let mut d = delegation(0, 10);
     d.delegator = delegator.key_id();
-    let bad = |r: Result<DelegationRecord, KernelError>| {
+    let bad = |r: Result<DelegationRecord, PrimitiveError>| {
         matches!(
             r,
-            Err(KernelError::Delegation(DelegationError::BadSignature))
+            Err(PrimitiveError::Delegation(DelegationError::BadSignature))
         )
     };
     // Signed by another key but naming the delegator.

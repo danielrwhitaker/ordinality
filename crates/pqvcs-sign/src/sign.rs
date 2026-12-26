@@ -27,14 +27,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use clap::{Args, ValueEnum};
-use pqvcs_kernel::artifact::{
+use pqvcs_kernel_primitives::artifact::{
     verify_artifact, verify_artifact_with_parsed_key, ArtifactDigest, ParsedVerifyKey,
     SignatureFile, VerifyScratch,
 };
-use pqvcs_kernel::crypto::Profile;
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::error::{ArtifactError, SigError};
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::crypto::Profile;
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::error::{ArtifactError, SigError};
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
 use pqvcs_keystore::SignerBackend;
 
 use crate::display::escape;
@@ -793,7 +793,8 @@ fn write_and_verify_staged(
 
 fn place_staged(p: &Plan<'_>, force: bool, tmp: &Path) -> Result<(), ToolError> {
     if force {
-        if let Err(source) = pqvcs_kernel::atomic_rename::rename_with_retry(tmp, &p.out) {
+        if let Err(source) = pqvcs_kernel_primitives::atomic_rename::rename_with_retry(tmp, &p.out)
+        {
             let _ = fs::remove_file(tmp);
             return Err(io_error(&p.out, source));
         }
@@ -866,7 +867,7 @@ fn write_and_place(
     verify_artifact(&written, &mut BufReader::new(input), &opts)?;
 
     if args.force {
-        pqvcs_kernel::atomic_rename::rename_with_retry(tmp, &p.out)
+        pqvcs_kernel_primitives::atomic_rename::rename_with_retry(tmp, &p.out)
             .map_err(|source| io_error(&p.out, source))?;
     } else {
         match fs::hard_link(tmp, &p.out) {

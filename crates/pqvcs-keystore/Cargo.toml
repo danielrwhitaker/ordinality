@@ -13,13 +13,13 @@ doctest = false
 # Default_Build: composite keys use the RFC 10073 algorithm ID.
 # --no-default-features gives the Interim_Build (interim algorithm ID).
 default = ["mldsa-context"]
-mldsa-context = ["pqvcs-kernel/mldsa-context"]
+mldsa-context = ["pqvcs-kernel-primitives/mldsa-context"]
 
 [dependencies]
 # A path dependency, not the workspace entry: that one keeps the kernel's
 # default features on for pqvcs-bench, and this crate must be able to turn
 # mldsa-context off.
-pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
+pqvcs-kernel-primitives = { path = "../pqvcs-kernel-primitives", default-features = false }
 thiserror.workspace = true
 zeroize.workspace = true
 

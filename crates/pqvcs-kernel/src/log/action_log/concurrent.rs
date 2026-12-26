@@ -211,7 +211,7 @@ impl<S: LogStorage> ConcurrentActionLog<S> {
                 log_key_id: log_key.key_id(),
             }
         };
-        SignedRecord::sign(&checkpoint, log_key, self.profile)
+        Ok(SignedRecord::sign(&checkpoint, log_key, self.profile)?)
     }
 
     /// Unwraps and returns the inner [`ActionLog`].
@@ -739,7 +739,7 @@ impl<S: LogStorage> ConcurrentActionLog<S> {
                 let envelope_bytes = match envelope.encode() {
                     Ok(bytes) => bytes,
                     Err(e) => {
-                        outcomes.push((id, BatchItemOutcome::AlreadyCommittedError(e)));
+                        outcomes.push((id, BatchItemOutcome::AlreadyCommittedError(e.into())));
                         continue;
                     }
                 };
@@ -762,7 +762,7 @@ impl<S: LogStorage> ConcurrentActionLog<S> {
                 let envelope_bytes = match envelope.encode() {
                     Ok(bytes) => bytes,
                     Err(e) => {
-                        outcomes.push((id, BatchItemOutcome::AlreadyCommittedError(e)));
+                        outcomes.push((id, BatchItemOutcome::AlreadyCommittedError(e.into())));
                         continue;
                     }
                 };

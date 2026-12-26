@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 
 use aws_lc_rs::digest;
-use pqvcs_kernel::crypto::{
+use pqvcs_kernel_primitives::crypto::{
     default_backend, verify_signature, KeyPair, Profile, PublicKey, SigAlgorithm, Signature,
 };
 use pqvcs_server_identity::strict_cert_fixtures::{

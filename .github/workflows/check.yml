@@ -4567,6 +4567,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
       MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel-primitives
         -p pqvcs-kernel
         -p pqvcs-keystore
         -p pqvcs-sign
@@ -4970,6 +4971,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
       MACOS_TESTED_PACKAGES: >-
+        -p pqvcs-kernel-primitives
         -p pqvcs-kernel
         -p pqvcs-keystore
         -p pqvcs-sign
@@ -5225,9 +5227,9 @@ jobs:
       - name: Test interim backend (--no-default-features)
         if: matrix.lane == 'NoDefaultBackend'
         run: |
-          cargo nextest run --locked --profile ci -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test backend_integration -E 'test(backend_)'
+          cargo nextest run --locked --profile ci -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test prop_primitives --test integration_store --test integration_history_git --test integration_props --test backend_integration -E 'test(backend_)'
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
-            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test backend_integration >> "$CARGO_ACTIVE_UNITS_FILE"
+            cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-kernel-primitives -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --test integration --test prop_primitives --test integration_store --test integration_history_git --test integration_props --test backend_integration >> "$CARGO_ACTIVE_UNITS_FILE"
           fi
       - name: Test fault injection (pqvcs-cli)
         if: matrix.lane == 'FaultInjection'

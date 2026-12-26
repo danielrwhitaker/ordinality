@@ -15,7 +15,7 @@
 //! The signature hash is the only kernel value that commits to signature
 //! bytes (Requirement 8.6). The encoded envelope is the Merkle leaf.
 use crate::encoding::{Canonical, Decoder, DomainTag, Encoder};
-use crate::error::{DecodeError, KernelError};
+use crate::error::{DecodeError, PrimitiveError};
 
 /// What the log owner adds to an entry when it accepts it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -41,7 +41,7 @@ pub struct ServerEnvelope {
 impl Canonical for ServerEnvelope {
     const TAG: DomainTag = DomainTag::ENVELOPE;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.u64(self.index);
         e.bytes(&self.prev_entry_hash);

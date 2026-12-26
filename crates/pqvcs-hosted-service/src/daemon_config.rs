@@ -17,7 +17,7 @@ use std::time::Duration;
 use pqvcs_hosted_net::tls::PeerPin;
 use pqvcs_hosted_net::tls::{cert_digest, TlsIdentityMaterial, TlsServiceConfig, TlsTrust};
 use pqvcs_hosted_net::{HostedScope, PeerCredential, PeerRole, ServiceConfig, TransportError};
-use pqvcs_kernel::atomic_rename::{atomic_publish_file, AtomicPublishOptions};
+use pqvcs_kernel_primitives::atomic_rename::{atomic_publish_file, AtomicPublishOptions};
 
 /// Exact configuration schema accepted by the three daemon binaries.
 pub const DAEMON_CONFIG_SCHEMA: &str = "pqvcs/m8-daemon-config/v1";

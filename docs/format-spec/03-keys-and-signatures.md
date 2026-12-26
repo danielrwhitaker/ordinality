@@ -1,7 +1,7 @@
 # 3. Profiles, keys and signatures (DRAFT)
 
 > **Status: DRAFT.** Not frozen until M8. Source of truth:
-> `crates/pqvcs-kernel/src/crypto/keys.rs`, `sign.rs`, `backend.rs`.
+> `crates/pqvcs-kernel-primitives/src/crypto/keys.rs`, `sign.rs`, `backend.rs`.
 
 ## 3.1 Profiles
 

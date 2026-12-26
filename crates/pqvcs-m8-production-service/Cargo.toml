@@ -11,13 +11,13 @@ doctest = false
 
 [features]
 default = ["mldsa-context"]
-mldsa-context = ["pqvcs-hosted-service?/mldsa-context", "pqvcs-kernel?/mldsa-context"]
+mldsa-context = ["pqvcs-hosted-service?/mldsa-context", "pqvcs-kernel-primitives?/mldsa-context"]
 postgres = [
     "dep:aws-lc-rs",
     "dep:pqvcs-hosted-net",
     "dep:pqvcs-hosted-service",
     "dep:pqvcs-hosted-store",
-    "dep:pqvcs-kernel",
+    "dep:pqvcs-kernel-primitives",
     "dep:pqvcs-server-error",
     "dep:pqvcs-server-foundation",
     "dep:pqvcs-server-hosted",
@@ -33,7 +33,7 @@ aws-lc-rs = { workspace = true, optional = true }
 pqvcs-hosted-net = { workspace = true, optional = true }
 pqvcs-hosted-service = { path = "../pqvcs-hosted-service", default-features = false, optional = true }
 pqvcs-hosted-store = { workspace = true, optional = true }
-pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false, optional = true }
+pqvcs-kernel-primitives = { path = "../pqvcs-kernel-primitives", default-features = false, optional = true }
 pqvcs-server-error = { workspace = true, optional = true }
 pqvcs-server-foundation = { workspace = true, optional = true }
 pqvcs-server-hosted = { workspace = true, optional = true }

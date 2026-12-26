@@ -59,7 +59,7 @@ pqvcs-evidence-gate-adapter = { path = "../pqvcs-evidence-gate-adapter" }
 pqvcs-server-qualification.workspace = true
 pqvcs-wire-test-support.workspace = true
 serde_json.workspace = true
-pqvcs-kernel.workspace = true
+pqvcs-kernel-primitives.workspace = true
 aws-lc-rs.workspace = true
 getrandom.workspace = true
 

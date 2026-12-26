@@ -25,6 +25,8 @@ TREE_SCOPES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "interim": (
         (
             "-p",
+            "pqvcs-kernel-primitives",
+            "-p",
             "pqvcs-kernel",
             "-p",
             "pqvcs-sign",

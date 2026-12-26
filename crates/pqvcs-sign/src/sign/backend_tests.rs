@@ -1,5 +1,5 @@
-use pqvcs_kernel::artifact::{read_signature_file, VerifyOptions};
-use pqvcs_kernel::crypto::KeyPair;
+use pqvcs_kernel_primitives::artifact::{read_signature_file, VerifyOptions};
+use pqvcs_kernel_primitives::crypto::KeyPair;
 
 use super::*;
 
@@ -176,7 +176,7 @@ fn a_hard_link_failure_is_no_hard_links() {
         &key,
         digest,
         length,
-        pqvcs_kernel::artifact::Claims::new(0).with_name(p.name.clone()),
+        pqvcs_kernel_primitives::artifact::Claims::new(0).with_name(p.name.clone()),
     )
     .unwrap()
     .encode()

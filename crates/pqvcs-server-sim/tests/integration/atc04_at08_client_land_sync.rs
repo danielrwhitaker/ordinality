@@ -1,5 +1,5 @@
 use aws_lc_rs::digest::{digest, SHA384};
-use pqvcs_kernel::record::op_type;
+use pqvcs_kernel_primitives::record::op_type;
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::config::ProfileSet;
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};

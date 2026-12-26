@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-use pqvcs_kernel::crypto::{KeyPair, SecretKey};
+use pqvcs_kernel_primitives::crypto::{KeyPair, SecretKey};
 
 /// Public `TEST_ONLY_*` `Profile::Strict` (ML-DSA-87) key text for
 /// `local_agent_environment` tests. Zero security value — never use outside tests.

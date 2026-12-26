@@ -390,8 +390,8 @@
       "path": "docs/format-spec/01-encoding.md",
       "role": "kernel-contract",
       "required": true,
-      "bytes": 12657,
-      "sha384": "sha384:e966939b314d7f66ff9770df47e5a7d854812b2a8f15777ac8d37af97803a2a97667bce5055726e0cfedfe38ea9201f4",
+      "bytes": 12679,
+      "sha384": "sha384:c8e5c78fd25aacc24da32c42d6a627cb14d8777ccdd6f20fee55e045c69c6c6897f693602c508f296d3266930b9eef0f",
       "notes": "canonical encoding and domain-tag rules"
     },
     {
@@ -399,8 +399,8 @@
       "path": "docs/format-spec/02-objects.md",
       "role": "kernel-contract",
       "required": true,
-      "bytes": 13806,
-      "sha384": "sha384:235cb102712bfb6b273efed255ac203ed5ba958c850cac83c9a722d4df2752cacae0610c4ccc25c2c2cf885c5743db32",
+      "bytes": 13845,
+      "sha384": "sha384:1f46e8d4eb1ed033d8b1f4e7b9b9834231dff9ac5e68e01ad1991abefe2d2a76a2d633bf8b763dde60c96d89d6fb1751",
       "notes": "object formats and chunker contract"
     },
     {
@@ -408,8 +408,8 @@
       "path": "docs/format-spec/03-keys-and-signatures.md",
       "role": "kernel-contract",
       "required": true,
-      "bytes": 12933,
-      "sha384": "sha384:db647336f2404fb72d8f05002f543d146077fc356cdd19c499ce1c4f06cb124a5064088f24df44a48e660271bba21e6c",
+      "bytes": 12944,
+      "sha384": "sha384:ebdb8bd1904075609ab48b77968504736a0c141a9d55558002d3bf7570681dac723031f5310817f5ab7a418610d63ce0",
       "notes": "profiles, algorithms, key encodings"
     },
     {
@@ -417,8 +417,8 @@
       "path": "docs/format-spec/04-signed-records.md",
       "role": "kernel-contract",
       "required": true,
-      "bytes": 37644,
-      "sha384": "sha384:c36e8d0b4a58fe915738b0bf7565eaca2b9dc3d30fa28b57602158d657cb2cf98793695d940c2d19d795228a6d866e08",
+      "bytes": 37699,
+      "sha384": "sha384:5b5a5ecf91572ac32868dfe9e73486fb8bed7feb0a320a440c18fdc773114fd96b9cb2988efeca068171dba1354bf0bb",
       "notes": "v1 signed-record layouts"
     },
     {
@@ -471,8 +471,8 @@
       "path": "docs/m3/format.md",
       "role": "legacy-contract",
       "required": true,
-      "bytes": 53853,
-      "sha384": "sha384:ddf7cf056aa4a5ba17021e1a49fc96cba39e31e4bb81e8f1c06817986ab415dbc42f05f2fb5b1ecb8d0ebb7f515ab397",
+      "bytes": 53864,
+      "sha384": "sha384:6260b59616d1bbf22dc6b7653030503ac081aed89ef10efd15f853fb3563a354f098e089e916756bbda6dfdb203a883b",
       "notes": "M3 Git bridge formats"
     },
     {

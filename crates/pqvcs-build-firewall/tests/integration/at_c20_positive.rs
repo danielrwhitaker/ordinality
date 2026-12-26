@@ -105,6 +105,8 @@ fn workspace_and_interim_subset_resolve_identical_features_for_syn_rand_and_wire
     let workspace_args = ["--workspace"];
     let interim_args = [
         "-p",
+        "pqvcs-kernel-primitives",
+        "-p",
         "pqvcs-kernel",
         "-p",
         "pqvcs-sign",

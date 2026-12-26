@@ -45,3 +45,9 @@ pub(crate) use pqvcs_cli_runtime::trust;
 
 #[cfg(test)]
 pub(crate) use pqvcs_cli_core::test_env;
+
+impl From<pqvcs_kernel::PrimitiveError> for proof::ProofSnapshotError {
+    fn from(error: pqvcs_kernel::PrimitiveError) -> Self {
+        Self::Cli(CliError::from(error))
+    }
+}

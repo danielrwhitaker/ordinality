@@ -1,7 +1,7 @@
 # 1. Canonical encoding and domain tags (DRAFT)
 
 > **Status: DRAFT.** Not frozen until M8. Source of truth:
-> `crates/pqvcs-kernel/src/encoding.rs`.
+> `crates/pqvcs-kernel-primitives/src/encoding.rs`.
 
 Everything the kernel hashes or signs uses one binary encoding. Each record
 type and version has exactly one encoding for each value, so two
@@ -82,7 +82,7 @@ Every hashed or signed record starts with a tag of the form
 Tags are ASCII, contain no `0x00` before the terminator, and are permanent:
 a new layout gets a new version number, never a reused tag.
 
-The kernel defines 32 tags in `DomainTag::ALL` (`crates/pqvcs-kernel/src/encoding.rs`):
+The kernel defines 32 tags in `DomainTag::ALL` (`crates/pqvcs-kernel-primitives/src/encoding.rs`):
 
 | Tag (then `0x00`) | Hex of tag bytes, terminator included | Used for |
 | --- | --- | --- |

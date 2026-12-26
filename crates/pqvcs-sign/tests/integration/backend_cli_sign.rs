@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use common::Tool;
-use pqvcs_kernel::artifact::{verify_artifact, VerifiedArtifact, VerifyOptions};
-use pqvcs_kernel::crypto::{KeyId, KeyPair, Profile};
-use pqvcs_kernel::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::artifact::{verify_artifact, VerifiedArtifact, VerifyOptions};
+use pqvcs_kernel_primitives::crypto::{KeyId, KeyPair, Profile};
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
 
 fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).unwrap()

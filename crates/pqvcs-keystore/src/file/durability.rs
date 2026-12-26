@@ -10,8 +10,8 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 
 #[cfg(unix)]
-use pqvcs_kernel::atomic_rename::rename_with_retry;
-use pqvcs_kernel::crypto::KeyId;
+use pqvcs_kernel_primitives::atomic_rename::rename_with_retry;
+use pqvcs_kernel_primitives::crypto::KeyId;
 
 use super::KeyStore;
 #[cfg(unix)]

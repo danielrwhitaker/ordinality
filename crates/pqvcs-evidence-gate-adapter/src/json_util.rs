@@ -175,8 +175,8 @@ pub(crate) fn read_json_file(path: &Path) -> Result<Value, AdapterError> {
 }
 
 fn read_json_file_with_limit(path: &Path, max_bytes: u64) -> Result<Value, AdapterError> {
-    let file =
-        pqvcs_kernel::regular_file::open_read_only(path).map_err(|error| input(path, error))?;
+    let file = pqvcs_kernel_primitives::regular_file::open_read_only(path)
+        .map_err(|error| input(path, error))?;
     let metadata = file.metadata().map_err(|error| input(path, error))?;
     if !metadata.is_file() {
         return Err(input(path, "expected a regular file"));

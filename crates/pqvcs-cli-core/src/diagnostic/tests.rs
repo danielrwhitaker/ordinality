@@ -290,7 +290,7 @@ fn every_keystore_error_variant_maps_to_plain_language_and_ord_key_dir() {
         ),
         (
             "Kernel",
-            KeyStoreError::Kernel(KernelError::ContextUnavailable),
+            KeyStoreError::Kernel(pqvcs_kernel::PrimitiveError::ContextUnavailable),
             false,
         ),
         (

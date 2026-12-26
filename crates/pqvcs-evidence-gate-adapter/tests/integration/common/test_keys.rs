@@ -6,7 +6,7 @@
 //! ECDSA-P384 key generation in every `cargo-nextest` process while still
 //! exercising 100% of real `pqvcs-kernel` signing and verification.
 
-use pqvcs_kernel::crypto::{KeyPair, SecretKey};
+use pqvcs_kernel_primitives::crypto::{KeyPair, SecretKey};
 
 /// Public `TEST_ONLY_*` `Profile::Default` (composite ML-DSA-87 + ECDSA-P384,
 /// RFC-bound for default `mldsa-context` builds) trusted signing key text for

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use pqvcs_kernel::crypto::jws::sha384_digest;
+use pqvcs_kernel_primitives::crypto::jws::sha384_digest;
 use pqvcs_keystore::KeyStore;
 
 use crate::error::ToolError;
@@ -277,7 +277,7 @@ fn write_text_atomic(path: &Path, text: &str) -> Result<(), ToolError> {
         return Err(ToolError::Io { path: tmp, source });
     }
     drop(file);
-    if let Err(source) = pqvcs_kernel::atomic_rename::rename_with_retry(&tmp, path) {
+    if let Err(source) = pqvcs_kernel_primitives::atomic_rename::rename_with_retry(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(ToolError::Io {
             path: path.to_path_buf(),

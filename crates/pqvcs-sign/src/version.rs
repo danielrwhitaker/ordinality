@@ -2,7 +2,7 @@
 //! (Requirement 11.5), and the build note printed next to new Key_IDs
 //! (Requirement 11.2). Task 5.5.
 
-use pqvcs_kernel::crypto::{default_composite_algorithm, SigAlgorithm};
+use pqvcs_kernel_primitives::crypto::{default_composite_algorithm, SigAlgorithm};
 
 use crate::display::escape;
 use crate::error::ToolError;

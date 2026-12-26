@@ -24,7 +24,7 @@
 use std::fmt;
 
 use crate::encoding::{Canonical, Decoder, DomainTag, Encoder};
-use crate::error::{DecodeError, KernelError};
+use crate::error::{DecodeError, KernelError, PrimitiveError};
 use crate::hash::ObjectId;
 use crate::record::action::{decode_optional_object_id, encode_optional_object_id};
 
@@ -153,7 +153,7 @@ const MIN_ENTRY_LEN: usize = Decoder::MIN_BYTES_LEN
 impl Canonical for Tree {
     const TAG: DomainTag = DomainTag::TREE;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.list(&self.entries, |e, entry| {
             e.bytes(&entry.name);
@@ -283,7 +283,7 @@ fn decode_ids(d: &mut Decoder<'_>) -> Result<Vec<ObjectId>, DecodeError> {
 impl Canonical for Change {
     const TAG: DomainTag = DomainTag::CHANGE;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.bytes(&self.id.0);
         e.list(&self.parents, |e, id| id.encode_into(e));
@@ -431,7 +431,7 @@ impl View {
 impl Canonical for View {
     const TAG: DomainTag = DomainTag::VIEW;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let tag = if !self.workspaces.is_empty() {
             DomainTag::VIEW_V3
         } else if !self.tags.is_empty() {
@@ -618,7 +618,7 @@ pub struct Conflict {
 impl Canonical for Conflict {
     const TAG: DomainTag = DomainTag::CONFLICT;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         e.u64(self.origin.code());
         self.base.encode_into(&mut e);
@@ -708,9 +708,9 @@ impl MultiConflict {
     /// terms, or as `pqvcs/conflict/v2` otherwise.
     pub fn encode_minimal(&self) -> Result<Vec<u8>, KernelError> {
         if let Some(v1) = self.to_v1() {
-            v1.encode()
+            Ok(v1.encode()?)
         } else {
-            self.encode()
+            Ok(self.encode()?)
         }
     }
 }
@@ -718,7 +718,7 @@ impl MultiConflict {
 impl Canonical for MultiConflict {
     const TAG: DomainTag = DomainTag::CONFLICT_V2;
 
-    fn encode(&self) -> Result<Vec<u8>, KernelError> {
+    fn encode(&self) -> Result<Vec<u8>, PrimitiveError> {
         let mut e = Encoder::new(Self::TAG);
         if self.bases.is_empty() || self.bases.len().checked_add(1) != Some(self.adds.len()) {
             e.refuse(

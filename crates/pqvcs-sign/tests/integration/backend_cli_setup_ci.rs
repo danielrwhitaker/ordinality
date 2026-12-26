@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::Output;
 
 use common::Tool;
-use pqvcs_kernel::crypto::SecretKey;
+use pqvcs_kernel_primitives::crypto::SecretKey;
 
 fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).unwrap()

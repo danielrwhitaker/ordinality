@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pqvcs_kernel::crypto::{verify_signature, KeyPair, Signature};
+use pqvcs_kernel_primitives::crypto::{verify_signature, KeyPair, Signature};
 use pqvcs_server_foundation::id::Digest48;
 use pqvcs_server_governance::personal_recovery::{
     build_personal_recovery, PersonalRecoveryError, PersonalRecoveryInput, PersonalRecoveryPins,

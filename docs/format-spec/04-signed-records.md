@@ -1,7 +1,7 @@
 # 4. Signed records (DRAFT)
 
 > **Status: DRAFT.** Not frozen until M8. Source of truth:
-> `crates/pqvcs-kernel/src/record/` and `crates/pqvcs-kernel/src/log/checkpoint.rs`.
+> `crates/pqvcs-kernel-primitives/src/record/` and `crates/pqvcs-kernel/src/log/checkpoint.rs`.
 
 A signed record is stored as two values: its **payload** (the canonical bytes
 that were signed) and its **signature** (an algorithm ID and signature bytes).
@@ -375,7 +375,7 @@ one by payload hash. Fields after the header:
 
 | # | Field | Encoding | Decoder checks |
 | --- | --- | --- | --- |
-| 1 | operation type | `u64` | none. M1 fixes the field; [docs/m2/format.md](../m2/format.md) and [docs/m3/format.md](../m3/format.md) document operation codes 1 through 16, matching `crates/pqvcs-kernel/src/record/localop.rs`. |
+| 1 | operation type | `u64` | none. M1 fixes the field; [docs/m2/format.md](../m2/format.md) and [docs/m3/format.md](../m3/format.md) document operation codes 1 through 16, matching `crates/pqvcs-kernel-primitives/src/record/localop.rs`. |
 | 2 | repository ID | `bytes` | none |
 | 3 | signer Key_ID | `bytes` | exactly 48. A device key, or an agent key for an agent run. |
 | 4 | delegation Entry_ID | `bytes`, empty = absent | Absent for people. |
@@ -426,7 +426,7 @@ for one exact proposed agent change (M5). Fields after the header:
 | 18 | maximum one-use window | `u64` | none at decode (ms) |
 | 19 | one-use key | `Object_ID` | as in 2.2 |
 
-Exact structural bounds (`crates/pqvcs-kernel/src/record/agent_change_warrant.rs`):
+Exact structural bounds (`crates/pqvcs-kernel-primitives/src/record/agent_change_warrant.rs`):
 
 | Constant | Value | Applies to |
 | --- | --- | --- |
@@ -553,7 +553,7 @@ Fields after the header:
 | 8 | predecessor policy digest | `bytes`, empty = absent | empty for epoch 0 (`InvalidValue` if non-empty when field 5 is 0); otherwise empty or exactly 48 bytes (`HOSTED_POLICY_DIGEST_LEN`; `InvalidValue`) |
 | 9 | canonical policy bytes | `bytes` | non-empty and at most 262,144 bytes (`MAX_HOSTED_POLICY_BYTES`; `InvalidValue`) |
 
-Exact structural bounds (`crates/pqvcs-kernel/src/record/hosted_policy.rs`):
+Exact structural bounds (`crates/pqvcs-kernel-primitives/src/record/hosted_policy.rs`):
 
 | Constant | Value | Applies to |
 | --- | --- | --- |
@@ -637,7 +637,7 @@ the header:
 | 7 | proposal digest | `bytes` | exactly 48 bytes (`HOSTED_POLICY_DIGEST_LEN`; `InvalidValue`) |
 | 8 | decision frames | `list<bytes>` | 1 to 256 items (`MAX_HOSTED_POLICY_DECISION_FRAMES`, minimum item size 4); each non-empty and at most 4,096 bytes (`MAX_HOSTED_POLICY_DECISION_FRAME_BYTES`); strictly ascending unsigned byte order (`InvalidValue`) |
 
-Exact structural bounds (`crates/pqvcs-kernel/src/record/hosted_policy.rs`):
+Exact structural bounds (`crates/pqvcs-kernel-primitives/src/record/hosted_policy.rs`):
 
 | Constant | Value | Applies to |
 | --- | --- | --- |

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fail-closed static guard for Pass 3 Clippy (--no-default-features) narrowing.
 
-Pass 3 Clippy only lints the three crates with `mldsa-context` conditional
-compilation (`pqvcs-kernel`, `pqvcs-sign`, `pqvcs-keystore`). This guard
-enforces two invariants across `crates/`:
+Pass 3 Clippy only lints the four crates with `mldsa-context` conditional
+compilation (`pqvcs-kernel-primitives`, `pqvcs-kernel`, `pqvcs-sign`,
+`pqvcs-keystore`). This guard enforces two invariants across `crates/`:
 
 1. None of the CLI crates (`pqvcs-cli-core`, `pqvcs-cli-runtime`,
    `pqvcs-cli-hosted`, `pqvcs-cli-wc`, `pqvcs-cli-git`, `pqvcs-cli-engine`,
@@ -13,7 +13,8 @@ enforces two invariants across `crates/`:
    (`#[cfg(... feature = "mldsa-context" ...)]`, `#[cfg_attr(...)]`,
    `cfg!(...)`, or `CARGO_FEATURE_MLDSA_CONTEXT`).
 2. `AwsLcSysContextBackend` (the only public `mldsa-context`-gated item in
-   `pqvcs-kernel`) may not be referenced outside `crates/pqvcs-kernel/`.
+   `pqvcs-kernel-primitives`) may not be referenced outside
+   `crates/pqvcs-kernel-primitives/`.
 
 Usage:
     python3 scripts/check-cli-mldsa-cfg.py [--repo-root <dir>] [path ...]
@@ -42,7 +43,7 @@ CLI_CRATES = frozenset(
         "pqvcs-cli",
     }
 )
-KERNEL_CRATE = "pqvcs-kernel"
+KERNEL_CRATE = "pqvcs-kernel-primitives"
 GATED_FEATURE = "mldsa-context"
 GATED_ENV_VAR = "CARGO_FEATURE_MLDSA_CONTEXT"
 GATED_BACKEND_IDENT = "AwsLcSysContextBackend"
@@ -297,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Verify CLI crates contain no `mldsa-context` cfg gates and "
-            "`AwsLcSysContextBackend` is not referenced outside `crates/pqvcs-kernel/`."
+            "`AwsLcSysContextBackend` is not referenced outside `crates/pqvcs-kernel-primitives/`."
         )
     )
     parser.add_argument(

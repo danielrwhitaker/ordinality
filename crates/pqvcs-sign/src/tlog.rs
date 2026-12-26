@@ -4,17 +4,19 @@
 //! Records canonical `.pqsig` statements in a transparency log without
 //! re-signing artifacts, attaches post-quantum signed checkpoints and RFC 9162
 //! Merkle inclusion proofs (`<FILE>.pqsig.tlog.json`), and verifies them
-//! offline via `pqvcs_kernel::merkle::verify_inclusion`.
+//! offline via `pqvcs_kernel_primitives::merkle::verify_inclusion`.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use pqvcs_kernel::artifact::SignatureFile;
-use pqvcs_kernel::crypto::{verify_signature, KeyId, PublicKey, SigAlgorithm, Signature};
-use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::hash::HashAlgorithm;
-use pqvcs_kernel::merkle::{leaf_hash, verify_inclusion};
+use pqvcs_kernel_primitives::artifact::SignatureFile;
+use pqvcs_kernel_primitives::crypto::{
+    verify_signature, KeyId, PublicKey, SigAlgorithm, Signature,
+};
+use pqvcs_kernel_primitives::encoding::Canonical;
+use pqvcs_kernel_primitives::hash::HashAlgorithm;
+use pqvcs_kernel_primitives::merkle::{leaf_hash, verify_inclusion};
 
 use crate::base64::encode_standard;
 use crate::display::escape;
@@ -230,7 +232,7 @@ pub(crate) fn write_tlog_proof_atomic(out_path: &Path, json_text: &str) -> Resul
         return Err(ToolError::Io { path: tmp, source });
     }
     drop(file);
-    if let Err(source) = pqvcs_kernel::atomic_rename::rename_with_retry(&tmp, out_path) {
+    if let Err(source) = pqvcs_kernel_primitives::atomic_rename::rename_with_retry(&tmp, out_path) {
         let _ = fs::remove_file(&tmp);
         return Err(ToolError::Io {
             path: out_path.to_path_buf(),

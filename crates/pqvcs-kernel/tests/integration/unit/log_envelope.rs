@@ -1,5 +1,5 @@
 use pqvcs_kernel::encoding::Canonical;
-use pqvcs_kernel::error::{DecodeError, KernelError};
+use pqvcs_kernel::error::{DecodeError, PrimitiveError};
 use pqvcs_kernel::log::ServerEnvelope;
 
 #[test]
@@ -78,5 +78,8 @@ fn empty_merge_record_is_refused() {
         identity_position: 0,
         merge_record: Some(vec![]),
     };
-    assert!(matches!(env.encode(), Err(KernelError::InvalidParams(_))));
+    assert!(matches!(
+        env.encode(),
+        Err(PrimitiveError::InvalidParams(_))
+    ));
 }

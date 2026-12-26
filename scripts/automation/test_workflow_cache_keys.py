@@ -779,7 +779,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     stack.append(dep)
         self.assertEqual(
             sorted(closure),
-            ["pqvcs-kernel", "pqvcs-keystore", "pqvcs-path-guard", "pqvcs-sign"],
+            ["pqvcs-kernel-primitives", "pqvcs-keystore", "pqvcs-sign"],
         )
         self.assertNotIn("LC_ALL=C find Cargo.toml crates ", text)
         for crate_name in sorted(closure):

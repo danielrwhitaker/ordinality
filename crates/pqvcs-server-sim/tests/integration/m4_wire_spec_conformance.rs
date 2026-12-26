@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use pqvcs_kernel::error::SigError;
+use pqvcs_kernel_primitives::error::SigError;
 use pqvcs_server_error::{ConflictKind, DomainError, RefusalReason};
 use pqvcs_server_identity::rootdigest_v2;
 use pqvcs_server_proofs::bootstrap_validator::BootstrapError;

@@ -890,13 +890,13 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         tok = rest[idx]
         if tok in bool_flags:
             ns[bool_flags[tok]], idx = True, idx + 1
-        elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
-            if "=" in tok and tok.startswith("--"):
+        elif tok in val_flags or ("=" in tok and tok.startswith("--")):
+            if "=" in tok:
                 flag, raw_val, step = *tok.split("=", 1), 1
-            else:
-                if idx + 1 >= len(rest):
-                    return None
+            elif idx + 1 < len(rest):
                 flag, raw_val, step = tok, rest[idx + 1], 2
+            else:
+                return None
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -930,7 +930,6 @@ def main(argv: list[str] | None = None) -> int:
         return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
     if args.command == "build":
         import json
-
         spannercg_data = json.loads(args.spannercg_json.read_text(encoding="utf-8")) if args.spannercg_json is not None else None
         try:
             payload = build_snapshot(
@@ -945,7 +944,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "validate":
         import json
-
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
         errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)

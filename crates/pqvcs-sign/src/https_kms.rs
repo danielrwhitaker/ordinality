@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use pqvcs_kernel::crypto::{PublicKey, SigAlgorithm, Signature};
-use pqvcs_kernel::{KernelError, SigError};
+use pqvcs_kernel_primitives::crypto::{PublicKey, SigAlgorithm, Signature};
+use pqvcs_kernel_primitives::{PrimitiveError, SigError};
 use pqvcs_keystore::{SignerBackend, SignerBackendKind};
 use zeroize::Zeroizing;
 
@@ -103,7 +103,7 @@ impl SignerBackend for HttpsKmsSigner {
         &self.public
     }
 
-    fn sign(&self, message: &[u8]) -> Result<Signature, KernelError> {
+    fn sign(&self, message: &[u8]) -> Result<Signature, PrimitiveError> {
         let sign_url = format!(
             "{}/v1/keys/{}/{}/sign",
             self.endpoint, self.provider, self.key_id_path
@@ -117,15 +117,16 @@ impl SignerBackend for HttpsKmsSigner {
             self.ca_bundle.as_deref(),
             self.bearer_token.as_deref().map(String::as_str),
         )
-        .map_err(|_| KernelError::from(SigError::Malformed))?;
-        let root = parse_json(&resp).map_err(|_| KernelError::from(SigError::Malformed))?;
+        .map_err(|_| PrimitiveError::from(SigError::Malformed))?;
+        let root = parse_json(&resp).map_err(|_| PrimitiveError::from(SigError::Malformed))?;
         let obj = root
             .as_object()
-            .ok_or_else(|| KernelError::from(SigError::Malformed))?;
+            .ok_or_else(|| PrimitiveError::from(SigError::Malformed))?;
         let sig_bytes = if let Some(b64) = obj.get("signature_b64").and_then(JsonValue::as_str) {
-            decode_standard_whitespace(b64).map_err(|_| KernelError::from(SigError::Malformed))?
+            decode_standard_whitespace(b64)
+                .map_err(|_| PrimitiveError::from(SigError::Malformed))?
         } else if let Some(hex_str) = obj.get("signature").and_then(JsonValue::as_str) {
-            hex::decode(hex_str).map_err(|_| KernelError::from(SigError::Malformed))?
+            hex::decode(hex_str).map_err(|_| PrimitiveError::from(SigError::Malformed))?
         } else {
             return Err(SigError::Malformed.into());
         };
