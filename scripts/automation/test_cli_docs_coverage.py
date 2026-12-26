@@ -492,6 +492,27 @@ class CliDocsCoverageTests(unittest.TestCase):
             self.assertIn("actions/verify-proof/README.md", errors[0])
             self.assertIn("README.md", errors[0])
 
+    def test_strip_rust_comments_preserves_strings_newlines_and_nested_blocks(self) -> None:
+        source = (
+            'const A: &str = "keep // and /* inside */ \\"quote\\""; // line comment\n'
+            "/* outer /* nested\n"
+            "   comment */ still outer\n"
+            "*/\n"
+            'const B: &str = "slash\\\\"; // trailing\n'
+            "enum Command { Init }\n"
+        )
+        stripped = self.mod.strip_rust_comments(source)
+        self.assertEqual(
+            stripped,
+            'const A: &str = "keep // and /* inside */ \\"quote\\""; \n'
+            "\n"
+            "\n"
+            "\n"
+            'const B: &str = "slash\\\\"; \n'
+            "enum Command { Init }\n",
+        )
+        self.assertEqual(stripped.count("\n"), source.count("\n"))
+
     def test_strip_rust_comments_fast_path_and_block_fallback(self) -> None:
         plain = 'const URL: &str = "https://example.com";\nfn main() {}\n'
         self.assertEqual(self.mod.strip_rust_comments(plain), plain)

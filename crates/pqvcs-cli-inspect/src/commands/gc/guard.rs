@@ -10,7 +10,7 @@ use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::KeyStore;
 
-use super::super::orphan::{self, OrphanItem, OrphanReport};
+use super::super::orphan::{self, OrphanItem, OrphanReport, WorkingCopyMetadataStatus};
 use super::GcArgs;
 use crate::error::CliError;
 use crate::helpers::load_view;
@@ -50,6 +50,14 @@ pub(super) fn evaluate_guard(
 
     if !args.dry_run && guard_blocked && !args.force {
         return Err(CliError::GcBlocked(format_gc_blocked(&orphan_report)));
+    }
+    if !args.dry_run
+        && let WorkingCopyMetadataStatus::Error(ref msg) = orphan_report.metadata_status
+    {
+        return Err(CliError::corrupt_local_metadata(
+            repo.workspace_dir(),
+            msg.clone(),
+        ));
     }
 
     // Under `--force` (human-only), record a `RESCUE` (9) forward op for unsaved

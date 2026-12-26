@@ -182,6 +182,7 @@ NON_RUST_ALLOWLIST_PATTERNS = (
     "scripts/check-python-imports.py",
     "scripts/test_check_python_imports.py",
     "scripts/check-cli-mldsa-cfg.py",
+    "scripts/check-archive-bin-allowlist.py",
     "scripts/check-file-size-ratchet.py",
     "scripts/file-size-ratchet-baseline.json",
     "scripts/check-visibility-ratchet.py",

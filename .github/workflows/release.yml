@@ -96,6 +96,14 @@ jobs:
         run: |
           set -euo pipefail
           rustup target add "$TARGET"
+          case "$TARGET" in
+            x86_64-unknown-linux-gnu)
+              export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS} }-C link-arg=-Wl,-z,pack-relative-relocs"
+              ;;
+            aarch64-unknown-linux-gnu)
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS:+${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS} }-C link-arg=-Wl,-z,pack-relative-relocs"
+              ;;
+          esac
           cargo build --locked --profile release-dist \
             --target "$TARGET" \
             -p pqvcs-cli --bin ord \
@@ -121,6 +129,22 @@ jobs:
               ;;
           esac
           "$sign_bin" --version
+
+      - name: Verify Linux ELF RELR packing
+        if: endsWith(matrix.target, '-unknown-linux-gnu')
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          for bin in "target/${TARGET}/release-dist/ord" "target/${TARGET}/release-dist/pqvcs-sign"; do
+            dyn="$(readelf -d "$bin")"
+            if ! grep -Fq '(RELR)' <<< "$dyn" || ! grep -Fq '(RELRSZ)' <<< "$dyn"; then
+              echo "::error::Missing DT_RELR (RELR/RELRSZ) dynamic entries in ${bin}" >&2
+              printf '%s\n' "$dyn" >&2
+              exit 1
+            fi
+          done
 
       - name: Package Unix release archives
         if: matrix.archive_ext == 'tar.gz'

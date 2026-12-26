@@ -24,8 +24,9 @@
 
 ```sh
 cargo fmt --all -- --check
-cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- .
+cargo run -q --locked -p pqvcs-build-firewall -- .
 cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings
 cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings
 cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --bin ord --test integration --test backend_integration -- -D warnings
 cargo test --locked -p pqvcs-hosted-client --lib
@@ -35,7 +36,7 @@ python3 scripts/check-action-pins.py
 python3 scripts/naming-guard.py --strict-baseline
 python3 scripts/check-no-path-attrs.py
 python3 scripts/check-wildcard-reexports.py
-python3 scripts/check-file-size-ratchet.py --check-slack --slack-tolerance 100
+python3 scripts/check-file-size-ratchet.py --check-slack
 python3 scripts/check-cli-docs-coverage.py
 python3 -m unittest discover -s scripts/automation
 python3 -m unittest scripts/automation/test_ci_runner.py
@@ -48,6 +49,8 @@ gitleaks detect --source . --redact --verbose --exit-code 1 --log-opts "origin/m
 ```
 
 Tracked hooks (`.githooks/pre-commit` and `.githooks/pre-push`) run `scripts/privacy-guard.py` on all staged or non-delete pushed paths, including `docs/`-only changes. Changes under `scripts/ci-runner/*` classify as `automation=true` (and `rust=false`), running `scripts/automation` unit tests (including `scripts/automation/test_ci_runner.py`) in tracked hooks and CI without invoking Cargo or `scripts/check.sh`.
+
+Workspace defaults: bare `cargo check`, `cargo build`, and `cargo test` target `[workspace].default-members` (the production crate closure); pass `--workspace` for all workspace members (simulation, qualification, adapter, benchmark, and firewall crates).
 
 Doctests: pass doctest-enabled packages explicitly (`cargo test --locked --doc -p <pkg>...`); avoid bare `--workspace` (runs rustdoc on `doctest = false` crates). Full suites: `scripts/check.sh` / `pwsh scripts/check.ps1`. Worker loop: `bash scripts/check.sh --worker -p <pkg> -E '<nextest filter>'`.
 
