@@ -322,15 +322,17 @@ attestations=()
 [ "${#sigs[@]}" -eq "${#files[@]}" ] || fail "could not parse signing output"
 
 if [ "$auth_mode" = oidc ]; then
-    for sig in "${sigs[@]}"; do
-        att="${sig}.oidc.json"
-        att_args=(key attest-oidc --quiet --key-file "$ephemeral_key_file" --out "$att")
-        [ -n "$timestamp_file" ] && att_args+=(--timestamp-token "$timestamp_file")
-        PQVCS_OIDC_TOKEN="$oidc_jwt" "$bin" "${att_args[@]}" || fail "failed to write OIDC attestation for $sig"
-        attestations+=("$att")
-    done
+    oidc_att="$oidc_tmp/attestation.oidc.json"
+    att_args=(key attest-oidc --quiet --key-file "$ephemeral_key_file" --out "$oidc_att")
+    [ -n "$timestamp_file" ] && att_args+=(--timestamp-token "$timestamp_file")
+    PQVCS_OIDC_TOKEN="$oidc_jwt" "$bin" "${att_args[@]}" || fail "failed to create OIDC attestation"
     unset oidc_jwt
     rm -f -- "$ephemeral_key_file"
+    for sig in "${sigs[@]}"; do
+        att="${sig}.oidc.json"
+        cp -- "$oidc_att" "$att" || fail "failed to write OIDC attestation for $sig"
+        attestations+=("$att")
+    done
 fi
 
 # --opt=value, so a value starting with '-' isn't read as an option.
