@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    base_query, fixture, init, op_type, record, revision_with_tree, store_commit, view, Canonical,
+    CountingStore, Fixture, GitSyncRecord, HeadState, Listing, ObjectId, ObjectStore, Origin,
+    RevisionQuery, FORMAT,
+};
 
 #[test]
 fn log_n1_on_reopened_colocated_repo_reads_zero_git_sync_records_and_n2_hydrates_only_latest() {

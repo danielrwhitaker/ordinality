@@ -785,11 +785,11 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             selected = kept;
         }
 
-        if let Some(diff_filter) = query.diff_filter
+        if let Some(df) = query.diff_filter
             && !selected.is_empty()
         {
-            selected =
-                diff_filter.filter_revisions(self.store, &selected, &mut changes, query.paths)?;
+            let ci = self.repo.config().case_insensitive;
+            selected = df.filter_revisions(self.store, &selected, &mut changes, query.paths, ci)?;
         }
 
         if selected.is_empty() {
@@ -798,8 +798,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
 
         // Compute effective parent edges within `selected` (nearest selected
         // ancestors), preserving edges when intermediate revisions are filtered.
-        let mut effective_parents: HashMap<ObjectId, Vec<ObjectId>> =
-            HashMap::with_capacity(selected.len());
+        let mut effective_parents = HashMap::with_capacity(selected.len());
         for id in &selected {
             let parents = find_effective_parents(self.store, id, &selected, &mut changes)?;
             effective_parents.insert(id.clone(), parents);
@@ -922,6 +921,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                     &mut changes,
                     &mut tree_cache,
                     query.paths,
+                    self.repo.config().case_insensitive,
                 )?;
             }
             if keep {

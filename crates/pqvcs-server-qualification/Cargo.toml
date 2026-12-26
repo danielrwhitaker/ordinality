@@ -11,3 +11,6 @@ doctest = false
 
 [dependencies]
 pqvcs-server-error.workspace = true
+
+[lints]
+workspace = true
