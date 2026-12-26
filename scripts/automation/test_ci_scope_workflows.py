@@ -421,6 +421,11 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             ("non_rust_sign_action_pr_passes_when_sign_action_succeeds", non_rust_env(SCOPE_ACTIONS="true", SCOPE_SIGN_ACTION="true", LINUX_SIGN_ACTION_RESULT="success"), 0, "verify=false"),
             ("non_rust_sign_action_pr_fails_when_sign_action_skipped", non_rust_env(SCOPE_ACTIONS="true", SCOPE_SIGN_ACTION="true"), 1, None),
             ("non_rust_verify_proof_action_pr_passes_when_succeeds", non_rust_env(SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success"), 0, "verify=false"),
+            ("non_rust_verify_proof_action_pr_passes_when_cold_jobs_skipped", non_rust_env(SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="skipped", LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT="skipped"), 0, "verify=false"),
+            ("non_rust_verify_proof_action_full_ci_pr_fails_when_cold_source_skipped", non_rust_env(FULL_CI="true", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT="skipped"), 1, None),
+            ("non_rust_verify_proof_action_full_ci_pr_passes_when_cold_jobs_succeed", non_rust_env(FULL_CI="true", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT="success"), 0, "verify=false"),
+            ("non_rust_verify_proof_action_push_fails_when_cold_source_skipped", non_rust_env(EVENT_NAME="push", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT="skipped"), 1, None),
+            ("non_rust_verify_proof_action_push_passes_when_cold_jobs_succeed", non_rust_env(EVENT_NAME="push", SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true", LINUX_VERIFY_PROOF_ACTION_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="success", LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT="success"), 0, "verify=false"),
             ("non_rust_verify_proof_action_pr_fails_when_skipped", non_rust_env(SCOPE_ACTIONS="true", SCOPE_VERIFY_PROOF_ACTION="true"), 1, None),
             ("non_rust_sign_action_pr_fails_when_sign_action_fails", non_rust_env(SCOPE_SIGN_ACTION="true", LINUX_SIGN_ACTION_RESULT="failure"), 1, None),
             ("non_rust_ready_pr_fails_when_automation_fails", non_rust_env(LINUX_AUTOMATION_RESULT="failure"), 1, None),
@@ -465,6 +470,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         needs_jobs = [item.strip() for item in needs_match.group(1).split(",")]
         self.assertIn("linux_sign_action", needs_jobs)
         self.assertIn("linux_verify_proof_action", needs_jobs)
+        self.assertIn("linux_verify_proof_action_cold", needs_jobs)
+        self.assertIn("linux_verify_proof_action_cold_source", needs_jobs)
 
     def test_check_workflow_linux_verify_proof_action_smoke_job(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")

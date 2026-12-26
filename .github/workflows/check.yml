@@ -1795,12 +1795,23 @@ jobs:
             echo "Unexpected source build during prebuilt binary path." >&2
             exit 1
           fi
+
+  linux_verify_proof_action_cold_source:
+    name: check (linux verify-proof action cold source)
+    needs: [scope]
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.verify_proof_action == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
       - name: Run actions/verify-proof (cold runner source-build fallback path)
         id: verify_source
         uses: ./actions/verify-proof
         with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/valid.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
+          files: actions/verify-proof/fixtures/cold-smoke/valid.ocp
+          trust-anchors: actions/verify-proof/fixtures/cold-smoke/signers
           cache: "false"
           build-from-source: "true"
       - name: Verify cold-runner source-build fallback outcome
@@ -1875,7 +1886,7 @@ jobs:
 
   linux:
     name: check (linux)
-    needs: [scope, linux_automation, linux_conformance_static, linux_docs_static, linux_prototype_browser, linux_pulumi, linux_build, linux_static, linux_secondary, linux_shard, linux_refusals, linux_e5, linux_sign_action, linux_sign_action_cold, linux_verify_proof_action, linux_verify_proof_action_cold, linux_sentry_sidecar, prune_target_caches_dry_run]
+    needs: [scope, linux_automation, linux_conformance_static, linux_docs_static, linux_prototype_browser, linux_pulumi, linux_build, linux_static, linux_secondary, linux_shard, linux_refusals, linux_e5, linux_sign_action, linux_sign_action_cold, linux_verify_proof_action, linux_verify_proof_action_cold, linux_verify_proof_action_cold_source, linux_sentry_sidecar, prune_target_caches_dry_run]
     if: always()
     runs-on: ${{ github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (inputs.runner || vars.ORD_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
@@ -1885,6 +1896,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           SCOPE_SKIP: ${{ needs.scope.outputs.skip }}
           SCOPE_LINUX_RUST: ${{ needs.scope.outputs.linux_rust }}
@@ -1920,11 +1932,14 @@ jobs:
           LINUX_SIGN_ACTION_COLD_RESULT: ${{ needs.linux_sign_action_cold.result }}
           LINUX_VERIFY_PROOF_ACTION_RESULT: ${{ needs.linux_verify_proof_action.result }}
           LINUX_VERIFY_PROOF_ACTION_COLD_RESULT: ${{ needs.linux_verify_proof_action_cold.result }}
+          LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT: ${{ needs.linux_verify_proof_action_cold_source.result }}
           LINUX_SENTRY_SIDECAR_RESULT: ${{ needs.linux_sentry_sidecar.result }}
           PRUNE_TARGET_CACHES_DRY_RUN_RESULT: ${{ needs.prune_target_caches_dry_run.result }}
         run: |
+          FULL_CI="${FULL_CI:-false}"
           LINUX_SIGN_ACTION_COLD_RESULT="${LINUX_SIGN_ACTION_COLD_RESULT:-$LINUX_SIGN_ACTION_RESULT}"
           LINUX_VERIFY_PROOF_ACTION_COLD_RESULT="${LINUX_VERIFY_PROOF_ACTION_COLD_RESULT:-$LINUX_VERIFY_PROOF_ACTION_RESULT}"
+          LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT="${LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT:-$LINUX_VERIFY_PROOF_ACTION_RESULT}"
           echo "scope result: $SCOPE_RESULT (skip=$SCOPE_SKIP, linux_rust=$SCOPE_LINUX_RUST, static_scripts=$SCOPE_STATIC_SCRIPTS, conformance_static=$SCOPE_CONFORMANCE_STATIC, docs_static=$SCOPE_DOCS_STATIC, prototype_browser=$SCOPE_PROTOTYPE_BROWSER, actions=$SCOPE_ACTIONS, automation=$SCOPE_AUTOMATION, m8_lab=$SCOPE_M8_LAB, cache_pruning=$SCOPE_CACHE_PRUNING, sign_action=$SCOPE_SIGN_ACTION, verify_proof_action=$SCOPE_VERIFY_PROOF_ACTION, sentry_sidecar=$SCOPE_SENTRY_SIDECAR, pulumi=$SCOPE_PULUMI, fault=$SCOPE_FAULT, no_default=$SCOPE_NO_DEFAULT, e5=$SCOPE_E5, doctest=$SCOPE_DOCTEST, lanes=$LINUX_SECONDARY_LANES)"
           echo "linux_automation result: $LINUX_AUTOMATION_RESULT"
           echo "linux_conformance_static result: $LINUX_CONFORMANCE_STATIC_RESULT"
@@ -1941,6 +1956,7 @@ jobs:
           echo "linux_sign_action_cold result: $LINUX_SIGN_ACTION_COLD_RESULT"
           echo "linux_verify_proof_action result: $LINUX_VERIFY_PROOF_ACTION_RESULT"
           echo "linux_verify_proof_action_cold result: $LINUX_VERIFY_PROOF_ACTION_COLD_RESULT"
+          echo "linux_verify_proof_action_cold_source result: $LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT"
           echo "linux_sentry_sidecar result: $LINUX_SENTRY_SIDECAR_RESULT"
           echo "prune_target_caches_dry_run result: $PRUNE_TARGET_CACHES_DRY_RUN_RESULT"
           if [[ "$SCOPE_RESULT" != "success" ]]; then
@@ -1988,12 +2004,15 @@ jobs:
           fi
           verify_proof_action_ok=false
           if [[ "$need_verify_proof_action" == "true" ]]; then
-            if [[ "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "success" && ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" || ( "$EVENT_NAME" == "pull_request" && "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" ) ) ]]; then
+            if [[ "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "success" &&
+                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" || ( "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" ) ) &&
+                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT" == "success" || ( "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT" == "skipped" ) ) ]]; then
               verify_proof_action_ok=true
             fi
           else
             if [[ ( "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "success" ) &&
-                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" ) ]]; then
+                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" ) &&
+                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT" == "success" ) ]]; then
               verify_proof_action_ok=true
             fi
           fi
@@ -2055,6 +2074,7 @@ jobs:
                   ( "$LINUX_SIGN_ACTION_COLD_RESULT" == "skipped" || "$LINUX_SIGN_ACTION_COLD_RESULT" == "success" ) &&
                   ( "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_RESULT" == "success" ) &&
                   ( "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT" == "success" ) &&
+                  ( "$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT" == "skipped" || "$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT" == "success" ) &&
                   ( "$LINUX_SENTRY_SIDECAR_RESULT" == "skipped" || "$LINUX_SENTRY_SIDECAR_RESULT" == "success" ) ]]; then
               echo "Linux checks were skipped for draft pull request."
               echo "verify=false" >> "$GITHUB_OUTPUT"
@@ -2133,7 +2153,7 @@ jobs:
               echo "linux_sign_action failed, was cancelled, or did not complete (result=$LINUX_SIGN_ACTION_RESULT, required=$need_sign_action)."
             fi
             if [[ "$verify_proof_action_ok" != "true" ]]; then
-              echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, required=$need_verify_proof_action)."
+              echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, cold=$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT, cold_source=$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT, required=$need_verify_proof_action)."
             fi
             if [[ "$sentry_sidecar_ok" != "true" ]]; then
               echo "linux_sentry_sidecar failed, was cancelled, or did not complete (result=$LINUX_SENTRY_SIDECAR_RESULT, required=$need_sentry_sidecar)."
@@ -2186,7 +2206,7 @@ jobs:
             failed=1
           fi
           if [[ "$verify_proof_action_ok" != "true" ]]; then
-            echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, required=$need_verify_proof_action)."
+            echo "linux_verify_proof_action failed, was cancelled, or did not complete (result=$LINUX_VERIFY_PROOF_ACTION_RESULT, cold=$LINUX_VERIFY_PROOF_ACTION_COLD_RESULT, cold_source=$LINUX_VERIFY_PROOF_ACTION_COLD_SOURCE_RESULT, required=$need_verify_proof_action)."
             failed=1
           fi
           if [[ "$prototype_browser_ok" != "true" ]]; then
