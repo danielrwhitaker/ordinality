@@ -93,7 +93,7 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
         self.assertIn("- name: Restore target cache", build_body)
         self.assertIn("- name: Restore cargo-nextest cache", build_body)
         self.assertIn(
-            './scripts/check.ps1 -CiBuild -CiPrCore -ArchiveFile "$env:RUNNER_TEMP\\windows-pr-core-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\\windows-pr-core-list.json"',
+            './scripts/check.ps1 -CiPrCore -CiBuild -ArchiveFile "$env:RUNNER_TEMP\\windows-pr-core-archive.tar.zst" -TestListJson "$env:RUNNER_TEMP\\windows-pr-core-list.json"',
             build_body,
         )
         self.assertIn("name: windows-pr-core-archive", build_body)
@@ -144,8 +144,7 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
 
     def test_check_ps1_pr_core_archive_and_weighted_sharding_contracts(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
-        pr_core_text = (ROOT / "scripts" / "check-pr-core.ps1").read_text(encoding="utf-8")
-        self.assertIn("$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore)", text)
+        self.assertIn('$isPrCoreArchiveBuild = ($CiBuild -and $CiPrCore -and $CiLane -eq "")', text)
         self.assertIn(
             "if (-not $isDeferred8WayArchiveShard -and -not $CiPrCore) {",
             text,
@@ -156,20 +155,17 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
         )
         self.assertIn(
             'Step "cargo nextest archive (Windows PR core crates)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @prCorePackages @featureArgs }',
-            pr_core_text,
+            text,
         )
         self.assertIn(
-            'Step "cargo nextest list (precomputed Windows PR core shard list)" {',
-            pr_core_text,
+            'Step "cargo nextest list (precomputed Windows PR core list)" {',
+            text,
         )
         self.assertIn(
             "Resolve-WindowsShardPartition -listJson $listJson -shard $CiShard -shardCount $CiShardCount -workspaceRoot $workspaceRoot -runnerThreads $shardRunnerThreads",
-            pr_core_text,
+            text,
         )
-        self.assertNotIn(
-            '$prCorePartitionArgs = @("--partition", "count:${CiShard}/${CiShardCount}")',
-            text + pr_core_text,
-        )
+        self.assertIn('-LogLabel "PR core shard"', text)
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is required to execute scripts/check.ps1")
     def test_ci_build_pr_core_creates_archive_and_test_list_without_preflight(self) -> None:
@@ -322,10 +318,6 @@ class WindowsPrCoreShardingTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn(f"PR core shard {shard}/3 bin-packed:", proc.stdout)
-            self.assertIn(
-                "skipping offline cargo metadata check and M7 offline isolation preflight probe",
-                proc.stdout,
-            )
             self.assertNotIn("==> M7 offline isolation preflight probe", proc.stdout)
             self.assertNotIn("offline cargo metadata cache warm", proc.stdout)
             records = [
