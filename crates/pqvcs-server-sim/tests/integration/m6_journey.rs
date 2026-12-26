@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::common::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::{HostedPolicyRelease, Signable, SignedRecord, StoredRecord};
@@ -27,6 +26,7 @@ use pqvcs_server_proofs::change_proof::{
     canonical_policy_digest, decode, sha384, ProofEnvelope, RecordKind,
 };
 use pqvcs_server_sim::SimArchiveStore;
+use pqvcs_server_sim_test_support::test_keys::{load_key_pair, TEST_ONLY_DEFAULT_PUBLISHER_KEY};
 use pqvcs_wire::hosted_enrollment::{
     EnrollmentPreview, EvidenceClass, HostedGrant, HostedRepositoryIdentity, HostedScope,
     LocalEnrollmentPin, RetentionTerms, SyncHealth, TransferChoices, TransferKind,

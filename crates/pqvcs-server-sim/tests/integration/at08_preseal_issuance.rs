@@ -20,7 +20,7 @@ use pqvcs_server_ops::group_boundary::Tuple as GroupTuple;
 use pqvcs_server_ops::land_receipt::ReceiptPin;
 use pqvcs_server_sim::{SimFs, SimStorageOperation};
 
-use crate::common::prepare::Sha384;
+use pqvcs_server_sim_test_support::prepare::Sha384;
 
 fn sha384(bytes: &[u8]) -> Digest48 {
     Sha384.digest(bytes)
@@ -122,7 +122,7 @@ impl RuntimeKeySigner {
 }
 
 impl PresealSigner for RuntimeKeySigner {
-    crate::common::delivery::delegate_recover_preseal!(self.packages);
+    pqvcs_server_sim_test_support::delivery::delegate_recover_preseal!(self.packages);
 
     fn sign_preseal(
         &mut self,
@@ -392,7 +392,7 @@ struct UnknownOutcomeSigner {
 }
 
 impl PresealSigner for UnknownOutcomeSigner {
-    crate::common::delivery::delegate_recover_preseal!(none);
+    pqvcs_server_sim_test_support::delivery::delegate_recover_preseal!(none);
 
     fn sign_preseal(
         &mut self,
@@ -466,7 +466,7 @@ fn a_new_fence_can_issue_the_same_sequence_after_takeover() {
 struct WrongKeySigner;
 
 impl PresealSigner for WrongKeySigner {
-    crate::common::delivery::delegate_recover_preseal!(none);
+    pqvcs_server_sim_test_support::delivery::delegate_recover_preseal!(none);
 
     fn sign_preseal(
         &mut self,
