@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use pqvcs_server_qualification::m4_experiment2::{
     evaluate_pass_bar, PassBarMeasurement, NH13_SPAN_NAMES,
 };
@@ -197,7 +199,10 @@ fn durability_objects() -> Vec<ObjectDurabilityRecord> {
     .collect()
 }
 
-fn positive_row(topology: StorageWorkloadTopology, group_frames: u32) -> StoragePerformanceRow {
+fn build_positive_row(
+    topology: StorageWorkloadTopology,
+    group_frames: u32,
+) -> StoragePerformanceRow {
     let mut attempts = (0..TOTAL_ACTIONS)
         .map(|action| {
             attempt(
@@ -279,6 +284,40 @@ fn positive_row(topology: StorageWorkloadTopology, group_frames: u32) -> Storage
         real_crash_recovery_verified: true,
         durability_objects: durability_objects(),
     }
+}
+
+fn cached_hot_main_frame1_row() -> &'static StoragePerformanceRow {
+    static BASE_ROW: OnceLock<StoragePerformanceRow> = OnceLock::new();
+    BASE_ROW.get_or_init(|| build_positive_row(StorageWorkloadTopology::HotMain, 1))
+}
+
+fn positive_row(topology: StorageWorkloadTopology, group_frames: u32) -> StoragePerformanceRow {
+    let mut row = cached_hot_main_frame1_row().clone();
+    row.topology = topology;
+    if group_frames != 1 {
+        row.group_frames = group_frames;
+        for attempt in &mut row.attempts {
+            let action = u32::from_le_bytes(
+                attempt.key.token[..4]
+                    .try_into()
+                    .expect("token prefix holds action index"),
+            );
+            let group = action / group_frames;
+            let serial = u64::from(group).saturating_add(1);
+            let hwm_digest = digest_for(60, group);
+            let head_digest = digest_for(80, group);
+            for durable_fact in [&mut attempt.durable, &mut attempt.finality]
+                .into_iter()
+                .flatten()
+            {
+                durable_fact.serial = serial;
+                durable_fact.group_frames = group_frames;
+                durable_fact.hwm_digest = hwm_digest;
+                durable_fact.head_digest = head_digest;
+            }
+        }
+    }
+    row
 }
 
 fn passing_pass_bar() -> PassBarMeasurement {
@@ -380,8 +419,8 @@ fn df02_nh13_spans_and_censored_witness_tails_are_mandatory() {
 // Feature: m4-server-core, Task 7.1: exact retries converge and conflicting token reuse cannot become durable success
 #[test]
 fn df02_exact_retry_converges_and_conflict_is_refused() {
-    let positive = positive_row(StorageWorkloadTopology::HotMain, 1);
-    check_storage_performance_row(&positive).expect("positive retry/timeout evidence passes");
+    let positive = cached_hot_main_frame1_row();
+    check_storage_performance_row(positive).expect("positive retry/timeout evidence passes");
 
     let mut divergent = positive.clone();
     let retry = divergent
@@ -404,7 +443,7 @@ fn df02_exact_retry_converges_and_conflict_is_refused() {
         Err(StoragePerformanceError::RetryDivergence)
     );
 
-    let mut accepted_conflict = positive;
+    let mut accepted_conflict = positive.clone();
     let conflict = accepted_conflict
         .attempts
         .last_mut()

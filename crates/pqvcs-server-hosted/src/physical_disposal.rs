@@ -39,6 +39,8 @@ use pqvcs_server_ops::group_boundary::crc32c;
 use pqvcs_server_ops::legal_hold_order::PurgeStatusFacts;
 use pqvcs_server_ops::redaction::{CopyRow, Redaction};
 
+mod frame_len;
+
 /// Internal storage tag for a physical-disposal journal image.
 pub const PHYSICAL_DISPOSAL_JOURNAL_TAG: &[u8] = b"PDJ1";
 /// Maximum journal image accepted by this module.
@@ -747,16 +749,16 @@ impl<S: PhysicalDisposalFs> PhysicalDisposalStore<S> {
     }
 
     fn read_exact_optional(&mut self) -> Result<Option<Vec<u8>>, PhysicalDisposalError> {
+        let max_read = self.storage.max_read_bytes().min(65_536);
+        if max_read == 0 {
+            return Err(PhysicalDisposalError::InvalidInput(
+                "zero storage read bound",
+            ));
+        }
         let mut bytes = Vec::new();
         let mut offset = 0u64;
+        let mut chunk = vec![0u8; max_read];
         loop {
-            let max_read = self.storage.max_read_bytes().min(65_536);
-            if max_read == 0 {
-                return Err(PhysicalDisposalError::InvalidInput(
-                    "zero storage read bound",
-                ));
-            }
-            let mut chunk = vec![0u8; max_read];
             match self.storage.read_at(&self.journal_path, offset, &mut chunk) {
                 Ok(0) => break,
                 Ok(count) => {
@@ -828,13 +830,7 @@ impl<S: PhysicalDisposalFs> PhysicalDisposalStore<S> {
     }
 
     fn max_outcome_frame_len(intent: &DisposalRecord) -> Result<usize, PhysicalDisposalError> {
-        let mut outcome_record = intent.clone();
-        outcome_record.kind = KIND_OUTCOME;
-        outcome_record.outcome = OUTCOME_REMOVED;
-        outcome_record.hold_digest = vec![0; 64];
-        outcome_record.ack = vec![0; MAX_COPY_ACK_BYTES];
-        outcome_record.status_fact_flags = FACTS_MASK;
-        Ok(frame_encode(&outcome_record)?.len())
+        frame_len::max_outcome_frame_len(intent)
     }
 
     fn outstanding_recovery_reserve(

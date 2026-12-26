@@ -138,6 +138,93 @@ class CheckWildcardReexportsPrefilterTest(unittest.TestCase):
     def test_prefilter_conservatively_matches_multiline_brace_star(self) -> None:
         source = "pub(crate) use foo::{\n * \n};\n"
         self.assertTrue(WILDCARD.has_wildcard_reexport_candidate(source))
+        self.assertTrue(WILDCARD.has_wildcard_candidate(source, in_test=False))
+
+    def test_skips_tokenizer_when_comments_mention_use_and_only_allowlisted_globs_exist(
+        self,
+    ) -> None:
+        cases = [
+            (
+                "comments_with_use_and_no_glob",
+                "crates/demo/src/tests.rs",
+                "// We use pointers like *const u8 here.\n"
+                "/* Also use `x * y` in tests; */\n"
+                "fn mul(a: usize, b: usize) -> usize { a * b }\n",
+            ),
+            (
+                "comments_with_use_and_standalone_allowlisted_globs",
+                "crates/demo/src/lib.rs",
+                "// We use helper logic with *x here.\n"
+                "pub fn deref(x: &usize) -> usize { *x }\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
+                "    // Note: we use allowlisted wildcard imports in this test module.\n"
+                "    use super::*;\n"
+                "    use proptest::prelude::*;\n"
+                "}\n",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for name, rel, source in cases:
+                with self.subTest(case=name):
+                    rs = _write_rs(Path(temp), rel, source)
+                    with mock.patch.object(
+                        WILDCARD,
+                        "tokenize_rust",
+                        side_effect=AssertionError(
+                            "tokenizer should not run when pre-filter rejects"
+                        ),
+                    ):
+                        self.assertEqual(WILDCARD.check_file(rs), [])
+
+    def test_prefilter_parity_for_test_globs_comments_and_multiline_statements(self) -> None:
+        samples = [
+            (
+                "super_super_glob_not_skipped",
+                "crates/demo/src/tests.rs",
+                "use super::*;\nuse super::super::*;\n",
+            ),
+            (
+                "same_line_mixed_globs",
+                "crates/demo/src/tests.rs",
+                "use super::*; use other::*;\n",
+            ),
+            (
+                "multiline_glob_with_comment",
+                "crates/demo/src/tests.rs",
+                "use other:: // comment\n    *;\n",
+            ),
+            (
+                "block_comment_before_star",
+                "crates/demo/src/tests.rs",
+                "use other::/* c */*;\n",
+            ),
+            (
+                "pub_multiline_before_allowlisted_use",
+                "crates/demo/src/tests.rs",
+                "pub\nuse super::*;\n",
+            ),
+            (
+                "multiline_brace_pub_use",
+                "crates/demo/src/lib.rs",
+                "pub(crate) use foo::{\n * \n};\n",
+            ),
+            (
+                "comments_only_use_word",
+                "crates/demo/src/tests.rs",
+                "// use foo::bar;\nuse super::*;\n",
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for name, rel, source in samples:
+                with self.subTest(case=name):
+                    rs = _write_rs(Path(temp), f"{name}/{rel}", source)
+                    with_prefilter = WILDCARD.check_file(rs)
+                    with mock.patch.object(
+                        WILDCARD, "has_wildcard_candidate", return_value=True
+                    ):
+                        without_prefilter = WILDCARD.check_file(rs)
+                    self.assertEqual(with_prefilter, without_prefilter)
 
     def test_ignores_wildcard_reexports_in_cfg_test_comments_and_raw_strings(self) -> None:
         source = (

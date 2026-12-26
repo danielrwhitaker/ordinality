@@ -2,8 +2,9 @@ use pqvcs_cli_core::temp_name::{
     create_prefixed_temp_dir, create_prefixed_temp_file, create_temp_dir_with,
     create_temp_file_with, next_alpha_suffix, RepoTempScope, CHECKOUT_PENDING_TEMP_PREFIX,
     CONFIG_TEMP_PREFIX, GIT_EXPORT_PENDING_TEMP_PREFIX, GIT_MAPPING_CACHE_TEMP_PREFIX,
-    HOSTED_ENROLLMENT_TEMP_PREFIX, INIT_DIR_PREFIX, PREFERENCES_TEMP_PREFIX, REPO_TEMP_PATTERNS,
-    RUN_METADATA_TEMP_PREFIX, WC_STATE_JOURNAL_TEMP_PREFIX, WC_STATE_TEMP_PREFIX,
+    HOSTED_ENROLLMENT_TEMP_PREFIX, INIT_DIR_PREFIX, OPINDEX_CACHE_TEMP_PREFIX,
+    PREFERENCES_TEMP_PREFIX, REPO_TEMP_PATTERNS, RUN_METADATA_TEMP_PREFIX,
+    WC_STATE_JOURNAL_TEMP_PREFIX, WC_STATE_TEMP_PREFIX,
 };
 use std::fs::{self};
 
@@ -82,6 +83,7 @@ fn prefixed_helpers_and_registry_cover_all_repo_temp_patterns() {
         (RepoTempScope::RepoRoot, CHECKOUT_PENDING_TEMP_PREFIX),
         (RepoTempScope::RepoRoot, PREFERENCES_TEMP_PREFIX),
         (RepoTempScope::RepoRoot, HOSTED_ENROLLMENT_TEMP_PREFIX),
+        (RepoTempScope::RepoRoot, OPINDEX_CACHE_TEMP_PREFIX),
         (RepoTempScope::Subdir("git"), GIT_EXPORT_PENDING_TEMP_PREFIX),
         (RepoTempScope::Subdir("git"), GIT_MAPPING_CACHE_TEMP_PREFIX),
         (RepoTempScope::ChildDirsOf("runs"), RUN_METADATA_TEMP_PREFIX),

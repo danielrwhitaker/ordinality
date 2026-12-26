@@ -34,17 +34,9 @@ pub const PURPOSE_LAND: u64 = 1;
 /// Purpose bit for identity administration.
 pub const PURPOSE_IDENTITY: u64 = 2;
 
-/// Caller-supplied native hash implementation (`sha384` or `sha512`).
-pub trait NativeDigest {
-    /// Returns the digest of `bytes`, or `None` if the algorithm is unavailable.
-    fn digest(&self, algorithm: &[u8], bytes: &[u8]) -> Option<Vec<u8>>;
-}
+mod native_digest;
 
-impl<F: Fn(&[u8], &[u8]) -> Option<Vec<u8>>> NativeDigest for F {
-    fn digest(&self, algorithm: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
-        self(algorithm, bytes)
-    }
-}
+pub use self::native_digest::NativeDigest;
 
 pub use crate::recovery_authorization::{KeyIdDerivation, ReplayedRecoveryState};
 

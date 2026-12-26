@@ -33,6 +33,9 @@ pub const PREFERENCES_TEMP_PREFIX: &str = "preferences.tmp-";
 /// Prefix for atomic `.ord/hosted-enrollment` staging files.
 #[doc(hidden)]
 pub const HOSTED_ENROLLMENT_TEMP_PREFIX: &str = "hosted-enrollment.tmp-";
+/// Prefix for atomic `.ord/opindex.cache` staging files.
+#[doc(hidden)]
+pub const OPINDEX_CACHE_TEMP_PREFIX: &str = "opindex.cache.tmp-";
 /// Prefix for atomic `.ord/git/export-pending` staging files.
 pub const GIT_EXPORT_PENDING_TEMP_PREFIX: &str = "export-pending.tmp-";
 /// Prefix for atomic `.ord/git/mapping-cache` staging files.
@@ -87,6 +90,10 @@ pub const REPO_TEMP_PATTERNS: &[RepoTempPattern] = &[
     RepoTempPattern {
         scope: RepoTempScope::RepoRoot,
         prefix: HOSTED_ENROLLMENT_TEMP_PREFIX,
+    },
+    RepoTempPattern {
+        scope: RepoTempScope::RepoRoot,
+        prefix: OPINDEX_CACHE_TEMP_PREFIX,
     },
     RepoTempPattern {
         scope: RepoTempScope::Subdir("git"),

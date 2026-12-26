@@ -30,6 +30,9 @@ PARITY_RECEIPT_SCHEMA_VERSION = 1
 _RUSTFMT_TIMING_RE = re.compile(
     r"^Spent [0-9.]+ secs in the parsing phase, and [0-9.]+ secs in the formatting phase$"
 )
+_TOP_LEVEL_MOD_RE = re.compile(
+    r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;"
+)
 
 
 @dataclass(frozen=True)
@@ -516,9 +519,29 @@ def _target_root_priority(rel_path: str) -> tuple[int, str]:
     return (3, rel_path)
 
 
+def _extract_top_level_mod_names(root_file: Path) -> set[str]:
+    """Return external `mod <name>;` declarations at top level of a Rust target root."""
+    try:
+        source = root_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    cleaned = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    mods: set[str] = set()
+    brace_depth = 0
+    for raw_line in cleaned.splitlines():
+        line = raw_line.split("//", 1)[0]
+        if brace_depth == 0:
+            match = _TOP_LEVEL_MOD_RE.match(line)
+            if match is not None:
+                mods.add(match.group(1))
+        brace_depth = max(0, brace_depth + line.count("{") - line.count("}"))
+    return mods
+
+
 def weight_target_roots(
     target_roots_by_edition: dict[str, list[str]],
     files_by_edition: dict[str, list[tuple[str, int]]],
+    workspace_root: Path | None = None,
 ) -> dict[str, list[tuple[str, int]]]:
     """Attribute discovered file byte sizes to owning Cargo target roots for LPT balancing."""
     size_by_rel = {
@@ -535,16 +558,31 @@ def weight_target_roots(
         rel_path: size_by_rel.get(rel_path, 0) for rel_path in all_roots
     }
 
-    # Map each target root directory to its preferred primary target root (deepest first).
-    dir_to_root: dict[str, str] = {}
+    # Group target roots by parent directory, ordered deterministically by priority.
+    roots_by_dir: dict[str, list[str]] = {}
     for rel_path in sorted(all_roots, key=_target_root_priority):
         parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
-        dir_to_root.setdefault(parent, rel_path)
+        roots_by_dir.setdefault(parent, []).append(rel_path)
+
+    # For multi-root directories, inspect top-level `mod` declarations so each
+    # declared module file and its matching subdirectory subtree are attributed
+    # to every root that declares it (mirroring rustfmt traversal).
+    multi_root_mod_owners: dict[str, dict[str, list[str]]] = {}
+    if workspace_root is not None:
+        for parent, dir_roots in roots_by_dir.items():
+            if len(dir_roots) <= 1:
+                continue
+            mod_owners: dict[str, list[str]] = {}
+            for root_rel in dir_roots:
+                for mod_name in _extract_top_level_mod_names(workspace_root / root_rel):
+                    mod_owners.setdefault(mod_name, []).append(root_rel)
+            if mod_owners:
+                multi_root_mod_owners[parent] = mod_owners
 
     ordered_dir_prefixes = sorted(
         (
-            ("" if parent == "" else f"{parent}/", root_rel)
-            for parent, root_rel in dir_to_root.items()
+            ("" if parent == "" else f"{parent}/", parent, dir_roots[0])
+            for parent, dir_roots in roots_by_dir.items()
         ),
         key=lambda item: (-len(item[0]), item[0]),
     )
@@ -552,9 +590,23 @@ def weight_target_roots(
     for rel_path, size_bytes in size_by_rel.items():
         if rel_path in all_roots:
             continue
-        for prefix, root_rel in ordered_dir_prefixes:
+        for prefix, parent, primary_root in ordered_dir_prefixes:
             if prefix == "" or rel_path.startswith(prefix):
-                weights[root_rel] += size_bytes
+                mod_owners = multi_root_mod_owners.get(parent)
+                if mod_owners is not None:
+                    remainder = rel_path[len(prefix) :]
+                    if "/" in remainder:
+                        top_mod = remainder.split("/", 1)[0]
+                    elif remainder.endswith(".rs"):
+                        top_mod = remainder[:-3]
+                    else:
+                        top_mod = remainder
+                    owners = mod_owners.get(top_mod)
+                    if owners:
+                        for owner_root in owners:
+                            weights[owner_root] += size_bytes
+                        break
+                weights[primary_root] += size_bytes
                 break
 
     return {
@@ -637,7 +689,11 @@ def run_unified_parity_check(
         )
         return 1
 
-    weighted_roots = weight_target_roots(meta.target_roots_by_edition, files_by_edition)
+    weighted_roots = weight_target_roots(
+        meta.target_roots_by_edition,
+        files_by_edition,
+        workspace_root=workspace_root,
+    )
     rustfmt_bin = resolve_rustfmt_binary(workspace_root)
     commands = build_parity_rustfmt_commands(
         weighted_roots,

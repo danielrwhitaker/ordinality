@@ -16,6 +16,7 @@
 //! witness tails are counted in the span denominator instead of being dropped
 //! from the median.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -960,26 +961,6 @@ fn validate_attempt(
     Ok(())
 }
 
-fn validate_submission_order(row: &StoragePerformanceRow) -> Result<(), StoragePerformanceError> {
-    let mut previous = None;
-    for attempt in &row.attempts {
-        if previous == Some(attempt.sequence) {
-            return Err(StoragePerformanceError::InvalidConfiguration(
-                "attempt.sequence",
-            ));
-        }
-        if let Some(previous_sequence) = previous
-            && attempt.sequence < previous_sequence
-        {
-            return Err(StoragePerformanceError::InvalidConfiguration(
-                "attempt.sequence",
-            ));
-        }
-        previous = Some(attempt.sequence);
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BindingFacts {
     payload: [u8; 48],
@@ -988,111 +969,141 @@ struct BindingFacts {
     definitive_seen: bool,
 }
 
-fn validate_retry_and_serial_facts(
-    row: &StoragePerformanceRow,
-) -> Result<(u64, u64, u64), StoragePerformanceError> {
-    let mut bindings: BTreeMap<(StorageAttemptKey,), BindingFacts> = BTreeMap::new();
-    let mut serial_heads: BTreeMap<([u8; 16], u64), [u8; 48]> = BTreeMap::new();
-    let mut exact_retries = 0u64;
-    let mut converged_exact_retries = 0u64;
-    let mut conflicting_refusals = 0u64;
+#[derive(Debug)]
+enum GroupPromises {
+    Single([u8; 48]),
+    Multiple(BTreeSet<[u8; 48]>),
+}
 
-    for attempt in &row.attempts {
-        if let Some(fact) = attempt.durable.or(attempt.finality) {
-            let key = (fact.repository, fact.serial);
-            if let Some(existing) = serial_heads.insert(key, fact.head_digest)
-                && existing != fact.head_digest
-            {
-                return Err(StoragePerformanceError::SerializationConflict);
-            }
-        }
-
-        let scoped = (attempt.key,);
-        let Some(binding) = bindings.get_mut(&scoped) else {
-            bindings.insert(
-                scoped,
-                BindingFacts {
-                    payload: attempt.payload_digest,
-                    durable_fact: attempt.durable,
-                    success_fact: if attempt.outcome == StorageAttemptOutcome::Success {
-                        attempt.finality
-                    } else {
-                        None
-                    },
-                    definitive_seen: attempt.outcome.definitive(),
-                },
-            );
-            continue;
-        };
-
-        if binding.payload != attempt.payload_digest {
-            if attempt.durable.is_some() || attempt.finality.is_some() {
-                return Err(StoragePerformanceError::ConflictingTokenAccepted);
-            }
-            if attempt.outcome != StorageAttemptOutcome::TokenConflict {
-                return Err(StoragePerformanceError::ConflictingTokenNotRejected);
-            }
-            conflicting_refusals = conflicting_refusals.saturating_add(1);
-            continue;
-        }
-
-        exact_retries = exact_retries.saturating_add(1);
-        if let (Some(existing), Some(observed)) = (binding.durable_fact, attempt.durable)
-            && existing != observed
-        {
-            return Err(StoragePerformanceError::RetryDivergence);
-        }
-        if binding.durable_fact.is_none() && attempt.durable.is_some() {
-            binding.durable_fact = attempt.durable;
-        }
-        match attempt.outcome {
-            StorageAttemptOutcome::Success => {
-                let fact = attempt
-                    .finality
-                    .ok_or(StoragePerformanceError::SuccessFactMismatch)?;
-                if let Some(existing) = binding.success_fact {
-                    if existing != fact {
-                        return Err(StoragePerformanceError::RetryDivergence);
-                    }
-                    converged_exact_retries = converged_exact_retries.saturating_add(1);
-                } else if binding
-                    .durable_fact
-                    .is_some_and(|existing| existing != fact)
-                    || binding.definitive_seen
-                {
-                    return Err(StoragePerformanceError::RetryDivergence);
-                } else {
-                    binding.success_fact = Some(fact);
-                    binding.definitive_seen = true;
-                    converged_exact_retries = converged_exact_retries.saturating_add(1);
+impl GroupPromises {
+    fn insert(&mut self, promise: [u8; 48]) {
+        match self {
+            Self::Single(existing) => {
+                if *existing != promise {
+                    let mut set = BTreeSet::new();
+                    set.insert(*existing);
+                    set.insert(promise);
+                    *self = Self::Multiple(set);
                 }
             }
-            StorageAttemptOutcome::TokenConflict | StorageAttemptOutcome::Refused => {
-                if binding.success_fact.is_some() {
-                    return Err(StoragePerformanceError::RetryDivergence);
-                }
-                binding.definitive_seen = true;
+            Self::Multiple(set) => {
+                set.insert(promise);
             }
-            StorageAttemptOutcome::Timeout
-            | StorageAttemptOutcome::TransportFailure
-            | StorageAttemptOutcome::WitnessCensored
-            | StorageAttemptOutcome::Pending => {}
         }
     }
-    Ok((exact_retries, converged_exact_retries, conflicting_refusals))
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Single(_) => 1,
+            Self::Multiple(set) => set.len(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct StorageGroupEntry {
+    promises: GroupPromises,
+    hwm_digest: [u8; 48],
+    head_digest: [u8; 48],
+}
+
+#[derive(Debug, Default)]
+struct RetryCounters {
+    exact_retries: u64,
+    converged_exact_retries: u64,
+    conflicting_refusals: u64,
+}
+
+fn record_retry_binding(
+    bindings: &mut BTreeMap<StorageAttemptKey, BindingFacts>,
+    attempt: &StorageAttemptRecord,
+    counters: &mut RetryCounters,
+) -> Result<(), StoragePerformanceError> {
+    let Some(binding) = bindings.get_mut(&attempt.key) else {
+        bindings.insert(
+            attempt.key,
+            BindingFacts {
+                payload: attempt.payload_digest,
+                durable_fact: attempt.durable,
+                success_fact: if attempt.outcome == StorageAttemptOutcome::Success {
+                    attempt.finality
+                } else {
+                    None
+                },
+                definitive_seen: attempt.outcome.definitive(),
+            },
+        );
+        return Ok(());
+    };
+
+    if binding.payload != attempt.payload_digest {
+        if attempt.durable.is_some() || attempt.finality.is_some() {
+            return Err(StoragePerformanceError::ConflictingTokenAccepted);
+        }
+        if attempt.outcome != StorageAttemptOutcome::TokenConflict {
+            return Err(StoragePerformanceError::ConflictingTokenNotRejected);
+        }
+        counters.conflicting_refusals = counters.conflicting_refusals.saturating_add(1);
+        return Ok(());
+    }
+
+    counters.exact_retries = counters.exact_retries.saturating_add(1);
+    if let (Some(existing), Some(observed)) = (binding.durable_fact, attempt.durable)
+        && existing != observed
+    {
+        return Err(StoragePerformanceError::RetryDivergence);
+    }
+    if binding.durable_fact.is_none() && attempt.durable.is_some() {
+        binding.durable_fact = attempt.durable;
+    }
+    match attempt.outcome {
+        StorageAttemptOutcome::Success => {
+            let fact = attempt
+                .finality
+                .ok_or(StoragePerformanceError::SuccessFactMismatch)?;
+            if let Some(existing) = binding.success_fact {
+                if existing != fact {
+                    return Err(StoragePerformanceError::RetryDivergence);
+                }
+                counters.converged_exact_retries =
+                    counters.converged_exact_retries.saturating_add(1);
+            } else if binding
+                .durable_fact
+                .is_some_and(|existing| existing != fact)
+                || binding.definitive_seen
+            {
+                return Err(StoragePerformanceError::RetryDivergence);
+            } else {
+                binding.success_fact = Some(fact);
+                binding.definitive_seen = true;
+                counters.converged_exact_retries =
+                    counters.converged_exact_retries.saturating_add(1);
+            }
+        }
+        StorageAttemptOutcome::TokenConflict | StorageAttemptOutcome::Refused => {
+            if binding.success_fact.is_some() {
+                return Err(StoragePerformanceError::RetryDivergence);
+            }
+            binding.definitive_seen = true;
+        }
+        StorageAttemptOutcome::Timeout
+        | StorageAttemptOutcome::TransportFailure
+        | StorageAttemptOutcome::WitnessCensored
+        | StorageAttemptOutcome::Pending => {}
+    }
+    Ok(())
 }
 
 fn validate_retry_evidence(
     row: &StoragePerformanceRow,
-    observed: (u64, u64, u64),
+    observed: &RetryCounters,
 ) -> Result<(), StoragePerformanceError> {
-    let (exact_retries, converged_exact_retries, conflicting_refusals) = observed;
     let evidence = row.retry_evidence;
-    if exact_retries == 0
-        || converged_exact_retries == 0
-        || evidence.exact_retries != exact_retries
-        || evidence.converged_exact_retries != converged_exact_retries
-        || evidence.conflicting_token_refusals != conflicting_refusals
+    if observed.exact_retries == 0
+        || observed.converged_exact_retries == 0
+        || evidence.exact_retries != observed.exact_retries
+        || evidence.converged_exact_retries != observed.converged_exact_retries
+        || evidence.conflicting_token_refusals != observed.conflicting_refusals
         || evidence.divergent_exact_retries != 0
     {
         return Err(StoragePerformanceError::EvidenceCountMismatch(
@@ -1102,13 +1113,10 @@ fn validate_retry_evidence(
     Ok(())
 }
 
-fn validate_timeout_evidence(row: &StoragePerformanceRow) -> Result<(), StoragePerformanceError> {
-    let timeout_count = row
-        .attempts
-        .iter()
-        .filter(|attempt| attempt.outcome == StorageAttemptOutcome::Timeout)
-        .count();
-    let timeout_count = u64::try_from(timeout_count).unwrap_or(u64::MAX);
+fn validate_timeout_evidence(
+    row: &StoragePerformanceRow,
+    timeout_count: u64,
+) -> Result<(), StoragePerformanceError> {
     let evidence = row.timeout_evidence;
     if timeout_count == 0
         || evidence.timeout_count != timeout_count
@@ -1193,40 +1201,6 @@ fn validate_object_durability(row: &StoragePerformanceRow) -> Result<(), Storage
     Ok(())
 }
 
-fn validate_topology(row: &StoragePerformanceRow) -> Result<(), StoragePerformanceError> {
-    let repositories: BTreeSet<[u8; 16]> = row
-        .attempts
-        .iter()
-        .map(|attempt| attempt.key.repository)
-        .collect();
-    if row.topology == StorageWorkloadTopology::HotMain && repositories.len() != 1 {
-        return Err(StoragePerformanceError::TopologyMismatch(
-            "hotMain.repository",
-        ));
-    }
-    if row.topology != StorageWorkloadTopology::DisjointWriters {
-        return Ok(());
-    }
-    let mut owners: BTreeMap<Vec<u8>, u32> = BTreeMap::new();
-    for attempt in &row.attempts {
-        for path in &attempt.touched_paths {
-            let namespace = path
-                .split(|byte| *byte == b'/')
-                .next()
-                .unwrap_or(path.as_slice())
-                .to_vec();
-            if let Some(owner) = owners.insert(namespace.clone(), attempt.key.writer)
-                && owner != attempt.key.writer
-            {
-                return Err(StoragePerformanceError::TopologyMismatch(
-                    "disjointWriters.touchedPaths",
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn validate_measurement_denominators(
     row: &StoragePerformanceRow,
 ) -> Result<(), StoragePerformanceError> {
@@ -1245,57 +1219,8 @@ fn validate_measurement_denominators(
 }
 
 type StorageGroupKey = ([u8; 16], u64);
-type StorageGroupFacts = (BTreeSet<[u8; 48]>, [u8; 48]);
 
-fn validate_group_population(row: &StoragePerformanceRow) -> Result<(), StoragePerformanceError> {
-    let mut groups: BTreeMap<StorageGroupKey, StorageGroupFacts> = BTreeMap::new();
-    for attempt in &row.attempts {
-        if let Some(fact) = attempt.durable.or(attempt.finality) {
-            let entry = groups
-                .entry((fact.repository, fact.serial))
-                .or_insert_with(|| (BTreeSet::new(), fact.hwm_digest));
-            if entry.1 != fact.hwm_digest {
-                return Err(StoragePerformanceError::SerializationConflict);
-            }
-            entry.0.insert(fact.promise_digest);
-        }
-    }
-    if groups.is_empty() {
-        return Err(StoragePerformanceError::GroupSweepMismatch);
-    }
-    let expected_frames = usize::try_from(row.group_frames).unwrap_or(usize::MAX);
-    if groups
-        .values()
-        .any(|(promises, _)| promises.len() != expected_frames)
-    {
-        return Err(StoragePerformanceError::GroupSweepMismatch);
-    }
-    let mut serials_by_repository: BTreeMap<[u8; 16], Vec<u64>> = BTreeMap::new();
-    for (repository, serial) in groups.keys() {
-        serials_by_repository
-            .entry(*repository)
-            .or_default()
-            .push(*serial);
-    }
-    for serials in serials_by_repository.values() {
-        let mut expected_serial = None;
-        for serial in serials {
-            if let Some(expected) = expected_serial
-                && *serial != expected
-            {
-                return Err(StoragePerformanceError::GroupSweepMismatch);
-            }
-            expected_serial = Some(
-                serial
-                    .checked_add(1)
-                    .ok_or(StoragePerformanceError::GroupSweepMismatch)?,
-            );
-        }
-    }
-    Ok(())
-}
-
-fn validate_row(row: &StoragePerformanceRow) -> Result<(), StoragePerformanceError> {
+fn validate_row(row: &StoragePerformanceRow) -> Result<usize, StoragePerformanceError> {
     if row.provenance != StoragePerformanceProvenance::Df02RealLinuxStorage {
         return Err(StoragePerformanceError::WrongEvidenceProvenance);
     }
@@ -1353,42 +1278,165 @@ fn validate_row(row: &StoragePerformanceRow) -> Result<(), StoragePerformanceErr
             "overlappingSpanAccounting",
         ));
     }
-    validate_submission_order(row)?;
-    let distinct_writers: BTreeSet<u32> = row
-        .attempts
-        .iter()
-        .map(|attempt| attempt.key.writer)
-        .collect();
-    if distinct_writers.len() < usize::try_from(row.writers).unwrap_or(usize::MAX) {
+
+    let writers_len = usize::try_from(row.writers).unwrap_or(usize::MAX);
+    let mut seen_writers = vec![false; writers_len];
+    let mut distinct_writer_count = 0usize;
+    let mut successful_writers = vec![false; writers_len];
+    let mut successful_writer_count = 0usize;
+    let mut successful_outcomes = 0usize;
+    let mut timeout_count = 0u64;
+    let mut previous_sequence: Option<u64> = None;
+
+    let mut groups: BTreeMap<StorageGroupKey, StorageGroupEntry> = BTreeMap::new();
+    let mut group_hwm_conflict = false;
+
+    let mut bindings: BTreeMap<StorageAttemptKey, BindingFacts> = BTreeMap::new();
+    let mut retry_counters = RetryCounters::default();
+    let mut retry_and_serial_error: Option<StoragePerformanceError> = None;
+
+    let mut hot_main_repo: Option<[u8; 16]> = None;
+    let mut disjoint_owners: BTreeMap<&[u8], u32> = BTreeMap::new();
+    let mut topology_error: Option<&'static str> = None;
+
+    for attempt in &row.attempts {
+        if previous_sequence.is_some_and(|previous| attempt.sequence <= previous) {
+            return Err(StoragePerformanceError::InvalidConfiguration(
+                "attempt.sequence",
+            ));
+        }
+        previous_sequence = Some(attempt.sequence);
+
+        validate_attempt(row, attempt)?;
+
+        let writer_idx = usize::try_from(attempt.key.writer).unwrap_or(usize::MAX);
+        if let Some(seen) = seen_writers.get_mut(writer_idx)
+            && !*seen
+        {
+            *seen = true;
+            distinct_writer_count = distinct_writer_count.saturating_add(1);
+        }
+        if attempt.outcome == StorageAttemptOutcome::Success {
+            successful_outcomes = successful_outcomes.saturating_add(1);
+            if let Some(succeeded) = successful_writers.get_mut(writer_idx)
+                && !*succeeded
+            {
+                *succeeded = true;
+                successful_writer_count = successful_writer_count.saturating_add(1);
+            }
+        } else if attempt.outcome == StorageAttemptOutcome::Timeout {
+            timeout_count = timeout_count.saturating_add(1);
+        }
+
+        if let Some(fact) = attempt.durable.or(attempt.finality) {
+            match groups.entry((fact.repository, fact.serial)) {
+                Entry::Vacant(vacant) => {
+                    vacant.insert(StorageGroupEntry {
+                        promises: GroupPromises::Single(fact.promise_digest),
+                        hwm_digest: fact.hwm_digest,
+                        head_digest: fact.head_digest,
+                    });
+                }
+                Entry::Occupied(mut occupied) => {
+                    let entry = occupied.get_mut();
+                    if entry.hwm_digest != fact.hwm_digest {
+                        group_hwm_conflict = true;
+                    }
+                    entry.promises.insert(fact.promise_digest);
+                    if entry.head_digest != fact.head_digest && retry_and_serial_error.is_none() {
+                        retry_and_serial_error =
+                            Some(StoragePerformanceError::SerializationConflict);
+                    }
+                }
+            }
+        }
+
+        if retry_and_serial_error.is_none()
+            && let Err(error) = record_retry_binding(&mut bindings, attempt, &mut retry_counters)
+        {
+            retry_and_serial_error = Some(error);
+        }
+
+        if topology_error.is_none() {
+            match row.topology {
+                StorageWorkloadTopology::HotMain => match hot_main_repo {
+                    None => hot_main_repo = Some(attempt.key.repository),
+                    Some(repository) if repository != attempt.key.repository => {
+                        topology_error = Some("hotMain.repository");
+                    }
+                    Some(_) => {}
+                },
+                StorageWorkloadTopology::DisjointWriters => {
+                    for path in &attempt.touched_paths {
+                        let namespace = path
+                            .split(|byte| *byte == b'/')
+                            .next()
+                            .unwrap_or(path.as_slice());
+                        match disjoint_owners.entry(namespace) {
+                            Entry::Vacant(vacant) => {
+                                vacant.insert(attempt.key.writer);
+                            }
+                            Entry::Occupied(occupied) => {
+                                if *occupied.get() != attempt.key.writer {
+                                    topology_error = Some("disjointWriters.touchedPaths");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if distinct_writer_count < writers_len {
         return Err(StoragePerformanceError::MissingDeclaredWriters);
     }
-    for attempt in &row.attempts {
-        validate_attempt(row, attempt)?;
-    }
-    if !row
-        .attempts
-        .iter()
-        .any(|attempt| attempt.outcome == StorageAttemptOutcome::Success)
-    {
+    if successful_outcomes == 0 {
         return Err(StoragePerformanceError::NoSuccessfulLand);
     }
-    let successful_writers: BTreeSet<u32> = row
-        .attempts
-        .iter()
-        .filter(|attempt| attempt.outcome == StorageAttemptOutcome::Success)
-        .map(|attempt| attempt.key.writer)
-        .collect();
-    if successful_writers.len() < usize::try_from(row.writers).unwrap_or(usize::MAX) {
+    if successful_writer_count < writers_len {
         return Err(StoragePerformanceError::MissingSuccessfulWriter);
     }
-    validate_group_population(row)?;
-    let retry_counts = validate_retry_and_serial_facts(row)?;
-    validate_retry_evidence(row, retry_counts)?;
-    validate_timeout_evidence(row)?;
+    if group_hwm_conflict {
+        return Err(StoragePerformanceError::SerializationConflict);
+    }
+    if groups.is_empty() {
+        return Err(StoragePerformanceError::GroupSweepMismatch);
+    }
+    let expected_frames = usize::try_from(row.group_frames).unwrap_or(usize::MAX);
+    let mut current_repo: Option<[u8; 16]> = None;
+    let mut expected_serial: Option<u64> = None;
+    for (&(repository, serial), entry) in &groups {
+        if entry.promises.len() != expected_frames {
+            return Err(StoragePerformanceError::GroupSweepMismatch);
+        }
+        if current_repo != Some(repository) {
+            current_repo = Some(repository);
+            expected_serial = None;
+        }
+        if let Some(expected) = expected_serial
+            && serial != expected
+        {
+            return Err(StoragePerformanceError::GroupSweepMismatch);
+        }
+        expected_serial = Some(
+            serial
+                .checked_add(1)
+                .ok_or(StoragePerformanceError::GroupSweepMismatch)?,
+        );
+    }
+    if let Some(error) = retry_and_serial_error {
+        return Err(error);
+    }
+    validate_retry_evidence(row, &retry_counters)?;
+    validate_timeout_evidence(row, timeout_count)?;
     validate_witness_tail(row)?;
     validate_object_durability(row)?;
-    validate_topology(row)?;
-    Ok(())
+    if let Some(field) = topology_error {
+        return Err(StoragePerformanceError::TopologyMismatch(field));
+    }
+    Ok(successful_outcomes)
 }
 
 /// Successful evidence-row report. This is an invariant pass only, not a
@@ -1415,12 +1463,7 @@ pub struct StoragePerformanceRowReport {
 pub fn check_storage_performance_row(
     row: &StoragePerformanceRow,
 ) -> Result<StoragePerformanceRowReport, StoragePerformanceError> {
-    validate_row(row)?;
-    let successful_outcomes = row
-        .attempts
-        .iter()
-        .filter(|attempt| attempt.outcome == StorageAttemptOutcome::Success)
-        .count();
+    let successful_outcomes = validate_row(row)?;
     Ok(StoragePerformanceRowReport {
         schema: STORAGE_PERFORMANCE_SCHEMA,
         topology: row.topology,

@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 
 try:
+    from scripts.automation.check_static_workers_contract_test import CheckStaticWorkersContractMixin
     from scripts.automation.harness_helpers import write_stub_binary as _write_python_stub_binary
 except ModuleNotFoundError:
+    from check_static_workers_contract_test import CheckStaticWorkersContractMixin
     from harness_helpers import write_stub_binary as _write_python_stub_binary
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,184 +35,62 @@ def _write_stub_binary(
     _write_python_stub_binary(bin_dir, name, python_body)
 
 
-def _extract_block(text: str, start_marker: str, end_marker: str) -> str:
-    start = text.index(start_marker)
-    end = text.index(end_marker, start)
-    return text[start:end]
+_POSIX_SH_JSON_ESCAPE = textwrap.dedent(
+    """\
+    json_escape() {
+      _s="$1"
+      _out=""
+      while :; do
+        case "$_s" in
+          *\\\\*)
+            _out="${_out}${_s%%\\\\*}\\\\\\\\"
+            _s="${_s#*\\\\}"
+            ;;
+          *)
+            _out="${_out}${_s}"
+            break
+            ;;
+        esac
+      done
+      _s="$_out"
+      _out=""
+      while :; do
+        case "$_s" in
+          *\\"*)
+            _out="${_out}${_s%%\\"*}\\\\\\""
+            _s="${_s#*\\"}"
+            ;;
+          *)
+            _out="${_out}${_s}"
+            break
+            ;;
+        esac
+      done
+      _escaped="$_out"
+    }
+
+    has_arg() {
+      _needle="$1"
+      shift
+      for _a in "$@"; do
+        [ "$_a" = "$_needle" ] && return 0
+      done
+      return 1
+    }
+
+    args_json=""
+    sep=""
+    for arg in "$@"; do
+      json_escape "$arg"
+      args_json="${args_json}${sep}\\"${_escaped}\\""
+      sep=", "
+    done
+    """
+)
 
 
-class CheckStaticWorkersContractTest(unittest.TestCase):
-    def test_check_sh_ci_static_omits_duplicate_automation_tests_and_pairs_steps(self) -> None:
-        text = CHECK_SH.read_text(encoding="utf-8")
-        ci_static_block = _extract_block(
-            text,
-            'if [[ -n "$ci_static" ]]; then',
-            'if [[ -n "$ci_lane" ]]; then',
-        )
-
-        # Duplicate automation and M8 lab unittest discovery are owned by check (linux automation).
-        self.assertNotIn("automation_tests", ci_static_block)
-        self.assertNotIn("discover -s scripts/automation", ci_static_block)
-        self.assertNotIn("m8_lab", ci_static_block)
-        self.assertNotIn("discover -s scripts/m8-lab", ci_static_block)
-
-        # Snapshot drift check must remain in --ci-static.
-        self.assertIn("$static_tmp/snapshot_drift", ci_static_block)
-        self.assertIn("scripts/automation/stitch_snapshot.py check", ci_static_block)
-
-        # Prototype audits must run alongside doc honesty and CLI coverage.
-        self.assertIn("$static_tmp/prototype_audit", ci_static_block)
-        self.assertIn("docs/prototypes/prototype_audit.py", ci_static_block)
-
-        # Parallel Python worker pool must disable .pyc writes to avoid races.
-        self.assertIn("export PYTHONDONTWRITEBYTECODE=1", ci_static_block)
-        # Worker A runs unified parity mode and Worker B receives metadata + receipt env vars.
-        self.assertIn("--verify-parity --parity-receipt", ci_static_block)
-        self.assertIn('export ORD_CARGO_METADATA_PATH="$static_metadata_json"', ci_static_block)
-        self.assertIn('export ORD_FMT_PARITY_RECEIPT="$static_fmt_receipt"', ci_static_block)
-        self.assertIn('export ORD_FMT_PARITY_RC_PATH="$static_tmp/fmt.rc"', ci_static_block)
-
-        launched = re.findall(
-            r'(?:run_bg_step|bg_pool_launch\s+"[^"]+")\s+"\$static_tmp/([a-z0-9_]+)"',
-            ci_static_block,
-        )
-        flushed = re.findall(
-            r'flush_bg_step\s+"[^"]+"\s+"\$static_tmp/([a-z0-9_]+)"',
-            ci_static_block,
-        )
-        self.assertTrue(launched, "expected background steps in --ci-static")
-        self.assertEqual(
-            len(launched),
-            len(set(launched)),
-            f"duplicate launched step prefixes in --ci-static: {launched}",
-        )
-        self.assertEqual(
-            len(flushed),
-            len(set(flushed)),
-            f"duplicate flushed step prefixes in --ci-static: {flushed}",
-        )
-        self.assertEqual(
-            set(launched),
-            set(flushed),
-            "every launched --ci-static step must be paired with a flush_bg_step",
-        )
-
-    def test_check_sh_local_path_retains_automation_tests_and_pairs_steps(self) -> None:
-        text = CHECK_SH.read_text(encoding="utf-8")
-        local_tail_block = _extract_block(
-            text,
-            'local_tmp="$(mktemp -d "${local_tmp_base%/}/ord-local-tail-XXXXXX")"',
-            'printf \'\\033[32mAll checks passed.\\033[0m\\n\'',
-        )
-
-        self.assertIn(
-            'bg_pool_launch "$local_tail_jobs" "$local_tmp/automation_tests" "$python" scripts/automation/run_tests.py -j "$local_tail_jobs"',
-            local_tail_block,
-        )
-        self.assertIn(
-            'flush_bg_step "automation and snapshot contract tests" "$local_tmp/automation_tests"',
-            local_tail_block,
-        )
-        self.assertIn(
-            'bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8-lab -p \'test_*.py\'',
-            local_tail_block,
-        )
-        self.assertIn(
-            'flush_bg_step "M8 lab harness unit tests" "$local_tmp/m8_lab"',
-            local_tail_block,
-        )
-
-        launched = re.findall(
-            r'bg_pool_launch\s+"[^"]+"\s+"\$local_tmp/([a-z0-9_]+)"',
-            local_tail_block,
-        )
-        flushed = re.findall(
-            r'flush_bg_step\s+"[^"]+"\s+"\$local_tmp/([a-z0-9_]+)"',
-            local_tail_block,
-        )
-        self.assertEqual(len(launched), len(set(launched)))
-        self.assertEqual(len(flushed), len(set(flushed)))
-        self.assertEqual(set(launched), set(flushed))
-
-    def test_check_ps1_ci_static_delegates_os_independent_checks_and_scopes_clippy(self) -> None:
-        text = CHECK_PS1.read_text(encoding="utf-8")
-        ci_static_block = _extract_block(
-            text,
-            "    if ($CiStatic) {\n",
-            "    if ($Worker) {\n",
-        )
-
-        # OS-independent formatting, cargo-deny, firewall, and Python suites are owned by linux_static.
-        for removed_token in (
-            "check_fmt.py",
-            "cargo deny",
-            "pqvcs-build-firewall",
-            "CreateRunspacePool",
-            "Start-Job",
-            "scripts/m8-lab",
-            "scripts/naming-guard.py",
-            "docs/m9",
-        ):
-            self.assertNotIn(removed_token, ci_static_block)
-
-        self.assertIn('$ciStaticClippyFault = ($ScopeFault -ne "false")', ci_static_block)
-        self.assertIn('$ciStaticClippyNoDefault = ($ScopeNoDefault -ne "false")', ci_static_block)
-        self.assertIn('Record-CargoJsonUnits "cargo clippy"', ci_static_block)
-        self.assertIn('Record-CargoJsonUnits "cargo clippy (fault-injection)"', ci_static_block)
-        self.assertIn('Record-CargoJsonUnits "cargo clippy (no default features)"', ci_static_block)
-
-    def test_check_scripts_omit_hosted_client_and_reuse_default_workspace_e5_evidence(self) -> None:
-        sh_text = CHECK_SH.read_text(encoding="utf-8")
-        ps1_text = CHECK_PS1.read_text(encoding="utf-8")
-        for token in ("-p pqvcs-hosted-client --lib", "run_hosted_client_lib_tests_rc"):
-            self.assertNotIn(token, sh_text)
-        for token in ("-p pqvcs-hosted-client --lib", "HostedClientTests", "Invoke-HostedClientLibTests"):
-            self.assertNotIn(token, ps1_text)
-        self.assertIn("PQVCS_FEATURE_QUALIFICATION_EVIDENCE_DIR=", sh_text)
-        self.assertIn('pqvcs-e5-test-adapter -- --from-evidence "$e5_evidence_dir/default-workspace-list.json" "$e5_evidence_dir/default-workspace-execution.jsonl"', sh_text)
-        self.assertIn("$env:PQVCS_FEATURE_QUALIFICATION_EVIDENCE_DIR", ps1_text)
-        self.assertIn("pqvcs-e5-test-adapter -- --from-evidence $e5ListPath $e5ExecutionPath", ps1_text)
-
-    def test_check_sh_local_python_static_checks_run_in_parallel_and_pair_flushes(self) -> None:
-        block = _extract_block(
-            CHECK_SH.read_text(encoding="utf-8"),
-            'local_static_tmp="$(mktemp -d "${local_static_tmp_base%/}/ord-local-static-XXXXXX")"',
-            "cleanup_local_static\ntrap - EXIT INT TERM",
-        )
-        launched = re.findall(r'bg_pool_launch\s+"[^"]+"\s+"\$local_static_tmp/([a-z0-9_]+)"', block)
-        flushed = re.findall(r'flush_bg_step\s+"[^"]+"\s+"\$local_static_tmp/([a-z0-9_]+)"', block)
-        self.assertEqual(set(launched), set(flushed))
-        self.assertTrue({"fmt", "legacy_names", "no_path_attrs", "file_size_ratchet", "wildcard_reexports"}.issubset(launched))
-        self.assertIn("PYTHONDONTWRITEBYTECODE=1", block)
-
-    def test_check_ps1_record_cargo_json_units_and_local_overlap_contracts(self) -> None:
-        text = CHECK_PS1.read_text(encoding="utf-8")
-
-        record_block = _extract_block(
-            text,
-            "    function Record-CargoJsonUnits(",
-            "    $isDeferred8WayArchiveShard =",
-        )
-        self.assertNotIn("ForEach-Object", record_block)
-        self.assertIn("[IO.File]::AppendAllLines($ActiveUnitsFile", record_block)
-
-        local_block = _extract_block(
-            text,
-            '    $runFormat = Test-StepEnabled "Format"',
-            "    function Invoke-BinaryConformanceSuites {",
-        )
-        self.assertIn("Invoke-StaticCargoMetadata $localStaticMetadataPath", local_block)
-        self.assertIn("CreateRunspacePool", local_block)
-        self.assertIn('"scripts/check_fmt.py", "--metadata-path", $localStaticMetadataPath', local_block)
-        self.assertIn('Args = @("--metadata-path", $localStaticMetadataPath, ".")', local_block)
-        self.assertIn('"--metadata-path", $metadataPath, "--locked", "--all-features", "check"', local_block)
-        self.assertNotIn('if (Test-StepEnabled "CargoDeny") {', text)
-
-    def test_check_scripts_invoke_worker_plan_once_without_inline_reimport(self) -> None:
-        for script_path in (CHECK_SH, CHECK_PS1):
-            text = script_path.read_text(encoding="utf-8")
-            self.assertIn("scripts/ci-scope-graph.py --repo-root . --worker-plan", text)
-            self.assertNotIn('spec_from_file_location("ci_scope_graph"', text)
+class CheckStaticWorkersContractTest(CheckStaticWorkersContractMixin, unittest.TestCase):
+    pass
 
 
 class CheckShCiStaticBehaviorTest(unittest.TestCase):
@@ -219,31 +99,27 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.tmp_root = Path(self.tmp.name)
 
-    def _prepare_synthetic_repo(self) -> tuple[Path, Path, Path, Path]:
-        repo = self.tmp_root / "repo"
-        (repo / "scripts" / "experiment-2").mkdir(parents=True)
-        (repo / "docs" / "m8").mkdir(parents=True)
+    def _write_executable(self, path: Path, content: str) -> None:
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o755)
 
+    def _init_check_sh_repo(self, name: str, with_aux_scripts: bool = False) -> Path:
+        repo = self.tmp_root / name
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "docs" / "m8").mkdir(parents=True)
         check_sh_copy = repo / "scripts" / "check.sh"
         shutil.copy2(CHECK_SH, check_sh_copy)
         check_sh_copy.chmod(0o755)
+        (repo / "scripts" / "cargo-env.sh").write_text("restore_sparse_registry_config() { :; }\n", encoding="utf-8")
+        if with_aux_scripts:
+            (repo / "scripts" / "experiment-2").mkdir(parents=True)
+            self._write_executable(repo / "scripts" / "experiment-2" / "selftest.sh", "#!/usr/bin/env bash\necho 'experiment2 ok'\n")
+            self._write_executable(repo / "scripts" / "onramp-action-test.sh", "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n")
+            (repo / "docs" / "m8" / "test_stub.py").write_text("# stub static m8 suite\n", encoding="utf-8")
+        return repo
 
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text(
-            "#!/usr/bin/env bash\necho 'experiment2 ok'\n",
-            encoding="utf-8",
-        )
-        (repo / "scripts" / "onramp-action-test.sh").write_text(
-            "#!/usr/bin/env bash\necho \"onramp $1 ok\"\n",
-            encoding="utf-8",
-        )
-        (repo / "docs" / "m8" / "test_stub.py").write_text(
-            "# stub static m8 suite\n",
-            encoding="utf-8",
-        )
+    def _prepare_synthetic_repo(self) -> tuple[Path, Path, Path, Path]:
+        repo = self._init_check_sh_repo("repo", with_aux_scripts=True)
 
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir()
@@ -296,6 +172,10 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
                 "metadata_path": os.environ.get("ORD_CARGO_METADATA_PATH", ""),
                 "parity_receipt": os.environ.get("ORD_FMT_PARITY_RECEIPT", ""),
                 "parity_rc_path": os.environ.get("ORD_FMT_PARITY_RC_PATH", ""),
+                "wildcard_receipt": os.environ.get("ORD_WILDCARD_REEXPORTS_RECEIPT", ""),
+                "wildcard_rc_path": os.environ.get("ORD_WILDCARD_REEXPORTS_RC_PATH", ""),
+                "python_imports_receipt": os.environ.get("ORD_PYTHON_IMPORTS_RECEIPT", ""),
+                "python_imports_rc_path": os.environ.get("ORD_PYTHON_IMPORTS_RC_PATH", ""),
             }
             with log_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry) + "\\n")
@@ -337,48 +217,8 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             """
         )
 
-        python_sh_stub = textwrap.dedent(
+        python_sh_stub = _POSIX_SH_JSON_ESCAPE + textwrap.dedent(
             """\
-            json_escape() {
-              _s="$1"
-              _out=""
-              while :; do
-                case "$_s" in
-                  *\\\\*)
-                    _out="${_out}${_s%%\\\\*}\\\\\\\\"
-                    _s="${_s#*\\\\}"
-                    ;;
-                  *)
-                    _out="${_out}${_s}"
-                    break
-                    ;;
-                esac
-              done
-              _s="$_out"
-              _out=""
-              while :; do
-                case "$_s" in
-                  *\\"*)
-                    _out="${_out}${_s%%\\"*}\\\\\\""
-                    _s="${_s#*\\"}"
-                    ;;
-                  *)
-                    _out="${_out}${_s}"
-                    break
-                    ;;
-                esac
-              done
-              _escaped="$_out"
-            }
-
-            args_json=""
-            sep=""
-            for arg in "$@"; do
-              json_escape "$arg"
-              args_json="${args_json}${sep}\\"${_escaped}\\""
-              sep=", "
-            done
-
             json_escape "${PYTHONDONTWRITEBYTECODE:-}"
             dwb="$_escaped"
             json_escape "${ORD_CARGO_METADATA_PATH:-}"
@@ -387,8 +227,16 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             receipt="$_escaped"
             json_escape "${ORD_FMT_PARITY_RC_PATH:-}"
             rc_path="$_escaped"
+            json_escape "${ORD_WILDCARD_REEXPORTS_RECEIPT:-}"
+            wc_receipt="$_escaped"
+            json_escape "${ORD_WILDCARD_REEXPORTS_RC_PATH:-}"
+            wc_rc_path="$_escaped"
+            json_escape "${ORD_PYTHON_IMPORTS_RECEIPT:-}"
+            py_receipt="$_escaped"
+            json_escape "${ORD_PYTHON_IMPORTS_RC_PATH:-}"
+            py_rc_path="$_escaped"
 
-            line="{\\"args\\": [${args_json}], \\"dont_write_bytecode\\": \\"${dwb}\\", \\"metadata_path\\": \\"${meta}\\", \\"parity_receipt\\": \\"${receipt}\\", \\"parity_rc_path\\": \\"${rc_path}\\"}"
+            line="{\\"args\\": [${args_json}], \\"dont_write_bytecode\\": \\"${dwb}\\", \\"metadata_path\\": \\"${meta}\\", \\"parity_receipt\\": \\"${receipt}\\", \\"parity_rc_path\\": \\"${rc_path}\\", \\"wildcard_receipt\\": \\"${wc_receipt}\\", \\"wildcard_rc_path\\": \\"${wc_rc_path}\\", \\"python_imports_receipt\\": \\"${py_receipt}\\", \\"python_imports_rc_path\\": \\"${py_rc_path}\\"}"
             printf '%s\\n' "$line" >> "$STUB_PYTHON_LOG"
 
             IFS=' '
@@ -455,26 +303,25 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertEqual(len(fmt_records), 1, fmt_records)
         self.assertIn("--verify-parity", fmt_records[0]["args"])
         self.assertIn("--parity-receipt", fmt_records[0]["args"])
+        for script in ("scripts/check-wildcard-reexports.py", "scripts/check-python-imports.py"):
+            matched = [r for r in records if r["args"][:1] == [script]]
+            self.assertEqual(len(matched), 1, matched)
+            self.assertIn("--receipt-path", matched[0]["args"])
         worker_b_records = [r for r in records if r["args"][:1] != ["scripts/check_fmt.py"]]
         self.assertTrue(worker_b_records)
+        expected_suffixes = (
+            ("metadata_path", "cargo-metadata.json"),
+            ("parity_receipt", "fmt-parity.json"),
+            ("parity_rc_path", "fmt.rc"),
+            ("wildcard_receipt", "wildcard-reexports.json"),
+            ("wildcard_rc_path", "wildcard_reexports.rc"),
+            ("python_imports_receipt", "python-imports.json"),
+            ("python_imports_rc_path", "python_imports.rc"),
+        )
         for rec in worker_b_records:
-            self.assertEqual(
-                rec["dont_write_bytecode"],
-                "1",
-                f"expected PYTHONDONTWRITEBYTECODE=1 for Worker B step: {rec}",
-            )
-            self.assertTrue(
-                rec["metadata_path"].endswith("cargo-metadata.json"),
-                f"expected ORD_CARGO_METADATA_PATH for Worker B step: {rec}",
-            )
-            self.assertTrue(
-                rec["parity_receipt"].endswith("fmt-parity.json"),
-                f"expected ORD_FMT_PARITY_RECEIPT for Worker B step: {rec}",
-            )
-            self.assertTrue(
-                rec["parity_rc_path"].endswith("fmt.rc"),
-                f"expected ORD_FMT_PARITY_RC_PATH for Worker B step: {rec}",
-            )
+            self.assertEqual(rec["dont_write_bytecode"], "1", f"expected PYTHONDONTWRITEBYTECODE=1: {rec}")
+            for field, suffix in expected_suffixes:
+                self.assertTrue(rec[field].endswith(suffix), f"expected {field} ending with {suffix}: {rec}")
 
         # Simulate a non-zero exit in a parallel Worker B step and verify all later
         # steps still flush deterministically before --ci-static exits non-zero.
@@ -637,7 +484,49 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             raise SystemExit(0)
             """
         )
-        _write_stub_binary(bin_dir, "cargo", cargo_stub)
+        cargo_sh_stub = _POSIX_SH_JSON_ESCAPE + textwrap.dedent(
+            """\
+            printf '%s\\n' "[${args_json}]" >> "$STUB_CARGO_LOG"
+
+            debug_dir="${CARGO_TARGET_DIR}/debug"
+            mkdir -p "$debug_dir"
+
+            if [ "${1:-}" = "build" ]; then
+              if has_arg "pqvcs-build-firewall" "$@"; then
+                cat <<'EOF' > "$debug_dir/pqvcs-build-firewall"
+            #!/bin/sh
+            printf "%s\\n" "$*" >> "$STUB_FW_LOG"
+            echo "firewall ok"
+            EOF
+                chmod 755 "$debug_dir/pqvcs-build-firewall"
+                exit 0
+              fi
+              if has_arg "pqvcs-cli" "$@"; then
+                printf '#!/bin/sh\\nexit 0\\n' > "$debug_dir/ord"
+                chmod 755 "$debug_dir/ord"
+                exit 0
+              fi
+              if has_arg "pqvcs-sign" "$@"; then
+                printf '#!/bin/sh\\nexit 0\\n' > "$debug_dir/pqvcs-sign"
+                chmod 755 "$debug_dir/pqvcs-sign"
+                exit 0
+              fi
+            fi
+
+            if [ "${1:-}" = "metadata" ]; then
+              printf '%s\\n' '{"packages": [{"name": "pqvcs-kernel", "targets": [{"doctest": true}]}]}'
+              exit 0
+            fi
+
+            if [ "${1:-}" = "test" ] || [ "${1:-}" = "nextest" ]; then
+              printf 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\\n'
+              exit 0
+            fi
+
+            exit 0
+            """
+        )
+        _write_stub_binary(bin_dir, "cargo", cargo_stub, posix_sh_body=cargo_sh_stub)
 
         python_stub = textwrap.dedent(
             """\
@@ -665,7 +554,36 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             raise SystemExit(0)
             """
         )
-        _write_stub_binary(bin_dir, "python3", python_stub)
+        python_sh_stub = (
+            textwrap.dedent(
+                """\
+                if [ "$#" -ge 2 ] && [ "${1:-}" = "-c" ]; then
+                  printf 'pqvcs-kernel\\n'
+                  exit 0
+                fi
+                """
+            )
+            + _POSIX_SH_JSON_ESCAPE
+            + textwrap.dedent(
+                """\
+                printf '%s\\n' "{\\"args\\": [${args_json}]}" >> "$STUB_PYTHON_LOG"
+
+                IFS=' '
+                joined="$*"
+                if [ -n "${STUB_FAIL_ARG_SUBSTR:-}" ]; then
+                  case "$joined" in
+                    *"$STUB_FAIL_ARG_SUBSTR"*)
+                      printf 'simulated local failure for: %s\\n' "$joined" >&2
+                      exit 19
+                      ;;
+                  esac
+                fi
+                printf 'stub python ok: %s\\n' "$joined"
+                exit 0
+                """
+            )
+        )
+        _write_stub_binary(bin_dir, "python3", python_stub, posix_sh_body=python_sh_stub)
 
         def run_local(extra_args: list[str], fail_substr: str = "") -> tuple[subprocess.CompletedProcess[str], list[list[str]], list[list[str]], list[list[str]]]:
             for p in (cargo_log, fw_log, py_log):
@@ -735,26 +653,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_check_sh_active_units_capture_for_ci_build_static_and_lanes(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        repo = root / "repo"
+        root = self.tmp_root / "active-units"
+        repo = self._init_check_sh_repo("active-units/repo", with_aux_scripts=True)
         bin_dir = root / "bin"
         target_dir = root / "target"
-        (repo / "scripts").mkdir(parents=True)
         bin_dir.mkdir(parents=True)
         (target_dir / "debug").mkdir(parents=True)
-        shutil.copy2(CHECK_SH, repo / "scripts" / "check.sh")
-        (repo / "scripts" / "cargo-env.sh").write_text("# stub\n", encoding="utf-8")
-        (repo / "scripts" / "onramp-action-test.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        (repo / "scripts" / "onramp-action-test.sh").chmod(0o755)
-        (repo / "scripts" / "experiment-2").mkdir(parents=True)
-        (repo / "scripts" / "experiment-2" / "selftest.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        (repo / "scripts" / "experiment-2" / "selftest.sh").chmod(0o755)
-        (repo / "docs" / "m8").mkdir(parents=True)
-        (repo / "docs" / "m8" / "test_stub.py").write_text("", encoding="utf-8")
-        (target_dir / "debug" / "pqvcs-build-firewall").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        (target_dir / "debug" / "pqvcs-build-firewall").chmod(0o755)
+        self._write_executable(target_dir / "debug" / "pqvcs-build-firewall", "#!/usr/bin/env bash\nexit 0\n")
 
         cargo_log = root / "cargo.jsonl"
         cargo_stub = textwrap.dedent(
@@ -798,12 +703,56 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             raise SystemExit(0)
             """
         )
-        _write_stub_binary(bin_dir, "cargo", cargo_stub)
-        _write_stub_binary(bin_dir, "cargo-nextest", "raise SystemExit(0)\n")
+        cargo_sh_stub = _POSIX_SH_JSON_ESCAPE + textwrap.dedent(
+            """\
+            printf '%s\\n' "[${args_json}]" >> "$STUB_CARGO_LOG"
+
+            if [ "${STUB_FAIL_CLIPPY:-}" = "1" ] && [ "${1:-}" = "clippy" ]; then
+              printf 'error[E0001]: simulated clippy diagnostic\\n' >&2
+              exit 101
+            fi
+
+            if [ "${1:-}" = "nextest" ] && [ "${2:-}" = "archive" ]; then
+              _prev=""
+              for _a in "$@"; do
+                if [ "$_prev" = "--archive-file" ]; then
+                  mkdir -p "$(dirname "$_a")"
+                  printf 'archive' > "$_a"
+                  exit 0
+                fi
+                _prev="$_a"
+              done
+            fi
+
+            if [ "${1:-}" = "metadata" ]; then
+              printf '%s\\n' '{"packages": [{"name": "pqvcs-kernel", "targets": [{"doctest": true}]}]}'
+              exit 0
+            fi
+
+            if has_arg "--message-format=json-render-diagnostics" "$@"; then
+              json_escape "${1:-}"
+              tag="$_escaped"
+              printf '{"reason": "compiler-artifact", "fresh": true, "filenames": ["target/debug/build/%s/0123456789abcdef/out/lib%s-0123456789abcdef.rlib"]}\\n' "$tag" "$tag"
+              printf 'rendered diagnostic line\\n' >&2
+              if [ "${1:-}" = "test" ] && has_arg "--doc" "$@"; then
+                printf 'test result: ok. 2 passed; 0 failed\\n'
+              fi
+              exit 0
+            fi
+
+            if [ "${1:-}" = "test" ] && has_arg "-p" "$@" && has_arg "pqvcs-e5-test-adapter" "$@"; then
+              printf 'test result: ok. 3 passed; 0 failed\\n'
+            fi
+            exit 0
+            """
+        )
+        _write_stub_binary(bin_dir, "cargo", cargo_stub, posix_sh_body=cargo_sh_stub)
+        _write_stub_binary(bin_dir, "cargo-nextest", "raise SystemExit(0)\n", posix_sh_body="exit 0\n")
         _write_stub_binary(
             bin_dir,
             "python3",
             "import sys\nif len(sys.argv) >= 2 and sys.argv[1] == '-c':\n    print('pqvcs-kernel')\nraise SystemExit(0)\n",
+            posix_sh_body='if [ "${1:-}" = "-c" ]; then\n  printf \'pqvcs-kernel\\n\'\nfi\nexit 0\n',
         )
 
         def run_sh(sh_args: list[str], extra_env: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
@@ -874,16 +823,8 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_ci_lane_e5_with_archive_file_runs_zero_cargo_and_reuses_extracted_ord(self) -> None:
-        repo = self.tmp_root / "repo-e5"
-        (repo / "scripts").mkdir(parents=True)
-        (repo / "docs" / "m8").mkdir(parents=True)
+        repo = self._init_check_sh_repo("repo-e5")
         check_sh_copy = repo / "scripts" / "check.sh"
-        shutil.copy2(CHECK_SH, check_sh_copy)
-        check_sh_copy.chmod(0o755)
-        (repo / "scripts" / "cargo-env.sh").write_text(
-            "restore_sparse_registry_config() { :; }\n",
-            encoding="utf-8",
-        )
         archive_file = self.tmp_root / "linux-nextest-archive.tar.zst"
         archive_file.write_bytes(b"stub-archive")
 
@@ -893,16 +834,12 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         m8_log = self.tmp_root / "m8-replay.log"
 
         # Fail immediately if `cargo` is invoked at all during archive-based E5.
-        cargo_fail = bin_dir / "cargo"
-        cargo_fail.write_text("#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n", encoding="utf-8")
-        cargo_fail.chmod(0o755)
-
-        nextest_stub = bin_dir / "cargo-nextest"
-        nextest_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        nextest_stub.chmod(0o755)
+        self._write_executable(bin_dir / "cargo", "#!/bin/sh\necho 'unexpected cargo call' >&2\nexit 99\n")
+        self._write_executable(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
 
         adapter_bin = self.tmp_root / "pqvcs-e5-test-adapter"
-        adapter_bin.write_text(
+        self._write_executable(
+            adapter_bin,
             textwrap.dedent(
                 """\
                 #!/usr/bin/env bash
@@ -923,12 +860,10 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
                 echo "E5 execution verified: stub"
                 """
             ),
-            encoding="utf-8",
         )
-        adapter_bin.chmod(0o755)
 
-        python_stub = bin_dir / "python3"
-        python_stub.write_text(
+        self._write_executable(
+            bin_dir / "python3",
             textwrap.dedent(
                 """\
                 #!/usr/bin/env bash
@@ -937,9 +872,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
                 test -x "${ORD_M8_REPLAY_BIN:-}"
                 """
             ),
-            encoding="utf-8",
         )
-        python_stub.chmod(0o755)
 
         env = os.environ.copy()
         env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
@@ -961,12 +894,9 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertNotIn("==> cargo test --doc", proc.stdout)
 
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
-        self.assertIn("--profile", adapter_args)
-        self.assertIn("ci", adapter_args)
-        self.assertIn("--e5-only", adapter_args)
-        self.assertIn("--archive-file", adapter_args)
+        for flag in ("--profile", "ci", "--e5-only", "--archive-file", "--extract-to"):
+            self.assertIn(flag, adapter_args)
         self.assertEqual(adapter_args[adapter_args.index("--archive-file") + 1], str(archive_file))
-        self.assertIn("--extract-to", adapter_args)
         extract_dir = adapter_args[adapter_args.index("--extract-to") + 1]
 
         m8_record = m8_log.read_text(encoding="utf-8").strip()

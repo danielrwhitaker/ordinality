@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::id::Digest48;
@@ -14,34 +12,16 @@ use pqvcs_server_ops::cas::{CasNonce, CasStore, ObjectHasher};
 use pqvcs_server_proofs::floor_custody::FloorStorageFs;
 use pqvcs_server_sim::realfs::{encode_object, RealFs, RealFsArtifactScan, HEADER_LEN};
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 struct TempRoot {
+    _dir: pqvcs_server_sim_test_support::RealOsTestDir,
     path: PathBuf,
 }
 
 impl TempRoot {
     fn new(label: &str) -> Self {
-        let base = std::env::temp_dir();
-        for _ in 0..100 {
-            let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = base.join(format!(
-                "pqvcs-realfs-unit-{label}-{}-{count}",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self { path },
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("create temp root: {error}"),
-            }
-        }
-        panic!("unable to allocate temp root")
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        let dir = pqvcs_server_sim_test_support::RealOsTestDir::new("pqvcs-realfs-unit", label);
+        let path = dir.path().to_path_buf();
+        Self { _dir: dir, path }
     }
 }
 

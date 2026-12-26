@@ -11,4 +11,5 @@ mod revocation;
 mod rfc3161;
 mod sign;
 mod sign_plan;
+mod tlog;
 mod verify;

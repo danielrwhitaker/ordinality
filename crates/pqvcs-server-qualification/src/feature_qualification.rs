@@ -192,7 +192,7 @@ pub const PRODUCTION_REFUSAL_TESTS: &[PinnedRefusalTest] = &[
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-server-sim::integration$at19_determinism_seams::at19_positive_production_profile_refuses_every_simulation_adapter_before_use",
+        test_id: "pqvcs-server-sim::sim_atc$at19_determinism_seams::at19_positive_production_profile_refuses_every_simulation_adapter_before_use",
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
@@ -200,7 +200,7 @@ pub const PRODUCTION_REFUSAL_TESTS: &[PinnedRefusalTest] = &[
         kind: RefusalEvidenceKind::Startup,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-server-sim::integration$atc21_atc11_profile_promotion::atc21_wrong_profile_predecessor_refuses_before_startup_and_never_enables_production",
+        test_id: "pqvcs-server-sim::sim_atc$atc21_atc11_profile_promotion::atc21_wrong_profile_predecessor_refuses_before_startup_and_never_enables_production",
         kind: RefusalEvidenceKind::Startup,
     },
 ];

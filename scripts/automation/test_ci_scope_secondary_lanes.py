@@ -50,9 +50,10 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
 
         windows_build = self._extract_check_workflow_job_body(workflow_text, "windows_build")
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
             windows_build,
         )
+        self.assertNotIn("needs.scope.outputs.cache_pruning == 'true'\n", windows_build)
         upload_archive_match = re.search(
             r"^      - name: Upload Windows nextest archive\n(.*?)(?=^      - |\Z)",
             windows_build,
@@ -77,19 +78,53 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             workflow_text, "windows_secondary_build"
         )
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
             windows_secondary_build,
+        )
+        upload_secondary_archive_match = re.search(
+            r"^      - name: Upload Windows \$\{\{ matrix\.lane \}\} nextest archive\n(.*?)(?=^      - |\Z)",
+            windows_secondary_build,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(
+            upload_secondary_archive_match,
+            "missing Upload Windows secondary nextest archive step in windows_secondary_build",
+        )
+        assert upload_secondary_archive_match is not None
+        self.assertIn(
+            "if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')",
+            upload_secondary_archive_match.group(1),
+        )
+        windows_secondary_shard = self._extract_check_workflow_job_body(
+            workflow_text, "windows_secondary_shard"
+        )
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
+            windows_secondary_shard,
         )
         windows_static = self._extract_check_workflow_job_body(
             workflow_text, "windows_static"
         )
         self.assertIn(
-            "      - name: Run Windows E5 checks\n"
-            "        if: needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'\n"
-            "        shell: pwsh\n"
-            '        run: ./scripts/check.ps1 -CiLane E5 -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
             windows_static,
         )
+        self.assertNotIn("-CiLane E5", windows_static)
+        self.assertNotIn("cargo-nextest", windows_static)
+        windows_e5 = self._extract_check_workflow_job_body(
+            workflow_text, "windows_e5"
+        )
+        for expected in (
+            "name: check (windows E5)",
+            "needs: [scope]",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'",
+            "python scripts/ci-scope-graph.py --repo-root . --lane-cache-hash E5",
+            "key: rust-target-E5-${{ runner.os }}-${{ runner.arch }}-",
+            "      - name: Run Windows E5 checks\n"
+            "        shell: pwsh\n"
+            '        run: ./scripts/check.ps1 -CiLane E5 -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
+        ):
+            self.assertIn(expected, windows_e5)
         for removed_job in ("windows_fault_build", "windows_fault", "windows_secondary"):
             self.assertNotIn(f"\n  {removed_job}:\n", workflow_text)
 
@@ -364,6 +399,24 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             for line in windows_gate_match.group(1).splitlines()
         )
 
+        base_windows_pr_env = {
+            "SCOPE_RESULT": "success",
+            "SCOPE_SKIP": "false",
+            "SCOPE_WINDOWS_RUST": "true",
+            "SCOPE_FAULT": "false",
+            "SCOPE_NO_DEFAULT": "false",
+            "SCOPE_E5": "false",
+            "WINDOWS_SECONDARY_LANES": "[]",
+            "EVENT_NAME": "pull_request",
+            "FULL_CI": "false",
+            "SCOPE_CACHE_PRUNING": "false",
+            "WINDOWS_BUILD_RESULT": "skipped",
+            "WINDOWS_STATIC_RESULT": "skipped",
+            "WINDOWS_PR_CORE_RESULT": "success",
+            "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
+            "WINDOWS_SHARD_RESULT": "skipped",
+        }
         windows_cases = (
             (
                 "all_secondary_disabled_and_skipped_passes",
@@ -383,7 +436,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                 0,
             ),
             (
-                "e5_only_covered_by_windows_static_with_windows_secondary_skipped_passes",
+                "e5_only_with_windows_e5_succeeded_and_windows_secondary_skipped_passes",
                 {
                     "SCOPE_RESULT": "success",
                     "SCOPE_SKIP": "false",
@@ -394,13 +447,14 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                     "WINDOWS_SECONDARY_LANES": "[]",
                     "WINDOWS_BUILD_RESULT": "success",
                     "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_E5_RESULT": "success",
                     "WINDOWS_SECONDARY_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "success",
                 },
                 0,
             ),
             (
-                "e5_enabled_but_windows_static_failed_fails",
+                "e5_enabled_but_windows_e5_skipped_fails",
                 {
                     "SCOPE_RESULT": "success",
                     "SCOPE_SKIP": "false",
@@ -410,7 +464,44 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                     "SCOPE_E5": "true",
                     "WINDOWS_SECONDARY_LANES": "[]",
                     "WINDOWS_BUILD_RESULT": "success",
-                    "WINDOWS_STATIC_RESULT": "failure",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_E5_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "success",
+                },
+                1,
+            ),
+            (
+                "e5_enabled_but_windows_e5_failed_fails",
+                {
+                    "SCOPE_RESULT": "success",
+                    "SCOPE_SKIP": "false",
+                    "SCOPE_WINDOWS_RUST": "true",
+                    "SCOPE_FAULT": "false",
+                    "SCOPE_NO_DEFAULT": "false",
+                    "SCOPE_E5": "true",
+                    "WINDOWS_SECONDARY_LANES": "[]",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_E5_RESULT": "failure",
+                    "WINDOWS_SECONDARY_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "success",
+                },
+                1,
+            ),
+            (
+                "e5_disabled_but_windows_e5_failed_fails",
+                {
+                    "SCOPE_RESULT": "success",
+                    "SCOPE_SKIP": "false",
+                    "SCOPE_WINDOWS_RUST": "true",
+                    "SCOPE_FAULT": "false",
+                    "SCOPE_NO_DEFAULT": "false",
+                    "SCOPE_E5": "false",
+                    "WINDOWS_SECONDARY_LANES": "[]",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_E5_RESULT": "failure",
                     "WINDOWS_SECONDARY_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "success",
                 },
@@ -635,7 +726,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                 1,
             ),
             (
-                "cache_pruning_pr_with_skipped_windows_build_fails",
+                "cache_pruning_pr_without_full_ci_allows_skipped_windows_build",
                 {
                     "SCOPE_RESULT": "success",
                     "SCOPE_SKIP": "false",
@@ -649,6 +740,28 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                     "SCOPE_CACHE_PRUNING": "true",
                     "WINDOWS_BUILD_RESULT": "skipped",
                     "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "success",
+                    "WINDOWS_SECONDARY_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "skipped",
+                },
+                0,
+            ),
+            (
+                "cache_pruning_pr_with_failed_windows_build_fails",
+                {
+                    "SCOPE_RESULT": "success",
+                    "SCOPE_SKIP": "false",
+                    "SCOPE_WINDOWS_RUST": "true",
+                    "SCOPE_FAULT": "false",
+                    "SCOPE_NO_DEFAULT": "false",
+                    "SCOPE_E5": "false",
+                    "WINDOWS_SECONDARY_LANES": "[]",
+                    "EVENT_NAME": "pull_request",
+                    "FULL_CI": "false",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "WINDOWS_BUILD_RESULT": "failure",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "success",
                     "WINDOWS_SECONDARY_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "skipped",
                 },
@@ -674,6 +787,102 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                     "WINDOWS_SHARD_RESULT": "skipped",
                 },
                 0,
+            ),
+            (
+                "pr_without_full_ci_or_cache_pruning_allows_skipped_windows_build_static_and_secondary",
+                {
+                    **base_windows_pr_env,
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_SECONDARY_LANES": '["NoDefaultTests","FaultTests"]',
+                },
+                0,
+            ),
+            (
+                "pr_without_full_ci_fails_closed_when_windows_static_failed",
+                {**base_windows_pr_env, "SCOPE_FAULT": "true", "WINDOWS_STATIC_RESULT": "failure"},
+                1,
+            ),
+            (
+                "pr_without_full_ci_fails_closed_when_windows_secondary_build_cancelled",
+                {**base_windows_pr_env, "SCOPE_FAULT": "true", "WINDOWS_SECONDARY_BUILD_RESULT": "cancelled"},
+                1,
+            ),
+            (
+                "pr_without_full_ci_fails_closed_when_windows_secondary_shard_failed",
+                {**base_windows_pr_env, "SCOPE_FAULT": "true", "WINDOWS_SECONDARY_SHARD_RESULT": "failure"},
+                1,
+            ),
+            (
+                "cache_pruning_pr_with_skipped_windows_static_fails",
+                {
+                    **base_windows_pr_env,
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
+                },
+                1,
+            ),
+            (
+                "cache_pruning_pr_with_skipped_windows_secondary_build_fails",
+                {
+                    **base_windows_pr_env,
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                },
+                1,
+            ),
+            (
+                "cache_pruning_pr_with_succeeded_compile_jobs_and_skipped_shards_passes",
+                {
+                    **base_windows_pr_env,
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
+                },
+                0,
+            ),
+            (
+                "full_ci_pr_with_skipped_windows_static_fails",
+                {
+                    **base_windows_pr_env,
+                    "FULL_CI": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "success",
+                },
+                1,
+            ),
+            (
+                "full_ci_pr_with_skipped_windows_secondary_shard_fails",
+                {
+                    **base_windows_pr_env,
+                    "SCOPE_FAULT": "true",
+                    "FULL_CI": "true",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_STATIC_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
+                    "WINDOWS_SHARD_RESULT": "success",
+                },
+                1,
+            ),
+            (
+                "push_with_skipped_windows_static_fails",
+                {
+                    **base_windows_pr_env,
+                    "EVENT_NAME": "push",
+                    "WINDOWS_BUILD_RESULT": "success",
+                    "WINDOWS_PR_CORE_RESULT": "skipped",
+                    "WINDOWS_SHARD_RESULT": "success",
+                },
+                1,
             ),
             (
                 "push_with_skipped_windows_shard_fails",
@@ -771,7 +980,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
         self.run_gate_script_cases(
             windows_gate_script,
             [(label, env_overrides, expected_rc, None) for label, env_overrides, expected_rc in windows_cases],
-            base_env={"SCOPE_DOCTEST": "false", "WINDOWS_PR_CORE_RESULT": "skipped", "WINDOWS_SECONDARY_BUILD_RESULT": "skipped", "WINDOWS_SECONDARY_SHARD_RESULT": "skipped", "SCOPE_SENTRY_SIDECAR": "false", "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped"},
+            base_env={"SCOPE_DOCTEST": "false", "WINDOWS_E5_RESULT": "skipped", "WINDOWS_PR_CORE_RESULT": "skipped", "WINDOWS_SECONDARY_BUILD_RESULT": "skipped", "WINDOWS_SECONDARY_SHARD_RESULT": "skipped", "SCOPE_SENTRY_SIDECAR": "false", "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped"},
             use_github_output=False,
             subtest_key="windows_gate_case",
         )

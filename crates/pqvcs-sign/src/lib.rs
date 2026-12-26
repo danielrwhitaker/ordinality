@@ -31,6 +31,7 @@ pub mod error;
 pub mod git_signer;
 #[doc(hidden)]
 pub mod https;
+pub(crate) mod https_kms;
 pub mod json;
 #[doc(hidden)]
 pub mod json_parse;

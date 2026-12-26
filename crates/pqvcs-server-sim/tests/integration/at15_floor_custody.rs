@@ -81,7 +81,7 @@ impl StorageFs for SharedStorage {
         self.inner.borrow_mut().create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner.borrow_mut());
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner.borrow_mut());
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.inner.borrow_mut().sync_dir(path)
@@ -116,7 +116,7 @@ impl FailOneSync {
 }
 
 impl StorageFs for FailOneSync {
-    crate::common::storage::delegate_storage_fs!(read_at => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(read_at => self.inner);
 
     fn stat(
         &mut self,
@@ -129,7 +129,7 @@ impl StorageFs for FailOneSync {
         self.inner.create_exclusive(path, bytes)
     }
 
-    crate::common::storage::delegate_storage_fs!(publish => self.inner);
+    pqvcs_server_sim_test_support::storage::delegate_storage_fs!(publish => self.inner);
 
     fn sync_dir(&mut self, path: &StoragePath) -> Result<(), StorageFailure> {
         self.syncs = self.syncs.saturating_add(1);
@@ -146,8 +146,8 @@ impl FloorStorageFs for FailOneSync {
     }
 }
 
-use crate::common::encoding::native_digest;
-use crate::common::operations::floor_operator as operator;
+use pqvcs_server_sim_test_support::encoding::{native_digest, AwsLcNativeDigest};
+use pqvcs_server_sim_test_support::operations::floor_operator as operator;
 
 fn signature(payload: &[u8]) -> Vec<u8> {
     let digest = native_digest(b"sha384", payload).expect("sha384 test digest");
@@ -226,13 +226,13 @@ fn base_entry(fence: u64, prev_hash: Vec<u8>, marker: u8) -> DenyEntry {
 
 fn chain(len: usize) -> Vec<DenyEntry> {
     let mut entries = Vec::with_capacity(len);
-    let mut encode_buf = Vec::new();
+    let mut encode_buf = Vec::with_capacity(256);
     for index in 0..len {
         let fence = index as u64;
         let prev_hash = entries
             .last()
             .map(|entry| {
-                deny_entry_digest_into(&native_digest, HashAlg::Sha384, entry, &mut encode_buf)
+                deny_entry_digest_into(&AwsLcNativeDigest, HashAlg::Sha384, entry, &mut encode_buf)
                     .expect("digest")
             })
             .unwrap_or_default();
@@ -1492,7 +1492,7 @@ fn at15_positive_floor_chain_can_advance_beyond_wire_list_limit() {
         entries.last().expect("long chain").fence,
         MAX_FLOOR_CHAIN_ENTRIES as u64
     );
-    validate_exact_prefix(&entries, &q, &native_digest).expect("long-lived chain remains valid");
+    validate_exact_prefix(&entries, &q, &AwsLcNativeDigest).expect("long-lived chain stays valid");
 }
 
 #[test]

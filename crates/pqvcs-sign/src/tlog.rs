@@ -126,6 +126,46 @@ pub(crate) fn default_tlog_proof_path(sig_path: &Path) -> PathBuf {
     PathBuf::from(sidecar)
 }
 
+/// Trust policy for transparency log checkpoint verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TlogTrustMode {
+    /// Offline verification: requires at least one pinned trust anchor
+    /// (`--tlog-key` or a non-empty `--tlog-root`).
+    RequirePinnedAnchor,
+    /// Online HTTPS submission (`sign --tlog-url`): transport is authenticated
+    /// by TLS to the caller-specified `--tlog-url`.
+    AllowUnpinnedOnlineSubmission,
+}
+
+fn validate_tlog_trust_anchors<'a>(
+    pinned_log_key: Option<&KeyId>,
+    pinned_root_hex: Option<&'a str>,
+    mode: TlogTrustMode,
+) -> Result<Option<&'a str>, ToolError> {
+    let pinned_root = match pinned_root_hex {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(ToolError::TlogVerification(
+                    "pinned --tlog-root must not be empty".to_owned(),
+                ));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    if mode == TlogTrustMode::RequirePinnedAnchor
+        && pinned_log_key.is_none()
+        && pinned_root.is_none()
+    {
+        return Err(ToolError::TlogVerification(
+            "offline transparency log verification requires a pinned trust anchor (--tlog-key or --tlog-root)"
+                .to_owned(),
+        ));
+    }
+    Ok(pinned_root)
+}
+
 /// Submits a canonical `.pqsig` statement to an HTTPS transparency log endpoint
 /// (`POST <tlog_url>/v1/entries`), verifies the returned inclusion proof and
 /// checkpoint signature immediately, and returns the raw proof JSON and verified
@@ -149,7 +189,13 @@ pub(crate) fn submit_statement_to_tlog(
     .render();
     let resp_json = https_post_json_utf8(&endpoint, &req_json, MAX_TLOG_PROOF_LEN, ca_bundle, None)
         .map_err(|e| ToolError::TlogVerification(format!("tlog submission failed: {e}")))?;
-    let verified = verify_tlog_proof_json(&resp_json, sig_bytes, None, None)?;
+    let verified = verify_tlog_proof_json_with_mode(
+        &resp_json,
+        sig_bytes,
+        None,
+        None,
+        TlogTrustMode::AllowUnpinnedOnlineSubmission,
+    )?;
     Ok((resp_json, verified))
 }
 
@@ -202,13 +248,19 @@ pub(crate) fn write_tlog_proof_atomic(out_path: &Path, json_text: &str) -> Resul
 }
 
 /// Reads and verifies a transparency log proof file offline against `sig_bytes`
-/// and optional pinned log key / checkpoint root hash.
-pub(crate) fn verify_tlog_proof_file(
+/// and at least one pinned trust anchor (`pinned_log_key` or `pinned_root_hex`).
+#[doc(hidden)]
+pub fn verify_tlog_proof_file(
     path: &Path,
     sig_bytes: &[u8],
     pinned_log_key: Option<&KeyId>,
     pinned_root_hex: Option<&str>,
 ) -> Result<VerifiedTlogProof, ToolError> {
+    let pinned_root = validate_tlog_trust_anchors(
+        pinned_log_key,
+        pinned_root_hex,
+        TlogTrustMode::RequirePinnedAnchor,
+    )?;
     let mut file = open_regular_file(path).map_err(|e| match e {
         ToolError::NotRegularFile(p) => ToolError::TlogVerification(format!(
             "transparency log proof {} is not a regular file",
@@ -241,16 +293,37 @@ pub(crate) fn verify_tlog_proof_file(
             path.display()
         ))
     })?;
-    verify_tlog_proof_json(&text, sig_bytes, pinned_log_key, pinned_root_hex)
+    verify_tlog_proof_json(&text, sig_bytes, pinned_log_key, pinned_root)
 }
 
 /// Verifies a `ordinality.tlog-proof.v1` JSON document offline against `sig_bytes`.
-pub(crate) fn verify_tlog_proof_json(
+///
+/// Requires at least one pinned trust anchor (`pinned_log_key` or non-empty
+/// `pinned_root_hex`).
+#[doc(hidden)]
+pub fn verify_tlog_proof_json(
     text: &str,
     sig_bytes: &[u8],
     pinned_log_key: Option<&KeyId>,
     pinned_root_hex: Option<&str>,
 ) -> Result<VerifiedTlogProof, ToolError> {
+    verify_tlog_proof_json_with_mode(
+        text,
+        sig_bytes,
+        pinned_log_key,
+        pinned_root_hex,
+        TlogTrustMode::RequirePinnedAnchor,
+    )
+}
+
+fn verify_tlog_proof_json_with_mode(
+    text: &str,
+    sig_bytes: &[u8],
+    pinned_log_key: Option<&KeyId>,
+    pinned_root_hex: Option<&str>,
+    mode: TlogTrustMode,
+) -> Result<VerifiedTlogProof, ToolError> {
+    let pinned_root_hex = validate_tlog_trust_anchors(pinned_log_key, pinned_root_hex, mode)?;
     let sig_file = SignatureFile::decode(sig_bytes)
         .map_err(|e| ToolError::TlogVerification(format!("cannot decode .pqsig: {e}")))?;
     let statement_id = sig_file

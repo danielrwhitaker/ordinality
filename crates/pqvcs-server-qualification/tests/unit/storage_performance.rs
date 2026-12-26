@@ -399,3 +399,103 @@ fn timing_validate_order_exempts_witness_coverage_ahead_of_response_and_client_s
         Err(StoragePerformanceError::PrematureSuccess)
     );
 }
+
+#[test]
+fn multi_frame_group_population_duplicate_promises_and_disjoint_borrowed_overlap() {
+    // Multi-frame row (group_frames == 2) with 2 distinct promises per group passes.
+    let mut multi = positive_row();
+    multi.group_frames = 2;
+    for attempt in &mut multi.attempts {
+        let group = attempt.key.writer / 2;
+        let serial = u64::from(group).saturating_add(1);
+        let serial32 = group.saturating_add(1);
+        for fact in [&mut attempt.durable, &mut attempt.finality]
+            .into_iter()
+            .flatten()
+        {
+            fact.group_frames = 2;
+            fact.serial = serial;
+            fact.hwm_digest = digest_for(60, serial32);
+            fact.head_digest = digest_for(80, serial32);
+        }
+    }
+    assert!(check_storage_performance_row(&multi).is_ok());
+
+    // Duplicate promise within a 2-frame group reduces distinct promises to 1 -> GroupSweepMismatch.
+    let mut dup_in_multi = multi.clone();
+    let writer_zero_promise = dup_in_multi.attempts[0]
+        .durable
+        .expect("writer 0 durable")
+        .promise_digest;
+    for attempt in dup_in_multi
+        .attempts
+        .iter_mut()
+        .filter(|attempt| attempt.key.writer == 1)
+    {
+        for fact in [&mut attempt.durable, &mut attempt.finality]
+            .into_iter()
+            .flatten()
+        {
+            fact.promise_digest = writer_zero_promise;
+        }
+    }
+    assert_eq!(
+        check_storage_performance_row(&dup_in_multi),
+        Err(StoragePerformanceError::GroupSweepMismatch)
+    );
+
+    // Extra distinct promise inside a 1-frame group -> GroupSweepMismatch.
+    let mut extra_in_single = positive_row();
+    let first_fact = extra_in_single.attempts[0]
+        .durable
+        .expect("writer 0 durable");
+    for attempt in extra_in_single
+        .attempts
+        .iter_mut()
+        .filter(|attempt| attempt.key.writer == 1)
+    {
+        for fact in [&mut attempt.durable, &mut attempt.finality]
+            .into_iter()
+            .flatten()
+        {
+            fact.serial = first_fact.serial;
+            fact.hwm_digest = first_fact.hwm_digest;
+            fact.head_digest = first_fact.head_digest;
+        }
+    }
+    assert_eq!(
+        check_storage_performance_row(&extra_in_single),
+        Err(StoragePerformanceError::GroupSweepMismatch)
+    );
+
+    // DisjointWriters passes with unique single-segment and multi-segment namespaces
+    // and rejects overlap via borrowed namespace slices.
+    let mut disjoint = positive_row();
+    disjoint.topology = StorageWorkloadTopology::DisjointWriters;
+    for attempt in &mut disjoint.attempts {
+        let writer = attempt.key.writer;
+        attempt.touched_paths = if writer == 0 {
+            vec![b"ns-0".to_vec()]
+        } else {
+            vec![format!("ns-{writer}/leaf").into_bytes()]
+        };
+    }
+    assert!(check_storage_performance_row(&disjoint).is_ok());
+
+    disjoint.attempts[1].touched_paths = vec![b"ns-0/nested".to_vec()];
+    assert_eq!(
+        check_storage_performance_row(&disjoint),
+        Err(StoragePerformanceError::TopologyMismatch(
+            "disjointWriters.touchedPaths"
+        ))
+    );
+
+    // Primary writer-population check takes precedence over deferred topology mismatch.
+    disjoint
+        .attempts
+        .retain(|attempt| attempt.key.writer != REQUIRED_DF02_WRITERS - 1);
+    assert_eq!(
+        check_storage_performance_row(&disjoint),
+        Err(StoragePerformanceError::MissingDeclaredWriters)
+    );
+}

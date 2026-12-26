@@ -11,30 +11,32 @@ from pathlib import Path
 try:
     from scripts.automation.githooks_binary_replay_test import BinaryReplayHooksMixin
     from scripts.automation.githooks_parallel_test import ParallelPreCommitHooksMixin
+    from scripts.automation.githooks_rustfmt_test import RustfmtPreCommitHooksMixin
     from scripts.automation.githooks_test_support import (
         assert_shared_deps_metadata,
+        cargo_stub_script,
         cleanup_template_cache as _cleanup_template_cache,
         copy_hook_support_into,
         get_template_fixture,
         git,
         link_tool,
         shell_path,
-        write_executable,
-        write_text,
+        write_executable, write_text,
     )
 except ModuleNotFoundError:
     from githooks_binary_replay_test import BinaryReplayHooksMixin
     from githooks_parallel_test import ParallelPreCommitHooksMixin
+    from githooks_rustfmt_test import RustfmtPreCommitHooksMixin
     from githooks_test_support import (
         assert_shared_deps_metadata,
+        cargo_stub_script,
         cleanup_template_cache as _cleanup_template_cache,
         copy_hook_support_into,
         get_template_fixture,
         git,
         link_tool,
         shell_path,
-        write_executable,
-        write_text,
+        write_executable, write_text,
     )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,7 +58,7 @@ def _get_template_fixture():
     shutil.which("git") and shutil.which("sh") and shutil.which("bash"),
     "hook regression tests need git, sh, and bash",
 )
-class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest.TestCase):
+class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, RustfmtPreCommitHooksMixin, unittest.TestCase):
     _copy_hook_support_into = staticmethod(copy_hook_support_into)
 
     @classmethod
@@ -102,10 +104,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
     def make_cargo_stubs(self, include_rustfmt=True):
         bin_dir = self.tmp_root / "bin"
         bin_dir.mkdir(exist_ok=True)
-        write_executable(
-            bin_dir / "cargo",
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
-        )
+        write_executable(bin_dir / "cargo", cargo_stub_script())
         write_executable(bin_dir / "cargo-deny", "#!/bin/sh\nexit 0\n")
         if include_rustfmt:
             write_executable(
@@ -117,7 +116,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 "if [ -n \"${HOOK_TEST_RUSTFMT_FILES_LOG:-}\" ]; then\n"
                 "  while [ \"$#\" -gt 0 ]; do\n"
                 "    case \"$1\" in\n"
-                "      --edition|--config)\n"
+                "      --edition|--config|--config-path)\n"
                 "        shift\n"
                 "        [ \"$#\" -gt 0 ] && shift\n"
                 "        ;;\n"
@@ -1270,7 +1269,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 "rc=0\n"
                 "while [ \"$#\" -gt 0 ]; do\n"
                 "  case \"$1\" in\n"
-                "    --edition|--config)\n"
+                "    --edition|--config|--config-path)\n"
                 "      shift\n"
                 "      [ \"$#\" -gt 0 ] && shift\n"
                 "      ;;\n"
@@ -1420,10 +1419,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             no_rustfmt_bin / "python3",
             f'#!/bin/sh\nexec "{shell_path(sys.executable)}" "$@"\n',
         )
-        write_executable(
-            no_rustfmt_bin / "cargo",
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\nexit 0\n",
-        )
+        write_executable(no_rustfmt_bin / "cargo", cargo_stub_script())
         write_executable(no_rustfmt_bin / "cargo-deny", "#!/bin/sh\nexit 0\n")
         env_no_rustfmt = os.environ.copy()
         env_no_rustfmt["PATH"] = str(no_rustfmt_bin)
@@ -1433,21 +1429,21 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         env_no_rustfmt["HOOK_TEST_RUSTFMT_LOG"] = shell_path(rustfmt_log)
         run_expect_fallback("missing rustfmt", custom_env=env_no_rustfmt)
 
-        # 5. rustfmt.toml and .rustfmt.toml trigger fallback.
+        # 5. Untracked root rustfmt.toml and .rustfmt.toml trigger fallback.
         for cfg_name in ("rustfmt.toml", ".rustfmt.toml"):
             cfg_path = self.repo / cfg_name
             write_text(cfg_path, "max_width = 100\n")
-            run_expect_fallback(cfg_name)
+            run_expect_fallback(f"untracked {cfg_name}")
             cfg_path.unlink()
 
-        # 6. Non-2021 edition in root Cargo.toml triggers fallback.
+        # 6. Unsupported edition in root Cargo.toml triggers fallback.
         write_text(
             self.repo / "Cargo.toml",
-            '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2024"\n',
+            '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2027"\n',
         )
-        run_expect_fallback("root Cargo.toml edition 2024")
+        run_expect_fallback("root Cargo.toml unsupported edition 2027")
 
-        # 7. Non-2021 edition in a crate manifest triggers fallback.
+        # 7. Mixed editions across manifests trigger fallback.
         write_text(
             self.repo / "Cargo.toml",
             '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nedition = "2021"\n',
@@ -1456,7 +1452,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             self.repo / "crates" / "a" / "Cargo.toml",
             '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2018"\n',
         )
-        run_expect_fallback("crate Cargo.toml edition 2018")
+        run_expect_fallback("mixed editions (2021 vs 2018)")
 
     def test_pre_commit_batches_multiple_staged_rs_files_and_remaps_temp_paths(self):
         self.init_hook_repo()
@@ -1519,7 +1515,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
                 "rc=0\n"
                 "while [ \"$#\" -gt 0 ]; do\n"
                 "  case \"$1\" in\n"
-                "    --edition|--config)\n"
+                "    --edition|--config|--config-path)\n"
                 "      shift\n"
                 "      [ \"$#\" -gt 0 ] && shift\n"
                 "      ;;\n"
@@ -1660,16 +1656,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
     def test_policy_only_edits_run_firewall_and_deny_without_fmt_clippy_or_check_sh(self):
         base_sha = self.init_hook_repo()
         bin_dir = self.make_cargo_stubs()
-        write_executable(
-            bin_dir / "cargo",
-            "#!/bin/sh\n"
-            "if [ -n \"${GIT_DIR:-}\" ] || [ -n \"${GIT_WORK_TREE:-}\" ] || [ -n \"${GIT_INDEX_FILE:-}\" ]; then\n"
-            "  printf 'git environment leaked into cargo\\n' >&2\n"
-            "  exit 98\n"
-            "fi\n"
-            "printf '%s\\n' \"$*\" >> \"$HOOK_TEST_CARGO_LOG\"\n"
-            "exit 0\n",
-        )
+        write_executable(bin_dir / "cargo", cargo_stub_script(check_git_env=True))
         write_executable(
             bin_dir / "pwsh",
             "#!/bin/sh\nprintf 'ran\\n' >> \"$HOOK_TEST_CHECK_LOG\"\nexit 0\n",
@@ -2210,15 +2197,11 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         static_log_dir = self.tmp_root / "worker_static_logs"
         write_executable(
             bin_dir / "cargo",
-            f"#!/usr/bin/env bash\n"
-            f"if [ \"${{1:-}}\" = \"metadata\" ]; then\n"
-            f"  exec \"{shell_path(real_cargo)}\" \"$@\"\n"
-            f"fi\n"
-            f"printf '%s\\n' \"$*\" >> \"$WORKER_TEST_CARGO_LOG\"\n"
-            f"if [ \"${{1:-}}\" = \"nextest\" ]; then\n"
-            f"  printf '1 passed\\n'\n"
-            f"fi\n"
-            f"exit 0\n",
+            cargo_stub_script(
+                log_env="WORKER_TEST_CARGO_LOG",
+                real_cargo_metadata=real_cargo,
+                nextest_ok=True,
+            ),
         )
         write_executable(bin_dir / "cargo-nextest", "#!/bin/sh\nexit 0\n")
         write_executable(
@@ -2249,6 +2232,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
             env = os.environ.copy()
             env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
             env["WORKER_TEST_CARGO_LOG"] = str(cargo_log)
+            env["CARGO_TARGET_DIR"] = str(self.tmp_root / "worker_target")
             env.pop("WORKER_TEST_STATIC_LOG_DIR", None)
             if stub_static:
                 static_log_dir.mkdir(parents=True, exist_ok=True)

@@ -44,14 +44,32 @@ class WindowsShardWeightsManifestTest(unittest.TestCase):
         self.assertEqual(mod.DEFAULT_SHARD_OVERHEAD_SECS, {"1": 0.0})
 
         module_weights = data.get("module_weights_secs")
+        test_weights = data.get("test_weights_secs")
         self.assertIsInstance(module_weights, dict)
+        self.assertIsInstance(test_weights, dict)
         for key in (
-            "pqvcs-server-sim::m6_export",
-            "pqvcs-server-sim::m6_journey",
-            "pqvcs-server-sim::m6_pilot",
+            "pqvcs-server-sim::sim_kernel::m6_export",
+            "pqvcs-server-sim::sim_kernel::m6_journey",
+            "pqvcs-server-sim::sim_kernel::m6_pilot",
         ):
             self.assertIn(key, module_weights)
             self.assertLess(module_weights[key], 25.0, f"{key} must not retain hardcoded 25.0s phantom weight")
+
+        for phantom_module in ("at15_floor_custody", "at09_group_hwm"):
+            self.assertNotIn(f"pqvcs-server-sim::{phantom_module}", module_weights)
+            for key, secs in module_weights.items():
+                if key.endswith(f"::{phantom_module}"):
+                    self.assertLess(secs, 5.0, f"{key} must not retain phantom 15.0s weight")
+
+        self.assertNotIn("pqvcs-cli::git::import::tests", module_weights)
+        self.assertTrue(
+            any(key.startswith("pqvcs-cli-git::") for key in module_weights),
+            "Extracted crate pqvcs-cli-git must have calibrated module weights",
+        )
+        self.assertTrue(
+            any(key.startswith("pqvcs-cli-git::") for key in test_weights),
+            "Extracted crate pqvcs-cli-git must have calibrated test weights",
+        )
 
         for section in ("module_weights_secs", "test_weights_secs"):
             entries = data.get(section)
@@ -83,10 +101,10 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
             """
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites name="nextest-run" tests="3" failures="0" errors="0" time="70.0">
-              <testsuite name="pqvcs-cli::cli_core_integration" tests="3">
-                <testcase name="prop_git_export::exported_history_is_what_git_expects_shard_0" classname="pqvcs-cli::cli_core_integration" time="60.0" />
-                <testcase name="prop_git_export::fast_case" classname="pqvcs-cli::cli_core_integration" time="0.10" />
-                <testcase name="prop_git_export::ignored_case" classname="pqvcs-cli::cli_core_integration" time="99.0">
+              <testsuite name="pqvcs-cli::cli_git_integration" tests="3">
+                <testcase name="prop_git_export::exported_history_is_what_git_expects_shard_0" classname="pqvcs-cli::cli_git_integration" time="60.0" />
+                <testcase name="prop_git_export::fast_case" classname="pqvcs-cli::cli_git_integration" time="0.10" />
+                <testcase name="prop_git_export::ignored_case" classname="pqvcs-cli::cli_git_integration" time="99.0">
                   <skipped message="ignored" />
                 </testcase>
               </testsuite>
@@ -98,12 +116,12 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
             """
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites name="nextest-run" tests="2" failures="0" errors="0" time="72.0">
-              <testsuite name="pqvcs-cli::cli_core_integration" tests="2">
-                <testcase name="prop_git_export::exported_history_is_what_git_expects_shard_0" classname="pqvcs-cli::cli_core_integration" time="68.0" />
-                <testcase name="prop_git_export::fast_case" classname="pqvcs-cli::cli_core_integration" time="0.20" />
+              <testsuite name="pqvcs-cli::cli_git_integration" tests="2">
+                <testcase name="prop_git_export::exported_history_is_what_git_expects_shard_0" classname="pqvcs-cli::cli_git_integration" time="68.0" />
+                <testcase name="prop_git_export::fast_case" classname="pqvcs-cli::cli_git_integration" time="0.20" />
               </testsuite>
-              <testsuite name="pqvcs-server-sim::integration" tests="1">
-                <testcase name="m6_journey::m6_journey_offline_bundle" classname="pqvcs-server-sim::integration" time="24.5" />
+              <testsuite name="pqvcs-server-sim::sim_kernel" tests="1">
+                <testcase name="m6_journey::m6_journey_offline_bundle" classname="pqvcs-server-sim::sim_kernel" time="24.5" />
               </testsuite>
             </testsuites>
             """,
@@ -113,8 +131,8 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
             """
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuites name="nextest-run" tests="1" failures="0" errors="0" time="66.0">
-              <testsuite name="pqvcs-cli::cli_core_integration" tests="1">
-                <testcase name="prop_git_export::exported_history_is_what_git_expects_shard_0" classname="pqvcs-cli::cli_core_integration" time="66.0" />
+              <testsuite name="pqvcs-cli::cli_git_integration" tests="1">
+                <testcase name="prop_git_export::exported_history_is_what_git_expects_shard_0" classname="pqvcs-cli::cli_git_integration" time="66.0" />
               </testsuite>
             </testsuites>
             """,
@@ -148,21 +166,21 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
         test_weights = manifest["test_weights_secs"]
         # Median of [60.0, 68.0, 66.0] is 66.0.
         self.assertEqual(
-            test_weights["pqvcs-cli::cli_core_integration::prop_git_export::exported_history_is_what_git_expects_shard_0"],
+            test_weights["pqvcs-cli::cli_git_integration::prop_git_export::exported_history_is_what_git_expects_shard_0"],
             66.0,
         )
         self.assertEqual(
-            test_weights["pqvcs-server-sim::integration::m6_journey::m6_journey_offline_bundle"],
+            test_weights["pqvcs-server-sim::sim_kernel::m6_journey::m6_journey_offline_bundle"],
             24.5,
         )
         # Below min-test-weight (0.5s) and skipped testcases must be omitted.
-        self.assertNotIn("pqvcs-cli::cli_core_integration::prop_git_export::fast_case", test_weights)
-        self.assertNotIn("pqvcs-cli::cli_core_integration::prop_git_export::ignored_case", test_weights)
+        self.assertNotIn("pqvcs-cli::cli_git_integration::prop_git_export::fast_case", test_weights)
+        self.assertNotIn("pqvcs-cli::cli_git_integration::prop_git_export::ignored_case", test_weights)
 
         module_weights = manifest["module_weights_secs"]
-        self.assertIn("pqvcs-cli::cli_core_integration::prop_git_export", module_weights)
+        self.assertIn("pqvcs-cli::cli_git_integration::prop_git_export", module_weights)
         self.assertEqual(
-            module_weights["pqvcs-server-sim::integration::m6_journey"],
+            module_weights["pqvcs-server-sim::sim_kernel::m6_journey"],
             24.5,
         )
 
@@ -171,8 +189,8 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
             "junit.xml",
             """
             <?xml version="1.0" encoding="UTF-8"?>
-            <testsuite name="pqvcs-cli::cli_core_integration" tests="1">
-              <testcase name="cli_git_import::large_repo" classname="pqvcs-cli::cli_core_integration" time="12.345" />
+            <testsuite name="pqvcs-cli::cli_git_integration" tests="1">
+              <testcase name="cli_git_import::large_repo" classname="pqvcs-cli::cli_git_integration" time="12.345" />
             </testsuite>
             """,
         )
@@ -199,7 +217,7 @@ class UpdateWindowsShardWeightsScriptTest(unittest.TestCase):
         records = mod.parse_junit_xml(xml_path)
         self.assertEqual(
             records,
-            [("pqvcs-cli::cli_core_integration", "cli_git_import::large_repo", 12.345)],
+            [("pqvcs-cli::cli_git_integration", "cli_git_import::large_repo", 12.345)],
         )
 
 

@@ -307,11 +307,20 @@ pub(crate) fn sign_entry_with_backend(
     })
 }
 
-fn verify_entry(entry: &RevocationEntry) -> Result<(), String> {
+fn verify_entry(entry: &RevocationEntry, trusted_authorities: &[KeyId]) -> Result<(), String> {
     let pk = PublicKey::from_encoded(entry.signer_algorithm, &entry.signer_public_key)
         .map_err(|_| "invalid signer public key in revocation entry".to_owned())?;
     if pk.key_id() != entry.signer_key_id {
         return Err("signer_key_id does not match signer_public_key".to_owned());
+    }
+    let is_authorized = entry.signer_key_id == entry.revoked_key_id
+        || trusted_authorities.contains(&entry.signer_key_id);
+    if !is_authorized {
+        return Err(format!(
+            "unauthorized revocation signer {}: must match revoked_key_id {} or a pinned --revocation-authority",
+            hex::encode(entry.signer_key_id.as_bytes()),
+            hex::encode(entry.revoked_key_id.as_bytes()),
+        ));
     }
     let payload = signing_payload(
         entry.kind,
@@ -327,7 +336,10 @@ fn verify_entry(entry: &RevocationEntry) -> Result<(), String> {
 }
 
 /// Loads and cryptographically verifies every entry in a revocation manifest file.
-pub(crate) fn load_revocation_manifest(path: &Path) -> Result<RevocationManifest, ToolError> {
+pub(crate) fn load_revocation_manifest(
+    path: &Path,
+    trusted_authorities: &[KeyId],
+) -> Result<RevocationManifest, ToolError> {
     let err = |reason: String| ToolError::RevocationManifest {
         path: path.to_path_buf(),
         reason,
@@ -346,11 +358,14 @@ pub(crate) fn load_revocation_manifest(path: &Path) -> Result<RevocationManifest
     }
     let text =
         std::str::from_utf8(&bytes).map_err(|_| err("manifest is not valid UTF-8".to_owned()))?;
-    parse_and_verify_manifest(text).map_err(err)
+    parse_and_verify_manifest(text, trusted_authorities).map_err(err)
 }
 
 /// Parses and cryptographically verifies a revocation manifest from JSON text.
-pub fn parse_and_verify_manifest(text: &str) -> Result<RevocationManifest, String> {
+pub fn parse_and_verify_manifest(
+    text: &str,
+    trusted_authorities: &[KeyId],
+) -> Result<RevocationManifest, String> {
     let root = parse_json(text)?;
     let obj = root
         .as_object()
@@ -438,7 +453,7 @@ pub fn parse_and_verify_manifest(text: &str) -> Result<RevocationManifest, Strin
             signer_public_key,
             signature,
         };
-        verify_entry(&entry).map_err(|e| format!("entry {idx}: {e}"))?;
+        verify_entry(&entry, trusted_authorities).map_err(|e| format!("entry {idx}: {e}"))?;
         manifest.push_verified(entry);
     }
     Ok(manifest)
@@ -505,12 +520,14 @@ pub(crate) fn key_revoke_with_mode(
         |name| std::env::var_os(name),
         mode,
     )?;
+    let signer_id = selected.signer.key_id();
+    let trusted_authorities = [signer_id];
     let mut manifest = if args.out.exists() {
-        load_revocation_manifest(&args.out)?
+        load_revocation_manifest(&args.out, &trusted_authorities)?
     } else {
         RevocationManifest::default()
     };
-    let revoked_key_id = args.target_key.unwrap_or_else(|| selected.signer.key_id());
+    let revoked_key_id = args.target_key.unwrap_or(signer_id);
     let now_ms = SystemClock.now();
     let entry = sign_entry_with_backend(
         selected.signer.as_ref(),
@@ -520,7 +537,7 @@ pub(crate) fn key_revoke_with_mode(
         args.reason.clone(),
         now_ms,
     )?;
-    verify_entry(&entry).map_err(|reason| ToolError::RevocationManifest {
+    verify_entry(&entry, &trusted_authorities).map_err(|reason| ToolError::RevocationManifest {
         path: args.out.clone(),
         reason,
     })?;
@@ -575,8 +592,10 @@ pub(crate) fn key_rotate_with_mode(
     let new_profile = args
         .profile
         .map_or_else(|| selected.signer.profile(), Profile::from);
+    let signer_id = selected.signer.key_id();
+    let trusted_authorities = [signer_id];
     let mut manifest = if args.manifest_out.exists() {
-        load_revocation_manifest(&args.manifest_out)?
+        load_revocation_manifest(&args.manifest_out, &trusted_authorities)?
     } else {
         RevocationManifest::default()
     };
@@ -617,7 +636,7 @@ pub(crate) fn key_rotate_with_mode(
         args.reason.clone(),
         now_ms,
     )?;
-    verify_entry(&entry).map_err(|reason| ToolError::RevocationManifest {
+    verify_entry(&entry, &trusted_authorities).map_err(|reason| ToolError::RevocationManifest {
         path: args.manifest_out.clone(),
         reason,
     })?;
