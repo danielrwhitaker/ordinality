@@ -654,7 +654,7 @@ pub mod move_checkout;
 
 mod checkout;
 use checkout::checkout_tree_for_unborn;
-use move_checkout::{checkout_tree_for_move, CheckoutMove, TargetTreeReuse};
+use move_checkout::checkout_head_move;
 
 #[doc(hidden)]
 pub mod import_tree;
@@ -1290,45 +1290,22 @@ pub fn prepare_import(
                 .or_else(|| imported.get(head_git))
                 .ok_or(CliError::GitData("imported HEAD has no Revision"))?;
             let parent_change: Change = load(object_store, parent)?;
-            let new_commit_has_foreign = if let Some(foreign) = imported_foreign.get(head_git) {
-                !foreign.is_empty()
-            } else if let Some(record_id) = mapping.commit_record(head_git) {
-                !load::<GitCommitRecord>(object_store, record_id)?
-                    .foreign_entries()
-                    .is_empty()
-            } else {
-                true
-            };
             let caches = ImportCaches::get_or_init(&mut caches, repo, object_store, cfg)?;
-            let target_reuse = if imported.contains_key(head_git) {
-                TargetTreeReuse::FreshInRun
-            } else {
-                TargetTreeReuse::Verify {
-                    filter_state: &caches.filter_state,
-                    driver_fingerprints: &caches.driver_fingerprints,
-                }
-            };
             let cat_file = reader.get_mut()?;
-            let tree = checkout_tree_for_move(
+            let tree = checkout_head_move(
                 repo,
                 object_store,
                 git,
                 cfg,
                 cat_file,
-                &caches.empty_tree,
-                CheckoutMove {
-                    old_commit: old_head.as_ref(),
-                    new_commit: head_git,
-                    old_working_tree: &old_working.tree,
-                    fallback_tree: &parent_change.tree,
-                    target_reuse,
-                    new_commit_has_foreign,
-                },
-                &mut caches.probe_cache,
-                &mut caches.budget_cache,
-                &mut caches.tree_cache,
-                &mut caches.attrs_loader,
-                &mut caches.scratch,
+                mapping,
+                &imported,
+                &imported_foreign,
+                old_head.as_ref(),
+                head_git,
+                &old_working.tree,
+                &parent_change.tree,
+                caches,
             )?;
             let revision = store(
                 object_store,

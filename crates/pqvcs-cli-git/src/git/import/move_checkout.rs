@@ -23,6 +23,62 @@ pub enum TargetTreeReuse<'a> {
     },
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn checkout_head_move(
+    repo: &Repo,
+    object_store: &dyn ObjectStore,
+    git: &Git,
+    cfg: &GitConfig,
+    cat_file: &mut CatFile,
+    mapping: &Mapping,
+    imported: &HashMap<GitId, ObjectId>,
+    imported_foreign: &HashMap<GitId, Vec<ForeignEntry>>,
+    old_commit: Option<&GitId>,
+    new_commit: &GitId,
+    old_working_tree: &ObjectId,
+    fallback_tree: &ObjectId,
+    caches: &mut ImportCaches,
+) -> Result<ObjectId, CliError> {
+    let new_commit_has_foreign = if let Some(foreign) = imported_foreign.get(new_commit) {
+        !foreign.is_empty()
+    } else if let Some(record_id) = mapping.commit_record(new_commit) {
+        !load::<GitCommitRecord>(object_store, record_id)?
+            .foreign_entries()
+            .is_empty()
+    } else {
+        true
+    };
+    let target_reuse = if imported.contains_key(new_commit) {
+        TargetTreeReuse::FreshInRun
+    } else {
+        TargetTreeReuse::Verify {
+            filter_state: &caches.filter_state,
+            driver_fingerprints: &caches.driver_fingerprints,
+        }
+    };
+    checkout_tree_for_move(
+        repo,
+        object_store,
+        git,
+        cfg,
+        cat_file,
+        &caches.empty_tree,
+        CheckoutMove {
+            old_commit,
+            new_commit,
+            old_working_tree,
+            fallback_tree,
+            target_reuse,
+            new_commit_has_foreign,
+        },
+        &mut caches.probe_cache,
+        &mut caches.budget_cache,
+        &mut caches.tree_cache,
+        &mut caches.attrs_loader,
+        &mut caches.scratch,
+    )
+}
+
 #[doc(hidden)]
 #[allow(missing_debug_implementations)]
 pub struct CheckoutMove<'a> {
