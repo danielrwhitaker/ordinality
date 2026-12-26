@@ -73,6 +73,7 @@ mod m4_wire_spec_conformance;
 mod m6_archive;
 mod m6_archive_precheck;
 mod m6_cache;
+mod m6_cache_tests;
 mod m6_export;
 mod m6_journey;
 mod m6_pilot;

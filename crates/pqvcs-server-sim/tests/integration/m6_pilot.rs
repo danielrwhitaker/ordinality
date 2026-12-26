@@ -149,8 +149,8 @@ fn json_field<'a>(value: &'a Value, field: &str) -> &'a Value {
 }
 
 use crate::m6_cache::{
-    alter_first_object_root_file, copy_tree, load_or_produce_pilot_production_in, m6_cache_dir,
-    ord_binary_sha384_hex, remove_first_object_root_file, warrant_eval_time, SignerKeyPairs,
+    alter_first_object_root_file, copy_tree, load_or_produce_pilot_production,
+    remove_first_object_root_file, warrant_eval_time, PilotProduction, SignerKeyPairs,
 };
 
 fn negative_replay_variant(
@@ -202,16 +202,6 @@ fn first_string(value: &Value, field: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("JSON field {field} is not a non-empty string array"))
         .to_owned()
-}
-
-pub(crate) struct PilotProduction {
-    pub(crate) produced: ProducedProof,
-    pub(crate) positive_create: Value,
-    pub(crate) refusal: Value,
-    pub(crate) refusal_bytes: Vec<u8>,
-    pub(crate) agent_wrapper_exit_code: i32,
-    pub(crate) negative_exit_code: i32,
-    pub(crate) verify_exit_code: i32,
 }
 
 fn produce_agent_pilot_proof_uncached() -> (PilotProduction, SignerKeyPairs) {
@@ -363,38 +353,30 @@ fn produce_agent_pilot_proof_uncached() -> (PilotProduction, SignerKeyPairs) {
     let mut stderr_bytes = init.stderr;
     stderr_bytes.extend_from_slice(&agent.stderr);
     stderr_bytes.extend_from_slice(&original_verify.stderr);
-    (
-        PilotProduction {
-            produced: ProducedProof {
-                proof_bytes,
-                objects,
-                trust_anchors,
-                signer_files,
-                original_verify_stdout: original_verify.stdout,
-                create_stdout,
-                stderr_bytes,
-                ord_invocations: 5,
-            },
-            positive_create,
-            refusal,
-            refusal_bytes,
-            agent_wrapper_exit_code,
-            negative_exit_code: agent_wrapper_exit_code,
-            verify_exit_code,
-        },
-        signer_keys,
-    )
+    let produced = ProducedProof {
+        proof_bytes,
+        objects,
+        trust_anchors,
+        signer_files,
+        original_verify_stdout: original_verify.stdout,
+        create_stdout,
+        stderr_bytes,
+        ord_invocations: 5,
+    };
+    let pilot = PilotProduction {
+        produced,
+        positive_create,
+        refusal,
+        refusal_bytes,
+        agent_wrapper_exit_code,
+        negative_exit_code: agent_wrapper_exit_code,
+        verify_exit_code,
+    };
+    (pilot, signer_keys)
 }
 
 fn produce_agent_pilot_proof() -> PilotProduction {
-    let ord_digest = ord_binary_sha384_hex();
-    let agent_helper_digest = hex(&sha384(AGENT_HELPER.as_bytes()));
-    load_or_produce_pilot_production_in(
-        &m6_cache_dir(),
-        &ord_digest,
-        &agent_helper_digest,
-        produce_agent_pilot_proof_uncached,
-    )
+    load_or_produce_pilot_production(AGENT_HELPER, produce_agent_pilot_proof_uncached)
 }
 
 struct IsolatedVerification {
