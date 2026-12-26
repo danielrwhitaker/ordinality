@@ -697,20 +697,16 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("local-bin-hit=", text)
         self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
         self.assertIn("ord.cache-stamp", text)
-        self.assertIn("~/.cargo/registry/index", text)
-        self.assertIn("~/.cargo/registry/cache", text)
-        self.assertIn("~/.cargo/git/db", text)
-        self.assertIn("${{ runner.temp }}/ord-verify-proof-target", text)
-        self.assertIn(
-            "ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-"
-            "${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-",
-            text,
-        )
-        self.assertIn(
-            "ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-"
-            "${{ steps.cache_keys.outputs.toolchain-hash }}-",
-            text,
-        )
+        prefix = "ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-"
+        for expected in (
+            "~/.cargo/registry/index",
+            "~/.cargo/registry/cache",
+            "~/.cargo/git/db",
+            "${{ runner.temp }}/ord-verify-proof-target",
+            prefix + "${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-",
+            prefix + "${{ steps.cache_keys.outputs.toolchain-hash }}-",
+        ):
+            self.assertIn(expected, text)
         self.assertIn("-path 'crates/*/tests'", text)
         self.assertIn("-path 'crates/*/benches'", text)
         self.assertIn("-path 'crates/*/examples'", text)
