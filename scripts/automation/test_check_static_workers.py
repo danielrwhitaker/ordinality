@@ -19,12 +19,7 @@ CHECK_SH = ROOT / "scripts" / "check.sh"
 CHECK_PS1 = ROOT / "scripts" / "check.ps1"
 
 
-def _write_stub_binary(
-    bin_dir: Path,
-    name: str,
-    python_body: str,
-    posix_sh_body: str | None = None,
-) -> None:
+def _write_stub_binary(bin_dir: Path, name: str, python_body: str, posix_sh_body: str | None = None) -> None:
     if os.name != "nt" and posix_sh_body is not None:
         wrapper = bin_dir / name
         wrapper.write_text(f"#!/bin/sh\n{posix_sh_body}", encoding="utf-8")
@@ -42,11 +37,7 @@ def _extract_block(text: str, start_marker: str, end_marker: str) -> str:
 class CheckStaticWorkersContractTest(unittest.TestCase):
     def test_check_sh_ci_static_omits_duplicate_automation_tests_and_pairs_steps(self) -> None:
         text = CHECK_SH.read_text(encoding="utf-8")
-        ci_static_block = _extract_block(
-            text,
-            'if [[ -n "$ci_static" ]]; then',
-            'if [[ -n "$ci_lane" ]]; then',
-        )
+        ci_static_block = _extract_block(text, 'if [[ -n "$ci_static" ]]; then', 'if [[ -n "$ci_lane" ]]; then')
 
         # Duplicate automation and M8 lab unittest discovery are owned by check (linux automation).
         self.assertNotIn("automation_tests", ci_static_block)
