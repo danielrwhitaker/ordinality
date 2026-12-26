@@ -60,7 +60,7 @@ pub(crate) fn export_with_config_and_head(
     };
     let batch = repo.store().batch();
     let view: View = load_from(&batch, view_id)?;
-    let (report, writer) = stage_export_with_batch(
+    let (report, writer, _reader) = stage_export_with_batch(
         repo,
         idx,
         &DynSignerRef(signer),
