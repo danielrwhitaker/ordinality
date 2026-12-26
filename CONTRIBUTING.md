@@ -57,6 +57,12 @@ initialization. Ordinality ships no FIPS-validated build; override with
 
 ## Local validation entrypoints
 
+Bare Cargo commands (`cargo check`, `cargo build`, `cargo test`) target
+`[workspace].default-members` in `Cargo.toml` (the production CLI, kernel,
+wire, proof, and hosted-service crate closure). Pass `--workspace` whenever
+you want to compile or test all workspace members, including simulation,
+qualification, adapter, benchmark, and build-firewall crates.
+
 Before opening a pull request, run the full local validation suite for your
 platform:
 
@@ -80,8 +86,9 @@ them:
 
 ```console
 cargo fmt --all -- --check
-cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- .
+cargo run -q --locked -p pqvcs-build-firewall -- .
 cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings
 cargo clippy --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection -- -D warnings
 cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-cli-core -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --bin ord --test integration --test backend_integration -- -D warnings
 cargo test --locked -p pqvcs-hosted-client --lib

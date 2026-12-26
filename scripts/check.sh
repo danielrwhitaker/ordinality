@@ -416,6 +416,20 @@ run_adapter_lib_tests_rc() {
     step_tests_rc "cargo test (adapter crates)" cargo test --locked -p pqvcs-e5-test-adapter -p pqvcs-feature-qualification-adapter --lib
 }
 
+run_firewall_provenance_tests_rc() {
+    if [[ -z "$active_units_file" ]]; then
+        step_tests_rc "cargo test (pqvcs-build-firewall provenance)" cargo test --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads
+        return $?
+    fi
+    local build_rc=0
+    record_cargo_json_units_rc "build and record active Cargo units (pqvcs-build-firewall provenance)" \
+        cargo test --locked --no-run --message-format=json-render-diagnostics -p pqvcs-build-firewall --features provenance --test integration || build_rc=$?
+    if [[ "$build_rc" -ne 0 ]]; then
+        return "$build_rc"
+    fi
+    step_tests_rc "cargo test (pqvcs-build-firewall provenance)" cargo test --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads
+}
+
 # Swatinem/rust-cache removes config.json from sparse registry indices.
 # Restore it before Cargo runs in CI modes so warm registry caches skip
 # crates.io index network stalls.
@@ -924,9 +938,9 @@ if [[ -n "$ci_static" ]]; then
 
     target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
     if [[ -n "$active_units_file" ]]; then
-        record_cargo_json_units "cargo build (pqvcs-build-firewall)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features
+        record_cargo_json_units "cargo build (pqvcs-build-firewall)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall
     else
-        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
     fi
     firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
     static_metadata_json="$static_tmp/cargo-metadata.json"
@@ -1017,6 +1031,9 @@ if [[ -n "$ci_static" ]]; then
             printf '\033[36m==> cargo clippy (no default features) (skipped; outside no_default closure)\033[0m\n'
         fi
     fi
+    if [[ "$fg_rc" -eq 0 ]]; then
+        record_cargo_json_units_rc "cargo clippy (pqvcs-build-firewall provenance)" cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance ${clippy_message_format_args[@]+"${clippy_message_format_args[@]}"} -- -D warnings || fg_rc=$?
+    fi
 
     onramp_launched=0
     onramp_bash=""
@@ -1045,6 +1062,9 @@ if [[ -n "$ci_static" ]]; then
 
     if [[ "$fg_rc" -eq 0 ]]; then
         run_adapter_lib_tests_rc || fg_rc=$?
+    fi
+    if [[ "$fg_rc" -eq 0 ]]; then
+        run_firewall_provenance_tests_rc || fg_rc=$?
     fi
 
     wait "$pid_a" || true
@@ -1382,7 +1402,7 @@ if (( ${#worker_tests[@]} )); then
     fi
 
     if [[ "$worker_run_firewall" -eq 1 ]]; then
-        step "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- .
+        step "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall -- .
     else
         printf '\033[36m==> locked dependency qualification and build firewall (skipped; no dependency or manifest changes)\033[0m\n'
     fi
@@ -1446,7 +1466,7 @@ cleanup_local_run() {
 trap cleanup_local_run EXIT INT TERM
 
 target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
-step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
 firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
 local_static_metadata_json="$local_static_tmp/cargo-metadata.json"
 local_static_fmt_receipt="$local_static_tmp/fmt-parity.json"
@@ -1499,6 +1519,9 @@ fi
 if [[ "$local_fg_rc" -eq 0 ]]; then
     step_rc "cargo clippy (no default features)" cargo clippy --locked -p pqvcs-kernel -p pqvcs-sign -p pqvcs-keystore --no-default-features --lib --bin pqvcs-sign --test integration -- -D warnings || local_fg_rc=$?
 fi
+if [[ "$local_fg_rc" -eq 0 ]]; then
+    step_rc "cargo clippy (pqvcs-build-firewall provenance)" cargo clippy --locked -p pqvcs-build-firewall --all-targets --features provenance -- -D warnings || local_fg_rc=$?
+fi
 
 wait "$local_static_pid" || true
 local_static_pid=""
@@ -1535,6 +1558,7 @@ if command -v cargo-nextest >/dev/null 2>&1; then
         step "cargo nextest run (compile only)" "${nextest[@]}" --workspace ${feature_args[@]+"${feature_args[@]}"}
         step "cargo nextest run (compile only, no default features)" "${nextest[@]}" "${interim[@]}" --lib --test integration --test backend_integration -E 'test(backend_)'
         step "cargo nextest run (compile only, fault-injection)" "${nextest[@]}" -p pqvcs-cli-core -p pqvcs-cli --features fault-injection --lib --test fault_integration -E 'test(prop_checkout_safety) | test(backend_prop_git_crash) | test(export_fault_env)'
+        step "cargo nextest run (compile only, pqvcs-build-firewall provenance)" "${nextest[@]}" -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)'
     else
         # Extra caller-selected features are outside the canonical qualification matrix.
         if [[ ${#feature_args[@]} -gt 0 ]]; then
@@ -1580,6 +1604,7 @@ if command -v cargo-nextest >/dev/null 2>&1; then
             fi
             step "cargo test --doc" run_doctests
         fi
+        step_tests "cargo nextest run (pqvcs-build-firewall provenance)" "${nextest[@]}" -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)'
         if [[ -n "${EVIDENCE_GATE_ARTIFACTS:-}" ]]; then
             step "evidence-only gate artifact validation" bash scripts/evidence-gate.sh "$EVIDENCE_GATE_ARTIFACTS"
         fi
@@ -1588,11 +1613,13 @@ elif [[ -n "$compile_only" ]]; then
     step "cargo test --no-run" cargo test --locked --no-run --workspace ${feature_args[@]+"${feature_args[@]}"}
     step "cargo test --no-run (no default features)" cargo test --locked --no-run "${interim[@]}" --lib --test integration --test backend_integration
     step "cargo test --no-run (fault-injection)" cargo test --locked --no-run -p pqvcs-cli-core -p pqvcs-cli --features fault-injection --lib --test fault_integration
+    step "cargo test --no-run (pqvcs-build-firewall provenance)" cargo test --locked --no-run -p pqvcs-build-firewall --features provenance --test integration
 else
     printf '\033[33m==> cargo-nextest not found; falling back to cargo test\033[0m\n'
     step_tests "cargo test" cargo test --locked --workspace ${feature_args[@]+"${feature_args[@]}"}
     step_tests "cargo test (no default features, backend_ tests)" cargo test --locked "${interim[@]}" --lib --test integration --test backend_integration backend_
     step_tests "cargo test (checkout, bridge and export fault injection)" cargo test --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env
+    step_tests "cargo test (pqvcs-build-firewall provenance)" cargo test --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads
 fi
 if [[ -n "$compile_only" ]]; then
     step "cargo test --doc (compile only)" run_doctests -- --list

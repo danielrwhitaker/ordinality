@@ -549,7 +549,7 @@ if [ "$needs_rust" = "false" ]; then
         trap 'cleanup_deps_metadata; exit 143' TERM
 
         step "cargo metadata (shared dependency graph)" generate_deps_cargo_metadata "$deps_metadata_json"
-        step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- --metadata-path "$deps_metadata_json" .
+        step "locked dependency qualification and build firewall" without_hook_git_environment_command "$python_bin" cargo run -q --locked -p pqvcs-build-firewall -- --metadata-path "$deps_metadata_json" .
 
         if ! command -v cargo-deny >/dev/null 2>&1; then
             printf 'FAILED [pre-push]: cargo-deny is required for dependency policy checks but was not found on PATH.\n' >&2

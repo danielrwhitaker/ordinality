@@ -158,7 +158,7 @@ fn main() -> ExitCode {
     #[cfg(not(feature = "provenance"))]
     if sources.is_some() {
         eprintln!(
-            "error: --sources requires the `provenance` feature; rebuild pqvcs-build-firewall with default features or `--features provenance`"
+            "error: --sources requires the `provenance` feature; rebuild pqvcs-build-firewall with `--features provenance`"
         );
         return ExitCode::FAILURE;
     }

@@ -870,7 +870,7 @@ generate_deps_cargo_metadata() {
 if [ "$deps" = "true" ]; then
     deps_metadata_json="$("$python_bin" -c 'import tempfile; f = tempfile.NamedTemporaryFile(prefix="ord-pre-commit-metadata-", suffix=".json", delete=False); f.close(); print(f.name)' | tr -d '\r')"
     step "cargo metadata (shared dependency graph)" generate_deps_cargo_metadata "$deps_metadata_json"
-    step "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- --metadata-path "$deps_metadata_json" .
+    step "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall -- --metadata-path "$deps_metadata_json" .
 fi
 
 if [ "$rust" = "true" ]; then
