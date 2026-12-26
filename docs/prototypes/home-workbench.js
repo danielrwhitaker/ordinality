@@ -747,6 +747,16 @@
     ws.selectedFile = filePath;
     renderFileTree();
     renderDiffPane();
+    const rev = getCurrentRevision();
+    const entry = rev.files[filePath];
+    const hunkCount = entry && Array.isArray(entry.hunks) ? entry.hunks.length : 0;
+    announceStatus(
+      'Selected ' +
+        filePath +
+        ' (' +
+        hunkCount +
+        (hunkCount === 1 ? ' diff hunk).' : ' diff hunks).')
+    );
   }
 
   function notifyChange(source) {

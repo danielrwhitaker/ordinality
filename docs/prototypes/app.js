@@ -2696,56 +2696,68 @@
       active.length + ' \u00d7 ' + active.length + ' active';
 
     var listEl = document.getElementById('rehearsal-candidate-list');
-    listEl.innerHTML = reh.candidates
-      .map(function (c) {
-        var isAvail = c.availability === 'available';
-        var rowCls = 'candidate-row' + (isAvail && c.selected ? ' is-checked' : '') + (!isAvail ? ' is-disabled' : '');
-        return (
-          '<li class="' +
-          rowCls +
-          '">' +
-          '<label class="candidate-label">' +
-          '<input type="checkbox" data-rehearse-candidate="' +
-          escapeHtml(c.id) +
-          '"' +
-          (c.selected ? ' checked' : '') +
-          (!isAvail ? ' disabled' : '') +
-          '>' +
-          '<span>' +
-          escapeHtml(c.id + ' ' + c.name) +
-          '</span>' +
-          '</label>' +
-          '<span class="code-chip">(' +
-          escapeHtml(c.state) +
-          ')</span>' +
-          '</li>'
-        );
-      })
-      .join('');
+    preserveFocus(listEl, function () {
+      listEl.innerHTML = reh.candidates
+        .map(function (c) {
+          var isAvail = c.availability === 'available';
+          var rowCls = 'candidate-row' + (isAvail && c.selected ? ' is-checked' : '') + (!isAvail ? ' is-disabled' : '');
+          return (
+            '<li class="' +
+            rowCls +
+            '">' +
+            '<label class="candidate-label">' +
+            '<input type="checkbox" data-rehearse-candidate="' +
+            escapeHtml(c.id) +
+            '"' +
+            (c.selected ? ' checked' : '') +
+            (!isAvail ? ' disabled' : '') +
+            '>' +
+            '<span>' +
+            escapeHtml(c.id + ' ' + c.name) +
+            '</span>' +
+            '</label>' +
+            '<span class="code-chip">(' +
+            escapeHtml(c.state) +
+            ')</span>' +
+            '</li>'
+          );
+        })
+        .join('');
 
-    listEl.querySelectorAll('[data-rehearse-candidate]').forEach(function (cb) {
-      cb.addEventListener('change', function () {
-        var cid = cb.getAttribute('data-rehearse-candidate');
-        var target = reh.candidates.find(function (item) {
-          return item.id === cid;
+      listEl.querySelectorAll('[data-rehearse-candidate]').forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          var cid = cb.getAttribute('data-rehearse-candidate');
+          var target = reh.candidates.find(function (item) {
+            return item.id === cid;
+          });
+          if (!target || target.availability !== 'available') return;
+          target.selected = cb.checked;
+          var nextActive = reh.candidates.filter(function (item) {
+            return item.availability === 'available' && item.selected;
+          });
+          if (nextActive.length >= 2) {
+            state.rehearsalSelectedPair = pairKey(nextActive[0].id, nextActive[1].id);
+          } else {
+            state.rehearsalSelectedPair = '';
+          }
+          var cmd = '$ ord rehearse pairs --base ' + reh.base + ' --json';
+          var jsonOut = cliEnvelope('rehearse pairs', buildRehearsalPairsPayload());
+          state.rehearsalLastCmd = cmd;
+          state.rehearsalLastJson = jsonOut;
+          appendCliLog(cmd, jsonOut);
+          var toggleAction = target.selected ? 'Included' : 'Excluded';
+          var matrixSummary =
+            nextActive.length >= 2
+              ? nextActive.length + ' \u00d7 ' + nextActive.length + ' active matrix.'
+              : 'Select at least two ready candidates to rehearse pairwise merges.';
+          announceStatus(toggleAction + ' ' + target.id + ' (' + target.name + '); ' + matrixSummary);
+          renderRehearsalMatrix();
         });
-        if (!target || target.availability !== 'available') return;
-        target.selected = cb.checked;
-        var nextActive = reh.candidates.filter(function (item) {
-          return item.availability === 'available' && item.selected;
-        });
-        if (nextActive.length >= 2) {
-          state.rehearsalSelectedPair = pairKey(nextActive[0].id, nextActive[1].id);
-        } else {
-          state.rehearsalSelectedPair = '';
-        }
-        var cmd = '$ ord rehearse pairs --base ' + reh.base + ' --json';
-        var jsonOut = cliEnvelope('rehearse pairs', buildRehearsalPairsPayload());
-        state.rehearsalLastCmd = cmd;
-        state.rehearsalLastJson = jsonOut;
-        appendCliLog(cmd, jsonOut);
-        renderRehearsalMatrix();
       });
+    }, {
+      getKey: function (el) {
+        return el && el.getAttribute ? el.getAttribute('data-rehearse-candidate') : null;
+      }
     });
 
     /* Matrix Table */
@@ -4368,10 +4380,20 @@
     document.getElementById('rehearsal-base-select').addEventListener('change', function (e) {
       state.data.rehearsal.base = e.target.value;
       var cmd = '$ ord rehearse pairs --base ' + state.data.rehearsal.base + ' --json';
-      var jsonOut = cliEnvelope('rehearse pairs', buildRehearsalPairsPayload());
+      var payload = buildRehearsalPairsPayload();
+      var jsonOut = cliEnvelope('rehearse pairs', payload);
       state.rehearsalLastCmd = cmd;
       state.rehearsalLastJson = jsonOut;
       appendCliLog(cmd, jsonOut);
+      var pairCount = payload.pairs.length;
+      announceStatus(
+        'Rehearsal base set to ' +
+          state.data.rehearsal.base +
+          ' (' +
+          pairCount +
+          (pairCount === 1 ? ' pair' : ' pairs') +
+          ').'
+      );
       renderRehearsalMatrix();
     });
 
@@ -4414,6 +4436,15 @@
             })
           })
         );
+        var filterLabel = (btn.textContent || state.agentStatusFilter || '').trim();
+        announceStatus(
+          'Showing ' +
+            matching.length +
+            (matching.length === 1 ? ' run' : ' runs') +
+            ' for ' +
+            filterLabel +
+            ' filter.'
+        );
         renderAgentGuardrails();
       });
     });
@@ -4429,6 +4460,9 @@
           cliEnvelope('agent diff', { run_id: run.run_id, files: run.files.length })
         );
       }
+      announceStatus(
+        run ? 'Showing Unified Diff for ' + run.prefix + '.' : 'Showing Unified Diff.'
+      );
       renderAgentGuardrails();
     });
 
@@ -4443,6 +4477,9 @@
           cliEnvelope('agent diff', { run_id: run.run_id, stat: run.files })
         );
       }
+      announceStatus(
+        run ? 'Showing File Stat for ' + run.prefix + '.' : 'Showing File Stat.'
+      );
       renderAgentGuardrails();
     });
 
@@ -4454,6 +4491,9 @@
       var flag =
         state.selectedAgentProfile === 'default' ? '' : ' --profile ' + state.selectedAgentProfile;
       appendCliLog('$ ord agent policy' + flag + ' --json', cliEnvelope('agent policy', policy));
+      var profileLabel =
+        state.selectedAgentProfile === 'default' ? 'default' : state.selectedAgentProfile;
+      announceStatus('Loaded ' + profileLabel + ' guardrail profile (' + policy.name + ').');
       renderAgentGuardrails();
     });
 
@@ -4486,6 +4526,19 @@
         appendCliLog(
           '$ ord op diff --from ' + diff.from + ' --to ' + diff.to + ' --stat --json',
           cliEnvelope('op diff', diff)
+        );
+        var branchCount = diff.branches ? diff.branches.length : 0;
+        var pathCount = diff.stat ? diff.stat.length : 0;
+        announceStatus(
+          'Loaded operation diff ' +
+            diff.from +
+            ' to ' +
+            diff.to +
+            ' (' +
+            branchCount +
+            (branchCount === 1 ? ' branch delta, ' : ' branch deltas, ') +
+            pathCount +
+            (pathCount === 1 ? ' changed path).' : ' changed paths).')
         );
       }
       renderOpDiffEvolog();
@@ -4522,6 +4575,14 @@
           '$ ord evolog -r ' + state.selectedEvologRev + ' --stat --json',
           cliEnvelope('evolog', evo)
         );
+        var snapCount = evo.entries ? evo.entries.length : 0;
+        announceStatus(
+          'Loaded evolution log for ' +
+            state.selectedEvologRev +
+            ' (' +
+            snapCount +
+            (snapCount === 1 ? ' predecessor snapshot).' : ' predecessor snapshots).')
+        );
       }
       renderOpDiffEvolog();
     });
@@ -4534,6 +4595,13 @@
         '$ ord blame ' + state.selectedBlameFile + ' --json',
         cliEnvelope('blame', { path: state.selectedBlameFile, lines: lines })
       );
+      announceStatus(
+        'Loaded blame for ' +
+          state.selectedBlameFile +
+          ' (' +
+          lines.length +
+          (lines.length === 1 ? ' annotated line).' : ' annotated lines).')
+      );
       renderKeyTrustBlame();
     });
 
@@ -4544,6 +4612,17 @@
         appendCliLog(
           '$ ord provenance ' + state.selectedProvenanceRevset + ' --format json',
           cliEnvelope('provenance', prov)
+        );
+        var humanCount = prov.human_signers ? prov.human_signers.length : 0;
+        var agentCount = prov.agent_runs ? prov.agent_runs.length : 0;
+        announceStatus(
+          'Loaded provenance for ' +
+            state.selectedProvenanceRevset +
+            ' (' +
+            humanCount +
+            (humanCount === 1 ? ' human signer, ' : ' human signers, ') +
+            agentCount +
+            (agentCount === 1 ? ' agent run).' : ' agent runs).')
         );
       }
       renderKeyTrustBlame();
@@ -4574,6 +4653,13 @@
           '$ ord hosted preview --target ' + preset.target + ' --json',
           cliEnvelope('hosted preview', preset)
         );
+        announceStatus(
+          'Loaded enrollment preview for ' +
+            preset.target +
+            ' (' +
+            preset.retention_days +
+            'd retention).'
+        );
       }
       renderHostedPolicy();
     });
@@ -4581,6 +4667,20 @@
     document.getElementById('hosted-release-select').addEventListener('change', function (e) {
       state.selectedHostedRelease = e.target.value;
       document.getElementById('hosted-policy-feedback').textContent = '';
+      var rel = state.data.hostedPolicy.policyReleases.find(function (r) {
+        return r.id === state.selectedHostedRelease;
+      });
+      announceStatus(
+        rel
+          ? 'Selected policy release ' +
+              rel.id +
+              ' (v' +
+              rel.version +
+              ', ' +
+              (rel.activated ? 'active' : 'staged') +
+              ').'
+          : 'Selected policy release ' + state.selectedHostedRelease + '.'
+      );
       renderHostedPolicy();
     });
 
