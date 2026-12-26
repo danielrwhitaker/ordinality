@@ -669,7 +669,7 @@
           if (line.diff) {
             var isChecked = Boolean(selectedLines[sideType] && selectedLines[sideType][idx]);
             pickerHtml =
-              '<span class="code-line-picker">' +
+              '<label class="code-line-picker">' +
               '<input type="checkbox" class="diff-line-checkbox" data-picker-side="' +
               sideType +
               '" data-picker-index="' +
@@ -681,7 +681,7 @@
               '"' +
               (isChecked ? ' checked' : '') +
               '>' +
-              '</span>';
+              '</label>';
           } else {
             pickerHtml = '<span class="code-line-picker" aria-hidden="true"></span>';
           }
