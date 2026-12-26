@@ -900,18 +900,14 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
-                    workflow_text,
-                    flags=re.MULTILINE | re.DOTALL,
+                    workflow_text, flags=re.MULTILINE | re.DOTALL,
                 )
                 self.assertIsNotNone(job_match, f"missing job {job_name} in check.yml")
                 assert job_match is not None
                 job_body = job_match.group(1)
                 self.assertNotIn("uses: ./actions/setup-rust-toolchain", job_body)
                 self.assertNotIn("Swatinem/rust-cache", job_body)
-                self.assertIn(
-                    'if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ',
-                    job_body,
-                )
+                self.assertIn('if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest ', job_body)
                 self.assertNotIn("cargo nextest --version", job_body)
 
     def test_secondary_jobs_restore_cargo_nextest_cache_before_probing(self) -> None:
@@ -927,10 +923,8 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         self.assertEqual(
             list(steps_by_name.keys()),
             [
-                "Resolve pinned Rust toolchain cache path",
-                "Restore pinned Rust toolchain cache",
-                "Install pinned Rust toolchain",
-                "Save pinned Rust toolchain cache",
+                "Resolve pinned Rust toolchain cache path", "Restore pinned Rust toolchain cache",
+                "Install pinned Rust toolchain", "Save pinned Rust toolchain cache",
             ],
         )
 
@@ -982,25 +976,16 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
         for path in (".ignore", ".spannercgignore"):
             with self.subTest(path=path):
                 for mode in ("check", "codeql"):
-                    parsed = self.run_classify_stdin(
-                        f"{path}\n", mode=mode, include_metadata=True
-                    )
-                    self.assertEqual(parsed["rust"], "false")
-                    self.assertEqual(parsed["linux_rust"], "false")
-                    self.assertEqual(parsed["windows_rust"], "false")
-                    self.assertEqual(parsed["deps"], "false")
-                    self.assertEqual(parsed["automation"], "true")
-                    self.assertEqual(parsed["tier"], "automation")
-
-                selected = run_tests.select_modules_for_paths([path])
-                self.assertEqual(selected, ["test_agent_navigation_hygiene"])
-
+                    parsed = self.run_classify_stdin(f"{path}\n", mode=mode, include_metadata=True)
+                    for key, expected in (
+                        ("rust", "false"), ("linux_rust", "false"), ("windows_rust", "false"),
+                        ("deps", "false"), ("automation", "true"), ("tier", "automation"),
+                    ):
+                        self.assertEqual(parsed[key], expected)
+                self.assertEqual(run_tests.select_modules_for_paths([path]), ["test_agent_navigation_hygiene"])
                 graph_proc = subprocess.run(
                     [sys.executable, str(GRAPH_HELPER), "--repo-root", str(ROOT)],
-                    input=f"{path}\n",
-                    capture_output=True,
-                    text=True,
-                    check=True,
+                    input=f"{path}\n", capture_output=True, text=True, check=True,
                 )
                 self.assertEqual(
                     parse_kv(graph_proc.stdout),
