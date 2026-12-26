@@ -173,12 +173,10 @@ Set-Location (Join-Path $PSScriptRoot "..")
 $originalPath = $env:PATH
 $originalCases = $env:PROPTEST_CASES
 $originalLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
-$hadWrapper = Test-Path Env:RUSTC_WRAPPER
-$originalWrapper = $env:RUSTC_WRAPPER
-$hadBuildWrapper = Test-Path Env:CARGO_BUILD_RUSTC_WRAPPER
-$originalBuildWrapper = $env:CARGO_BUILD_RUSTC_WRAPPER
-$hadAwsLcSysCc = Test-Path Env:AWS_LC_SYS_CC
-$originalAwsLcSysCc = $env:AWS_LC_SYS_CC
+$hadWrapper = Test-Path Env:RUSTC_WRAPPER; $originalWrapper = $env:RUSTC_WRAPPER
+$hadBuildWrapper = Test-Path Env:CARGO_BUILD_RUSTC_WRAPPER; $originalBuildWrapper = $env:CARGO_BUILD_RUSTC_WRAPPER
+$hadAwsLcSysCc = Test-Path Env:AWS_LC_SYS_CC; $originalAwsLcSysCc = $env:AWS_LC_SYS_CC
+$hadAwsLcSysSystemDir = Test-Path Env:AWS_LC_SYS_SYSTEM_DIR; $originalAwsLcSysSystemDir = $env:AWS_LC_SYS_SYSTEM_DIR; $hadAwsLcSysStatic = Test-Path Env:AWS_LC_SYS_STATIC; $originalAwsLcSysStatic = $env:AWS_LC_SYS_STATIC
 $originalIncremental = $env:CARGO_INCREMENTAL
 $hadCargoProfileDevDebug = Test-Path Env:CARGO_PROFILE_DEV_DEBUG
 $originalCargoProfileDevDebug = $env:CARGO_PROFILE_DEV_DEBUG
@@ -559,6 +557,8 @@ try {
             }
         }
     }
+    $awsLcPrefixPython = if (Get-Command python3 -ErrorAction SilentlyContinue) { "python3" } elseif (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { $null }; $awsLcPrefixActivated = $false; if ($env:ORD_DISABLE_AWS_LC_PREFIX -ne "1" -and -not $hadAwsLcSysSystemDir -and $awsLcPrefixPython) { try { $prefixExports = & { $PSNativeCommandUseErrorActionPreference = $false; & $awsLcPrefixPython (Join-Path (Get-Location).Path "scripts\aws-lc-prefix.py") auto-env --shell-env pwsh --repo-root (Get-Location).Path 2>$null }; if ($LASTEXITCODE -eq 0 -and $prefixExports) { $exportScript = ($prefixExports -join "`n").Trim(); if (-not [string]::IsNullOrEmpty($exportScript)) { Invoke-Expression $exportScript; $awsLcPrefixActivated = $true } } } catch {} }
+    function Invoke-SeedLocalAwsLcPrefix { if (-not $env:CI -and -not $isCiMode -and $env:ORD_DISABLE_AWS_LC_PREFIX -ne "1" -and -not $hadAwsLcSysSystemDir -and -not $awsLcPrefixActivated -and $awsLcPrefixPython) { try { $seedMsg = & { $PSNativeCommandUseErrorActionPreference = $false; & $awsLcPrefixPython (Join-Path (Get-Location).Path "scripts\aws-lc-prefix.py") seed-local --repo-root (Get-Location).Path 2>$null }; if ($LASTEXITCODE -eq 0 -and $seedMsg) { Write-Host ($seedMsg -join "`n") -ForegroundColor Cyan } } catch {} } }
 
     $featureArgs = @()
     if ($Features -ne "") { $featureArgs = @("--features", "pqvcs-kernel/$Features") }
@@ -2059,7 +2059,7 @@ try {
             Write-Host $review
             Step-TestRun "worker: M4 binding, retry and durability regressions" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-server-proofs -p pqvcs-server-sim --lib --test unit --test integration -E 'test(/^proof_composition::(tests::)?(at18_mutant_|mismatched_subject_pin_)/) | test(/^(at07_witness_quorum|at02_independent_stop_observation)::/)' }
         }
-        Write-Host "Worker checks passed (targeted tests only; full CI still required)." -ForegroundColor Green
+        Invoke-SeedLocalAwsLcPrefix; Write-Host "Worker checks passed (targeted tests only; full CI still required)." -ForegroundColor Green
         exit 0
     }
 
@@ -2945,7 +2945,7 @@ try {
     } elseif ($CiLane -ne "") {
         Write-Host "Windows CI lane $CiLane$nextestShardSuffix checks passed." -ForegroundColor Green
     } elseif ($CiShard -eq 0) {
-        Write-Host "All checks passed." -ForegroundColor Green
+        Invoke-SeedLocalAwsLcPrefix; Write-Host "All checks passed." -ForegroundColor Green
     } else {
         Write-Host "Windows CI shard $CiShard/$CiShardCount checks passed." -ForegroundColor Green
     }
@@ -2975,7 +2975,7 @@ try {
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $originalLinker
     if ($hadWrapper) { $env:RUSTC_WRAPPER = $originalWrapper } else { Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue }
     if ($hadBuildWrapper) { $env:CARGO_BUILD_RUSTC_WRAPPER = $originalBuildWrapper } else { Remove-Item Env:CARGO_BUILD_RUSTC_WRAPPER -ErrorAction SilentlyContinue }
-    if ($hadAwsLcSysCc) { $env:AWS_LC_SYS_CC = $originalAwsLcSysCc } else { Remove-Item Env:AWS_LC_SYS_CC -ErrorAction SilentlyContinue }
+    if ($hadAwsLcSysCc) { $env:AWS_LC_SYS_CC = $originalAwsLcSysCc } else { Remove-Item Env:AWS_LC_SYS_CC -ErrorAction SilentlyContinue }; if ($hadAwsLcSysSystemDir) { $env:AWS_LC_SYS_SYSTEM_DIR = $originalAwsLcSysSystemDir } else { Remove-Item Env:AWS_LC_SYS_SYSTEM_DIR -ErrorAction SilentlyContinue }; if ($hadAwsLcSysStatic) { $env:AWS_LC_SYS_STATIC = $originalAwsLcSysStatic } else { Remove-Item Env:AWS_LC_SYS_STATIC -ErrorAction SilentlyContinue }
     $env:CARGO_INCREMENTAL = $originalIncremental
     if ($hadCargoProfileDevDebug) { $env:CARGO_PROFILE_DEV_DEBUG = $originalCargoProfileDevDebug } else { Remove-Item Env:CARGO_PROFILE_DEV_DEBUG -ErrorAction SilentlyContinue }
     if ($hadCargoProfileTestDebug) { $env:CARGO_PROFILE_TEST_DEBUG = $originalCargoProfileTestDebug } else { Remove-Item Env:CARGO_PROFILE_TEST_DEBUG -ErrorAction SilentlyContinue }

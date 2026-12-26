@@ -19,10 +19,12 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 try:
@@ -30,7 +32,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback
     tomllib = None  # type: ignore[assignment]
 
-PREFIX_SCHEMA_VERSION = "v1"
+PREFIX_SCHEMA_VERSION = "v2"
 MANIFEST_FILENAME = "aws-lc-prefix.json"
 MIN_AWS_LC_VERSION = (4, 2, 0)
 
@@ -88,27 +90,39 @@ def read_aws_lc_sys_version(cargo_lock: Path) -> str:
     return versions[0]
 
 
-def read_aws_lc_sys_dev_opt_level(cargo_toml: Path) -> str:
+def read_aws_lc_sys_opt_level(cargo_toml: Path, profile: str = "debug") -> str:
     if not cargo_toml.is_file():
         return "default"
+    cargo_profile = "dev" if profile == "debug" else profile
     text = cargo_toml.read_text(encoding="utf-8")
     if tomllib is not None:
         data = tomllib.loads(text)
-        opt = (
-            data.get("profile", {})
-            .get("dev", {})
-            .get("package", {})
-            .get("aws-lc-sys", {})
-            .get("opt-level")
-        )
+        profile_cfg = data.get("profile", {}).get(cargo_profile, {})
+        opt = profile_cfg.get("package", {}).get("aws-lc-sys", {}).get("opt-level")
+        if opt is None and cargo_profile != "dev":
+            opt = profile_cfg.get("opt-level")
         if opt is not None:
             return str(opt)
         return "default"
+    escaped_profile = re.escape(cargo_profile)
     match = re.search(
-        r"(?ms)^\[profile\.dev\.package\.aws-lc-sys\]\s*\n(?:[^\[]*\n)*?opt-level\s*=\s*([^\s#]+)",
+        rf"(?ms)^\[profile\.{escaped_profile}\.package\.aws-lc-sys\]\s*\n(?:[^\[]*\n)*?opt-level\s*=\s*([^\s#]+)",
         text,
     )
-    return match.group(1).strip('"\'') if match else "default"
+    if match:
+        return match.group(1).strip('"\'')
+    if cargo_profile != "dev":
+        match = re.search(
+            rf"(?ms)^\[profile\.{escaped_profile}\]\s*\n(?:[^\[]*\n)*?opt-level\s*=\s*([^\s#]+)",
+            text,
+        )
+        if match:
+            return match.group(1).strip('"\'')
+    return "default"
+
+
+def read_aws_lc_sys_dev_opt_level(cargo_toml: Path) -> str:
+    return read_aws_lc_sys_opt_level(cargo_toml, "debug")
 
 
 def read_aws_lc_sys_no_jitter_entropy(cargo_config: Path) -> str:
@@ -338,8 +352,21 @@ def verify_prefix(
     cargo_lock: Path,
     target_os: str,
     target_arch: str,
+    profile: str = "debug",
+    cargo_toml: Path | None = None,
+    cargo_config: Path | None = None,
 ) -> tuple[bool, str]:
     version = read_aws_lc_sys_version(cargo_lock)
+    resolved_cargo_toml = (
+        cargo_toml if cargo_toml is not None else cargo_lock.parent / "Cargo.toml"
+    )
+    resolved_cargo_config = (
+        cargo_config
+        if cargo_config is not None
+        else resolved_cargo_toml.parent / ".cargo" / "config.toml"
+    )
+    expected_opt_level = read_aws_lc_sys_opt_level(resolved_cargo_toml, profile)
+    expected_no_jitter = read_aws_lc_sys_no_jitter_entropy(resolved_cargo_config)
     expected_symbol_prefix = symbol_prefix_for_version(version)
     _, install_archive = _archive_filenames(version, target_os)
 
@@ -391,6 +418,8 @@ def verify_prefix(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return (False, f"invalid JSON in {manifest_path}: {exc}")
+    if not isinstance(manifest, dict):
+        return (False, f"invalid manifest object in {manifest_path}")
 
     if manifest.get("schema") != PREFIX_SCHEMA_VERSION:
         return (
@@ -412,6 +441,22 @@ def verify_prefix(
             False,
             f"manifest platform mismatch: expected {target_os}/{target_arch}, "
             f"got {manifest.get('target_os')}/{manifest.get('target_arch')}",
+        )
+    if manifest.get("profile") != profile:
+        return (
+            False,
+            f"manifest profile mismatch: expected {profile!r}, got {manifest.get('profile')!r}",
+        )
+    if manifest.get("opt_level") != expected_opt_level:
+        return (
+            False,
+            f"manifest opt_level mismatch: expected {expected_opt_level!r}, got {manifest.get('opt_level')!r}",
+        )
+    if manifest.get("no_jitter_entropy") != expected_no_jitter:
+        return (
+            False,
+            f"manifest no_jitter_entropy mismatch: expected {expected_no_jitter!r}, "
+            f"got {manifest.get('no_jitter_entropy')!r}",
         )
 
     actual_sha256 = hashlib.sha256(archive_path.read_bytes()).hexdigest()
@@ -439,8 +484,20 @@ def extract_prefix(
     target_os: str,
     target_arch: str,
     build_if_missing: bool,
+    cargo_toml: Path | None = None,
+    cargo_config: Path | None = None,
 ) -> Path:
     version = read_aws_lc_sys_version(cargo_lock)
+    resolved_cargo_toml = (
+        cargo_toml if cargo_toml is not None else cargo_lock.parent / "Cargo.toml"
+    )
+    resolved_cargo_config = (
+        cargo_config
+        if cargo_config is not None
+        else resolved_cargo_toml.parent / ".cargo" / "config.toml"
+    )
+    opt_level = read_aws_lc_sys_opt_level(resolved_cargo_toml, profile)
+    no_jitter_entropy = read_aws_lc_sys_no_jitter_entropy(resolved_cargo_config)
     out_dir = find_built_out_dir(target_dir, profile, version, target_os)
     if out_dir is None and build_if_missing:
         env = os.environ.copy()
@@ -490,6 +547,8 @@ def extract_prefix(
             "target_os": target_os,
             "target_arch": target_arch,
             "profile": profile,
+            "opt_level": opt_level,
+            "no_jitter_entropy": no_jitter_entropy,
             "archive_filename": install_archive,
             "archive_sha256": hashlib.sha256(archive_dst.read_bytes()).hexdigest(),
         }
@@ -504,6 +563,9 @@ def extract_prefix(
             cargo_lock=cargo_lock,
             target_os=target_os,
             target_arch=target_arch,
+            profile=profile,
+            cargo_toml=resolved_cargo_toml,
+            cargo_config=resolved_cargo_config,
         )
         if not ok:
             raise RuntimeError(f"staged prefix failed verification: {msg}")
@@ -524,6 +586,115 @@ def _append_kv(path: Path, pairs: list[tuple[str, str]]) -> None:
             handle.write(f"{key}={value}\n")
 
 
+def format_shell_env(shell: str, prefix: Path) -> str:
+    prefix_str = str(prefix)
+    if shell == "sh":
+        return (
+            f"export AWS_LC_SYS_SYSTEM_DIR={shlex.quote(prefix_str)}\n"
+            "export AWS_LC_SYS_STATIC=1\n"
+        )
+    if shell == "pwsh":
+        escaped = prefix_str.replace("'", "''")
+        return (
+            f"$env:AWS_LC_SYS_SYSTEM_DIR = '{escaped}'\n"
+            "$env:AWS_LC_SYS_STATIC = '1'\n"
+        )
+    raise ValueError(f"unsupported shell export format: {shell!r}")
+
+
+def resolve_local_prefix_dir(env: Mapping[str, str] | None = None) -> Path | None:
+    source = os.environ if env is None else env
+    home_raw = source.get("USERPROFILE") or source.get("HOME")
+    raw_dir = source.get("ORD_AWS_LC_PREFIX_DIR")
+    if raw_dir:
+        if raw_dir == "~" or raw_dir.startswith(("~/", "~\\")):
+            rel = raw_dir[1:].lstrip("/\\")
+            if home_raw:
+                base = Path(home_raw)
+                return (base / rel if rel else base).resolve()
+            return Path(os.path.expanduser(raw_dir)).resolve()
+        return Path(raw_dir).resolve()
+    if home_raw:
+        return (Path(home_raw) / ".cache" / "aws-lc-prefix").resolve()
+    try:
+        return (Path.home() / ".cache" / "aws-lc-prefix").resolve()
+    except RuntimeError:
+        return None
+
+
+def auto_env_local(
+    shell: str,
+    repo_root: Path,
+    profile: str = "debug",
+    runner_os: str | None = None,
+    runner_arch: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    source = os.environ if env is None else env
+    if source.get("ORD_DISABLE_AWS_LC_PREFIX") == "1" or "AWS_LC_SYS_SYSTEM_DIR" in source:
+        return ""
+    prefix = resolve_local_prefix_dir(source)
+    if prefix is None or not prefix.is_dir():
+        return ""
+    root = repo_root.resolve()
+    ok, _ = verify_prefix(
+        prefix=prefix,
+        cargo_lock=root / "Cargo.lock",
+        target_os=normalize_os(runner_os),
+        target_arch=normalize_arch(runner_arch),
+        profile=profile,
+        cargo_toml=root / "Cargo.toml",
+        cargo_config=root / ".cargo" / "config.toml",
+    )
+    if not ok:
+        return ""
+    return format_shell_env(shell, prefix)
+
+
+def seed_local_prefix(
+    repo_root: Path,
+    target_dir: Path | None = None,
+    profile: str = "debug",
+    runner_os: str | None = None,
+    runner_arch: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path | None:
+    source = os.environ if env is None else env
+    if source.get("CI") or source.get("ORD_DISABLE_AWS_LC_PREFIX") == "1" or "AWS_LC_SYS_SYSTEM_DIR" in source:
+        return None
+    prefix = resolve_local_prefix_dir(source)
+    if prefix is None:
+        return None
+    root = repo_root.resolve()
+    if target_dir is None:
+        env_target = source.get("CARGO_TARGET_DIR")
+        if env_target:
+            candidate = Path(env_target)
+            resolved_target = candidate.resolve() if candidate.is_absolute() else (root / candidate).resolve()
+        else:
+            resolved_target = (root / "target").resolve()
+    else:
+        resolved_target = target_dir.resolve()
+    try:
+        cargo_home_raw = source.get("CARGO_HOME")
+        extract_prefix(
+            prefix=prefix,
+            target_dir=resolved_target,
+            profile=profile,
+            cargo_lock=root / "Cargo.lock",
+            cargo_home=Path(os.path.expanduser(cargo_home_raw)) if cargo_home_raw else None,
+            repo_root=root,
+            target_os=normalize_os(runner_os),
+            target_arch=normalize_arch(runner_arch),
+            build_if_missing=False,
+            cargo_toml=root / "Cargo.toml",
+            cargo_config=root / ".cargo" / "config.toml",
+        )
+    except Exception:
+        return None
+    return prefix
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Build, extract, and verify a prebuilt AWS-LC static install prefix."
@@ -541,11 +712,20 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Verify an existing AWS-LC static prefix.")
     p_verify.add_argument("--prefix", required=True)
+    p_verify.add_argument("--profile", default="debug")
     p_verify.add_argument("--cargo-lock", default="Cargo.lock")
+    p_verify.add_argument("--cargo-toml", default=None)
+    p_verify.add_argument("--cargo-config", default=None)
     p_verify.add_argument("--os", dest="runner_os", default=platform.system())
     p_verify.add_argument("--arch", dest="runner_arch", default=platform.machine())
     p_verify.add_argument("--github-env", default=None)
     p_verify.add_argument("--github-output", default=None)
+    p_verify.add_argument(
+        "--shell-env",
+        choices=("sh", "pwsh"),
+        default=None,
+        help="Print shell environment assignments for AWS_LC_SYS_SYSTEM_DIR and AWS_LC_SYS_STATIC=1.",
+    )
     p_verify.add_argument(
         "--allow-missing",
         action="store_true",
@@ -559,6 +739,8 @@ def main(argv: list[str] | None = None) -> int:
     p_extract.add_argument("--target-dir", default="target")
     p_extract.add_argument("--profile", default="debug")
     p_extract.add_argument("--cargo-lock", default="Cargo.lock")
+    p_extract.add_argument("--cargo-toml", default=None)
+    p_extract.add_argument("--cargo-config", default=None)
     p_extract.add_argument("--cargo-home", default=None)
     p_extract.add_argument("--repo-root", default=".")
     p_extract.add_argument("--os", dest="runner_os", default=platform.system())
@@ -568,6 +750,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run `cargo build --locked -p aws-lc-sys` if no built archive is found.",
     )
+
+    p_auto = sub.add_parser(
+        "auto-env", help="Emit shell exports for a valid local AWS-LC prefix when enabled."
+    )
+    p_auto.add_argument("--shell-env", choices=("sh", "pwsh"), required=True)
+    p_auto.add_argument("--repo-root", default=".")
+    p_auto.add_argument("--profile", default="debug")
+    p_auto.add_argument("--os", dest="runner_os", default=platform.system())
+    p_auto.add_argument("--arch", dest="runner_arch", default=platform.machine())
+
+    p_seed = sub.add_parser(
+        "seed-local", help="Best-effort seed local AWS-LC prefix from existing target output without building."
+    )
+    p_seed.add_argument("--repo-root", default=".")
+    p_seed.add_argument("--target-dir", default=None)
+    p_seed.add_argument("--profile", default="debug")
+    p_seed.add_argument("--os", dest="runner_os", default=platform.system())
+    p_seed.add_argument("--arch", dest="runner_arch", default=platform.machine())
 
     args = parser.parse_args(argv)
 
@@ -601,8 +801,10 @@ def main(argv: list[str] | None = None) -> int:
             cargo_lock=Path(args.cargo_lock),
             target_os=normalize_os(args.runner_os),
             target_arch=normalize_arch(args.runner_arch),
+            profile=args.profile,
+            cargo_toml=Path(args.cargo_toml) if args.cargo_toml else None,
+            cargo_config=Path(args.cargo_config) if args.cargo_config else None,
         )
-        print(msg)
         if args.github_output:
             _append_kv(Path(args.github_output), [("valid", "true" if ok else "false")])
         if ok:
@@ -614,7 +816,16 @@ def main(argv: list[str] | None = None) -> int:
                         ("AWS_LC_SYS_STATIC", "1"),
                     ],
                 )
+            if args.shell_env:
+                sys.stdout.write(format_shell_env(args.shell_env, prefix))
+            else:
+                print(msg)
             return 0
+        if args.shell_env:
+            if not args.allow_missing:
+                print(msg, file=sys.stderr)
+        else:
+            print(msg)
         return 0 if args.allow_missing else 1
 
     if args.command == "extract":
@@ -629,8 +840,34 @@ def main(argv: list[str] | None = None) -> int:
             target_os=normalize_os(args.runner_os),
             target_arch=normalize_arch(args.runner_arch),
             build_if_missing=args.build,
+            cargo_toml=Path(args.cargo_toml) if args.cargo_toml else None,
+            cargo_config=Path(args.cargo_config) if args.cargo_config else None,
         )
         print(f"extracted verified AWS-LC static prefix to {prefix}")
+        return 0
+
+    if args.command == "auto-env":
+        exports = auto_env_local(
+            shell=args.shell_env,
+            repo_root=Path(args.repo_root),
+            profile=args.profile,
+            runner_os=args.runner_os,
+            runner_arch=args.runner_arch,
+        )
+        if exports:
+            sys.stdout.write(exports)
+        return 0
+
+    if args.command == "seed-local":
+        seeded = seed_local_prefix(
+            repo_root=Path(args.repo_root),
+            target_dir=Path(args.target_dir) if args.target_dir else None,
+            profile=args.profile,
+            runner_os=args.runner_os,
+            runner_arch=args.runner_arch,
+        )
+        if seeded is not None:
+            print(f"==> seeded local AWS-LC static prefix at {seeded}")
         return 0
 
     return 2

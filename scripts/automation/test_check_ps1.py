@@ -9,11 +9,13 @@ import unittest
 from pathlib import Path
 
 try:
+    from scripts.automation.check_ps1_aws_lc_prefix_test import CheckPs1AwsLcPrefixMixin
     from scripts.automation.check_ps1_fault_workers_test import CheckPs1FaultWorkersMixin
     from scripts.automation.check_ps1_partitioner_test import CheckPs1PartitionerModelingMixin
     from scripts.automation.check_ps1_worker_mode_test import CheckPs1WorkerModeMixin
     from scripts.automation.harness_helpers import write_stub_binary as _write_stub_binary
 except ModuleNotFoundError:
+    from check_ps1_aws_lc_prefix_test import CheckPs1AwsLcPrefixMixin
     from check_ps1_fault_workers_test import CheckPs1FaultWorkersMixin
     from check_ps1_partitioner_test import CheckPs1PartitionerModelingMixin
     from check_ps1_worker_mode_test import CheckPs1WorkerModeMixin
@@ -25,6 +27,7 @@ PRUNE_SCRIPT = ROOT / "scripts" / "prune-target-cache.py"
 
 
 class CheckPs1ActiveUnitsTest(
+    CheckPs1AwsLcPrefixMixin,
     CheckPs1WorkerModeMixin,
     CheckPs1FaultWorkersMixin,
     unittest.TestCase,

@@ -826,8 +826,8 @@ step_tests() {
     fi
 }
 
-python=python3
-if ! command -v python3 >/dev/null 2>&1; then python=python; fi
+python=python3; command -v python3 >/dev/null 2>&1 || python=python
+seed_local_aws_lc_prefix() { [[ -z "${CI:-}" && "$ci_mode_count" -eq 0 ]] && command -v "$python" >/dev/null 2>&1 && "$python" scripts/aws-lc-prefix.py seed-local --repo-root . 2>/dev/null || true; }
 
 if [[ -n "${CI:-}" ]]; then
     printf -v m7_offline_runner '%q %q run' "$python" "$PWD/scripts/m7-offline.py"
@@ -1473,7 +1473,7 @@ if (( ${#worker_tests[@]} )); then
             -p pqvcs-server-proofs -p pqvcs-server-sim --lib --test unit --test integration \
             -E 'test(/^proof_composition::(tests::)?(at18_mutant_|mismatched_subject_pin_)/) | test(/^(at07_witness_quorum|at02_independent_stop_observation)::/)'
     fi
-    printf 'Worker checks passed (targeted tests only; full CI still required).\n'
+    seed_local_aws_lc_prefix; printf 'Worker checks passed (targeted tests only; full CI still required).\n'
     exit 0
 fi
 
@@ -1668,7 +1668,7 @@ else
     step_tests "cargo test (pqvcs-build-firewall provenance)" cargo test --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads
 fi
 if [[ -n "$compile_only" ]]; then
-    step "cargo test --doc (compile only)" run_doctests -- --list
+    step "cargo test --doc (compile only)" run_doctests -- --list; seed_local_aws_lc_prefix
     exit 0
 fi
 local_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
@@ -1719,6 +1719,6 @@ trap - EXIT INT TERM
 if [[ "$local_tail_rc" -ne 0 ]]; then
     exit "$local_tail_rc"
 fi
-run_onramp_action_tests
+run_onramp_action_tests; seed_local_aws_lc_prefix
 
 printf '\033[32mAll checks passed.\033[0m\n'
