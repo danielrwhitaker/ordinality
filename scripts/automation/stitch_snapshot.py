@@ -863,20 +863,86 @@ def build_workspace_map(repo_root: Path) -> dict[str, Any]:
     return _import_workspace_map().build_workspace_map(repo_root, parse_crates_fn=parse_workspace_crates)
 
 
-def _import_cli() -> Any:
-    try:
-        from scripts.automation import stitch_snapshot_cli
-    except ModuleNotFoundError:
-        import stitch_snapshot_cli
-    return stitch_snapshot_cli
+class _ParsedArgs:
+    def __init__(self, **kwargs: Any) -> None:
+        self.__dict__.update(kwargs)
 
 
-def _fast_parse_args(argv: list[str]) -> Any:
-    return _import_cli()._fast_parse_args(argv, default_repo_root)
+def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
+    if not argv or any(tok in ("-h", "--help", "--") for tok in argv):
+        return None
+    cmd, rest = argv[0], argv[1:]
+    specs: dict[str, tuple[dict[str, Any], dict[str, tuple[str, Any]], dict[str, str], str | None]] = {
+        "check": ({"command": "check", "repo_root": default_repo_root()}, {"--repo-root": ("repo_root", Path)}, {}, None),
+        "workspace-map": ({"command": "workspace-map", "repo_root": default_repo_root(), "compact": False}, {"--repo-root": ("repo_root", Path)}, {"--compact": "compact"}, None),
+        "build": (
+            {"command": "build", "repo_root": default_repo_root(), "spannercg_json": None, "ord_bin": None,
+             "allow_dirty": False, "allow_missing_spannercg": False, "compact": False, "recent_commits": None, "output": None},
+            {"--repo-root": ("repo_root", Path), "--spannercg-json": ("spannercg_json", Path),
+             "--ord-bin": ("ord_bin", str), "--recent-commits": ("recent_commits", int), "--output": ("output", Path)},
+            {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg", "--compact": "compact"},
+            None,
+        ),
+        "validate": (
+            {"command": "validate", "snapshot": None, "repo_root": None, "allow_dirty": False, "allow_missing_spannercg": False},
+            {"--repo-root": ("repo_root", Path)}, {"--allow-dirty": "allow_dirty", "--allow-missing-spannercg": "allow_missing_spannercg"}, "snapshot",
+        ),
+    }
+    if cmd not in specs:
+        return None
+    ns, val_flags, bool_flags, pos_key = specs[cmd]
+    idx = 0
+    while idx < len(rest):
+        tok = rest[idx]
+        if tok in bool_flags:
+            ns[bool_flags[tok]], idx = True, idx + 1
+        elif ("=" in tok and tok.startswith("--")) or tok in val_flags:
+            if "=" in tok and tok.startswith("--"):
+                flag, raw_val, step = *tok.split("=", 1), 1
+            else:
+                if idx + 1 >= len(rest):
+                    return None
+                flag, raw_val, step = tok, rest[idx + 1], 2
+            if flag not in val_flags:
+                return None
+            dest, conv = val_flags[flag]
+            try:
+                ns[dest] = conv(raw_val)
+            except ValueError:
+                return None
+            idx += step
+        elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
+            ns[pos_key], idx = Path(tok), idx + 1
+        else:
+            return None
+    return None if pos_key is not None and ns[pos_key] is None else _ParsedArgs(**ns)
 
 
 def _parse_args_argparse(argv: list[str] | None) -> Any:
-    return _import_cli()._parse_args_argparse(argv, default_repo_root)
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build and validate Ordinality Stitch context snapshots and check doc drift.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    check_cmd = subparsers.add_parser("check", help="Run offline context-doc drift and snapshot contract checks.")
+    check_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+    ws_map_cmd = subparsers.add_parser("workspace-map", help="Emit workspace member names, crate paths, and local path dependencies as JSON offline.")
+    ws_map_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+    ws_map_cmd.add_argument("--compact", action="store_true", help="Emit compact single-line JSON with no extra whitespace.")
+    build_cmd = subparsers.add_parser("build", help="Build and validate an ordinality.stitch.snapshot.v1 JSON payload.")
+    build_cmd.add_argument("--repo-root", type=Path, default=default_repo_root())
+    build_cmd.add_argument("--spannercg-json", type=Path, default=None, help="Path to a JSON file containing the spannercg status block.")
+    build_cmd.add_argument("--ord-bin", type=str, default=None, help="Path to the ord binary to invoke for version/status JSON.")
+    build_cmd.add_argument("--allow-dirty", action="store_true", help="Allow building a snapshot from a dirty working tree.")
+    build_cmd.add_argument("--allow-missing-spannercg", action="store_true", help="Allow omitting the spannercg status block (for local debugging only).")
+    build_cmd.add_argument("--compact", action="store_true", help="Emit compact single-line JSON with no extra whitespace, cap git.recent_commits to 5 entries, and omit directory index sample lists.")
+    build_cmd.add_argument("--recent-commits", type=int, default=None, help="Maximum number of recent commits to include in git.recent_commits (default: 5 with --compact, 20 otherwise).")
+    build_cmd.add_argument("--output", type=Path, default=None, help="Write JSON output to this path instead of stdout.")
+    validate_cmd = subparsers.add_parser("validate", help="Validate an existing ordinality.stitch.snapshot.v1 JSON file.")
+    validate_cmd.add_argument("snapshot", type=Path)
+    validate_cmd.add_argument("--repo-root", type=Path, default=None)
+    validate_cmd.add_argument("--allow-dirty", action="store_true")
+    validate_cmd.add_argument("--allow-missing-spannercg", action="store_true")
+    return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -895,9 +961,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "workspace-map":
-        return _import_workspace_map().run_workspace_map_cli(
-            args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates
-        )
+        return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
 
     if args.command == "build":
         import json
@@ -906,17 +970,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             payload = build_snapshot(
                 args.repo_root.resolve(), spannercg=spannercg_data, ord_bin=args.ord_bin,
-                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-                compact=args.compact, recent_commits=args.recent_commits,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg, compact=args.compact, recent_commits=args.recent_commits,
             )
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         rendered = (json.dumps(payload, separators=(",", ":")) if args.compact else json.dumps(payload, indent=2)) + "\n"
-        if args.output is not None:
-            args.output.write_text(rendered, encoding="utf-8")
-        else:
-            sys.stdout.write(rendered)
+        args.output.write_text(rendered, encoding="utf-8") if args.output is not None else sys.stdout.write(rendered)
         return 0
 
     if args.command == "validate":
@@ -924,10 +984,7 @@ def main(argv: list[str] | None = None) -> int:
 
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
-        errors = validate_snapshot(
-            payload, repo_root=repo_root,
-            require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
-        )
+        errors = validate_snapshot(payload, repo_root=repo_root, require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg)
         if errors:
             for err in errors:
                 print(f"error: {err}", file=sys.stderr)

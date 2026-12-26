@@ -1433,12 +1433,8 @@ try {
 
     function Resolve-WindowsShardRunnerThreads {
         foreach ($rawValue in @($env:ORD_WINDOWS_SHARD_RUNNER_THREADS, $env:NEXTEST_TEST_THREADS)) {
-            if (-not [string]::IsNullOrWhiteSpace($rawValue)) {
-                $parsed = 0
-                if ([int]::TryParse($rawValue.Trim(), [ref]$parsed) -and $parsed -ge 1) {
-                    return $parsed
-                }
-            }
+            $parsed = 0
+            if (-not [string]::IsNullOrWhiteSpace($rawValue) -and [int]::TryParse($rawValue.Trim(), [ref]$parsed) -and $parsed -ge 1) { return $parsed }
         }
         return [Math]::Max(1, [Environment]::ProcessorCount)
     }
@@ -1463,11 +1459,7 @@ try {
         $shardBuckets = [object[]]::new($shardCount + 1)
         for ($s = 1; $s -le $shardCount; $s++) {
             $overheadMs = [long]0
-            if ($weights.ShardOverhead.TryGetValue($s, [ref]$overheadMs)) {
-                $shardOverheads[$s] = $overheadMs
-            } else {
-                $shardOverheads[$s] = [long]0
-            }
+            $shardOverheads[$s] = if ($weights.ShardOverhead.TryGetValue($s, [ref]$overheadMs)) { $overheadMs } else { [long]0 }
             $shardHasM7Probe[$s] = $false
             $shardGlobalSlots[$s] = [long[]]::new($effectiveRunnerThreads)
             $shardGlobalMakespans[$s] = [long]0
@@ -1494,17 +1486,13 @@ try {
             if ($null -ne $listed.'rust-suites') {
                 foreach ($suiteProp in $listed.'rust-suites'.PSObject.Properties) {
                     $suite = $suiteProp.Value
-                    if ($suite.status -ne "listed" -or $null -eq $suite.testcases) {
-                        continue
-                    }
+                    if ($suite.status -ne "listed" -or $null -eq $suite.testcases) { continue }
                     $packageName = if ($suite.'package-name') { [string]$suite.'package-name' } else { "" }
                     $binaryId = if ($suite.'binary-id') { [string]$suite.'binary-id' } else { [string]$suiteProp.Name }
 
                     foreach ($tcProp in $suite.testcases.PSObject.Properties) {
                         $tc = $tcProp.Value
-                        if ($null -eq $tc.'filter-match' -or $tc.'filter-match'.status -ne "matches") {
-                            continue
-                        }
+                        if ($null -eq $tc.'filter-match' -or $tc.'filter-match'.status -ne "matches") { continue }
                         $testName = [string]$tcProp.Name
                         $weightMs = Get-WindowsShardTestWeightMs -binaryId $binaryId -packageName $packageName -testName $testName -weights $weights
                         $testGroup = Resolve-WindowsShardTestGroup -packageName $packageName -binaryId $binaryId -testName $testName -groupConfig $groupConfig
@@ -1516,16 +1504,9 @@ try {
                         [uint32]$bucketWord = (([uint32]$hashBytes[0] -shl 24) -bor ([uint32]$hashBytes[1] -shl 16) -bor ([uint32]$hashBytes[2] -shl 8) -bor [uint32]$hashBytes[3])
                         $preferredShard = [int]($bucketWord % [uint32]$shardCount) + 1
                         $unpinned.Add([PSCustomObject]@{
-                            BinaryId = $binaryId
-                            PackageName = $packageName
-                            TestName = $testName
-                            WeightMs = $weightMs
-                            TestGroup = $testGroup
-                            GroupLimit = $groupLimit
-                            RequiresM7Probe = $requiresM7Probe
-                            TieHex = $tieHex
-                            PreferredShard = $preferredShard
-                            Pinned = $false
+                            BinaryId = $binaryId; PackageName = $packageName; TestName = $testName; WeightMs = $weightMs
+                            TestGroup = $testGroup; GroupLimit = $groupLimit; RequiresM7Probe = $requiresM7Probe
+                            TieHex = $tieHex; PreferredShard = $preferredShard; Pinned = $false
                         })
                     }
                 }
@@ -1557,25 +1538,15 @@ try {
             $w = [long]$entry.WeightMs
             $group = [string]$entry.TestGroup
             $requiresM7Probe = [bool]$entry.RequiresM7Probe
-            $bestShard = 1
-            $bestPeak = [long]::MaxValue
-            $bestGroupWork = [long]::MaxValue
-            $bestTotalWork = [long]::MaxValue
-            $bestMakespan = [long]::MaxValue
-            $bestDist = [int]::MaxValue
-            $bestGlobalIdx = 0
-            $bestGroupIdx = 0
-            $bestFinishTime = [long]0
+            $bestShard = 1; $bestPeak = [long]::MaxValue; $bestGroupWork = [long]::MaxValue; $bestTotalWork = [long]::MaxValue
+            $bestMakespan = [long]::MaxValue; $bestDist = [int]::MaxValue; $bestGlobalIdx = 0; $bestGroupIdx = 0; $bestFinishTime = [long]0
 
             for ($s = 1; $s -le $shardCount; $s++) {
                 $gSlotsArr = $shardGlobalSlots[$s]
                 $minGlobalIdx = 0
                 $minGlobalVal = $gSlotsArr[0]
                 for ($i = 1; $i -lt $gSlotsArr.Length; $i++) {
-                    if ($gSlotsArr[$i] -lt $minGlobalVal) {
-                        $minGlobalVal = $gSlotsArr[$i]
-                        $minGlobalIdx = $i
-                    }
+                    if ($gSlotsArr[$i] -lt $minGlobalVal) { $minGlobalVal = $gSlotsArr[$i]; $minGlobalIdx = $i }
                 }
 
                 $minGroupIdx = 0
@@ -1584,10 +1555,7 @@ try {
                     $grpArr = $shardGroupSlots[$s][$group]
                     $minGroupVal = $grpArr[0]
                     for ($i = 1; $i -lt $grpArr.Length; $i++) {
-                        if ($grpArr[$i] -lt $minGroupVal) {
-                            $minGroupVal = $grpArr[$i]
-                            $minGroupIdx = $i
-                        }
+                        if ($grpArr[$i] -lt $minGroupVal) { $minGroupVal = $grpArr[$i]; $minGroupIdx = $i }
                     }
                     $startTime = if ($minGlobalVal -gt $minGroupVal) { $minGlobalVal } else { $minGroupVal }
                     $finishTime = $startTime + $w
@@ -1603,9 +1571,7 @@ try {
                     $gm = $sGroupMakespans[$gName]
                     if ($gName -eq $group) {
                         $candGrpMakespan = if ($gm -gt $finishTime) { $gm } else { $finishTime }
-                        if ($candGrpMakespan -gt $candWorkMakespan) {
-                            $candWorkMakespan = $candGrpMakespan
-                        }
+                        if ($candGrpMakespan -gt $candWorkMakespan) { $candWorkMakespan = $candGrpMakespan }
                     } elseif ($gm -gt $candWorkMakespan) {
                         $candWorkMakespan = $gm
                     }
@@ -1617,59 +1583,39 @@ try {
                 $candTotalWork = $shardTotalWork[$s] + $w
                 $candDist = ($s - $entry.PreferredShard + $shardCount) % $shardCount
 
-                $isBetter = $false
-                if ($candPeak -lt $bestPeak) {
-                    $isBetter = $true
-                } elseif ($candPeak -eq $bestPeak) {
-                    if ($candGroupWork -lt $bestGroupWork) {
-                        $isBetter = $true
-                    } elseif ($candGroupWork -eq $bestGroupWork) {
-                        if ($candTotalWork -lt $bestTotalWork) {
-                            $isBetter = $true
-                        } elseif ($candTotalWork -eq $bestTotalWork) {
-                            if ($candMakespan -lt $bestMakespan) {
-                                $isBetter = $true
-                            } elseif ($candMakespan -eq $bestMakespan -and $candDist -lt $bestDist) {
-                                $isBetter = $true
-                            }
-                        }
-                    }
-                }
+                $isBetter = ($candPeak -lt $bestPeak) -or (
+                    $candPeak -eq $bestPeak -and (
+                        ($candGroupWork -lt $bestGroupWork) -or (
+                            $candGroupWork -eq $bestGroupWork -and (
+                                ($candTotalWork -lt $bestTotalWork) -or (
+                                    $candTotalWork -eq $bestTotalWork -and (
+                                        ($candMakespan -lt $bestMakespan) -or ($candMakespan -eq $bestMakespan -and $candDist -lt $bestDist)
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
 
                 if ($isBetter) {
-                    $bestShard = $s
-                    $bestPeak = $candPeak
-                    $bestGroupWork = $candGroupWork
-                    $bestTotalWork = $candTotalWork
-                    $bestMakespan = $candMakespan
-                    $bestDist = $candDist
-                    $bestGlobalIdx = $minGlobalIdx
-                    $bestGroupIdx = $minGroupIdx
-                    $bestFinishTime = $finishTime
+                    $bestShard = $s; $bestPeak = $candPeak; $bestGroupWork = $candGroupWork; $bestTotalWork = $candTotalWork
+                    $bestMakespan = $candMakespan; $bestDist = $candDist; $bestGlobalIdx = $minGlobalIdx; $bestGroupIdx = $minGroupIdx; $bestFinishTime = $finishTime
                 }
             }
 
             $shardBuckets[$bestShard].Add($entry)
             $shardGlobalSlots[$bestShard][$bestGlobalIdx] = $bestFinishTime
-            if ($bestFinishTime -gt $shardGlobalMakespans[$bestShard]) {
-                $shardGlobalMakespans[$bestShard] = $bestFinishTime
-            }
+            if ($bestFinishTime -gt $shardGlobalMakespans[$bestShard]) { $shardGlobalMakespans[$bestShard] = $bestFinishTime }
             if (-not [string]::IsNullOrEmpty($group)) {
                 $grpArr = $shardGroupSlots[$bestShard][$group]
                 $grpArr[$bestGroupIdx] = $bestFinishTime
-                if ($bestFinishTime -gt $shardGroupMakespans[$bestShard][$group]) {
-                    $shardGroupMakespans[$bestShard][$group] = $bestFinishTime
-                }
+                if ($bestFinishTime -gt $shardGroupMakespans[$bestShard][$group]) { $shardGroupMakespans[$bestShard][$group] = $bestFinishTime }
                 $shardGroupWork[$bestShard][$group] += $w
             }
-            if ($requiresM7Probe) {
-                $shardHasM7Probe[$bestShard] = $true
-            }
+            if ($requiresM7Probe) { $shardHasM7Probe[$bestShard] = $true }
             $shardTotalWork[$bestShard] += $w
             $shardMakespans[$bestShard] = $bestMakespan
-            if ($bestMakespan -gt $globalMaxMakespan) {
-                $globalMaxMakespan = $bestMakespan
-            }
+            if ($bestMakespan -gt $globalMaxMakespan) { $globalMaxMakespan = $bestMakespan }
         }
 
         $minLoad = $shardMakespans[1]
