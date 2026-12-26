@@ -560,7 +560,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             (".github/codeql/codeql-config.yml", "false", "false", "true", "false"),
             (".gitleaks.toml", "false", "false", "false", "false"),
             ("sidecars/sentry-telemetry/src/main.rs", "false", "false", "false", "false"),
-            ("sidecars/sentry-telemetry/Cargo.toml", "true", "false", "false", "false"),
+            ("sidecars/sentry-telemetry/Cargo.toml", "false", "false", "false", "false"),
+            ("sidecars/sentry-telemetry/Cargo.lock", "false", "false", "false", "false"),
             ("scripts/check-action-pins.py", "false", "true", "true", "false"),
             ("scripts/diff-pe-summary.py", "false", "false", "true", "false"),
             ("scripts/install-hooks.ps1", "false", "false", "false", "false"),
@@ -591,6 +592,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         # CodeQL mode must continue analyzing sidecar and CodeQL config paths.
         for path in (
             "sidecars/sentry-telemetry/src/main.rs",
+            "sidecars/sentry-telemetry/Cargo.toml",
+            "sidecars/sentry-telemetry/Cargo.lock",
             ".github/codeql/codeql-config.yml",
         ):
             with self.subTest(codeql_path=path):
@@ -607,6 +610,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         )
         for path, expected_automation, expected_cache_pruning in linux_only_paths:
             with self.subTest(linux_only=path):
+                meta = self.run_classify_stdin(f"{path}\n", mode="check", include_metadata=True)
+                self.assertEqual(meta["macos_rust"], "false")
                 self.assertEqual(
                     self.run_classify_stdin(f"{path}\n", mode="check"),
                     {
@@ -622,6 +627,12 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
                         "sign_action": "false",
                     },
                 )
+
+        onramp_out = self.run_classify_stdin("scripts/onramp-action-test.sh\n", mode="check", include_metadata=True)
+        self.assertEqual(onramp_out["rust"], "true")
+        self.assertEqual(onramp_out["linux_rust"], "true")
+        self.assertEqual(onramp_out["windows_rust"], "false")
+        self.assertEqual(onramp_out["macos_rust"], "true")
 
         self.assertEqual(
             self.run_classify_stdin("scripts/check.ps1\n", mode="check"),
@@ -812,7 +823,13 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
             ("actions/verify-proof/action.yml", "true", "false", "true"),
             ("actions/verify-proof/run.sh", "true", "false", "true"),
             ("crates/pqvcs-cli/src/main.rs", "false", "false", "true"),
+            ("crates/pqvcs-cli/src/tests/example.rs", "false", "false", "true"),
             ("crates/pqvcs-cli/Cargo.toml", "false", "false", "true"),
+            ("crates/pqvcs-cli/build.rs", "false", "false", "true"),
+            ("crates/pqvcs-cli/tests/integration/m8_protected.rs", "false", "false", "false"),
+            ("crates/pqvcs-cli/tests/smoke.rs", "false", "false", "false"),
+            ("crates/pqvcs-cli/benches/bench.rs", "false", "false", "false"),
+            ("crates/pqvcs-cli/examples/demo.rs", "false", "false", "false"),
             ("actions/setup-rust-toolchain/action.yml", "true", "true", "true"),
             ("Cargo.toml", "false", "true", "true"),
             ("Cargo.lock", "false", "true", "true"),
