@@ -34,9 +34,10 @@ body:
     id: platform
     attributes:
       label: Platform
-      description: Note that macOS is not a supported platform for the local CLI in this preview.
+      description: Note that Intel macOS (`x86_64-apple-darwin`) is not supported natively in this preview (use the Linux evaluation container).
       options:
         - Linux
+        - macOS (Apple Silicon)
         - Windows
         - Other
     validations:

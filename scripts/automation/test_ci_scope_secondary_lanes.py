@@ -53,6 +53,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
             windows_build,
         )
+        self.assertNotIn("needs.scope.outputs.cache_pruning == 'true'\n", windows_build)
         upload_archive_match = re.search(
             r"^      - name: Upload Windows nextest archive\n(.*?)(?=^      - |\Z)",
             windows_build,
@@ -744,13 +745,23 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                 1,
             ),
             (
-                "cache_pruning_pr_with_skipped_windows_build_and_succeeded_pr_core_passes",
+                "cache_pruning_pr_without_full_ci_allows_skipped_windows_build",
                 {
                     **base_windows_pr_env,
                     "SCOPE_CACHE_PRUNING": "true",
                     "WINDOWS_STATIC_RESULT": "success",
                 },
                 0,
+            ),
+            (
+                "cache_pruning_pr_with_failed_windows_build_fails",
+                {
+                    **base_windows_pr_env,
+                    "SCOPE_CACHE_PRUNING": "true",
+                    "WINDOWS_BUILD_RESULT": "failure",
+                    "WINDOWS_STATIC_RESULT": "success",
+                },
+                1,
             ),
             (
                 "cache_pruning_pr_with_succeeded_windows_build_and_skipped_shard_passes",

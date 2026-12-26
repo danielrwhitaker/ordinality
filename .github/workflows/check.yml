@@ -3857,6 +3857,15 @@ jobs:
               fi
             done
           fi
+          if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
+            if [[ "$WINDOWS_BUILD_RESULT" != "skipped" && "$WINDOWS_BUILD_RESULT" != "success" ]]; then
+              echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
+              failed=1
+            fi
+          elif [[ "$WINDOWS_BUILD_RESULT" != "success" ]]; then
+            echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
+            failed=1
+          fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
             if [[ "$WINDOWS_STATIC_RESULT" != "skipped" && "$WINDOWS_STATIC_RESULT" != "success" ]]; then
               echo "windows_static failed, was cancelled, or did not complete (result=$WINDOWS_STATIC_RESULT)."
