@@ -461,17 +461,27 @@ if exit_code != 0:
 payload = entry.get("json", {})
 if "workflow_runs" in payload:
     run_id = os.environ.get("CURRENT_RUN_ID", "")
-    selected = ""
-    for run in payload.get("workflow_runs") or []:
-        if (
-            run.get("conclusion") == "success"
-            and run.get("event") != "pull_request"
-            and str(run.get("id", "")) != run_id
-            and run.get("head_sha")
-        ):
-            selected = run["head_sha"]
-            break
-    sys.stdout.write(selected + "\\n")
+    eligible = [
+        run
+        for run in (payload.get("workflow_runs") or [])
+        if run.get("event") != "pull_request"
+        and str(run.get("id", "")) != run_id
+        and run.get("head_sha")
+    ]
+    latest = eligible[0] if eligible else {}
+    green = next((r["head_sha"] for r in eligible if r.get("conclusion") == "success"), "")
+    sys.stdout.write(
+        f"{latest.get('id', '')}|{latest.get('conclusion') or ''}|{latest.get('head_sha') or ''}|{green}\\n"
+    )
+elif "jobs" in payload:
+    jobs = payload.get("jobs") or []
+    total_count = payload.get("total_count", len(jobs))
+    if not jobs or len(jobs) < total_count:
+        sys.stdout.write("__TRUNCATED_OR_EMPTY__\\n")
+    else:
+        for job in jobs:
+            if (job.get("status") or "") != "completed" or job.get("conclusion") not in ("success", "skipped", "neutral"):
+                sys.stdout.write(f"{job.get('name') or ''}\\n")
 elif "files" in payload:
     if endpoint.startswith("repos/") and "/compare/" in endpoint:
         if os.environ.get("EVENT_NAME") == "push" and payload.get("status") != "ahead":

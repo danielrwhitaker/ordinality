@@ -77,7 +77,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.skip != 'true'
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          filter: blob:none
       - name: Classify changed paths
         id: scope
         if: steps.gate.outputs.skip != 'true'
