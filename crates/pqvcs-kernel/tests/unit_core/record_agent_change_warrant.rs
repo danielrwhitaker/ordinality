@@ -9,7 +9,7 @@ use pqvcs_kernel::record::agent_change_warrant::{
 };
 use pqvcs_kernel::record::ActionType;
 
-use crate::unit::test_helpers::strict_header;
+use crate::test_helpers::strict_header;
 use pqvcs_kernel::crypto::{KeyPair, Profile};
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::record::Payload;
