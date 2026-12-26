@@ -115,7 +115,12 @@ impl KeyStore {
     }
 
     #[cfg(unix)]
-    fn is_durability_confirmed_in_dir(&self, dir_file: &File, entry: &str, key_id: KeyId) -> bool {
+    pub(super) fn is_durability_confirmed_in_dir(
+        &self,
+        dir_file: &File,
+        entry: &str,
+        key_id: KeyId,
+    ) -> bool {
         let marker_name = durability_marker_name(entry);
         let marker_path = self.dir.join(&marker_name);
         let Ok(Some(bytes)) = read_private_marker_in_dir(dir_file, &marker_name, &marker_path)

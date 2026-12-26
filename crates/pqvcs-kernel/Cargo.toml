@@ -43,7 +43,6 @@ syn.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-rand.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true

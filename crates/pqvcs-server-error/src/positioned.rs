@@ -1,95 +1,17 @@
 //! Declarative macro for positioned server refusal errors.
 
-/// Defines a positioned refusal error struct together with its `code()`,
-/// [`std::fmt::Display`], and [`std::error::Error`] implementations.
+/// Implements [`std::fmt::Display`] and [`std::error::Error`] for a literal
+/// positioned refusal error struct.
 ///
-/// Supports both offset-based (`kind`, `offset`, `field`) and position-based
-/// (`kind`, `field`, `position`) layouts, optional trailing public fields, and
-/// an optional `optional_suffix: <field>` clause that appends `" ({suffix})"`
-/// when the named `Option<_>` field is `Some`.
+/// Supports both offset-based (`offset`) and position-based (`position`)
+/// layouts and an optional `optional_suffix: <field>` clause that appends
+/// `" ({suffix})"` when the named `Option<_>` field is `Some`.
 ///
-/// The error kind type must provide a `pub const fn code(self) -> &'static str`
-/// method.
+/// The target struct must expose a `code(&self) -> &'static str` method, a
+/// `field` field, and the named position or offset field.
 #[macro_export]
-macro_rules! define_positioned_error {
-    (
-        $(#[$struct_meta:meta])*
-        pub struct $name:ident {
-            $(#[$kind_meta:meta])*
-            pub kind: $kind_ty:ty,
-            $(#[$offset_meta:meta])*
-            pub offset: usize,
-            $(#[$field_meta:meta])*
-            pub field: &'static str,
-            $(
-                $(#[$extra_meta:meta])*
-                pub $extra_name:ident: $extra_ty:ty,
-            )*
-        }
-        format: $fmt:literal,
-        $(optional_suffix: $suffix:ident $(,)?)?
-    ) => {
-        $(#[$struct_meta])*
-        pub struct $name {
-            $(#[$kind_meta])*
-            pub kind: $kind_ty,
-            $(#[$offset_meta])*
-            pub offset: usize,
-            $(#[$field_meta])*
-            pub field: &'static str,
-            $(
-                $(#[$extra_meta])*
-                pub $extra_name: $extra_ty,
-            )*
-        }
-
-        $crate::define_positioned_error!(
-            @impls $name, offset, $fmt $(, $suffix)?
-        );
-    };
-    (
-        $(#[$struct_meta:meta])*
-        pub struct $name:ident {
-            $(#[$kind_meta:meta])*
-            pub kind: $kind_ty:ty,
-            $(#[$field_meta:meta])*
-            pub field: &'static str,
-            $(#[$pos_meta:meta])*
-            pub position: usize,
-            $(
-                $(#[$extra_meta:meta])*
-                pub $extra_name:ident: $extra_ty:ty,
-            )*
-        }
-        format: $fmt:literal,
-        $(optional_suffix: $suffix:ident $(,)?)?
-    ) => {
-        $(#[$struct_meta])*
-        pub struct $name {
-            $(#[$kind_meta])*
-            pub kind: $kind_ty,
-            $(#[$field_meta])*
-            pub field: &'static str,
-            $(#[$pos_meta])*
-            pub position: usize,
-            $(
-                $(#[$extra_meta])*
-                pub $extra_name: $extra_ty,
-            )*
-        }
-
-        $crate::define_positioned_error!(
-            @impls $name, position, $fmt $(, $suffix)?
-        );
-    };
-    (@impls $name:ident, $pos_field:ident, $fmt:literal) => {
-        impl $name {
-            /// Stable machine-readable refusal code.
-            pub const fn code(&self) -> &'static str {
-                self.kind.code()
-            }
-        }
-
+macro_rules! impl_positioned_error {
+    ($name:ident, $pos_field:ident, $fmt:literal $(,)?) => {
         impl ::core::fmt::Display for $name {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 ::core::write!(f, $fmt, self.code(), self.field, self.$pos_field)
@@ -98,14 +20,7 @@ macro_rules! define_positioned_error {
 
         impl ::std::error::Error for $name {}
     };
-    (@impls $name:ident, $pos_field:ident, $fmt:literal, $suffix:ident) => {
-        impl $name {
-            /// Stable machine-readable refusal code.
-            pub const fn code(&self) -> &'static str {
-                self.kind.code()
-            }
-        }
-
+    ($name:ident, $pos_field:ident, $fmt:literal, optional_suffix: $suffix:ident $(,)?) => {
         impl ::core::fmt::Display for $name {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 ::core::write!(f, $fmt, self.code(), self.field, self.$pos_field)?;
@@ -139,94 +54,134 @@ mod tests {
         }
     }
 
-    define_positioned_error! {
-        /// Offset-based sample error with ordering and Copy.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-        pub struct OffsetSampleError {
-            /// Failure family.
-            pub kind: SampleKind,
-            /// Byte offset.
-            pub offset: usize,
-            /// Field name.
-            pub field: &'static str,
-        }
-        format: "{} in {} at byte {}",
+    /// Offset-based sample error with ordering and Copy.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    pub struct OffsetSampleError {
+        /// Failure family.
+        pub kind: SampleKind,
+        /// Byte offset.
+        pub offset: usize,
+        /// Field name.
+        pub field: &'static str,
     }
 
-    define_positioned_error! {
-        /// Position-based sample error using admission format.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct AdmissionSampleError {
-            /// Failure family.
-            pub kind: SampleKind,
-            /// Field name.
-            pub field: &'static str,
-            /// Position index.
-            pub position: usize,
+    impl OffsetSampleError {
+        /// Stable machine-readable refusal code.
+        pub const fn code(&self) -> &'static str {
+            self.kind.code()
         }
-        format: "{} at {} position {}",
     }
 
-    define_positioned_error! {
-        /// Position-based sample error using environment format.
-        #[derive(Debug, Clone, PartialEq, Eq)]
-        pub struct EnvironmentSampleError {
-            /// Failure family.
-            pub kind: SampleKind,
-            /// Field name.
-            pub field: &'static str,
-            /// Position index.
-            pub position: usize,
-        }
-        format: "{} in {} at position {}",
+    impl_positioned_error!(OffsetSampleError, offset, "{} in {} at byte {}");
+
+    /// Position-based sample error using admission format.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct AdmissionSampleError {
+        /// Failure family.
+        pub kind: SampleKind,
+        /// Field name.
+        pub field: &'static str,
+        /// Position index.
+        pub position: usize,
     }
 
-    define_positioned_error! {
-        /// Position-based sample error using recorder item format.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct RecorderSampleError {
-            /// Failure family.
-            pub kind: SampleKind,
-            /// Field name.
-            pub field: &'static str,
-            /// Item position.
-            pub position: usize,
+    impl AdmissionSampleError {
+        /// Stable machine-readable refusal code.
+        pub const fn code(&self) -> &'static str {
+            self.kind.code()
         }
-        format: "{} in {} at item {}",
     }
 
-    define_positioned_error! {
-        /// Position-based sample error with extra field not shown in Display.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct ExtraFieldSampleError {
-            /// Failure family.
-            pub kind: SampleKind,
-            /// Field name.
-            pub field: &'static str,
-            /// Position index.
-            pub position: usize,
-            /// Optional extra detail.
-            pub detail: Option<u32>,
-        }
-        format: "{} at {} position {}",
+    impl_positioned_error!(AdmissionSampleError, position, "{} at {} position {}");
+
+    /// Position-based sample error using environment format.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct EnvironmentSampleError {
+        /// Failure family.
+        pub kind: SampleKind,
+        /// Field name.
+        pub field: &'static str,
+        /// Position index.
+        pub position: usize,
     }
 
-    define_positioned_error! {
-        /// Position-based sample error with optional Display suffix.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct SuffixSampleError {
-            /// Failure family.
-            pub kind: SampleKind,
-            /// Field name.
-            pub field: &'static str,
-            /// Position index.
-            pub position: usize,
-            /// Optional nested error.
-            pub nested: Option<AdmissionSampleError>,
+    impl EnvironmentSampleError {
+        /// Stable machine-readable refusal code.
+        pub const fn code(&self) -> &'static str {
+            self.kind.code()
         }
-        format: "{} at {} position {}",
+    }
+
+    impl_positioned_error!(EnvironmentSampleError, position, "{} in {} at position {}");
+
+    /// Position-based sample error using recorder item format.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct RecorderSampleError {
+        /// Failure family.
+        pub kind: SampleKind,
+        /// Field name.
+        pub field: &'static str,
+        /// Item position.
+        pub position: usize,
+    }
+
+    impl RecorderSampleError {
+        /// Stable machine-readable refusal code.
+        pub const fn code(&self) -> &'static str {
+            self.kind.code()
+        }
+    }
+
+    impl_positioned_error!(RecorderSampleError, position, "{} in {} at item {}");
+
+    /// Position-based sample error with extra field not shown in Display.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ExtraFieldSampleError {
+        /// Failure family.
+        pub kind: SampleKind,
+        /// Field name.
+        pub field: &'static str,
+        /// Position index.
+        pub position: usize,
+        /// Optional extra detail.
+        pub detail: Option<u32>,
+    }
+
+    impl ExtraFieldSampleError {
+        /// Stable machine-readable refusal code.
+        pub const fn code(&self) -> &'static str {
+            self.kind.code()
+        }
+    }
+
+    impl_positioned_error!(ExtraFieldSampleError, position, "{} at {} position {}");
+
+    /// Position-based sample error with optional Display suffix.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct SuffixSampleError {
+        /// Failure family.
+        pub kind: SampleKind,
+        /// Field name.
+        pub field: &'static str,
+        /// Position index.
+        pub position: usize,
+        /// Optional nested error.
+        pub nested: Option<AdmissionSampleError>,
+    }
+
+    impl SuffixSampleError {
+        /// Stable machine-readable refusal code.
+        pub const fn code(&self) -> &'static str {
+            self.kind.code()
+        }
+    }
+
+    impl_positioned_error!(
+        SuffixSampleError,
+        position,
+        "{} at {} position {}",
         optional_suffix: nested,
-    }
+    );
 
     #[test]
     fn offset_layout_display_const_code_and_ord() {
