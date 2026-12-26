@@ -787,7 +787,8 @@ pub(crate) fn write_summary_json<S: json::JsonSink>(
                             locs.str(loc);
                         }
                     });
-                    o.field_str("recovery_command", &item.recovery_command);
+                    o.field_opt_str("recovery_command", item.recovery.command.as_deref());
+                    o.field_str("recovery_guidance", &item.recovery.guidance);
                     o.field_bool("blocks_gc", item.blocks_gc);
                 });
             }
