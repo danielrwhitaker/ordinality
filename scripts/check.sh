@@ -1614,7 +1614,7 @@ bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m4" "$python" -m unitt
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m5" "$python" -m unittest discover -s docs/m5 -p 'test_*.py'
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
 bg_pool_launch "$local_tail_jobs" "$local_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
-bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
+bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8_lab -p 'test_*.py'
 bg_pool_launch "$local_tail_jobs" "$local_tmp/wire_m4" "$python" docs/m4/gen_wire_table.py --check
 bg_pool_launch "$local_tail_jobs" "$local_tmp/wire_m7" "$python" docs/m7/gen_wire_table.py --check
 bg_pool_launch "$local_tail_jobs" "$local_tmp/cli_docs" "$python" scripts/check-cli-docs-coverage.py

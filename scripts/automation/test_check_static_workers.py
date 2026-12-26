@@ -52,7 +52,7 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
         self.assertNotIn("automation_tests", ci_static_block)
         self.assertNotIn("discover -s scripts/automation", ci_static_block)
         self.assertNotIn("m8_lab", ci_static_block)
-        self.assertNotIn("discover -s scripts/m8-lab", ci_static_block)
+        self.assertNotIn("discover -s scripts/m8_lab", ci_static_block)
 
         # Snapshot drift check must remain in --ci-static.
         self.assertIn("$static_tmp/snapshot_drift", ci_static_block)
@@ -121,7 +121,7 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
             local_tail_block,
         )
         self.assertIn(
-            'bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8-lab -p \'test_*.py\'',
+            'bg_pool_launch "$local_tail_jobs" "$local_tmp/m8_lab" "$python" -m unittest discover -s scripts/m8_lab -p \'test_*.py\'',
             local_tail_block,
         )
         self.assertIn(
@@ -156,7 +156,7 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
             "pqvcs-build-firewall",
             "CreateRunspacePool",
             "Start-Job",
-            "scripts/m8-lab",
+            "scripts/m8_lab",
             "scripts/naming-guard.py",
             "docs/m9",
         ):
@@ -470,8 +470,8 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
             f"unexpected scripts/automation unittest run in --ci-static: {records}",
         )
         self.assertFalse(
-            any("scripts/m8-lab" in " ".join(r["args"]) and "unittest" in r["args"] for r in records),
-            f"unexpected scripts/m8-lab unittest run in --ci-static: {records}",
+            any("scripts/m8_lab" in " ".join(r["args"]) and "unittest" in r["args"] for r in records),
+            f"unexpected scripts/m8_lab unittest run in --ci-static: {records}",
         )
         fmt_records = [r for r in records if r["args"][:1] == ["scripts/check_fmt.py"]]
         self.assertEqual(len(fmt_records), 1, fmt_records)
@@ -980,7 +980,6 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("Linux CI lane E5 checks passed.", proc.stdout)
         self.assertNotIn("==> cargo test --doc", proc.stdout)
-
         adapter_args = adapter_log.read_text(encoding="utf-8").splitlines()
         self.assertIn("--profile", adapter_args)
         self.assertIn("ci", adapter_args)

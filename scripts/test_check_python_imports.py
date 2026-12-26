@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -43,15 +42,7 @@ def _wait_for_receipt(
         time.sleep(RECEIPT_POLL_INTERVAL_SECS)
 
 
-def _load_checker():
-    spec = importlib.util.spec_from_file_location("check_python_imports", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-CHECKER = _load_checker()
+from scripts import check_python_imports as CHECKER
 
 
 class CheckPythonImportsTests(unittest.TestCase):
@@ -178,6 +169,121 @@ class CheckPythonImportsTests(unittest.TestCase):
         )
         violations = CHECKER.find_violations_in_source(source, "aliased.py")
         self.assertEqual([line for line, _ in violations], [3, 4])
+
+    def test_rejects_all_banned_dynamic_loaders_direct_and_aliased(self) -> None:
+        cases = [
+            (
+                "spec_from_file_location_direct",
+                "import importlib.util\nimportlib.util.spec_from_file_location('m', 'm.py')\n",
+                2,
+                "importlib.util.spec_from_file_location",
+            ),
+            (
+                "spec_from_file_location_aliased_module",
+                "import importlib.util as iu\niu.spec_from_file_location('m', 'm.py')\n",
+                2,
+                "importlib.util.spec_from_file_location",
+            ),
+            (
+                "spec_from_file_location_aliased_root",
+                "import importlib as il\nil.util.spec_from_file_location('m', 'm.py')\n",
+                2,
+                "importlib.util.spec_from_file_location",
+            ),
+            (
+                "spec_from_file_location_from_importlib",
+                "from importlib import util as u\nu.spec_from_file_location('m', 'm.py')\n",
+                2,
+                "importlib.util.spec_from_file_location",
+            ),
+            (
+                "spec_from_file_location_from_util",
+                "from importlib.util import spec_from_file_location as sfl\nsfl('m', 'm.py')\n",
+                2,
+                "importlib.util.spec_from_file_location",
+            ),
+            (
+                "import_module_direct",
+                "import importlib\nimportlib.import_module('scripts.qualify_common')\n",
+                2,
+                "importlib.import_module",
+            ),
+            (
+                "import_module_aliased",
+                "from importlib import import_module as im\nim('scripts.qualify_common')\n",
+                2,
+                "importlib.import_module",
+            ),
+            (
+                "source_file_loader_direct",
+                "import importlib.machinery\nimportlib.machinery.SourceFileLoader('m', 'm.py')\n",
+                2,
+                "importlib.machinery.SourceFileLoader",
+            ),
+            (
+                "source_file_loader_aliased",
+                "from importlib.machinery import SourceFileLoader as SFL\nSFL('m', 'm.py')\n",
+                2,
+                "importlib.machinery.SourceFileLoader",
+            ),
+            (
+                "runpy_run_path_direct",
+                "import runpy\nrunpy.run_path('scripts/m7_qualify.py')\n",
+                2,
+                "runpy.run_path",
+            ),
+            (
+                "runpy_run_path_aliased",
+                "from runpy import run_path as rp\nrp('scripts/m7_qualify.py')\n",
+                2,
+                "runpy.run_path",
+            ),
+            (
+                "runpy_run_module_direct",
+                "import runpy as r\nr.run_module('scripts.m7_qualify')\n",
+                2,
+                "runpy.run_module",
+            ),
+            (
+                "runpy_run_module_from",
+                "from runpy import run_module as rm\nrm('scripts.m7_qualify')\n",
+                2,
+                "runpy.run_module",
+            ),
+            (
+                "dunder_import_direct",
+                "__import__('scripts.qualify_common')\n",
+                1,
+                "__import__",
+            ),
+            (
+                "dunder_import_builtins_aliased",
+                "import builtins as b\nb.__import__('scripts.qualify_common')\n",
+                2,
+                "__import__",
+            ),
+            (
+                "dunder_import_from_builtins",
+                "from builtins import __import__ as dyn_imp\ndyn_imp('scripts.qualify_common')\n",
+                2,
+                "__import__",
+            ),
+        ]
+        for name, source, expected_line, expected_substr in cases:
+            with self.subTest(case=name):
+                violations = CHECKER.find_violations_in_source(source, f"{name}.py")
+                self.assertEqual([line for line, _ in violations], [expected_line])
+                self.assertIn(expected_substr, violations[0][1])
+
+    def test_allows_string_literal_assertions_mentioning_dynamic_loaders(self) -> None:
+        source = (
+            "def test_check_scripts(self) -> None:\n"
+            "    text = ''\n"
+            "    self.assertNotIn('spec_from_file_location(\"ci_scope_graph\"', text)\n"
+            "    # importlib.import_module('x') runpy.run_path('y') __import__('z')\n"
+            "    doc = \"importlib.machinery.SourceFileLoader and runpy.run_module\"\n"
+        )
+        self.assertEqual(CHECKER.find_violations_in_source(source, "string_only.py"), [])
 
     def test_cli_returns_nonzero_on_violation_and_zero_on_clean_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -167,6 +167,10 @@ def copy_hook_support_into(
         if use_real:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
+            impl_name = Path(relative).stem.replace("-", "_") + ".py"
+            impl_source = (ROOT / relative).with_name(impl_name)
+            if impl_source != (ROOT / relative) and impl_source.is_file():
+                shutil.copy2(impl_source, target.with_name(impl_name))
         else:
             write_text(target, "# no-op test stub\n")
 
@@ -175,10 +179,10 @@ def copy_hook_support_into(
         "import unittest\n\n\nclass StubDocHonestyTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
     )
 
-    write_text(repo / "scripts" / "m8-lab" / ".gitkeep", "")
+    write_text(repo / "scripts" / "m8_lab" / ".gitkeep", "")
     if real_m8_lab:
         write_text(
-            repo / "scripts" / "m8-lab" / "test_sample.py",
+            repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
         )
 

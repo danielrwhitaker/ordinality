@@ -1,5 +1,4 @@
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -18,22 +17,14 @@ try:
 except ModuleNotFoundError:
     from prune_target_cache_clippy_test import PruneTargetCacheClippyMixin
 
+from scripts import prune_target_cache as _prune_target_cache
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "prune-target-cache.py"
-_PRUNE_MODULE = None
 
 
 def _load_prune_module():
-    global _PRUNE_MODULE
-    if _PRUNE_MODULE is not None:
-        return _PRUNE_MODULE
-    spec = importlib.util.spec_from_file_location("prune_target_cache_mod", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    _PRUNE_MODULE = module
-    return module
+    return _prune_target_cache
 
 
 def _init_git_repo(repo: Path) -> None:

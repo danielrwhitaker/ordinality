@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import importlib.util
 import json
 import re
 from pathlib import Path
@@ -343,35 +342,6 @@ def paths_stat_key(paths: tuple[Path, ...]) -> tuple[tuple[str, int, int], ...] 
             return None
         keys.append(key)
     return tuple(keys)
-
-
-def load_cached_python_module(
-    path: Path,
-    module_name: str,
-    cache: dict[str, Any],
-    *,
-    error_code: str,
-    rel_path: str,
-) -> Any:
-    if not path.is_file():
-        cache.clear()
-        fail(error_code, "M8 case registry validator is missing", rel_path)
-    stat_key = file_stat_key(path)
-    if stat_key is not None and cache.get("key") == stat_key and "module" in cache:
-        return cache["module"]
-    cache.clear()
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        fail(error_code, "M8 case registry validator cannot be loaded", rel_path)
-    module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except Exception:
-        fail(error_code, "M8 case registry validator failed to initialize", rel_path)
-    if stat_key is not None:
-        cache["key"] = stat_key
-        cache["module"] = module
-    return module
 
 
 def load_cached_m8_bundle(

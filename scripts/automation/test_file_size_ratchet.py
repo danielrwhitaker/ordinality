@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
@@ -10,17 +9,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts import check_file_size_ratchet as _check_file_size_ratchet
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "check-file-size-ratchet.py"
 
 
 def load_ratchet_module():
-    spec = importlib.util.spec_from_file_location("check_file_size_ratchet", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _check_file_size_ratchet
 
 
 class FileSizeRatchetTests(unittest.TestCase):

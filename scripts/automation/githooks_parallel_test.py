@@ -141,7 +141,7 @@ class ParallelPreCommitHooksMixin:
             "import unittest\n\n\nclass SampleTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(2 + 2, 4)\n",
         )
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(3 + 3, 6)\n",
         )
         git(
@@ -149,7 +149,7 @@ class ParallelPreCommitHooksMixin:
             "add",
             ".github/workflows/sample.yml",
             "scripts/automation/test_sample.py",
-            "scripts/m8-lab/test_sample.py",
+            "scripts/m8_lab/test_sample.py",
         )
 
         passed = self.run_hook(".githooks/pre-commit", env)
@@ -164,10 +164,10 @@ class ParallelPreCommitHooksMixin:
 
         # Break m8_lab while action_pins and automation remain green -> fails reliably.
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_broken(self):\n        self.assertEqual(1, 2)\n",
         )
-        git(self.repo, "add", "scripts/m8-lab/test_sample.py")
+        git(self.repo, "add", "scripts/m8_lab/test_sample.py")
         failed = self.run_hook(".githooks/pre-commit", env)
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("==> [pre-commit] GitHub Actions SHA pinning", failed.stdout)

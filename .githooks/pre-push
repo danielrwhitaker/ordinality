@@ -512,7 +512,7 @@ if [ "$needs_action_pins" = "true" ] || [ "$needs_automation" = "true" ] || [ "$
         fi
     fi
     if [ "$needs_m8_lab" = "true" ]; then
-        step "M8 lab unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8-lab -p 'test_*.py'
+        step "M8 lab unit tests" without_hook_git_environment "$python_bin" -m unittest discover -s scripts/m8_lab -p 'test_*.py'
     fi
 fi
 

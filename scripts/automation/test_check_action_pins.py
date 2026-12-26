@@ -1,11 +1,12 @@
 import contextlib
-import importlib.util
 import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from scripts import check_action_pins as CAP
 
 try:
     from scripts.automation.harness_helpers import write_text
@@ -18,14 +19,7 @@ PINNED_SHA = "a" * 40
 
 
 def load_module():
-    spec = importlib.util.spec_from_file_location("check_action_pins", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-CAP = load_module()
+    return CAP
 
 
 class CheckActionPinsTest(unittest.TestCase):

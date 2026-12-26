@@ -1,5 +1,4 @@
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -37,16 +36,11 @@ LEGACY_BRAND_SPACED = "Successor " + "Ordinal"
 LEGACY_BRAND_B = "ordinality" + "labs"
 
 
+from scripts import naming_guard as NG
+
+
 def load_module():
-    spec = importlib.util.spec_from_file_location("naming_guard", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-NG = load_module()
+    return NG
 
 
 class NamingGuardUnitTest(unittest.TestCase):
@@ -742,9 +736,9 @@ class PrePushNamingGuardHookTest(unittest.TestCase):
             self.repo / "scripts" / "test_doc_honesty.py",
             "import unittest\n\n\nclass StubDocHonestyTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
         )
-        write_text(self.repo / "scripts" / "m8-lab" / ".gitkeep", "")
+        write_text(self.repo / "scripts" / "m8_lab" / ".gitkeep", "")
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
         )
         write_text(
@@ -872,8 +866,9 @@ class PrePushNamingGuardHookTest(unittest.TestCase):
         # (including detached HEAD), caught on baseline edit, and newly introduced legacy tokens fail scoped push.
         shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
         shutil.copy2(ROOT / "scripts" / "naming-guard.py", self.repo / "scripts" / "naming-guard.py")
+        shutil.copy2(ROOT / "scripts" / "naming_guard.py", self.repo / "scripts" / "naming_guard.py")
         write_text(self.repo / "docs" / "preexisting.md", f"preexisting: {LEGACY_WORD}\n")
-        git(self.repo, "add", "scripts/guard_git.py", "scripts/naming-guard.py", "docs/preexisting.md")
+        git(self.repo, "add", "scripts/guard_git.py", "scripts/naming-guard.py", "scripts/naming_guard.py", "docs/preexisting.md")
         git(self.repo, "commit", "-m", "real guard and preexisting legacy")
         real_base = git(self.repo, "rev-parse", "HEAD")
         real_clean = commit("docs/clean-push.md", "clean .ord doc\n", "clean doc")
@@ -934,9 +929,10 @@ class PrePushNamingGuardHookTest(unittest.TestCase):
 
         # Install real naming-guard.py and commit a baselined legacy file.
         shutil.copy2(ROOT / "scripts" / "naming-guard.py", self.repo / "scripts" / "naming-guard.py")
+        shutil.copy2(ROOT / "scripts" / "naming_guard.py", self.repo / "scripts" / "naming_guard.py")
         shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
         write_text(self.repo / "docs" / "legacy-baselined.md", f"first: {LEGACY_WORD}\nsecond: Root{LEGACY_CAMEL}\n")
-        git(self.repo, "add", "scripts/naming-guard.py", "scripts/guard_git.py", "docs/legacy-baselined.md")
+        git(self.repo, "add", "scripts/naming-guard.py", "scripts/naming_guard.py", "scripts/guard_git.py", "docs/legacy-baselined.md")
         git(self.repo, "commit", "-m", "add real guard and legacy doc")
         subprocess.run(
             [sys.executable, "scripts/naming-guard.py", "--update-baseline"],

@@ -4,29 +4,19 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
+from scripts import m7_operations_contract as oracle
+from scripts import m7_qualify as m7q
+
 REPO = Path(__file__).resolve().parents[2]
 ORACLE_PATH = REPO / "scripts" / "m7_operations_contract.py"
 RUNNER_PATH = REPO / "scripts" / "m7-qualify.py"
 CONTRACT_PATH = REPO / "docs" / "m7" / "operations-contract.json"
-
-spec = importlib.util.spec_from_file_location("m7_operations_contract", ORACLE_PATH)
-if spec is None or spec.loader is None:
-    raise RuntimeError("cannot load m7_operations_contract.py")
-oracle = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(oracle)
-
-harvest_spec = importlib.util.spec_from_file_location("m7_qualify_harness", RUNNER_PATH)
-if harvest_spec is None or harvest_spec.loader is None:
-    raise RuntimeError("cannot load m7-qualify.py")
-m7q = importlib.util.module_from_spec(harvest_spec)
-harvest_spec.loader.exec_module(m7q)
 
 
 class OperationsContractTests(unittest.TestCase):

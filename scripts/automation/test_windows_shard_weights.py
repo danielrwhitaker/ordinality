@@ -1,4 +1,3 @@
-import importlib.util
 import json
 import math
 import subprocess
@@ -8,17 +7,15 @@ import textwrap
 import unittest
 from pathlib import Path
 
+from scripts import update_windows_shard_weights as _update_windows_shard_weights
+
 ROOT = Path(__file__).resolve().parents[2]
 UPDATE_SCRIPT = ROOT / "scripts" / "update-windows-shard-weights.py"
 WEIGHTS_MANIFEST = ROOT / ".config" / "windows-shard-weights.json"
 
 
 def _load_update_module():
-    spec = importlib.util.spec_from_file_location("update_windows_shard_weights", UPDATE_SCRIPT)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return _update_windows_shard_weights
 
 
 class WindowsShardWeightsManifestTest(unittest.TestCase):

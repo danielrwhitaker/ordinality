@@ -3,24 +3,13 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 import unittest
 from pathlib import Path
 
+from scripts.automation import pr_status as MOD
+
 SCRIPT = Path(__file__).resolve().with_name("pr_status.py")
-
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("pr_status_test_mod", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-MOD = _load_module()
 
 
 class PrStatusTest(unittest.TestCase):

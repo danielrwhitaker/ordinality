@@ -300,17 +300,17 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         shutil.copytree(self._template_hook_repo, self.repo, dirs_exist_ok=True)
         if real_privacy_guard or real_naming_guard:
             shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
-        for relative, use_real in (
-            ("scripts/privacy-guard.py", real_privacy_guard),
-            ("scripts/naming-guard.py", real_naming_guard),
-            ("scripts/check-action-pins.py", real_action_pins),
-            ("scripts/automation/run_tests.py", real_automation_runner),
+        for rels, use_real in (
+            (("scripts/privacy-guard.py", "scripts/privacy_guard.py"), real_privacy_guard),
+            (("scripts/naming-guard.py", "scripts/naming_guard.py"), real_naming_guard),
+            (("scripts/check-action-pins.py", "scripts/check_action_pins.py"), real_action_pins),
+            (("scripts/automation/run_tests.py",), real_automation_runner),
         ):
-            if use_real:
+            for relative in rels if use_real else ():
                 shutil.copy2(ROOT / relative, self.repo / relative)
         if real_m8_lab:
             write_text(
-                self.repo / "scripts" / "m8-lab" / "test_sample.py",
+                self.repo / "scripts" / "m8_lab" / "test_sample.py",
                 "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(1 + 1, 2)\n",
             )
         if cargo_env_fails:
@@ -364,7 +364,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         for action_pin_path in ("actions/sign/action.yaml", "scripts/check-action-pins.py"):
             self.assertEqual(classify(f"{action_pin_path}\n")["action_pins"], "true")
         self.assertEqual(classify("scripts/automation/test_githooks.py\n"), flags("automation"))
-        for m8_lab_path in ("scripts/m8-lab/m8_lab.py", "scripts/m8-lab/test_m8_lab.py"):
+        for m8_lab_path in ("scripts/m8_lab/m8_lab.py", "scripts/m8_lab/test_m8_lab.py"):
             self.assertEqual(classify(f"{m8_lab_path}\n"), flags("m8_lab"))
         for ci_runner_path in (
             "scripts/ci-runner/Containerfile",
@@ -452,10 +452,10 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
 
         # Passing m8-lab edit runs m8-lab tests and skips Cargo.
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(2 + 2, 4)\n",
         )
-        git(self.repo, "add", "scripts/m8-lab/test_sample.py")
+        git(self.repo, "add", "scripts/m8_lab/test_sample.py")
         passed = self.run_hook(".githooks/pre-commit", env)
         self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
         self.assertNotIn("automation unit tests", passed.stdout)
@@ -465,10 +465,10 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
 
         # Failing m8-lab test fails pre-commit and skips Cargo.
         write_text(
-            self.repo / "scripts" / "m8-lab" / "test_sample.py",
+            self.repo / "scripts" / "m8_lab" / "test_sample.py",
             "import unittest\n\n\nclass SampleM8LabTest(unittest.TestCase):\n    def test_broken_m8_lab_case(self):\n        self.assertEqual(1, 2)\n",
         )
-        git(self.repo, "add", "scripts/m8-lab/test_sample.py")
+        git(self.repo, "add", "scripts/m8_lab/test_sample.py")
         failed = self.run_hook(".githooks/pre-commit", env)
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("FAILED [pre-commit]: M8 lab unit tests", failed.stderr)
@@ -620,7 +620,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
 
         # Restore automation test and verify standalone m8-lab-only push passes and fails without check.sh.
         restored_sha = commit("scripts/automation/test_sample.py", auto_ok, "restore automation test")
-        m8_lab_sha = commit("scripts/m8-lab/test_sample.py", m8_ok, "update m8-lab test")
+        m8_lab_sha = commit("scripts/m8_lab/test_sample.py", m8_ok, "update m8-lab test")
         res_m8_lab = push(m8_lab_sha, restored_sha)
         self.assertEqual(res_m8_lab.returncode, 0, res_m8_lab.stdout + res_m8_lab.stderr)
         self.assertNotIn("automation unit tests", res_m8_lab.stdout)
@@ -629,7 +629,7 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
         self.assertIn("skipping full check suite", res_m8_lab.stdout)
         self.assertFalse(check_log.exists())
 
-        bad_m8_lab_sha = commit("scripts/m8-lab/test_sample.py", m8_fail, "break m8-lab test")
+        bad_m8_lab_sha = commit("scripts/m8_lab/test_sample.py", m8_fail, "break m8-lab test")
         res_bad_m8_lab = push(bad_m8_lab_sha, m8_lab_sha)
         self.assertNotEqual(res_bad_m8_lab.returncode, 0)
         self.assertIn("FAILED [pre-push]: M8 lab unit tests", res_bad_m8_lab.stderr)
@@ -2500,8 +2500,8 @@ class GitHooksTest(BinaryReplayHooksMixin, ParallelPreCommitHooksMixin, unittest
 
         # 3. Real privacy-guard.py passes on merged branch (ignores main's BAD_EMAIL commit)
         #    and catches a privacy leak introduced on the branch itself.
-        shutil.copy2(ROOT / "scripts" / "guard_git.py", self.repo / "scripts" / "guard_git.py")
-        shutil.copy2(ROOT / "scripts" / "privacy-guard.py", self.repo / "scripts" / "privacy-guard.py")
+        for rel in ("scripts/guard_git.py", "scripts/privacy-guard.py", "scripts/privacy_guard.py"):
+            shutil.copy2(ROOT / rel, self.repo / rel)
         real_merge_res = self.run_hook(
             ".githooks/pre-push",
             env,

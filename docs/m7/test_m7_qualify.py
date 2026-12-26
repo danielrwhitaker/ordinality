@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
-import importlib.util
 import io
 import json
 import os
@@ -18,18 +17,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from scripts import m7_qualify as m7q
+
 REPO = Path(__file__).resolve().parents[2]
 RUNNER_PATH = REPO / "scripts" / "m7-qualify.py"
 MANIFEST_PATH = REPO / "docs" / "m7" / "qualification-case-manifest.json"
 SCHEMA_PATH = REPO / "docs" / "m7" / "qualification-evidence-schema.json"
 DOC_PATH = REPO / "docs" / "m7" / "service-fixture-contract.md"
 TASKS_PATH = REPO / "docs" / "m7" / "tasks.md"
-
-spec = importlib.util.spec_from_file_location("m7_qualify", RUNNER_PATH)
-if spec is None or spec.loader is None:
-    raise RuntimeError("cannot load scripts/m7-qualify.py")
-m7q = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m7q)
 
 
 def load_manifest() -> dict:

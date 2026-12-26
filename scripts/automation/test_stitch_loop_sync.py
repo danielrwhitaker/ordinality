@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -25,15 +24,11 @@ except ModuleNotFoundError:
     import test_workflow_concurrency as wf_concurrency
 
 
+from scripts import stitch_loop_sync as SYNC
+
+
 def _load_sync_module():
-    spec = importlib.util.spec_from_file_location("stitch_loop_sync", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-SYNC = _load_sync_module()
+    return SYNC
 
 
 def _sample_spannercg() -> dict[str, object]:

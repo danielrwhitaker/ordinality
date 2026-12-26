@@ -505,8 +505,8 @@ class CiScopeTest(CiScopeConformanceMixin, CiScopeWorkerPlanMixin, PulumiCiScope
         self.assertEqual(automation_only["m8_lab"], "false")
 
         for path in (
-            "scripts/m8-lab/m8_lab.py",
-            "scripts/m8-lab/test_m8_lab.py",
+            "scripts/m8_lab/m8_lab.py",
+            "scripts/m8_lab/test_m8_lab.py",
         ):
             for mode in ("check", "codeql"):
                 with self.subTest(m8_lab_path=path, mode=mode):

@@ -39,7 +39,7 @@ python3 scripts/check-file-size-ratchet.py --check-slack --slack-tolerance 100
 python3 scripts/check-cli-docs-coverage.py
 python3 -m unittest discover -s scripts/automation
 python3 -m unittest scripts/automation/test_ci_runner.py
-python3 -m unittest discover -s scripts/m8-lab -p 'test_*.py'
+python3 -m unittest discover -s scripts/m8_lab -p 'test_*.py'
 python3 -m unittest discover -s docs/m4 -p 'test_standalone_format.py'
 python3 -m unittest docs/m5/test_proof_fixtures.py docs/m5/test_verifier_contract.py docs/m5/test_demo_contract.py docs/m6/test_local_baseline.py docs/m7/test_m7_offline.py
 bash scripts/onramp-action-test.sh [default|strict]   # Linux, offline

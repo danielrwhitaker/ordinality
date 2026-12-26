@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -43,15 +42,7 @@ def _wait_for_receipt(
         time.sleep(RECEIPT_POLL_INTERVAL_SECS)
 
 
-def _load_checker():
-    spec = importlib.util.spec_from_file_location("check_wildcard_reexports", SCRIPT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-CHECKER = _load_checker()
+from scripts import check_wildcard_reexports as CHECKER
 
 
 class CheckWildcardReexportsTests(unittest.TestCase):

@@ -122,10 +122,10 @@
     "docs/m5/verifier_contract.py": 1479,
     "docs/m7/m7_wire.py": 1238,
     "docs/m8/independent_reader.py": 1952,
-    "scripts/m7-offline.py": 2661,
-    "scripts/m7-qualify.py": 2805,
-    "scripts/m8-check.py": 1952,
-    "scripts/m8-lab/m8_lab.py": 1069
+    "scripts/m7_offline.py": 2661,
+    "scripts/m7_qualify.py": 2804,
+    "scripts/m8_check.py": 1943,
+    "scripts/m8_lab/m8_lab.py": 1069
   },
   "test_allowlist": {
     "crates/pqvcs-cli-agent/src/commands/agent/backend_tests.rs": 1345,
@@ -177,7 +177,7 @@
     "crates/pqvcs-wire-proofs/src/protected_proof/tests.rs": 1200,
     "docs/m4/test_python_replay.py": 1125,
     "scripts/automation/test_githooks.py": 3002,
-    "scripts/automation/test_prune_target_cache.py": 1925,
+    "scripts/automation/test_prune_target_cache.py": 1916,
     "scripts/test_artifact_schemas.py": 1327
   }
 }

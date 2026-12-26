@@ -852,8 +852,8 @@ class CheckFmtUnitTests(unittest.TestCase):
                 p = repo / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text("# stub\n", encoding="utf-8")
-            (repo / "scripts" / "m8-lab").mkdir(parents=True, exist_ok=True)
-            (repo / "scripts" / "m8-lab" / "test_ok.py").write_text(
+            (repo / "scripts" / "m8_lab").mkdir(parents=True, exist_ok=True)
+            (repo / "scripts" / "m8_lab" / "test_ok.py").write_text(
                 "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
                 encoding="utf-8",
             )

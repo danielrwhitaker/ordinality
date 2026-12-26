@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
@@ -22,12 +21,7 @@ DOC_PATH = REPO / "docs" / "m7" / "offline-isolation.md"
 
 from docs.m5 import demo_contract
 from docs.m6 import local_baseline
-
-spec = importlib.util.spec_from_file_location("m7_offline", RUNNER_PATH)
-assert spec is not None and spec.loader is not None
-m7_offline = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = m7_offline
-spec.loader.exec_module(m7_offline)
+from scripts import m7_offline
 
 
 def powershell_quote(value: str) -> str:
@@ -160,7 +154,7 @@ class StaticContractTests(unittest.TestCase):
             self.assertIn(required, text)
 
     def test_linux_backend_uses_mount_namespace_read_only_bootstrap(self) -> None:
-        text = RUNNER_PATH.read_text(encoding="utf-8")
+        text = (REPO / "scripts" / "m7_offline.py").read_text(encoding="utf-8")
         self.assertIn('"--user", "--map-root-user", "--net", "--mount"', text)
         self.assertIn('"--net", "--mount"', text)
         self.assertIn('mount(["--make-rprivate", "/"])', text)
@@ -170,7 +164,7 @@ class StaticContractTests(unittest.TestCase):
         self.assertIn("os.setuid(drop_uid)", text)
 
     def test_no_environment_only_fallback_label_is_present(self) -> None:
-        text = RUNNER_PATH.read_text(encoding="utf-8")
+        text = (REPO / "scripts" / "m7_offline.py").read_text(encoding="utf-8")
         self.assertNotIn("process-environment-only", text)
         self.assertIn("never falls back", text)
 

@@ -118,9 +118,12 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_windows_secondary_sharding",
     ),
     "scripts/ci-scope-graph.py": (*CI_SCOPE_MODULES, "test_gha_sccache_and_scoped_caches", "test_repro_paths"),
+    "scripts/ci_scope_graph.py": (*CI_SCOPE_MODULES, "test_gha_sccache_and_scoped_caches", "test_repro_paths"),
+    "scripts/ci_runner_staleness.py": ("test_ci_runner",),
     "scripts/sccache-probe.sh": ("test_ci_runner", "test_gha_sccache_and_scoped_caches"),
     "scripts/sccache-probe.ps1": ("test_ci_runner", "test_gha_sccache_and_scoped_caches"),
     "scripts/aws-lc-prefix.py": ("test_aws_lc_prefix",),
+    "scripts/aws_lc_prefix.py": ("test_aws_lc_prefix",),
     "Dockerfile": ("test_ci_runner",),
     "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks"),
     "scripts/check.sh": (
@@ -141,32 +144,52 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
         "test_windows_secondary_sharding",
     ),
     "scripts/generate-firewall-graph.py": ("test_generate_firewall_graph",),
+    "scripts/generate_firewall_graph.py": ("test_generate_firewall_graph",),
     ".config/linux-shard-weights.json": ("test_ci_scope",),
     ".config/windows-shard-weights.json": ("test_check_ps1", "test_windows_shard_weights"),
     "scripts/update-windows-shard-weights.py": ("test_windows_shard_weights",),
+    "scripts/update_windows_shard_weights.py": ("test_windows_shard_weights",),
     "scripts/check-action-pins.py": ("test_check_action_pins", "test_githooks"),
+    "scripts/check_action_pins.py": ("test_check_action_pins", "test_githooks"),
     "scripts/check-cli-docs-coverage.py": ("test_cli_docs_coverage",),
+    "scripts/check_cli_docs_coverage.py": ("test_cli_docs_coverage",),
     "scripts/check-cli-mldsa-cfg.py": ("test_check_cli_mldsa_cfg",),
+    "scripts/check_cli_mldsa_cfg.py": ("test_check_cli_mldsa_cfg",),
     "scripts/check-file-size-ratchet.py": ("test_file_size_ratchet",),
+    "scripts/check_file_size_ratchet.py": ("test_file_size_ratchet",),
     "scripts/file-size-ratchet-baseline.json": ("test_file_size_ratchet",),
     "scripts/check-visibility-ratchet.py": ("test_visibility_ratchet",),
+    "scripts/check_visibility_ratchet.py": ("test_visibility_ratchet",),
     "scripts/visibility-ratchet-baseline.json": ("test_visibility_ratchet",),
     "scripts/check-no-path-attrs.py": (
         "test_check_no_path_attrs",
         "test_check_rust_static_guards",
     ),
+    "scripts/check_no_path_attrs.py": (
+        "test_check_no_path_attrs",
+        "test_check_rust_static_guards",
+    ),
     "scripts/check-wildcard-reexports.py": ("test_check_rust_static_guards",),
+    "scripts/check_wildcard_reexports.py": ("test_check_rust_static_guards",),
     "scripts/guard_git.py": ("test_naming_guard", "test_privacy_guard", "test_githooks"),
     "scripts/privacy-guard.py": ("test_privacy_guard", "test_githooks"),
+    "scripts/privacy_guard.py": ("test_privacy_guard", "test_githooks"),
     "scripts/naming-guard.py": ("test_naming_guard", "test_githooks"),
+    "scripts/naming_guard.py": ("test_naming_guard", "test_githooks"),
     "scripts/naming-guard-baseline.json": ("test_naming_guard",),
     "scripts/prune-target-cache.py": ("test_check_ps1", "test_prune_target_cache"),
+    "scripts/prune_target_cache.py": ("test_check_ps1", "test_prune_target_cache"),
     "scripts/prune_target_cache_units.py": ("test_check_ps1", "test_prune_target_cache"),
     "scripts/prune-gha-target-caches.py": (
         "test_gha_sccache_and_scoped_caches",
         "test_prune_gha_target_caches",
     ),
+    "scripts/prune_gha_target_caches.py": (
+        "test_gha_sccache_and_scoped_caches",
+        "test_prune_gha_target_caches",
+    ),
     "scripts/diff-pe-summary.py": ("test_diff_pe_summary",),
+    "scripts/diff_pe_summary.py": ("test_diff_pe_summary",),
     "scripts/install-ord.sh": ("test_install_ord",),
     "scripts/install-ord.ps1": ("test_install_ord",),
     "actions/setup-rust-toolchain/action.yml": ("test_ci_scope_workflow_contracts", "test_workflow_cache_keys"),
@@ -456,6 +479,12 @@ def main(argv: list[str] | None = None) -> int:
 
     start_dir = args.start_directory.resolve()
     start_dir_str = str(start_dir)
+    repo_root = AUTOMATION_DIR.parents[1]
+    use_repo_top_level = (
+        start_dir == AUTOMATION_DIR.resolve()
+        and (repo_root / "scripts" / "__init__.py").is_file()
+    )
+    top_level_dir = str(repo_root) if use_repo_top_level else None
 
     # Prevent temporary test Git repositories from spawning detached
     # fsmonitor--daemon background processes when a developer enables
@@ -490,12 +519,25 @@ def main(argv: list[str] | None = None) -> int:
         discovered = unittest.TestSuite()
         for mod_name in selected_modules:
             try:
-                discovered.addTest(loader.loadTestsFromName(mod_name))
+                if top_level_dir is not None:
+                    discovered.addTest(
+                        loader.discover(
+                            start_dir=start_dir_str,
+                            pattern=f"{mod_name}.py",
+                            top_level_dir=top_level_dir,
+                        )
+                    )
+                else:
+                    discovered.addTest(loader.loadTestsFromName(mod_name))
             except BaseException:
                 total_run += 1
                 errors.append((mod_name, traceback.format_exc()))
     else:
-        discovered = loader.discover(start_dir=start_dir_str, pattern=args.pattern)
+        discovered = loader.discover(
+            start_dir=start_dir_str,
+            pattern=args.pattern,
+            top_level_dir=top_level_dir,
+        )
 
     test_ids: list[str] = []
     discovery_failures: list[unittest.TestCase] = []

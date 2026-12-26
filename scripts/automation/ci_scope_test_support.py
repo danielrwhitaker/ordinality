@@ -1,5 +1,4 @@
 import ast
-import importlib.util
 import json
 import os
 import re
@@ -43,13 +42,11 @@ CODEQL_CONFIG = ROOT / ".github" / "codeql" / "codeql-config.yml"
 ZERO_OID = "0" * 40
 
 
+from scripts import ci_scope_graph as _ci_scope_graph
+
+
 def _load_ci_scope_graph_module() -> Any:
-    spec = importlib.util.spec_from_file_location("ci_scope_graph", GRAPH_HELPER)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _ci_scope_graph
 
 
 _CLASSIFY_WORKER_SCRIPT = (

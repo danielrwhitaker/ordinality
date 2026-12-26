@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import subprocess
 import sys
@@ -11,12 +10,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from scripts import m7_incident_contract as ORACLE
+
 REPO = Path(__file__).resolve().parents[2]
 ORACLE_PATH = REPO / "scripts" / "m7_incident_contract.py"
-SPEC = importlib.util.spec_from_file_location("m7_incident_contract", ORACLE_PATH)
-assert SPEC is not None and SPEC.loader is not None
-ORACLE = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(ORACLE)
 
 
 class IncidentContractOracleTests(unittest.TestCase):

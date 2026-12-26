@@ -1,10 +1,11 @@
-import importlib.util
 import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
+
+from scripts import ci_scope_graph as _ci_scope_graph
 
 ROOT = Path(__file__).resolve().parents[2]
 REPRO_WORKFLOW = ROOT / ".github" / "workflows" / "repro.yml"
@@ -19,12 +20,7 @@ REQUIRED_EXCLUSIONS = (
 
 
 def _load_ci_scope_graph() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("ci_scope_graph_repro_test", CI_SCOPE_GRAPH)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Failed to load module spec from {CI_SCOPE_GRAPH}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return _ci_scope_graph
 
 
 def _strip_yaml_scalar(raw: str) -> str:
