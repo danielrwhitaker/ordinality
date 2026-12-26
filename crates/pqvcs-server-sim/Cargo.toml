@@ -12,6 +12,10 @@ test = false
 doctest = false
 
 [[test]]
+name = "unit"
+path = "tests/unit/main.rs"
+
+[[test]]
 name = "integration"
 path = "tests/integration/main.rs"
 
@@ -58,3 +62,6 @@ serde_json.workspace = true
 pqvcs-kernel.workspace = true
 aws-lc-rs.workspace = true
 getrandom.workspace = true
+
+[lints]
+workspace = true

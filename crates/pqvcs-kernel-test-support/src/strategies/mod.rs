@@ -30,7 +30,7 @@ use pqvcs_kernel::record::{
 };
 use pqvcs_kernel::root::LogKeyCertificate;
 use pqvcs_kernel::{DecodeError, KernelError};
-use proptest::prelude::*;
+use proptest::prelude::{any, prop, prop_oneof, Just, Strategy};
 
 /// Either hash algorithm.
 pub fn hash_algorithm() -> impl Strategy<Value = HashAlgorithm> {

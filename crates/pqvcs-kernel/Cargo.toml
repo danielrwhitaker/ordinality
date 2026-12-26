@@ -61,3 +61,6 @@ path = "tests/integration/unit/backend.rs"
 [[test]]
 name = "integration_unit_core"
 path = "tests/integration/unit/core.rs"
+
+[lints]
+workspace = true

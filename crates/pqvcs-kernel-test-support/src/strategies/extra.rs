@@ -8,7 +8,7 @@ use pqvcs_kernel::encoding::{Canonical, Decoder, DomainTag, Encoder};
 use pqvcs_kernel::hash::HashAlgorithm;
 use pqvcs_kernel::record::{Payload, SignedHeader, SignedRecord};
 use pqvcs_kernel::DecodeError;
-use proptest::prelude::*;
+use proptest::prelude::{any, prop, prop_oneof, Just, Strategy};
 
 use super::{
     byte_string, hash_algorithm, local_operation_record, object_id, object_id_for, object_ids,

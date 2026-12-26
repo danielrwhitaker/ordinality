@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [lib]
+test = false
 doctest = false
 
 [dependencies]
@@ -16,3 +17,6 @@ pqvcs-kernel = { path = "../pqvcs-kernel", default-features = false }
 aws-lc-rs.workspace = true
 hex.workspace = true
 proptest.workspace = true
+
+[lints]
+workspace = true
