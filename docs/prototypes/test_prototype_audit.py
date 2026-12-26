@@ -748,7 +748,8 @@ class PrototypeAuditTest(unittest.TestCase):
             '<div aria-label="Bad panel"></div>'
             "</section></main></body></html>",
             "function switchView(n) { document.title = n; }\n"
-            "var x = '<span aria-label=\"Bad span\">~</span>';\n",
+            "var x = '<span aria-label=\"Bad span\">~</span>';\n"
+            "OrdAriaState.syncPressedGroup(); OrdAriaState.syncCurrentGroup();\n",
         )
         self.assertEqual(len(core_errors), 2, core_errors)
         self.assertTrue(any("index.html:1: generic <div>" in err for err in core_errors))
