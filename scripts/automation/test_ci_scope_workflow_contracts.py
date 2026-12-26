@@ -688,6 +688,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "pqvcs-cli-wc",
             "pqvcs-cli-git",
             "pqvcs-cli",
+            "pqvcs-test-git-shim",
             "pqvcs-wire",
             "pqvcs-wire-proofs",
             "pqvcs-proof-verifier",
