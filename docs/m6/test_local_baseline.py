@@ -198,6 +198,59 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(raised.exception.field, "ORD_HOSTED_ACCOUNT")
             self.assertFalse((hosted_root / "keys").exists())
 
+    def test_ord_sha384_flag_accepts_valid_hex_and_skips_hashing(self) -> None:
+        valid_hex = "a" * 96
+        args = local_baseline.build_parser().parse_args(["--ord-sha384", valid_hex])
+        self.assertEqual(args.ord_sha384, valid_hex)
+
+        fake_probe = local_baseline.CommandResult(
+            argv=["ord", "proof", "create", "--help"],
+            cwd=Path("."),
+            exit_code=1,
+            stdout="",
+            stderr="stop after digest",
+        )
+        with (
+            mock.patch.object(local_baseline, "resolve_ord", return_value="/tmp/fake-ord"),
+            mock.patch.object(local_baseline, "file_sha384", side_effect=AssertionError("must not hash ord")),
+            mock.patch.object(local_baseline, "run_process", return_value=fake_probe),
+        ):
+            with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                local_baseline.run_baseline("/tmp/fake-ord", "", ord_sha384=valid_hex)
+        self.assertEqual(raised.exception.code, "ERR_M6_CAPABILITY_MISSING")
+
+    def test_ord_sha384_flag_rejects_malformed_digests(self) -> None:
+        for bad in ("", "abc", "A" * 96, "g" * 96, "a" * 95, "a" * 97, "sha384:" + "a" * 96):
+            with (
+                mock.patch.object(local_baseline, "resolve_ord", return_value="/tmp/fake-ord"),
+                mock.patch.object(local_baseline, "file_sha384", side_effect=AssertionError("must not hash ord")),
+            ):
+                with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                    local_baseline.run_baseline("/tmp/fake-ord", "", ord_sha384=bad)
+            self.assertEqual(raised.exception.code, "ERR_M6_INVALID_ARGUMENT", bad)
+            self.assertEqual(raised.exception.field, "ord_sha384", bad)
+
+    def test_ord_sha384_omitted_falls_back_to_file_sha384(self) -> None:
+        args = local_baseline.build_parser().parse_args([])
+        self.assertIsNone(args.ord_sha384)
+
+        fake_probe = local_baseline.CommandResult(
+            argv=["ord", "proof", "create", "--help"],
+            cwd=Path("."),
+            exit_code=1,
+            stdout="",
+            stderr="stop after digest",
+        )
+        with (
+            mock.patch.object(local_baseline, "resolve_ord", return_value="/tmp/fake-ord"),
+            mock.patch.object(local_baseline, "file_sha384", return_value="sha384:" + "b" * 96) as mock_hash,
+            mock.patch.object(local_baseline, "run_process", return_value=fake_probe),
+        ):
+            with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                local_baseline.run_baseline("/tmp/fake-ord", "")
+        self.assertEqual(raised.exception.code, "ERR_M6_CAPABILITY_MISSING")
+        mock_hash.assert_called_once_with(Path("/tmp/fake-ord"))
+
 
 class OfflineCommandProbeCacheTests(unittest.TestCase):
     def setUp(self) -> None:
