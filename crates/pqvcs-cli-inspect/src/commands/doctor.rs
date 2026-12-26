@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use clap::Args;
 use pqvcs_kernel::crypto::keys::Profile;
 
-use super::orphan::{self, OrphanClass, OrphanReport};
+use super::orphan::{self, OrphanClass, OrphanReport, WorkingCopyMetadataStatus};
 use super::RunContext;
 use crate::display::escape;
 use crate::error::CliError;
@@ -173,7 +173,41 @@ pub fn doctor(_args: &DoctorArgs, ctx: &RunContext) -> Result<(), CliError> {
                                     "healthy at {root_display} (profile={profile}, hash={hash}, ops={ops})"
                                 ),
                             });
-                            orphan_report = Some(orphan::scan_repo(&repo, &idx, lock_status)?);
+                            match orphan::scan_repo(&repo, &idx, lock_status) {
+                                Ok(report) => {
+                                    match &report.metadata_status {
+                                        WorkingCopyMetadataStatus::Ok => {}
+                                        WorkingCopyMetadataStatus::Warn(msg) => {
+                                            checks.push(DoctorCheck {
+                                                name: "working_copy_cache",
+                                                status: CheckStatus::Warn,
+                                                message: format!(
+                                                    "{msg}; will compact automatically on next save, or run 'ord verify --repair'"
+                                                ),
+                                            });
+                                        }
+                                        WorkingCopyMetadataStatus::Error(msg) => {
+                                            checks.push(DoctorCheck {
+                                                name: "working_copy_cache",
+                                                status: CheckStatus::Error,
+                                                message: format!(
+                                                    "{msg}; run 'ord verify --repair --dry-run' or 'ord verify --repair'"
+                                                ),
+                                            });
+                                        }
+                                    }
+                                    orphan_report = Some(report);
+                                }
+                                Err(err) => {
+                                    checks.push(DoctorCheck {
+                                        name: "working_copy_cache",
+                                        status: CheckStatus::Error,
+                                        message: format!(
+                                            "{err}; run 'ord verify --repair --dry-run' or 'ord verify --repair'"
+                                        ),
+                                    });
+                                }
+                            }
                         }
                     }
                     opened_repo = Some(repo);
@@ -349,7 +383,17 @@ pub(crate) fn render(report: &OrphanReport) -> String {
     let mut out = String::new();
     let root_display = escape(report.root.as_os_str().as_encoded_bytes());
     if report.is_clean() {
-        let _ = writeln!(out, "doctor: healthy (0 orphan items) in {root_display}");
+        let header = match &report.metadata_status {
+            WorkingCopyMetadataStatus::Error(_) => {
+                format!(
+                    "doctor: working-copy metadata needs repair (0 orphan items) in {root_display}"
+                )
+            }
+            WorkingCopyMetadataStatus::Ok | WorkingCopyMetadataStatus::Warn(_) => {
+                format!("doctor: healthy (0 orphan items) in {root_display}")
+            }
+        };
+        let _ = writeln!(out, "{header}");
         let _ = writeln!(
             out,
             "kept: repository inspected read-only; no files or metadata were modified"

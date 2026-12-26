@@ -26,8 +26,8 @@
       "own_test_only_pub": 0
     },
     "pqvcs-cli-git": {
-      "unreferenced_pub": 79,
-      "own_test_only_pub": 328
+      "unreferenced_pub": 78,
+      "own_test_only_pub": 330
     },
     "pqvcs-cli-hosted": {
       "unreferenced_pub": 10,
@@ -58,7 +58,7 @@
       "own_test_only_pub": 0
     },
     "pqvcs-cli-wc": {
-      "unreferenced_pub": 24,
+      "unreferenced_pub": 22,
       "own_test_only_pub": 0
     },
     "pqvcs-e5-test-adapter": {

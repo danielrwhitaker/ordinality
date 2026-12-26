@@ -360,6 +360,17 @@ pub enum CliError {
     /// Hosted enrollment preview, pinning or local sync-state handling failed.
     #[error("hosted enrollment failed: {0}")]
     HostedEnrollment(String),
+    /// Local working-copy metadata under `.ord/` is corrupt or unreadable.
+    #[error(
+        "corrupt local metadata {}: {reason}",
+        crate::display::escape(.path.as_os_str().as_encoded_bytes())
+    )]
+    CorruptLocalMetadata {
+        /// Path to the damaged local metadata file (e.g. `.ord/wc-state`, `.ord/wc-rev`).
+        path: PathBuf,
+        /// Short description of the corruption.
+        reason: String,
+    },
     /// A file system operation failed. The path is escaped for display
     /// (Requirement 18.3): a repository or file name can hold control bytes.
     #[error("{}: {source}", crate::display::escape(.path.as_os_str().as_encoded_bytes()))]
@@ -409,6 +420,14 @@ impl CliError {
     /// summary and optional recovery hint.
     pub fn diagnostic(&self) -> CliDiagnostic {
         crate::diagnostic::format_cli_diagnostic(self)
+    }
+
+    /// Constructs a [`CliError::CorruptLocalMetadata`] from a path-like value and reason.
+    pub fn corrupt_local_metadata(path: impl Into<PathBuf>, reason: impl Into<String>) -> Self {
+        Self::CorruptLocalMetadata {
+            path: path.into(),
+            reason: reason.into(),
+        }
     }
 
     /// Constructs a [`CliError::Io`] from a path-like value and underlying I/O error.
@@ -495,6 +514,7 @@ impl CliError {
             Self::NotColocatable(_) => "not_colocatable",
             Self::NotColocated => "not_colocated",
             Self::HostedEnrollment(_) => "hosted_enrollment_failed",
+            Self::CorruptLocalMetadata { .. } => "corrupt_local_metadata",
             Self::Io { .. } => "io",
             Self::ProofCreate { .. } => "proof_creation_failed",
             Self::ProofVerify { .. } => "proof_verification_failed",

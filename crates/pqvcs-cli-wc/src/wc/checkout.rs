@@ -254,7 +254,10 @@ pub fn begin(repo: &Repo, from: &ObjectId, to: &ObjectId) -> Result<(), CliError
     fault::hit(Point::MarkerWritten)
 }
 
-/// Reads the marker: `None` when there is none.
+/// Validates `.ord/checkout-pending` read-only (`Ok(false)` absent, `Ok(true)` valid).
+pub fn validate_marker(repo: &Repo) -> Result<bool, CliError> {
+    read_marker(repo).map(|m| m.is_some())
+}
 fn read_marker(repo: &Repo) -> Result<Option<Marker>, CliError> {
     let path = marker_path(repo);
     let bytes = match fs::read(&path) {
@@ -262,12 +265,9 @@ fn read_marker(repo: &Repo) -> Result<Option<Marker>, CliError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(CliError::io(path.as_path(), e)),
     };
-    parse_marker(&bytes).map(Some).ok_or_else(|| {
-        CliError::io(
-            &path,
-            io::Error::new(io::ErrorKind::InvalidData, "corrupt checkout-pending"),
-        )
-    })
+    parse_marker(&bytes)
+        .map(Some)
+        .ok_or_else(|| CliError::corrupt_local_metadata(&path, "corrupt checkout-pending"))
 }
 
 fn valid_marker_dir(rel: &[u8]) -> bool {
