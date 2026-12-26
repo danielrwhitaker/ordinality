@@ -1538,8 +1538,15 @@ try {
             $w = [long]$entry.WeightMs
             $group = [string]$entry.TestGroup
             $requiresM7Probe = [bool]$entry.RequiresM7Probe
-            $bestShard = 1; $bestPeak = [long]::MaxValue; $bestGroupWork = [long]::MaxValue; $bestTotalWork = [long]::MaxValue
-            $bestMakespan = [long]::MaxValue; $bestDist = [int]::MaxValue; $bestGlobalIdx = 0; $bestGroupIdx = 0; $bestFinishTime = [long]0
+            $bestShard = 1
+            $bestPeak = [long]::MaxValue
+            $bestGroupWork = [long]::MaxValue
+            $bestTotalWork = [long]::MaxValue
+            $bestMakespan = [long]::MaxValue
+            $bestDist = [int]::MaxValue
+            $bestGlobalIdx = 0
+            $bestGroupIdx = 0
+            $bestFinishTime = [long]0
 
             for ($s = 1; $s -le $shardCount; $s++) {
                 $gSlotsArr = $shardGlobalSlots[$s]
@@ -1598,14 +1605,23 @@ try {
                 )
 
                 if ($isBetter) {
-                    $bestShard = $s; $bestPeak = $candPeak; $bestGroupWork = $candGroupWork; $bestTotalWork = $candTotalWork
-                    $bestMakespan = $candMakespan; $bestDist = $candDist; $bestGlobalIdx = $minGlobalIdx; $bestGroupIdx = $minGroupIdx; $bestFinishTime = $finishTime
+                    $bestShard = $s
+                    $bestPeak = $candPeak
+                    $bestGroupWork = $candGroupWork
+                    $bestTotalWork = $candTotalWork
+                    $bestMakespan = $candMakespan
+                    $bestDist = $candDist
+                    $bestGlobalIdx = $minGlobalIdx
+                    $bestGroupIdx = $minGroupIdx
+                    $bestFinishTime = $finishTime
                 }
             }
 
             $shardBuckets[$bestShard].Add($entry)
             $shardGlobalSlots[$bestShard][$bestGlobalIdx] = $bestFinishTime
-            if ($bestFinishTime -gt $shardGlobalMakespans[$bestShard]) { $shardGlobalMakespans[$bestShard] = $bestFinishTime }
+            if ($bestFinishTime -gt $shardGlobalMakespans[$bestShard]) {
+                $shardGlobalMakespans[$bestShard] = $bestFinishTime
+            }
             if (-not [string]::IsNullOrEmpty($group)) {
                 $grpArr = $shardGroupSlots[$bestShard][$group]
                 $grpArr[$bestGroupIdx] = $bestFinishTime
@@ -1615,7 +1631,9 @@ try {
             if ($requiresM7Probe) { $shardHasM7Probe[$bestShard] = $true }
             $shardTotalWork[$bestShard] += $w
             $shardMakespans[$bestShard] = $bestMakespan
-            if ($bestMakespan -gt $globalMaxMakespan) { $globalMaxMakespan = $bestMakespan }
+            if ($bestMakespan -gt $globalMaxMakespan) {
+                $globalMaxMakespan = $bestMakespan
+            }
         }
 
         $minLoad = $shardMakespans[1]
