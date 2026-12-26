@@ -67,6 +67,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_build",
             "windows_static",
             "windows_e5",
+            "windows_secondary_inline",
             "windows_secondary_build",
             "macos",
         ):
@@ -721,6 +722,7 @@ class CiScopeWorkflowContractsTest(CiScopeTestBase):
             "windows_static",
             "windows_e5",
             "windows_pr_core",
+            "windows_secondary_inline",
             "windows_secondary_build",
             "windows_sentry_sidecar",
             "macos",

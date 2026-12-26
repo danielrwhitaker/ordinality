@@ -61,7 +61,7 @@ class ConfigureWindowsLldLinkActionTest(unittest.TestCase):
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("rust-lld.exe", workflow_text)
         self.assertNotIn("Get-Command lld-link.exe", workflow_text)
-        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_secondary_build"):
+        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_secondary_inline", "windows_secondary_build"):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",

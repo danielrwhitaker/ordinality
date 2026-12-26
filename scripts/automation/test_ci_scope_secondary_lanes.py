@@ -28,6 +28,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             "doctest: ${{ steps.scope.outputs.doctest }}",
             "linux_secondary_lanes: ${{ steps.scope.outputs.linux_secondary_lanes }}",
             "windows_secondary_lanes: ${{ steps.scope.outputs.windows_secondary_lanes }}",
+            "windows_secondary_inline_lanes: ${{ steps.scope.outputs.windows_secondary_inline_lanes }}",
             "windows_secondary_build_lanes: ${{ steps.scope.outputs.windows_secondary_build_lanes }}",
             "windows_secondary_shards: ${{ steps.scope.outputs.windows_secondary_shards }}",
         ):
@@ -69,15 +70,23 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
         )
 
         for job_name, expected in (
+            ("windows_secondary_inline", "lane: ${{ fromJSON(needs.scope.outputs.windows_secondary_inline_lanes || '[]') }}"),
             ("windows_secondary_build", "lane: ${{ fromJSON(needs.scope.outputs.windows_secondary_build_lanes || '[]') }}"),
             ("windows_secondary_shard", "entry: ${{ fromJSON(needs.scope.outputs.windows_secondary_shards || '[]') }}"),
         ):
             self.assertIn(expected, self._extract_check_workflow_job_body(workflow_text, job_name))
+        windows_secondary_inline = self._extract_check_workflow_job_body(
+            workflow_text, "windows_secondary_inline"
+        )
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true'",
+            windows_secondary_inline,
+        )
         windows_secondary_build = self._extract_check_workflow_job_body(
             workflow_text, "windows_secondary_build"
         )
         self.assertIn(
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')",
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'",
             windows_secondary_build,
         )
         windows_static = self._extract_check_workflow_job_body(
@@ -818,7 +827,7 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
         self.run_gate_script_cases(
             windows_gate_script,
             [(label, env_overrides, expected_rc, None) for label, env_overrides, expected_rc in windows_cases],
-            base_env={"SCOPE_DOCTEST": "false", "WINDOWS_E5_RESULT": "skipped", "WINDOWS_PR_CORE_RESULT": "skipped", "WINDOWS_SECONDARY_BUILD_RESULT": "skipped", "WINDOWS_SECONDARY_SHARD_RESULT": "skipped", "SCOPE_SENTRY_SIDECAR": "false", "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped"},
+            base_env={"SCOPE_DOCTEST": "false", "WINDOWS_E5_RESULT": "skipped", "WINDOWS_PR_CORE_RESULT": "skipped", "WINDOWS_SECONDARY_INLINE_RESULT": "skipped", "WINDOWS_SECONDARY_BUILD_RESULT": "skipped", "WINDOWS_SECONDARY_SHARD_RESULT": "skipped", "SCOPE_SENTRY_SIDECAR": "false", "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped"},
             use_github_output=False,
             subtest_key="windows_gate_case",
         )

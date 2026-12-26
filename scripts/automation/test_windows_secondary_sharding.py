@@ -97,7 +97,7 @@ class CheckPs1SecondaryShardingTest(unittest.TestCase):
         )
         self.assertIn('} elseif ($CiLane -eq "NoDefaultTests") {', text)
         self.assertIn(
-            'Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }',
+            'Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }',
             text,
         )
         self.assertIn(
@@ -270,28 +270,27 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
     def test_ci_scope_emits_windows_secondary_build_lanes_and_shards(self) -> None:
         repo, base = self._init_workspace_repo()
         cases = (
-            ("none_enabled", "crates/pqvcs-server-sim/tests/pr545.rs", [], []),
-            ("e5_only", "crates/pqvcs-server-ops/src/lib.rs", [], []),
+            ("none_enabled", "crates/pqvcs-server-sim/tests/pr545.rs", [], [], []),
+            ("e5_only", "crates/pqvcs-server-ops/src/lib.rs", [], [], []),
             (
                 "no_default_only",
                 "crates/pqvcs-sign/src/lib.rs",
                 ["NoDefaultTests"],
-                [
-                    {"lane": "NoDefaultTests", "shard": 1, "shard_count": 1},
-                ],
+                [],
+                [],
             ),
             (
                 "fault_and_no_default",
                 "crates/pqvcs-cli/src/main.rs",
-                ["NoDefaultTests", "FaultTests"],
+                ["NoDefaultTests"],
+                ["FaultTests"],
                 [
-                    {"lane": "NoDefaultTests", "shard": 1, "shard_count": 1},
                     {"lane": "FaultTests", "shard": 1, "shard_count": 2},
                     {"lane": "FaultTests", "shard": 2, "shard_count": 2},
                 ],
             ),
         )
-        for idx, (label, rel_path, expected_build_lanes, expected_shards) in enumerate(cases):
+        for idx, (label, rel_path, expected_inline_lanes, expected_build_lanes, expected_shards) in enumerate(cases):
             with self.subTest(case=label):
                 _git(repo, "checkout", "-B", f"win-sec-shards-{idx}", base)
                 target = repo / rel_path
@@ -322,6 +321,10 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 out = _parse_kv(output_file.read_text(encoding="utf-8"))
                 self.assertEqual(
+                    json.loads(out["windows_secondary_inline_lanes"]),
+                    expected_inline_lanes,
+                )
+                self.assertEqual(
                     json.loads(out["windows_secondary_build_lanes"]),
                     expected_build_lanes,
                 )
@@ -333,7 +336,30 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
     def test_windows_secondary_workflow_topology_and_gate_cases(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
 
+        inline_body = _job_body(workflow_text, "windows_secondary_inline")
+        self.assertIn("needs: [scope]", inline_body)
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true'",
+            inline_body,
+        )
+        self.assertIn(
+            "lane: ${{ fromJSON(needs.scope.outputs.windows_secondary_inline_lanes || '[]') }}",
+            inline_body,
+        )
+        self.assertIn(
+            'run: ./scripts/check.ps1 -CiLane ${{ matrix.lane }} -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
+            inline_body,
+        )
+        self.assertNotIn("actions/upload-artifact", inline_body)
+        self.assertNotIn("actions/download-artifact", inline_body)
+        self.assertNotIn("-ArchiveFile", inline_body)
+
         build_body = _job_body(workflow_text, "windows_secondary_build")
+        self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'",
+            build_body,
+        )
+        self.assertNotIn("needs.scope.outputs.no_default", build_body)
         self.assertIn("retention-days: 1", build_body)
         self.assertIn("compression-level: 0", build_body)
         self.assertIn(
@@ -344,6 +370,11 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
         shard_body = _job_body(workflow_text, "windows_secondary_shard")
         self.assertIn("needs: [scope, windows_secondary_build]", shard_body)
         self.assertIn(
+            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'",
+            shard_body,
+        )
+        self.assertNotIn("needs.scope.outputs.no_default", shard_body)
+        self.assertIn(
             'run: ./scripts/check.ps1 -CiLane ${{ matrix.entry.lane }} -CiShard ${{ matrix.entry.shard }} -CiShardCount ${{ matrix.entry.shard_count }} -ArchiveFile "$env:RUNNER_TEMP\\windows-${{ matrix.entry.lane }}-archive.tar.zst"',
             shard_body,
         )
@@ -352,6 +383,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
 
         prune_body = _job_body(workflow_text, "prune_target_caches")
         self.assertIn("windows_e5", prune_body)
+        self.assertIn("windows_secondary_inline", prune_body)
         self.assertIn("windows_secondary_build", prune_body)
 
         gate_body = _job_body(workflow_text, "windows")
@@ -381,6 +413,7 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             "WINDOWS_STATIC_RESULT": "success",
             "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_RESULT": "skipped",
+            "WINDOWS_SECONDARY_INLINE_RESULT": "skipped",
             "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
             "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
             "WINDOWS_SHARD_RESULT": "success",
@@ -388,18 +421,33 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
         }
         cases = (
             (
-                "no_default_only_succeeded_passes",
+                "no_default_only_inline_succeeded_passes",
                 {
                     "SCOPE_NO_DEFAULT": "true",
-                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
-                    "WINDOWS_SECONDARY_SHARD_RESULT": "success",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "success",
                 },
                 0,
             ),
             (
-                "no_default_only_shard_failed_fails",
+                "no_default_only_inline_failed_fails",
                 {
                     "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "failure",
+                },
+                1,
+            ),
+            (
+                "no_default_only_inline_skipped_fails",
+                {
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "skipped",
+                },
+                1,
+            ),
+            (
+                "fault_only_shard_failed_fails",
+                {
+                    "SCOPE_FAULT": "true",
                     "WINDOWS_SECONDARY_BUILD_RESULT": "success",
                     "WINDOWS_SECONDARY_SHARD_RESULT": "failure",
                 },
@@ -415,6 +463,24 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                     "WINDOWS_SECONDARY_SHARD_RESULT": "success",
                 },
                 0,
+            ),
+            (
+                "fault_and_no_default_both_succeeded_passes",
+                {
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "success",
+                    "WINDOWS_SECONDARY_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_SHARD_RESULT": "success",
+                },
+                0,
+            ),
+            (
+                "disabled_but_secondary_inline_failed_fails",
+                {
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "failure",
+                },
+                1,
             ),
             (
                 "disabled_but_secondary_build_failed_fails",

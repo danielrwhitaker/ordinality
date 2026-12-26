@@ -693,11 +693,11 @@ if [[ "$mode" == "check" ]]; then
     [[ "$fault" == "true" ]] && windows_lanes+=("FaultTests")
     windows_secondary_lanes="$(build_json_array "${windows_lanes[@]}")"
 
+    windows_inline_lanes=()
     windows_build_lanes=()
     windows_shard_entries=()
     if [[ "$no_default" == "true" ]]; then
-        windows_build_lanes+=("NoDefaultTests")
-        windows_shard_entries+=("{\"lane\":\"NoDefaultTests\",\"shard\":1,\"shard_count\":1}")
+        windows_inline_lanes+=("NoDefaultTests")
     fi
     if [[ "$fault" == "true" ]]; then
         windows_build_lanes+=("FaultTests")
@@ -705,10 +705,11 @@ if [[ "$mode" == "check" ]]; then
             windows_shard_entries+=("{\"lane\":\"FaultTests\",\"shard\":${shard},\"shard_count\":2}")
         done
     fi
+    windows_secondary_inline_lanes="$(build_json_array "${windows_inline_lanes[@]}")"
     windows_secondary_build_lanes="$(build_json_array "${windows_build_lanes[@]}")"
     windows_secondary_shards="$(build_json_raw_array "${windows_shard_entries[@]}")"
 
-    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes windows_secondary_build_lanes=$windows_secondary_build_lanes"
+    echo "Changed scope (mode=$mode): rust=$gha_rust linux_rust=$gha_linux_rust windows_rust=$gha_windows_rust macos_rust=$gha_macos_rust static_scripts=$static_scripts conformance_static=$conformance_static docs_static=$docs_static prototype_browser=$prototype_browser actions=$actions automation=$automation m8_lab=$m8_lab cache_pruning=$cache_pruning sign_action=$sign_action verify_proof_action=$verify_proof_action sentry_sidecar=$sentry_sidecar pulumi=$pulumi tier=$tier affected_crates=$affected_crates fault=$fault no_default=$no_default e5=$e5 doctest=$doctest linux_secondary_lanes=$linux_secondary_lanes windows_secondary_lanes=$windows_secondary_lanes windows_secondary_inline_lanes=$windows_secondary_inline_lanes windows_secondary_build_lanes=$windows_secondary_build_lanes"
     echo "rust=$gha_rust" >> "$GITHUB_OUTPUT"
     echo "linux_rust=$gha_linux_rust" >> "$GITHUB_OUTPUT"
     echo "windows_rust=$gha_windows_rust" >> "$GITHUB_OUTPUT"
@@ -733,6 +734,7 @@ if [[ "$mode" == "check" ]]; then
     echo "doctest=$doctest" >> "$GITHUB_OUTPUT"
     echo "linux_secondary_lanes=$linux_secondary_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_lanes=$windows_secondary_lanes" >> "$GITHUB_OUTPUT"
+    echo "windows_secondary_inline_lanes=$windows_secondary_inline_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_build_lanes=$windows_secondary_build_lanes" >> "$GITHUB_OUTPUT"
     echo "windows_secondary_shards=$windows_secondary_shards" >> "$GITHUB_OUTPUT"
 else

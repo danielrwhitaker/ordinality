@@ -462,6 +462,7 @@ class CiScopePushAndDoctestTest(unittest.TestCase):
                     "WINDOWS_STATIC_RESULT": "success",
                     "WINDOWS_E5_RESULT": "skipped",
                     "WINDOWS_PR_CORE_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_INLINE_RESULT": "skipped",
                     "WINDOWS_SECONDARY_BUILD_RESULT": "skipped",
                     "WINDOWS_SECONDARY_SHARD_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "success",
