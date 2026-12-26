@@ -4,6 +4,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
 use aws_lc_rs::digest;
+use pqvcs_server_identity::identity_replay::NativeDigest;
 
 pub fn base64_encode(bytes: &[u8]) -> Vec<u8> {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -48,6 +49,28 @@ pub fn native_digest(algorithm: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
         _ => return None,
     };
     Some(digest::digest(alg, bytes).as_ref().to_vec())
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AwsLcNativeDigest;
+
+impl NativeDigest for AwsLcNativeDigest {
+    fn digest(&self, algorithm: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
+        native_digest(algorithm, bytes)
+    }
+
+    fn digest_into(&self, algorithm: &[u8], bytes: &[u8], out: &mut [u8]) -> Option<usize> {
+        let alg = match algorithm {
+            b"sha384" => &digest::SHA384,
+            b"sha512" => &digest::SHA512,
+            _ => return None,
+        };
+        let computed = digest::digest(alg, bytes);
+        let slice = computed.as_ref();
+        let dest = out.get_mut(..slice.len())?;
+        dest.copy_from_slice(slice);
+        Some(slice.len())
+    }
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> &'static str {

@@ -5,7 +5,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pqvcs_server_admission::history_checker::HistoryCheckOutcome;
 use pqvcs_server_admission::real_os_fault_runner::{
@@ -27,35 +27,10 @@ use pqvcs_server_sim::real_os_scenario::{
 };
 use pqvcs_server_sim::{RealFs, RealFsArtifactScan};
 
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+use crate::common::RealOsTestDir;
 
-struct TestDir {
-    path: PathBuf,
-}
-
-impl TestDir {
-    fn new(label: &str) -> Self {
-        let base = env::temp_dir();
-        for _ in 0..100 {
-            let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = base.join(format!(
-                "pqvcs-real-os-{label}-{}-{count}",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Self { path },
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => panic!("create temporary directory: {error}"),
-            }
-        }
-        panic!("unable to allocate temporary directory")
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
+fn real_os_dir(label: &str) -> RealOsTestDir {
+    RealOsTestDir::new("pqvcs-real-os", label)
 }
 
 fn helper_binary() -> PathBuf {
@@ -112,24 +87,24 @@ fn assert_clean_seed_scan(root: &Path) {
 }
 
 struct PreseededSnapshots {
-    _root: TestDir,
+    _root: RealOsTestDir,
     files: BTreeMap<usize, PathBuf>,
 }
 
 impl PreseededSnapshots {
     fn build(needed_versions: &[usize]) -> Self {
-        let seed_work = TestDir::new("seed-work");
-        let snapshot_root = TestDir::new("seed-snapshots");
+        let seed_work = real_os_dir("seed-work");
+        let snapshot_root = real_os_dir("seed-snapshots");
         let mut files = BTreeMap::new();
-        let source_file = seed_work.path.join("real-os").join("history");
+        let source_file = seed_work.path().join("real-os").join("history");
 
         let mut capture_snapshot = |version: usize| {
             if !needed_versions.contains(&version) {
                 return;
             }
-            assert_clean_seed_scan(&seed_work.path);
+            assert_clean_seed_scan(seed_work.path());
             let snapshot_dir = snapshot_root
-                .path
+                .path()
                 .join(format!("v{version}"))
                 .join("real-os");
             fs::create_dir_all(&snapshot_dir).expect("create snapshot directory");
@@ -138,7 +113,7 @@ impl PreseededSnapshots {
             files.insert(version, snapshot_file);
         };
 
-        let mut storage = RealFs::new(seed_work.path.clone());
+        let mut storage = RealFs::new(seed_work.path().to_path_buf());
         let mut recorder = RealProcessRecorder::create(
             &mut storage,
             scenario_paths(),
@@ -259,8 +234,8 @@ fn evaluate_case(
 #[test]
 fn positive_real_os_fault_free_run_seals_and_checks_legal() {
     let versions = canonical_versions().expect("canonical versions");
-    let temp = TestDir::new("complete");
-    let output = run_helper(&temp.path, None, None);
+    let temp = real_os_dir("complete");
+    let output = run_helper(temp.path(), None, None);
     assert!(
         output.status.success(),
         "helper failed: {}",
@@ -270,7 +245,7 @@ fn positive_real_os_fault_free_run_seals_and_checks_legal() {
 
     let report = evaluate_case(
         &versions,
-        &temp.path,
+        temp.path(),
         REAL_OS_SCENARIO_EVENTS + 1,
         RealOsWriteStage::DirectorySynced,
         None,
@@ -282,7 +257,7 @@ fn positive_real_os_fault_free_run_seals_and_checks_legal() {
         report.history_outcome,
         HistoryCheckOutcome::Legal(_)
     ));
-    let scan = RealFs::scan_readonly(&temp.path).expect("final artifact scan");
+    let scan = RealFs::scan_readonly(temp.path()).expect("final artifact scan");
     assert_eq!(scan.temporary_files, 0);
     assert_eq!(scan.lock_directories, 0);
     assert_eq!(scan.logical_objects, 1);
@@ -329,16 +304,16 @@ fn positive_real_os_process_kill_matrix_matches_crash_oracle() {
                 let Some(&(target, stage)) = cases.get(index) else {
                     break;
                 };
-                let temp = TestDir::new("crash");
+                let temp = real_os_dir("crash");
                 let resume_from_version = if target > 0 {
                     let seed_version = target - 1;
-                    seeds.seed_into(seed_version, &temp.path);
+                    seeds.seed_into(seed_version, temp.path());
                     Some(u64::try_from(seed_version).expect("small seed version"))
                 } else {
                     None
                 };
                 let output = run_helper(
-                    &temp.path,
+                    temp.path(),
                     Some((u64::try_from(target).expect("small target"), stage)),
                     resume_from_version,
                 );
@@ -348,7 +323,7 @@ fn positive_real_os_process_kill_matrix_matches_crash_oracle() {
                     stage,
                     String::from_utf8_lossy(&output.stderr)
                 );
-                let report = evaluate_case(&versions, &temp.path, target, stage, None);
+                let report = evaluate_case(&versions, temp.path(), target, stage, None);
                 let expected = if matches!(
                     stage,
                     RealOsWriteStage::BeforeLock
@@ -381,9 +356,9 @@ fn positive_real_os_process_kill_matrix_matches_crash_oracle() {
 // Feature: m4-server-core, Property AT-C12/AT-09: generation/fence compare failures on the real filesystem are non-mutating and exactly classified
 #[test]
 fn positive_real_os_stale_writer_and_wrong_fence_are_non_mutating() {
-    let temp = TestDir::new("fence");
-    fs::create_dir_all(&temp.path).expect("create fence root");
-    let mut storage = RealFs::new(temp.path.clone());
+    let temp = real_os_dir("fence");
+    fs::create_dir_all(temp.path()).expect("create fence root");
+    let mut storage = RealFs::new(temp.path().to_path_buf());
     let mut winner = RealProcessRecorder::create(
         &mut storage,
         scenario_paths(),
@@ -433,7 +408,7 @@ fn positive_real_os_stale_writer_and_wrong_fence_are_non_mutating() {
     let versions = canonical_versions().expect("canonical versions");
     let report = evaluate_case(
         &versions,
-        &temp.path,
+        temp.path(),
         1,
         RealOsWriteStage::DirectorySynced,
         Some(fence),
@@ -446,10 +421,10 @@ fn positive_real_os_stale_writer_and_wrong_fence_are_non_mutating() {
 #[test]
 fn positive_interrupted_artifacts_are_visible_and_recovery_is_mutation_free() {
     let versions = canonical_versions().expect("canonical versions");
-    let temp = TestDir::new("artifacts");
-    let output = run_helper(&temp.path, Some((2, RealOsWriteStage::TempSynced)), None);
+    let temp = real_os_dir("artifacts");
+    let output = run_helper(temp.path(), Some((2, RealOsWriteStage::TempSynced)), None);
     assert!(output.status.success());
-    let scan = RealFs::scan_readonly(&temp.path).expect("interrupted artifact scan");
+    let scan = RealFs::scan_readonly(temp.path()).expect("interrupted artifact scan");
     assert!(
         scan.temporary_files >= 1,
         "interrupted temp file is visible"
@@ -461,8 +436,14 @@ fn positive_interrupted_artifacts_are_visible_and_recovery_is_mutation_free() {
     assert_eq!(scan.corrupt_objects, 0);
     assert_eq!(scan.unexpected_entries, 0);
 
-    let report = evaluate_case(&versions, &temp.path, 2, RealOsWriteStage::TempSynced, None);
+    let report = evaluate_case(
+        &versions,
+        temp.path(),
+        2,
+        RealOsWriteStage::TempSynced,
+        None,
+    );
     assert_eq!(report.recovered_version, 1);
-    let scan_after = RealFs::scan_readonly(&temp.path).expect("post-recovery scan");
+    let scan_after = RealFs::scan_readonly(temp.path()).expect("post-recovery scan");
     assert_eq!(scan, scan_after, "read-only recovery changed artifacts");
 }

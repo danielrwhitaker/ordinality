@@ -931,6 +931,8 @@ if [[ -n "$ci_static" ]]; then
     firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
     static_metadata_json="$static_tmp/cargo-metadata.json"
     static_fmt_receipt="$static_tmp/fmt-parity.json"
+    static_wildcard_receipt="$static_tmp/wildcard-reexports.json"
+    static_python_imports_receipt="$static_tmp/python-imports.json"
     step "cargo metadata (shared static graph)" generate_static_cargo_metadata "$static_metadata_json"
 
     # Worker A: unified formatting + 1-to-1 discovery parity and cargo-deny policy checks
@@ -950,6 +952,10 @@ if [[ -n "$ci_static" ]]; then
         export ORD_CARGO_METADATA_PATH="$static_metadata_json"
         export ORD_FMT_PARITY_RECEIPT="$static_fmt_receipt"
         export ORD_FMT_PARITY_RC_PATH="$static_tmp/fmt.rc"
+        export ORD_WILDCARD_REEXPORTS_RECEIPT="$static_wildcard_receipt"
+        export ORD_WILDCARD_REEXPORTS_RC_PATH="$static_tmp/wildcard_reexports.rc"
+        export ORD_PYTHON_IMPORTS_RECEIPT="$static_python_imports_receipt"
+        export ORD_PYTHON_IMPORTS_RC_PATH="$static_tmp/python_imports.rc"
         bg_pool_pids=()
         trap bg_pool_cleanup EXIT INT TERM
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m4" "$python" -m unittest discover -s docs/m4 -p 'test_*.py'
@@ -963,8 +969,8 @@ if [[ -n "$ci_static" ]]; then
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/legacy_names" "$python" scripts/naming-guard.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/python_imports" "$python" scripts/check-python-imports.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py --receipt-path "$static_wildcard_receipt"
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/python_imports" "$python" scripts/check-python-imports.py --receipt-path "$static_python_imports_receipt"
         bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
         bg_pool_launch "$worker_b_jobs" "$static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py

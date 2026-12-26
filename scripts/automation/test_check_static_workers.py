@@ -10,10 +10,8 @@ import unittest
 from pathlib import Path
 
 try:
-    from scripts.automation.check_clippy_wrapper_test import CheckShClippyWrapperMixin
     from scripts.automation.harness_helpers import write_stub_binary as _write_python_stub_binary
 except ModuleNotFoundError:
-    from check_clippy_wrapper_test import CheckShClippyWrapperMixin
     from harness_helpers import write_stub_binary as _write_python_stub_binary
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,9 +66,18 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
         self.assertIn("export PYTHONDONTWRITEBYTECODE=1", ci_static_block)
         # Worker A runs unified parity mode and Worker B receives metadata + receipt env vars.
         self.assertIn("--verify-parity --parity-receipt", ci_static_block)
-        self.assertIn('export ORD_CARGO_METADATA_PATH="$static_metadata_json"', ci_static_block)
-        self.assertIn('export ORD_FMT_PARITY_RECEIPT="$static_fmt_receipt"', ci_static_block)
-        self.assertIn('export ORD_FMT_PARITY_RC_PATH="$static_tmp/fmt.rc"', ci_static_block)
+        for token in (
+            'export ORD_CARGO_METADATA_PATH="$static_metadata_json"',
+            'export ORD_FMT_PARITY_RECEIPT="$static_fmt_receipt"',
+            'export ORD_FMT_PARITY_RC_PATH="$static_tmp/fmt.rc"',
+            'export ORD_WILDCARD_REEXPORTS_RECEIPT="$static_wildcard_receipt"',
+            'export ORD_WILDCARD_REEXPORTS_RC_PATH="$static_tmp/wildcard_reexports.rc"',
+            'export ORD_PYTHON_IMPORTS_RECEIPT="$static_python_imports_receipt"',
+            'export ORD_PYTHON_IMPORTS_RC_PATH="$static_tmp/python_imports.rc"',
+            'scripts/check-wildcard-reexports.py --receipt-path "$static_wildcard_receipt"',
+            'scripts/check-python-imports.py --receipt-path "$static_python_imports_receipt"',
+        ):
+            self.assertIn(token, ci_static_block)
 
         launched = re.findall(
             r'(?:run_bg_step|bg_pool_launch\s+"[^"]+")\s+"\$static_tmp/([a-z0-9_]+)"',
@@ -215,7 +222,7 @@ class CheckStaticWorkersContractTest(unittest.TestCase):
             self.assertNotIn('spec_from_file_location("ci_scope_graph"', text)
 
 
-class CheckShCiStaticBehaviorTest(CheckShClippyWrapperMixin, unittest.TestCase):
+class CheckShCiStaticBehaviorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -298,6 +305,10 @@ class CheckShCiStaticBehaviorTest(CheckShClippyWrapperMixin, unittest.TestCase):
                 "metadata_path": os.environ.get("ORD_CARGO_METADATA_PATH", ""),
                 "parity_receipt": os.environ.get("ORD_FMT_PARITY_RECEIPT", ""),
                 "parity_rc_path": os.environ.get("ORD_FMT_PARITY_RC_PATH", ""),
+                "wildcard_receipt": os.environ.get("ORD_WILDCARD_REEXPORTS_RECEIPT", ""),
+                "wildcard_rc_path": os.environ.get("ORD_WILDCARD_REEXPORTS_RC_PATH", ""),
+                "python_imports_receipt": os.environ.get("ORD_PYTHON_IMPORTS_RECEIPT", ""),
+                "python_imports_rc_path": os.environ.get("ORD_PYTHON_IMPORTS_RC_PATH", ""),
             }
             with log_file.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry) + "\\n")
@@ -389,8 +400,16 @@ class CheckShCiStaticBehaviorTest(CheckShClippyWrapperMixin, unittest.TestCase):
             receipt="$_escaped"
             json_escape "${ORD_FMT_PARITY_RC_PATH:-}"
             rc_path="$_escaped"
+            json_escape "${ORD_WILDCARD_REEXPORTS_RECEIPT:-}"
+            wc_receipt="$_escaped"
+            json_escape "${ORD_WILDCARD_REEXPORTS_RC_PATH:-}"
+            wc_rc_path="$_escaped"
+            json_escape "${ORD_PYTHON_IMPORTS_RECEIPT:-}"
+            py_receipt="$_escaped"
+            json_escape "${ORD_PYTHON_IMPORTS_RC_PATH:-}"
+            py_rc_path="$_escaped"
 
-            line="{\\"args\\": [${args_json}], \\"dont_write_bytecode\\": \\"${dwb}\\", \\"metadata_path\\": \\"${meta}\\", \\"parity_receipt\\": \\"${receipt}\\", \\"parity_rc_path\\": \\"${rc_path}\\"}"
+            line="{\\"args\\": [${args_json}], \\"dont_write_bytecode\\": \\"${dwb}\\", \\"metadata_path\\": \\"${meta}\\", \\"parity_receipt\\": \\"${receipt}\\", \\"parity_rc_path\\": \\"${rc_path}\\", \\"wildcard_receipt\\": \\"${wc_receipt}\\", \\"wildcard_rc_path\\": \\"${wc_rc_path}\\", \\"python_imports_receipt\\": \\"${py_receipt}\\", \\"python_imports_rc_path\\": \\"${py_rc_path}\\"}"
             printf '%s\\n' "$line" >> "$STUB_PYTHON_LOG"
 
             IFS=' '
@@ -457,26 +476,25 @@ class CheckShCiStaticBehaviorTest(CheckShClippyWrapperMixin, unittest.TestCase):
         self.assertEqual(len(fmt_records), 1, fmt_records)
         self.assertIn("--verify-parity", fmt_records[0]["args"])
         self.assertIn("--parity-receipt", fmt_records[0]["args"])
+        for script in ("scripts/check-wildcard-reexports.py", "scripts/check-python-imports.py"):
+            matched = [r for r in records if r["args"][:1] == [script]]
+            self.assertEqual(len(matched), 1, matched)
+            self.assertIn("--receipt-path", matched[0]["args"])
         worker_b_records = [r for r in records if r["args"][:1] != ["scripts/check_fmt.py"]]
         self.assertTrue(worker_b_records)
+        expected_suffixes = (
+            ("metadata_path", "cargo-metadata.json"),
+            ("parity_receipt", "fmt-parity.json"),
+            ("parity_rc_path", "fmt.rc"),
+            ("wildcard_receipt", "wildcard-reexports.json"),
+            ("wildcard_rc_path", "wildcard_reexports.rc"),
+            ("python_imports_receipt", "python-imports.json"),
+            ("python_imports_rc_path", "python_imports.rc"),
+        )
         for rec in worker_b_records:
-            self.assertEqual(
-                rec["dont_write_bytecode"],
-                "1",
-                f"expected PYTHONDONTWRITEBYTECODE=1 for Worker B step: {rec}",
-            )
-            self.assertTrue(
-                rec["metadata_path"].endswith("cargo-metadata.json"),
-                f"expected ORD_CARGO_METADATA_PATH for Worker B step: {rec}",
-            )
-            self.assertTrue(
-                rec["parity_receipt"].endswith("fmt-parity.json"),
-                f"expected ORD_FMT_PARITY_RECEIPT for Worker B step: {rec}",
-            )
-            self.assertTrue(
-                rec["parity_rc_path"].endswith("fmt.rc"),
-                f"expected ORD_FMT_PARITY_RC_PATH for Worker B step: {rec}",
-            )
+            self.assertEqual(rec["dont_write_bytecode"], "1", f"expected PYTHONDONTWRITEBYTECODE=1: {rec}")
+            for field, suffix in expected_suffixes:
+                self.assertTrue(rec[field].endswith(suffix), f"expected {field} ending with {suffix}: {rec}")
 
         # Simulate a non-zero exit in a parallel Worker B step and verify all later
         # steps still flush deterministically before --ci-static exits non-zero.

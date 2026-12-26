@@ -439,25 +439,29 @@ fn at12_default_cas_rereads_large_objects_in_at_most_two_calls_and_clamps_to_sma
         BoundedStorageFs, StorageBounds, DEFAULT_MAX_OBJECT_BYTES, MAX_STORAGE_PATH_BYTES,
     };
 
-    // 4 MiB and 16 MiB objects with default CasStore limits use at most 2 read_at calls per reread.
-    let mut wide_store = CasStore::new(SimStorageFs::new(), FoldHasher);
+    use crate::common::prepare::Sha384;
 
-    let payload_4m = vec![0x42u8; 4 * 1024 * 1024];
-    let ref_4m = wide_store
-        .put(&payload_4m, CasNonce::from_u64(81))
-        .expect("put 4 MiB");
-    let after_put_4m = wide_store.storage().counts().read_at;
-    assert!(
-        after_put_4m <= 2,
-        "4 MiB CasStore::put reread expected <= 2 read_at calls, got {after_put_4m}"
-    );
-    let got_4m = wide_store.get(ref_4m.digest()).expect("get 4 MiB");
-    assert_eq!(got_4m.len(), payload_4m.len());
-    let get_4m_reads = wide_store.storage().counts().read_at - after_put_4m;
-    assert!(
-        get_4m_reads <= 2,
-        "4 MiB CasStore::get expected <= 2 read_at calls, got {get_4m_reads}"
-    );
+    // 4 MiB and 16 MiB objects with default CasStore limits use at most 2 read_at calls per reread.
+    let mut wide_store = CasStore::new(SimStorageFs::new(), Sha384);
+
+    {
+        let payload_4m = vec![0x42u8; 4 * 1024 * 1024];
+        let ref_4m = wide_store
+            .put(&payload_4m, CasNonce::from_u64(81))
+            .expect("put 4 MiB");
+        let after_put_4m = wide_store.storage().counts().read_at;
+        assert!(
+            after_put_4m <= 2,
+            "4 MiB CasStore::put reread expected <= 2 read_at calls, got {after_put_4m}"
+        );
+        let got_4m = wide_store.get(ref_4m.digest()).expect("get 4 MiB");
+        assert_eq!(got_4m.len(), payload_4m.len());
+        let get_4m_reads = wide_store.storage().counts().read_at - after_put_4m;
+        assert!(
+            get_4m_reads <= 2,
+            "4 MiB CasStore::get expected <= 2 read_at calls, got {get_4m_reads}"
+        );
+    }
 
     let payload_16m = vec![0x24u8; 16 * 1024 * 1024];
     let before_put_16m = wide_store.storage().counts().read_at;
@@ -481,7 +485,7 @@ fn at12_default_cas_rereads_large_objects_in_at_most_two_calls_and_clamps_to_sma
     let small_bounds =
         StorageBounds::new(64, DEFAULT_MAX_OBJECT_BYTES, MAX_STORAGE_PATH_BYTES).unwrap();
     let bounded = BoundedStorageFs::new(SimStorageFs::new(), small_bounds);
-    let mut small_store = CasStore::new(bounded, FoldHasher);
+    let mut small_store = CasStore::new(bounded, Sha384);
     let small_payload = vec![0x77u8; 300];
     let small_ref = small_store
         .put(&small_payload, CasNonce::from_u64(83))

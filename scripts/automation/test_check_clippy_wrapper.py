@@ -1,4 +1,4 @@
-"""Mixin tests verifying cargo clippy bypasses RUSTC_WRAPPER without disabling sccache for other builds."""
+"""Tests verifying cargo clippy bypasses RUSTC_WRAPPER without disabling sccache for other builds."""
 
 from __future__ import annotations
 
@@ -6,23 +6,31 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
 try:
+    from scripts.automation import test_check_static_workers as _static_workers
     from scripts.automation.harness_helpers import write_stub_binary as _write_stub_binary
 except ModuleNotFoundError:
+    import test_check_static_workers as _static_workers
     from harness_helpers import write_stub_binary as _write_stub_binary
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_PS1 = ROOT / "scripts" / "check.ps1"
 
 
-class CheckShClippyWrapperMixin:
+class CheckShClippyWrapperTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_root = Path(self.tmp.name)
+
     @unittest.skipIf(os.name == "nt", "scripts/check.sh requires POSIX bash")
     def test_ci_static_bypasses_rustc_wrapper_for_clippy_only(self) -> None:
-        repo, bin_dir, target_dir, py_log = self._prepare_synthetic_repo()
+        repo, bin_dir, target_dir, py_log = _static_workers.CheckShCiStaticBehaviorTest._prepare_synthetic_repo(self)
         cargo_env_log = self.tmp_root / "cargo-wrapper-env.jsonl"
 
         cargo_stub = textwrap.dedent(
@@ -95,7 +103,12 @@ class CheckShClippyWrapperMixin:
             self.assertEqual(rec["cargo_build_rustc_wrapper"], "sccache", rec)
 
 
-class CheckPs1ClippyWrapperMixin:
+class CheckPs1ClippyWrapperTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_root = Path(self.tmp.name)
+
     def test_check_ps1_ci_static_clippy_bypasses_rustc_wrapper_and_restores_env(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
         helper_start = text.index("    function Invoke-WithoutRustcWrapper(")
@@ -189,3 +202,7 @@ class CheckPs1ClippyWrapperMixin:
             self.assertEqual(rec["rustc_wrapper"], "", rec)
             self.assertEqual(rec["cargo_build_rustc_wrapper"], "", rec)
         self.assertEqual(test_entries[0]["rustc_wrapper"], "sccache", test_entries[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

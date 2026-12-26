@@ -93,11 +93,13 @@ unit_timestamps = _units.unit_timestamps
 SOURCE_MTIMES_MANIFEST = ".ci-source-mtimes.json"
 SOURCE_MTIMES_VERSION = 1
 
-# Tracked Cargo build inputs plus compile-time `include_str!`-referenced files.
+# Tracked Cargo build inputs, Clippy configs, and compile-time `include_str!`-referenced files.
 CARGO_INPUT_PATHSPECS: tuple[str, ...] = (
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
+    "clippy.toml",
+    ".clippy.toml",
     ".cargo",
     "crates",
     "sidecars",
@@ -980,11 +982,7 @@ def main(argv: list[str]) -> int:
     if args.prepare:
         if args.marker is None:
             parser.error("--prepare requires --marker PATH")
-        return prepare(
-            args.target,
-            args.marker,
-            skip_atime_rewind=args.skip_atime_rewind,
-        )
+        return prepare(args.target, args.marker, skip_atime_rewind=args.skip_atime_rewind)
 
     return prune(
         args.target,

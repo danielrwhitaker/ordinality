@@ -418,7 +418,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         check_path = ROOT / ".github" / "workflows" / "check.yml"
         text = check_path.read_text(encoding="utf-8")
 
-        for job_name in ("windows_build", "windows_static", "windows_pr_core", "windows_secondary_build"):
+        for job_name in ("windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"):
             with self.subTest(job=job_name):
                 job_match = re.search(
                     rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
@@ -478,15 +478,7 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         assert_secondary_jobs_restore_cargo_nextest_cache(self)
 
         windows_static = job_body("windows_static")
-        cache_pos = windows_static.find("- name: Cache cargo-nextest")
-        check_pos = windows_static.find("- name: Check preinstalled cargo-nextest")
-        self.assertGreater(cache_pos, -1)
-        self.assertGreater(check_pos, cache_pos)
-        self.assertIn("path: ~/.cargo/bin/cargo-nextest*", windows_static)
-        self.assertIn(
-            "key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152",
-            windows_static,
-        )
+        self.assertNotIn("cargo-nextest", windows_static)
 
         windows_build = job_body("windows_build")
         self.assertIn(
@@ -702,13 +694,14 @@ class WorkflowCacheKeysTest(unittest.TestCase):
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
-    windows_jobs = {"windows_build", "windows_static", "windows_pr_core", "windows_secondary_build"}
+    windows_jobs = {"windows_build", "windows_static", "windows_e5", "windows_pr_core", "windows_secondary_build"}
     target_cache_jobs = (
         "linux_build",
         "linux_static",
         "linux_secondary",
         "windows_build",
         "windows_static",
+        "windows_e5",
         "windows_pr_core",
         "windows_secondary_build",
         "macos",
@@ -779,7 +772,7 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
         "          key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152\n"
         "      - name: Check preinstalled cargo-nextest\n"
     )
-    for job_name in ("linux_secondary", "windows_secondary_build"):
+    for job_name in ("linux_secondary", "windows_e5", "windows_secondary_build"):
         with test_case.subTest(nextest_restore_job=job_name):
             match = re.search(
                 rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",

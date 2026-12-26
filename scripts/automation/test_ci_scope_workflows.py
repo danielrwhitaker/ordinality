@@ -36,7 +36,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         self.assertEqual(
             len(named),
             5,
-            f"expected five Windows check.ps1 invocations across three compile jobs to pass -ActiveUnitsFile (including doctests and E5 in windows_static), got: {invocations}",
+            f"expected five Windows check.ps1 invocations across four compile jobs to pass -ActiveUnitsFile (including doctests in windows_static and E5 in windows_e5), got: {invocations}",
         )
         for line in named:
             self.assertIn(
@@ -48,6 +48,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         compile_jobs = (
             "windows_build",
             "windows_static",
+            "windows_e5",
             "windows_secondary_build",
         )
         for job_name in compile_jobs:
@@ -184,6 +185,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         for job_name in (
             "windows_build",
             "windows_static",
+            "windows_e5",
             "windows_secondary_build",
             "windows_secondary_shard",
             "windows_shard",
@@ -347,7 +349,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
 
         windows_body = self._extract_check_workflow_job_body(workflow_text, "windows")
         self.assertIn(
-            "needs: [scope, windows_build, windows_static, windows_pr_core, windows_secondary_build, windows_secondary_shard, windows_shard, windows_sentry_sidecar]",
+            "needs: [scope, windows_build, windows_static, windows_e5, windows_pr_core, windows_secondary_build, windows_secondary_shard, windows_shard, windows_sentry_sidecar]",
             windows_body,
         )
 
