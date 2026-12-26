@@ -537,7 +537,11 @@ fn normalize_revision_patch(diffs: &[FileDiff]) -> String {
         let Some(patch) = &entry.patch else {
             continue;
         };
-        for line in patch.lines() {
+        let trimmed = patch.strip_suffix('\n').unwrap_or(patch);
+        if patch.is_empty() {
+            continue;
+        }
+        for line in trimmed.split('\n') {
             if line.starts_with("@@ ") && line.ends_with(" @@") {
                 out.push_str("@@\n");
             } else {
