@@ -164,19 +164,19 @@ pub const PRODUCTION_REFUSAL_TESTS: &[PinnedRefusalTest] = &[
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-build-firewall::pqvcs_build_firewall$capability::tests::at_c20_unbuilt_feature_refusal_precedes_every_effect",
+        test_id: "pqvcs-build-firewall::unit$capability::at_c20_unbuilt_feature_refusal_precedes_every_effect",
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-build-firewall::pqvcs_build_firewall$firewall::tests::at_c20_missing_compile_time_release_refusal_is_typed",
+        test_id: "pqvcs-build-firewall::unit$firewall::at_c20_missing_compile_time_release_refusal_is_typed",
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-build-firewall::pqvcs_build_firewall$firewall::tests::at_c20_mutant_server_sim_release_path_is_typed_but_dev_edges_are_allowed",
+        test_id: "pqvcs-build-firewall::unit$firewall::at_c20_mutant_server_sim_release_path_is_typed_but_dev_edges_are_allowed",
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-build-firewall::pqvcs_build_firewall$firewall::tests::at_c20_mutant_test_signer_release_activation_is_typed",
+        test_id: "pqvcs-build-firewall::unit$firewall::at_c20_mutant_test_signer_release_activation_is_typed",
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
@@ -196,7 +196,7 @@ pub const PRODUCTION_REFUSAL_TESTS: &[PinnedRefusalTest] = &[
         kind: RefusalEvidenceKind::Feature,
     },
     PinnedRefusalTest {
-        test_id: "pqvcs-build-firewall::pqvcs_build_firewall$capability::tests::at_c20_release_test_doubles_are_refused_at_startup",
+        test_id: "pqvcs-build-firewall::unit$capability::at_c20_release_test_doubles_are_refused_at_startup",
         kind: RefusalEvidenceKind::Startup,
     },
     PinnedRefusalTest {

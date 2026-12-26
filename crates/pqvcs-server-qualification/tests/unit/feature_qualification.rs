@@ -183,7 +183,7 @@ fn canonical_plan_compiles_exact_selector_matrix() {
     );
     assert!(production
         .filter_expression()
-        .contains("test(=capability::tests::at_c20_release_test_doubles_are_refused_at_startup)"));
+        .contains("test(=capability::at_c20_release_test_doubles_are_refused_at_startup)"));
     assert!(production
         .pinned_tests
         .iter()

@@ -82,7 +82,7 @@ pub(crate) const BACKOFF_MS: [u64; 5] = pqvcs_kernel::atomic_rename::BUSY_BACKOF
 /// schedule and fault hooks intact.
 #[cfg(not(any(debug_assertions, feature = "fault-injection")))]
 fn wait_for_retry(ms: u64) {
-    std::thread::sleep(Duration::from_millis(ms));
+    std::thread::sleep(std::time::Duration::from_millis(ms));
 }
 
 #[cfg(any(debug_assertions, feature = "fault-injection"))]
