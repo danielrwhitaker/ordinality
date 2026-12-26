@@ -90,7 +90,7 @@ fn init_with_directory_creates_parents_and_rejects_non_directory() {
     );
     assert!(init_out.contains("tracked files: 0\n"), "{init_out}");
     assert!(
-        init_out.contains("next: ord status, ord save -m \"<message>\", ord verify\n"),
+        init_out.contains("next: ord status, ord save -m \"<message>\", ord agent -- <cmd>, ord proof create, ord verify\n"),
         "{init_out}"
     );
     assert!(nested.join(".ord").is_dir());
