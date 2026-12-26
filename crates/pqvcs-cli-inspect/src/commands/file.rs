@@ -41,7 +41,6 @@ use super::log::{
     format_time, hex_prefix, prefix, print, print_paged, warn_unreadable_key, Listing,
     CHANGE_PREFIX, HEX_PREFIX,
 };
-use super::tree_path;
 use super::RunContext;
 use crate::display::{display_width, escape, pad_right_display_width, shell_quote};
 use crate::error::CliError;
@@ -51,6 +50,7 @@ use crate::revset;
 use crate::term::{format_timestamp, shortest_unique_prefixes, Style, MIN_UNIQUE_PREFIX};
 use crate::wc::state::Entry;
 use crate::wc::tree::{flatten, EmptyDirs, TreeCache};
+use pqvcs_cli_core::tree_path;
 
 /// Subcommands of `ord file`.
 #[derive(Debug, Subcommand)]

@@ -18,10 +18,10 @@ use pqvcs_kernel::KernelError;
 use crate::commands::file_diff;
 use crate::commands::file_search::{is_binary_content, PatternMatcher};
 use crate::error::CliError;
-use crate::tree_path;
 use crate::wc::merge::split_lines;
 use crate::wc::state::Entry;
 use crate::wc::tree::{EmptyDirs, TreeCache, TreeDiffEntry};
+use pqvcs_cli_core::tree_path;
 
 /// Maximum blob size (1 MiB) inspected for diff-content search, matching
 /// `MAX_STAT_BLOB_BYTES` in `ord log --stat`.

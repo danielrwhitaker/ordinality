@@ -1849,17 +1849,9 @@ impl<C: RevsetContext> Evaluator<'_, C> {
                 let mut lookup_cache: HashMap<ObjectId, TreeEntry> = HashMap::new();
                 let mut matched = HashSet::new();
                 for id in universe {
-                    let (tree, parents) = {
-                        let change = load_change_cached(self.store, &id, self.changes)?;
-                        (change.tree.clone(), change.parents.clone())
-                    };
-                    let here = cached_tree_lookup(
-                        self.store,
-                        &tree,
-                        path_names,
-                        self.case_insensitive,
-                        &mut lookup_cache,
-                    )?;
+                    let change = load_change_cached(self.store, &id, self.changes)?;
+                    let (tree, parents) = (change.tree.clone(), change.parents.clone());
+                    let here = self.cached_tree_lookup(&tree, path_names, &mut lookup_cache)?;
                     let changed = if parents.is_empty() {
                         here.is_some()
                     } else {
@@ -1869,11 +1861,9 @@ impl<C: RevsetContext> Evaluator<'_, C> {
                                 load_change_cached(self.store, parent_id, self.changes)?
                                     .tree
                                     .clone();
-                            let before = cached_tree_lookup(
-                                self.store,
+                            let before = self.cached_tree_lookup(
                                 &parent_tree,
                                 path_names,
-                                self.case_insensitive,
                                 &mut lookup_cache,
                             )?;
                             if here == before {
@@ -2067,21 +2057,20 @@ impl<C: RevsetContext> Evaluator<'_, C> {
             }
         }
     }
-}
 
-fn cached_tree_lookup(
-    store: &dyn ObjectStore,
-    root: &ObjectId,
-    names: &[Vec<u8>],
-    case_insensitive: bool,
-    cache: &mut HashMap<ObjectId, TreeEntry>,
-) -> Result<TreeEntry, CliError> {
-    if let Some(entry) = cache.get(root) {
-        return Ok(entry.clone());
+    fn cached_tree_lookup(
+        &self,
+        root: &ObjectId,
+        names: &[Vec<u8>],
+        cache: &mut HashMap<ObjectId, TreeEntry>,
+    ) -> Result<TreeEntry, CliError> {
+        if let Some(entry) = cache.get(root) {
+            return Ok(entry.clone());
+        }
+        let entry = tree_path::lookup_in_store(self.store, root, names, self.case_insensitive)?;
+        cache.insert(root.clone(), entry.clone());
+        Ok(entry)
     }
-    let entry = tree_path::lookup_in_store(store, root, names, case_insensitive)?;
-    cache.insert(root.clone(), entry.clone());
-    Ok(entry)
 }
 
 /// Signature-dependent tests: they record signed Operations, so they run in

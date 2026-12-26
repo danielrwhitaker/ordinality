@@ -13,8 +13,8 @@ use crate::display::{escape, escape_cow};
 use crate::error::CliError;
 use crate::json::{JsonArray, JsonObject, JsonSink};
 use crate::term::Style;
-use crate::tree_path;
 use crate::wc::myers::collect_matches;
+use pqvcs_cli_core::tree_path;
 
 /// Maximum column width used to align paths in `--stat` output.
 const MAX_STAT_PATH_WIDTH: usize = 60;
