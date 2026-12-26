@@ -13,7 +13,7 @@ use pqvcs_server_governance::evidence_operations_checkpoint::EvidenceCoordinateK
 use pqvcs_server_qualification::evidence_gate::{FreezeTree, HostPlatform};
 
 fn sha256_hex(label: &str) -> &'static str {
-    crate::common::encoding::sha256_hex(label.as_bytes())
+    pqvcs_server_sim_test_support::encoding::sha256_hex(label.as_bytes())
 }
 
 fn object_id(label: &str) -> &'static str {

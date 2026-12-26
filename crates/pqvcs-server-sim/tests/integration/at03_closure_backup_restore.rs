@@ -1,9 +1,5 @@
 //! AT-03 closure backup install/restore crash and pin coverage (M4 task 3.5).
 
-use crate::common::closure_backup::{
-    fake_hash, fixture, fixture_bundle, paths, receipt_verifier, retarget_witnesses,
-    verification_input, ClosureFixture, GENERATION,
-};
 use pqvcs_server_error::error::StorageFailure;
 use pqvcs_server_foundation::rec_codec::TypedId;
 use pqvcs_server_foundation::storage::{PublishMode, StorageFs};
@@ -12,8 +8,12 @@ use pqvcs_server_hosted::closure_backup::{
     ReceiptSignatureVerifier, RedactionFence, RestoreOutcome,
 };
 use pqvcs_server_sim::{SimFs, SimStorageFs, SimStorageOperation};
+use pqvcs_server_sim_test_support::closure_backup::{
+    fake_hash, fixture, fixture_bundle, paths, receipt_verifier, retarget_witnesses,
+    verification_input, ClosureFixture, GENERATION,
+};
 
-use crate::common::AcceptMarkers;
+use pqvcs_server_sim_test_support::AcceptMarkers;
 
 fn input<'a>(
     fixture: &'a ClosureFixture,
