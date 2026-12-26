@@ -2501,6 +2501,14 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           compression-level: 0
+      - name: Upload Windows E5 test adapter
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-e5-test-adapter
+          path: target/debug/pqvcs-e5-test-adapter.exe
+          retention-days: 1
+          if-no-files-found: error
       - name: Prune stale target artifacts
         id: prune_target_cache
         if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
@@ -2787,8 +2795,8 @@ jobs:
 
   windows_e5:
     name: check (windows E5)
-    needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'
+    needs: [scope, windows_build]
+    if: always() && needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true' && (needs.windows_build.result == 'success' || needs.windows_build.result == 'skipped')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -2796,6 +2804,16 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
+      - name: Determine Windows E5 execution mode
+        id: e5_mode
+        shell: pwsh
+        env:
+          WINDOWS_BUILD_RESULT: ${{ needs.windows_build.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          $useArchive = ($env:WINDOWS_BUILD_RESULT -eq "success") -and ($env:EVENT_NAME -ne "pull_request" -or $env:FULL_CI -eq "true")
+          "use_archive=$($useArchive.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Disable Defender real-time scanning
         shell: pwsh
         run: |
@@ -2830,9 +2848,10 @@ jobs:
         with:
           fetch-depth: 1
       - name: Setup pinned Rust toolchain
+        if: steps.e5_mode.outputs.use_archive != 'true'
         uses: ./actions/setup-rust-toolchain
       - name: Cache sccache
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -2841,7 +2860,7 @@ jobs:
           key: sccache-${{ runner.os }}-${{ runner.arch }}-0.21.0
       - name: Check preinstalled sccache
         id: preinstalled_sccache
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         shell: pwsh
         run: |
           $homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
@@ -2861,25 +2880,26 @@ jobs:
             "sccache=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
       - name: Install sccache
-        if: runner.environment == 'github-hosted' && steps.preinstalled_sccache.outputs.sccache != 'true'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted' && steps.preinstalled_sccache.outputs.sccache != 'true'
         continue-on-error: true
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: sccache@0.21.0
       - name: Export GitHub Actions cache env
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         continue-on-error: true
         uses: ./actions/export-gha-cache-env
       - name: Configure sccache
         id: sccache
+        if: steps.e5_mode.outputs.use_archive != 'true'
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: ${{ runner.environment == 'github-hosted' && 'true' || '' }}
           SCCACHE_GHA_CACHE_FROM: ${{ runner.environment == 'github-hosted' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
-          SCCACHE_GHA_CACHE_TO: ${{ runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('sccache-gha-{0}-{1}-{2}', runner.os, runner.arch, hashFiles('rust-toolchain.toml')) || '' }}
+          SCCACHE_GHA_CACHE_TO: ""
         run: ./scripts/sccache-probe.ps1
       - name: Restore packed Cargo registry cache
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Restore only packed Cargo registry/index/git caches populated by windows_static on main
@@ -2893,15 +2913,16 @@ jobs:
             cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
             cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-
       - name: Configure lld-link
+        if: steps.e5_mode.outputs.use_archive != 'true'
         uses: ./actions/configure-windows-lld-link
       - name: Compute AWS-LC prefix cache key
         id: aws_lc_key
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         shell: pwsh
         run: python scripts/aws-lc-prefix.py cache-key --os "${{ runner.os }}" --arch "${{ runner.arch }}" --github-output "$env:GITHUB_OUTPUT"
       - name: Restore AWS-LC static prefix cache
         id: aws_lc_cache
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/aws-lc-prefix
@@ -2911,36 +2932,21 @@ jobs:
         if: runner.environment == 'github-hosted' && steps.aws_lc_cache.outputs.cache-hit == 'true'
         shell: pwsh
         run: python scripts/aws-lc-prefix.py verify --prefix ~/.cache/aws-lc-prefix --os "${{ runner.os }}" --arch "${{ runner.arch }}" --allow-missing --github-env "$env:GITHUB_ENV" --github-output "$env:GITHUB_OUTPUT"
-      - name: Compute lane target cache hash
-        id: lane_cache_key
-        if: runner.environment == 'github-hosted'
-        shell: pwsh
-        run: |
-          $hash = (python scripts/ci-scope-graph.py --repo-root . --lane-cache-hash E5).Trim()
-          "source_hash=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - name: Restore target cache
         id: target_cache
-        if: runner.environment == 'github-hosted'
+        if: steps.e5_mode.outputs.use_archive != 'true' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: rust-target-E5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ steps.lane_cache_key.outputs.source_hash }}-${{ needs.scope.outputs.cache_bucket }}
+          key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml') }}-${{ needs.scope.outputs.cache_bucket }}
           restore-keys: |
-            rust-target-E5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
-            rust-target-E5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
-            rust-target-E5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+            rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py') }}-
+            rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}-
+            rust-target-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Restore source mtimes from target cache
         if: runner.environment == 'github-hosted' && steps.target_cache.outputs.cache-matched-key != ''
         shell: cmd
         run: python scripts/prune-target-cache.py --restore-mtimes --target target
-      - name: Prepare target cache pruning
-        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
-        shell: pwsh
-        run: |
-          $activeUnits = Join-Path $env:RUNNER_TEMP "cargo-active-units.jsonl"
-          Remove-Item -LiteralPath $activeUnits -Force -ErrorAction SilentlyContinue
-          python scripts/prune-target-cache.py --prepare --target target --marker "$env:RUNNER_TEMP\target-cache-marker.json"
-          "CARGO_ACTIVE_UNITS_FILE=$activeUnits" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Restore cargo-nextest cache
         if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2951,7 +2957,7 @@ jobs:
         id: preinstalled
         shell: bash
         run: |
-          if [[ "$(cargo nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
+          if [[ "$(cargo-nextest nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
             echo "nextest=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Install cargo-nextest
@@ -2959,26 +2965,28 @@ jobs:
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: nextest@0.9.152
-      - name: Run Windows E5 checks
-        shell: pwsh
-        run: ./scripts/check.ps1 -CiLane E5 -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"
-      - name: Prune stale target artifacts
-        if: runner.environment == 'github-hosted' && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true') || (github.event_name == 'pull_request' && needs.scope.outputs.cache_pruning == 'true'))
+      - name: Download Windows nextest archive
+        if: steps.e5_mode.outputs.use_archive == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-nextest-archive
+          path: ${{ runner.temp }}
+      - name: Download Windows E5 test adapter
+        if: steps.e5_mode.outputs.use_archive == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-e5-test-adapter
+          path: ${{ runner.temp }}/adapter
+      - name: Run Windows E5 checks (archive)
+        if: steps.e5_mode.outputs.use_archive == 'true'
         shell: pwsh
         env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          $pruneArgs = @("--target", "target", "--marker", "$env:RUNNER_TEMP\target-cache-marker.json", "--active-units", "$env:RUNNER_TEMP\cargo-active-units.jsonl")
-          if ($env:EVENT_NAME -eq "pull_request") {
-            $pruneArgs += "--dry-run"
-          }
-          python scripts/prune-target-cache.py @pruneArgs
-      - name: Save target cache
-        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target
-          key: ${{ steps.target_cache.outputs.cache-primary-key }}
+          PQVCS_E5_TEST_ADAPTER_BIN: ${{ runner.temp }}\adapter\pqvcs-e5-test-adapter.exe
+        run: ./scripts/check.ps1 -CiLane E5 -ArchiveFile "$env:RUNNER_TEMP\windows-nextest-archive.tar.zst"
+      - name: Run Windows E5 checks (Cargo fallback)
+        if: steps.e5_mode.outputs.use_archive != 'true'
+        shell: pwsh
+        run: ./scripts/check.ps1 -CiLane E5
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
@@ -4991,7 +4999,7 @@ jobs:
 
   prune_target_caches:
     name: prune target caches
-    needs: [linux_build, linux_static, linux_secondary, linux_sign_action, linux_verify_proof_action, windows_build, windows_static, windows_e5, windows_secondary_fault_build, windows_secondary_no_default_build, macos_build, macos_clippy, macos_secondary]
+    needs: [linux_build, linux_static, linux_secondary, linux_sign_action, linux_verify_proof_action, windows_build, windows_static, windows_secondary_fault_build, windows_secondary_no_default_build, macos_build, macos_clippy, macos_secondary]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

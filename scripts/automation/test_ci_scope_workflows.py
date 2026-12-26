@@ -35,8 +35,8 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         named = [line.strip() for line in invocations if "-ActiveUnitsFile" in line]
         self.assertEqual(
             len(named),
-            6,
-            f"expected six Windows check.ps1 invocations across five compile jobs to pass -ActiveUnitsFile (including doctests in windows_static, E5 in windows_e5, and split secondary builds), got: {invocations}",
+            5,
+            f"expected five Windows check.ps1 invocations across four compile jobs to pass -ActiveUnitsFile (including doctests in windows_static and split secondary builds), got: {invocations}",
         )
         for line in named:
             self.assertIn(
@@ -48,7 +48,6 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         compile_jobs = (
             "windows_build",
             "windows_static",
-            "windows_e5",
             "windows_secondary_fault_build",
             "windows_secondary_no_default_build",
         )
@@ -186,7 +185,7 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         expected_windows_ifs = {
             "windows_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
             "windows_static": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
-            "windows_e5": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'",
+            "windows_e5": "if: always() && needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true' && (needs.windows_build.result == 'success' || needs.windows_build.result == 'skipped')",
             "windows_secondary_fault_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
             "windows_secondary_fault_shard": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
             "windows_secondary_no_default_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",

@@ -79,14 +79,16 @@ class ConfigureWindowsLldLinkActionTest(unittest.TestCase):
                 job_body = job_match.group(1)
 
                 rust_cache_idx = job_body.find("      - name: Restore packed Cargo registry cache\n")
-                action_call = (
-                    "      - name: Configure lld-link\n"
-                    "        uses: ./actions/configure-windows-lld-link\n"
+                configure_match = re.search(
+                    r"^      - name: Configure lld-link\n(?:        if: [^\n]+\n)?        uses: \./actions/configure-windows-lld-link\n",
+                    job_body,
+                    flags=re.MULTILINE,
                 )
-                configure_idx = job_body.find(action_call)
                 restore_cache_idx = job_body.find("      - name: Restore target cache\n")
                 self.assertNotEqual(rust_cache_idx, -1)
-                self.assertNotEqual(configure_idx, -1)
+                self.assertIsNotNone(configure_match)
+                assert configure_match is not None
+                configure_idx = configure_match.start()
                 self.assertNotEqual(restore_cache_idx, -1)
                 self.assertLess(rust_cache_idx, configure_idx)
                 self.assertLess(configure_idx, restore_cache_idx)

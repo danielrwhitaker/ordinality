@@ -94,66 +94,48 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
             job_body = self._extract_check_workflow_job_body(workflow_text, job_name)
             self.assertIn(expected_if, job_body)
             self.assertIn(expected_needs, job_body)
-        for job_name, lane in (
-            ("windows_secondary_fault_build", "FaultTests"),
-            ("windows_secondary_no_default_build", "NoDefaultTests"),
-        ):
+        for job_name, lane in (("windows_secondary_fault_build", "FaultTests"), ("windows_secondary_no_default_build", "NoDefaultTests")):
             build_body = self._extract_check_workflow_job_body(workflow_text, job_name)
-            upload_match = re.search(
-                rf"^      - name: Upload Windows {lane} nextest archive\n(.*?)(?=^      - |\Z)",
-                build_body,
-                flags=re.MULTILINE | re.DOTALL,
-            )
+            upload_match = re.search(rf"^      - name: Upload Windows {lane} nextest archive\n(.*?)(?=^      - |\Z)", build_body, flags=re.MULTILINE | re.DOTALL)
             self.assertIsNotNone(upload_match, f"missing archive upload step in {job_name}")
             assert upload_match is not None
-            self.assertIn(
-                "if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')",
-                upload_match.group(1),
-            )
-        windows_static = self._extract_check_workflow_job_body(
-            workflow_text, "windows_static"
-        )
+            self.assertIn("if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')", upload_match.group(1))
+        windows_static = self._extract_check_workflow_job_body(workflow_text, "windows_static")
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
             windows_static,
         )
         self.assertNotIn("-CiLane E5", windows_static)
         self.assertNotIn("cargo-nextest", windows_static)
-        windows_e5 = self._extract_check_workflow_job_body(
-            workflow_text, "windows_e5"
-        )
+        windows_build = self._extract_check_workflow_job_body(workflow_text, "windows_build")
+        self.assertIn("name: windows-e5-test-adapter", windows_build)
+        self.assertIn("path: target/debug/pqvcs-e5-test-adapter.exe", windows_build)
+        windows_e5 = self._extract_check_workflow_job_body(workflow_text, "windows_e5")
         for expected in (
             "name: check (windows E5)",
-            "needs: [scope]",
-            "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'",
-            "python scripts/ci-scope-graph.py --repo-root . --lane-cache-hash E5",
-            "key: rust-target-E5-${{ runner.os }}-${{ runner.arch }}-",
-            "      - name: Run Windows E5 checks\n"
-            "        shell: pwsh\n"
-            '        run: ./scripts/check.ps1 -CiLane E5 -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
+            "needs: [scope, windows_build]",
+            "if: always() && needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true' && (needs.windows_build.result == 'success' || needs.windows_build.result == 'skipped')",
+            "key: rust-target-build-${{ runner.os }}-${{ runner.arch }}-",
+            "name: windows-nextest-archive",
+            "name: windows-e5-test-adapter",
+            "PQVCS_E5_TEST_ADAPTER_BIN: ${{ runner.temp }}\\adapter\\pqvcs-e5-test-adapter.exe",
+            'run: ./scripts/check.ps1 -CiLane E5 -ArchiveFile "$env:RUNNER_TEMP\\windows-nextest-archive.tar.zst"',
+            "run: ./scripts/check.ps1 -CiLane E5",
         ):
             self.assertIn(expected, windows_e5)
-        for removed_job in (
-            "windows_fault_build",
-            "windows_fault",
-            "windows_secondary",
-            "windows_secondary_build",
-            "windows_secondary_shard",
-        ):
+        self.assertNotIn("rust-target-E5-", windows_e5)
+        self.assertNotIn("Save target cache", windows_e5)
+        for removed_job in ("windows_fault_build", "windows_fault", "windows_secondary", "windows_secondary_build", "windows_secondary_shard"):
             self.assertNotIn(f"\n  {removed_job}:\n", workflow_text)
 
         # Exercise check (linux) gate script with per-lane combinations.
         linux_gate_match = re.search(
             r"^      - name: Require Linux checks to pass\n.*?^        run: \|\n(.*?)(?=^      - |\Z)",
-            self._extract_check_workflow_job_body(workflow_text, "linux"),
-            flags=re.MULTILINE | re.DOTALL,
+            self._extract_check_workflow_job_body(workflow_text, "linux"), flags=re.MULTILINE | re.DOTALL,
         )
         self.assertIsNotNone(linux_gate_match)
         assert linux_gate_match is not None
-        linux_gate_script = "\n".join(
-            line[10:] if line.startswith(" " * 10) else line
-            for line in linux_gate_match.group(1).splitlines()
-        )
+        linux_gate_script = "\n".join(line[10:] if line.startswith(" " * 10) else line for line in linux_gate_match.group(1).splitlines())
 
         base_linux_env = {
             "SCOPE_RESULT": "success",

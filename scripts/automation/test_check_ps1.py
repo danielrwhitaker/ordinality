@@ -116,11 +116,27 @@ class CheckPs1ActiveUnitsTest(
     def test_check_ps1_ci_build_uses_fast_zstd_level_1_for_nextest_archives(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
         self.assertIn(
-            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs",
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @archiveExcludeArgs @featureArgs",
+            text,
+        )
+        self.assertIn(
+            "cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs --message-format json",
             text,
         )
         self.assertIn('"--exclude", "pqvcs-e5-test-adapter"', text)
         self.assertIn('"--exclude", "pqvcs-feature-qualification-adapter"', text)
+        self.assertIn(
+            'Record-CargoJsonUnits "cargo build (pqvcs-e5-test-adapter)" { cargo build @cargoWrapperArgs --locked --message-format=json -p pqvcs-e5-test-adapter }',
+            text,
+        )
+        self.assertIn(
+            'Step "cargo build (pqvcs-e5-test-adapter)" { cargo build @cargoWrapperArgs --locked -p pqvcs-e5-test-adapter }',
+            text,
+        )
+        self.assertIn("Invoke-E5TestAdapter", text)
+        self.assertIn("PQVCS_E5_TEST_ADAPTER_BIN", text)
+        self.assertIn("--archive-file", text)
+        self.assertIn("--extract-to", text)
         self.assertIn("Invoke-AdapterLibTests", text)
         self.assertIn(
             "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs -p pqvcs-cli --features fault-injection --test fault_integration",
@@ -222,11 +238,12 @@ class CheckPs1ActiveUnitsTest(
             for line in log_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        self.assertEqual(len(invocations), 2, invocations)
+        self.assertEqual(len(invocations), 3, invocations)
         self.assertEqual(invocations[0][:2], ["nextest", "archive"])
         self.assertIn("--zstd-level", invocations[0])
         self.assertEqual(invocations[0][invocations[0].index("--zstd-level") + 1], "1")
         self.assertEqual(invocations[1][:4], ["test", "--locked", "--no-run", "--message-format=json"])
+        self.assertEqual(invocations[2][:5], ["build", "--locked", "--message-format=json", "-p", "pqvcs-e5-test-adapter"])
 
         recorded_lines = [
             json.loads(line)
@@ -322,10 +339,15 @@ class CheckPs1ActiveUnitsTest(
             for line in log_path.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        self.assertEqual(len(invocations), 1, invocations)
+        self.assertEqual(len(invocations), 2, invocations)
         self.assertEqual(invocations[0][:2], ["nextest", "archive"])
         self.assertIn("--zstd-level", invocations[0])
         self.assertEqual(invocations[0][invocations[0].index("--zstd-level") + 1], "1")
+        self.assertEqual(
+            invocations[1][:4],
+            ["build", "--locked", "-p", "pqvcs-e5-test-adapter"],
+        )
+        self.assertNotIn("--message-format=json", invocations[1])
 
 
 def _parse_combined_default_filter(toml_text: str) -> set[tuple[str, str]]:

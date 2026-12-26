@@ -68,7 +68,6 @@ class CiScopeWorkflowContractsTest(CiScopeWorkflowActionsMixin, CiScopeTestBase)
             "linux_secondary",
             "windows_build",
             "windows_static",
-            "windows_e5",
             "windows_secondary_fault_build",
             "windows_secondary_no_default_build",
             "macos_build",
