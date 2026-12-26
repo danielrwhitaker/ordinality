@@ -55,6 +55,27 @@ container builds seed AWS-LC's DRBG from the OS CSPRNG plus hardware RNG
 initialization. Ordinality ships no FIPS-validated build; override with
 `AWS_LC_SYS_NO_JITTER_ENTROPY=0` in your environment if needed.
 
+**Prebuilt local AWS-LC static prefix:** `scripts/cargo-env.sh` (sourced by
+`scripts/check.sh` and `.githooks/pre-commit`) and `scripts/check.ps1`
+automatically validate a prebuilt static AWS-LC prefix at
+`~/.cache/aws-lc-prefix` (override the directory with `ORD_AWS_LC_PREFIX_DIR`)
+against `Cargo.lock`, `Cargo.toml`, and the effective
+`AWS_LC_SYS_NO_JITTER_ENTROPY` setting. When valid, they export
+`AWS_LC_SYS_SYSTEM_DIR` and `AWS_LC_SYS_STATIC=1` so fresh worktrees and clean
+target directories skip recompiling `aws-lc-sys` from C source. On a cache miss,
+local `scripts/check.sh` and `scripts/check.ps1` runs compile `aws-lc-sys` from
+source and seed `~/.cache/aws-lc-prefix` automatically from `target/debug`
+artifacts. To seed the prefix manually ahead of time:
+
+```console
+python3 scripts/aws-lc-prefix.py extract --prefix ~/.cache/aws-lc-prefix --build
+```
+
+To opt out and force a source build, set `ORD_DISABLE_AWS_LC_PREFIX=1` or set
+`AWS_LC_SYS_SYSTEM_DIR=""` (or a custom directory) in your environment. Setting
+`AWS_LC_SYS_NO_JITTER_ENTROPY=0` also rejects a prefix built with
+`AWS_LC_SYS_NO_JITTER_ENTROPY=1` and falls back to source compilation.
+
 ## Local validation entrypoints
 
 Before opening a pull request, run the full local validation suite for your
