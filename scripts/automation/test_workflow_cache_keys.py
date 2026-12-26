@@ -303,10 +303,9 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
     test_case.assertEqual(
         shared_action_counts,
         {
-            ".github/workflows/check.yml": 7,
+            ".github/workflows/check.yml": 9,
             ".github/workflows/codeql.yml": 1,
             ".github/workflows/preview-release.yml": 3,
-            ".github/workflows/repro.yml": 1,
             ".github/workflows/nightly.yml": 2,
             ".github/workflows/bencher.yml": 1,
             "actions/compare-repro-records/action.yml": 1,
@@ -321,6 +320,8 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
         "linux_secondary",
         "linux_sign_action",
         "linux_verify_proof_action",
+        "macos_clippy",
+        "macos_secondary",
     }
     for job_name in sorted(save_producers | readonly_consumers):
         with test_case.subTest(check_job=job_name):
@@ -356,13 +357,19 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
         compare_action,
     )
 
-    for wf_rel in (".github/workflows/repro.yml", ".github/workflows/bencher.yml"):
-        wf_text = texts_by_rel[wf_rel]
-        test_case.assertEqual(
-            wf_text.count("'actions/cargo-registry-cache/**'"),
-            2,
-            f"{wf_rel} must list 'actions/cargo-registry-cache/**' in both push.paths and pull_request.paths",
-        )
+    bencher_text = texts_by_rel[".github/workflows/bencher.yml"]
+    test_case.assertEqual(
+        bencher_text.count("'actions/cargo-registry-cache/**'"),
+        2,
+        ".github/workflows/bencher.yml must list 'actions/cargo-registry-cache/**' in both push.paths and pull_request.paths",
+    )
+
+    repro_text = texts_by_rel[".github/workflows/repro.yml"]
+    test_case.assertEqual(
+        repro_text.count("'actions/cargo-registry-cache/**'"),
+        0,
+        ".github/workflows/repro.yml must not list 'actions/cargo-registry-cache/**' after migrating to packed Windows registry cache",
+    )
 
 
 class WorkflowCacheKeysTest(unittest.TestCase):
@@ -448,6 +455,50 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     self.assertNotIn("~/.cargo/registry/src", save_path)
                 else:
                     self.assertEqual(save_steps, [], f"{job_name} must not save packed registry cache")
+
+    def test_repro_workflow_uses_readonly_windows_packed_cargo_registry_cache(self) -> None:
+        repro_path = ROOT / ".github" / "workflows" / "repro.yml"
+        text = repro_path.read_text(encoding="utf-8")
+
+        self.assertNotIn("Swatinem/rust-cache", text)
+        self.assertNotIn(CARGO_REGISTRY_CACHE_ACTION, text)
+        self.assertNotIn("'actions/cargo-registry-cache/**'", text)
+        self.assertEqual(text.count("'scripts/repro-record.ps1'"), 2)
+        self.assertEqual(text.count("'.github/workflows/repro.yml'"), 2)
+
+        steps = extract_steps(text)
+        restore_steps = [
+            s for s in steps if s.name == "Restore packed Cargo registry cache"
+        ]
+        self.assertEqual(len(restore_steps), 1, "repro.yml missing packed registry restore step")
+        restore_step = restore_steps[0]
+        self.assertEqual(
+            restore_step.uses_raw,
+            f"actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}",
+        )
+        cache_path = restore_step.with_inputs.get("path", "")
+        self.assertIn("~/.cargo/registry/cache", cache_path)
+        self.assertIn("~/.cargo/registry/index", cache_path)
+        self.assertIn("~/.cargo/git/db", cache_path)
+        self.assertNotIn("~/.cargo/registry/src", cache_path)
+        self.assertEqual(
+            restore_step.with_inputs.get("key"),
+            "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+            "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}",
+        )
+        self.assertEqual(
+            restore_step.with_inputs.get("restore-keys"),
+            "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+            "${{ hashFiles('rust-toolchain.toml') }}-\n"
+            "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-",
+        )
+
+        save_steps = [
+            s
+            for s in steps
+            if s.uses_raw and strip_yaml_scalar(s.uses_raw).startswith("actions/cache/save@")
+        ]
+        self.assertEqual(save_steps, [], "repro.yml must stay a read-only packed registry cache consumer")
 
     def test_secondary_and_windows_jobs_cache_nextest_precompute_list_and_gate_build_cache_save(
         self,
@@ -651,6 +702,35 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("-path 'crates/*/examples'", text)
         self.assertIn("-prune -o", text)
 
+    def test_verify_proof_action_resolves_windows_ord_exe_cache_path(self) -> None:
+        by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
+        action_path = by_rel["actions/verify-proof/action.yml"]
+        steps = {step.name: step for step in extract_steps(action_path.read_text(encoding="utf-8"))}
+
+        cache_keys_step = steps.get("Resolve cache keys and toolchain path")
+        self.assertIsNotNone(cache_keys_step)
+        assert cache_keys_step is not None and cache_keys_step.run is not None
+        self.assertIn('bin_name="ord"', cache_keys_step.run)
+        self.assertIn('if [[ "${RUNNER_OS:-}" == "Windows" ]]; then', cache_keys_step.run)
+        self.assertIn('bin_name="ord.exe"', cache_keys_step.run)
+        self.assertIn('bin="$target/release-dist/$bin_name"', cache_keys_step.run)
+        self.assertIn('echo "bin-name=$bin_name"', cache_keys_step.run)
+
+        expected_cache_path = (
+            "${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}"
+        )
+        for step_name in ("Restore pqvcs-cli build cache", "Save pqvcs-cli build cache"):
+            step = steps.get(step_name)
+            self.assertIsNotNone(step, f"missing step {step_name!r}")
+            assert step is not None
+            self.assertEqual(step.with_inputs.get("path"), expected_cache_path)
+            self.assertNotIn("*", step.with_inputs.get("path", ""))
+
+        build_step = steps.get("Build ord (pqvcs-cli, from source)")
+        self.assertIsNotNone(build_step)
+        assert build_step is not None and build_step.run is not None
+        self.assertIn('if [[ ! -x "$bin" && -x "${bin}.exe" ]]; then', build_step.run)
+
     def test_action_smoke_jobs_configure_caches_mold_and_opt_in_sign_cache(self) -> None:
         by_rel = {p.relative_to(ROOT).as_posix(): p for p in iter_workflow_and_action_files()}
         check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
@@ -685,6 +765,72 @@ class WorkflowCacheKeysTest(unittest.TestCase):
     def test_mtime_restore_steps_gated_on_cache_match_and_windows_cmd(self) -> None:
         assert_mtime_restore_contract(self)
 
+    def test_sentry_sidecar_jobs_restore_mtimes_cache_registry_src_and_gate_saves_to_main(
+        self,
+    ) -> None:
+        check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+        for job_name in ("linux_sentry_sidecar", "windows_sentry_sidecar"):
+            with self.subTest(job=job_name):
+                match = re.search(
+                    rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                    check_text,
+                    flags=re.MULTILINE | re.DOTALL,
+                )
+                self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
+                assert match is not None
+                body = match.group(1)
+                steps = extract_steps(body)
+
+                reg_restore = [s for s in steps if s.name == "Restore sidecar Cargo registry cache"]
+                reg_save = [s for s in steps if s.name == "Save sidecar Cargo registry cache"]
+                self.assertEqual(len(reg_restore), 1)
+                self.assertEqual(len(reg_save), 1)
+                self.assertTrue(reg_restore[0].uses_raw and reg_restore[0].uses_raw.startswith("actions/cache/restore@"))
+                self.assertTrue(reg_save[0].uses_raw and reg_save[0].uses_raw.startswith("actions/cache/save@"))
+                self.assertIn("~/.cargo/registry/src", reg_restore[0].with_inputs.get("path", ""))
+                self.assertIn("~/.cargo/registry/src", reg_save[0].with_inputs.get("path", ""))
+                self.assertIn("-src-${{ hashFiles('rust-toolchain.toml') }}", reg_restore[0].with_inputs.get("key", ""))
+                self.assertEqual(
+                    reg_save[0].with_inputs.get("key"),
+                    "${{ steps.sidecar_registry_cache.outputs.cache-primary-key }}",
+                )
+
+                tgt_restore = [s for s in steps if s.name == "Restore sidecar target cache"]
+                tgt_save = [s for s in steps if s.name == "Save sidecar target cache"]
+                self.assertEqual(len(tgt_restore), 1)
+                self.assertEqual(len(tgt_save), 1)
+                self.assertTrue(tgt_restore[0].uses_raw and tgt_restore[0].uses_raw.startswith("actions/cache/restore@"))
+                self.assertTrue(tgt_save[0].uses_raw and tgt_save[0].uses_raw.startswith("actions/cache/save@"))
+                tgt_key = tgt_restore[0].with_inputs.get("key", "")
+                self.assertIn("hashFiles('scripts/prune-target-cache.py', 'scripts/prune_target_cache_units.py')", tgt_key)
+                self.assertIn("hashFiles('sidecars/sentry-telemetry/Cargo.toml')", tgt_key)
+                self.assertIn("needs.scope.outputs.cache_bucket", tgt_key)
+                self.assertNotIn("src/**/*.rs", tgt_key)
+                self.assertEqual(
+                    tgt_save[0].with_inputs.get("key"),
+                    "${{ steps.sidecar_target_cache.outputs.cache-primary-key }}",
+                )
+
+                self.assertIn(
+                    "if: steps.sidecar_target_cache.outputs.cache-matched-key != ''",
+                    body,
+                )
+                self.assertIn(
+                    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_registry_cache.outputs.cache-hit != 'true'",
+                    body,
+                )
+                self.assertIn(
+                    "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sidecar_target_cache.outputs.cache-hit != 'true'",
+                    body,
+                )
+                self.assertIn("--restore-mtimes --target sidecars/sentry-telemetry/target --repo .", body)
+                self.assertIn("--prepare --target sidecars/sentry-telemetry/target --marker", body)
+                if job_name == "windows_sentry_sidecar":
+                    self.assertIn("--max-age-days 1", body)
+                    self.assertIn("shell: cmd", body)
+                else:
+                    self.assertNotIn("--max-age-days 1", body)
+
 
 def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
@@ -700,6 +846,8 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_pr_core",
         "windows_secondary_build",
         "macos_build",
+        "macos_clippy",
+        "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
@@ -787,11 +935,11 @@ def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     match = re.search(
-        r"^  macos:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+        r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
         workflow_text,
         flags=re.MULTILINE | re.DOTALL,
     )
-    test_case.assertIsNotNone(match, "missing job macos in check.yml")
+    test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
     assert match is not None
     body = match.group(1)
 

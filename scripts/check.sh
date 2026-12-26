@@ -860,23 +860,6 @@ if [[ -n "$ci_build" ]]; then
         exit 1
     fi
     mkdir -p "$(dirname "$archive_file")"
-    ci_build_tmp=""
-    firewall_graph_pid=""
-    if [[ -n "$firewall_graph_json" ]]; then
-        ci_build_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-        ci_build_tmp="$(mktemp -d "${ci_build_tmp_base%/}/ord-ci-build-XXXXXX")"
-        cleanup_ci_build() {
-            if [[ -n "${firewall_graph_pid:-}" ]]; then
-                kill_pid_tree "$firewall_graph_pid"
-            fi
-            if [[ -n "${ci_build_tmp:-}" ]]; then
-                rm -rf "$ci_build_tmp"
-            fi
-        }
-        trap cleanup_ci_build EXIT INT TERM
-        run_bg_step "$ci_build_tmp/firewall_graph" "$python" scripts/generate-firewall-graph.py --output "$firewall_graph_json" &
-        firewall_graph_pid=$!
-    fi
     step "cargo nextest archive" cargo nextest archive --archive-file "$archive_file" --zstd-level 1 --locked --workspace "${ci_archive_exclude_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
     if [[ -n "$test_list_json" ]]; then
         step "cargo nextest list (precomputed default-workspace)" generate_precomputed_test_list "$test_list_json"
@@ -890,13 +873,7 @@ if [[ -n "$ci_build" ]]; then
         step "cargo build (pqvcs-feature-qualification-adapter, pqvcs-e5-test-adapter)" cargo build --locked -p pqvcs-feature-qualification-adapter -p pqvcs-e5-test-adapter
     fi
     if [[ -n "$firewall_graph_json" ]]; then
-        wait "$firewall_graph_pid" 2>/dev/null || true
-        firewall_graph_pid=""
-        fg_rc=0
-        flush_bg_step "generate precomputed firewall graph" "$ci_build_tmp/firewall_graph" || fg_rc=$?
-        if [[ "$fg_rc" -ne 0 ]]; then
-            exit "$fg_rc"
-        fi
+        step "generate precomputed firewall graph" "$python" scripts/generate-firewall-graph.py --output "$firewall_graph_json"
     fi
     printf '\033[32mLinux CI build checks passed.\033[0m\n'
     exit 0
@@ -907,11 +884,12 @@ if [[ -n "$ci_static" ]]; then
     static_tmp="$(mktemp -d "${static_tmp_base%/}/ord-ci-static-XXXXXX")"
     pid_a=""
     pid_b=""
+    pid_metadata=""
     pid_onramp_default=""
     pid_onramp_strict=""
     cleanup_ci_static() {
         local pid
-        for pid in "${pid_a:-}" "${pid_b:-}" "${pid_onramp_default:-}" "${pid_onramp_strict:-}"; do
+        for pid in "${pid_a:-}" "${pid_b:-}" "${pid_metadata:-}" "${pid_onramp_default:-}" "${pid_onramp_strict:-}"; do
             if [[ -n "$pid" ]]; then
                 kill_pid_tree "$pid"
             fi
@@ -923,17 +901,25 @@ if [[ -n "$ci_static" ]]; then
     trap cleanup_ci_static EXIT INT TERM
 
     target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
-    if [[ -n "$active_units_file" ]]; then
-        record_cargo_json_units "cargo build (pqvcs-build-firewall)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features
-    else
-        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
-    fi
     firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
     static_metadata_json="$static_tmp/cargo-metadata.json"
     static_fmt_receipt="$static_tmp/fmt-parity.json"
     static_wildcard_receipt="$static_tmp/wildcard-reexports.json"
     static_python_imports_receipt="$static_tmp/python-imports.json"
-    step "cargo metadata (shared static graph)" generate_static_cargo_metadata "$static_metadata_json"
+    run_bg_step "$static_tmp/metadata" generate_static_cargo_metadata "$static_metadata_json" &
+    pid_metadata=$!
+    if [[ -n "$active_units_file" ]]; then
+        record_cargo_json_units "cargo build (pqvcs-build-firewall)" cargo build --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features
+    else
+        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+    fi
+    wait "$pid_metadata" || true
+    pid_metadata=""
+    static_metadata_rc=0
+    flush_bg_step "cargo metadata (shared static graph)" "$static_tmp/metadata" || static_metadata_rc=$?
+    if [[ "$static_metadata_rc" -ne 0 ]]; then
+        exit "$static_metadata_rc"
+    fi
 
     # Worker A: unified formatting + 1-to-1 discovery parity and cargo-deny policy checks
     # (do not lock target/ or package cache).
@@ -958,22 +944,24 @@ if [[ -n "$ci_static" ]]; then
         export ORD_PYTHON_IMPORTS_RC_PATH="$static_tmp/python_imports.rc"
         bg_pool_pids=()
         trap bg_pool_cleanup EXIT INT TERM
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/check_fmt_tests" "$python" -m unittest scripts/test_check_fmt.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/static_guard_tests" "$python" -m unittest scripts/test_check_python_imports.py scripts/test_check_wildcard_reexports.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/python_imports" "$python" scripts/check-python-imports.py --receipt-path "$static_python_imports_receipt"
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py --receipt-path "$static_wildcard_receipt"
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m4" "$python" -m unittest discover -s docs/m4 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m7" "$python" -m unittest discover -s docs/m7 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m8_static" run_m8_static_conformance_suites
         bg_pool_launch "$worker_b_jobs" "$static_tmp/m9_corpus" "$python" -m unittest discover -s docs/m9 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/artifact_schemas" "$python" -m unittest scripts/test_artifact_schemas.py scripts/test_artifact_schemas_batch.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/experiment2" bash scripts/experiment-2/selftest.sh
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/firewall" "$firewall_bin" --metadata-path "$static_metadata_json" .
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m5" "$python" -m unittest discover -s docs/m5 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/conformance_m6" "$python" -m unittest discover -s docs/m6 -p 'test_*.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/legacy_names" "$python" scripts/naming-guard.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py --receipt-path "$static_wildcard_receipt"
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/python_imports" "$python" scripts/check-python-imports.py --receipt-path "$static_python_imports_receipt"
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
         bg_pool_launch "$worker_b_jobs" "$static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+        bg_pool_launch "$worker_b_jobs" "$static_tmp/firewall" "$firewall_bin" --metadata-path "$static_metadata_json" .
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wire_m4" "$python" docs/m4/gen_wire_table.py --check
         bg_pool_launch "$worker_b_jobs" "$static_tmp/wire_m7" "$python" docs/m7/gen_wire_table.py --check
         bg_pool_launch "$worker_b_jobs" "$static_tmp/cli_docs" "$python" scripts/check-cli-docs-coverage.py
@@ -981,8 +969,6 @@ if [[ -n "$ci_static" ]]; then
         bg_pool_launch "$worker_b_jobs" "$static_tmp/doc_honesty" "$python" -m unittest discover -s scripts -p 'test_doc_honesty.py'
         bg_pool_launch "$worker_b_jobs" "$static_tmp/prototype_audit" "$python" docs/prototypes/prototype_audit.py --json
         bg_pool_launch "$worker_b_jobs" "$static_tmp/prototype_audit_tests" "$python" -m unittest docs/prototypes/test_prototype_audit.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/check_fmt_tests" "$python" -m unittest scripts/test_check_fmt.py
-        bg_pool_launch "$worker_b_jobs" "$static_tmp/static_guard_tests" "$python" -m unittest scripts/test_check_python_imports.py scripts/test_check_wildcard_reexports.py
         bg_pool_wait_all
         trap - EXIT INT TERM
     ) &
@@ -1311,15 +1297,17 @@ if (( ${#worker_tests[@]} )); then
 
     worker_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
     worker_tmp="$(mktemp -d "${worker_tmp_base%/}/ord-worker-static-XXXXXX")"
-    worker_static_pid=""
-    worker_has_static_bg=0
-    worker_run_wildcard=1
+    worker_bg_pid=""
+    worker_metadata_pid=""
     cleanup_worker_static() {
-        bg_pool_cleanup
-        if [[ -n "${worker_static_pid:-}" ]]; then
-            kill_pid_tree "$worker_static_pid"
-            worker_static_pid=""
-        fi
+        local pid
+        for pid in "${worker_bg_pid:-}" "${worker_metadata_pid:-}"; do
+            if [[ -n "$pid" ]]; then
+                kill_pid_tree "$pid"
+            fi
+        done
+        worker_bg_pid=""
+        worker_metadata_pid=""
         if [[ -n "${worker_tmp:-}" ]]; then
             rm -rf "$worker_tmp"
             worker_tmp=""
@@ -1329,60 +1317,83 @@ if (( ${#worker_tests[@]} )); then
     trap 'cleanup_worker_static; exit 130' INT
     trap 'cleanup_worker_static; exit 143' TERM
 
+    worker_run_static=1
+    worker_run_wildcard=1
     if [[ "$worker_scoped" -eq 1 && ${#worker_existing_files[@]} -eq 0 ]]; then
         printf '\033[36m==> static checks (skipped; no existing changed files)\033[0m\n'
-    else
-        worker_has_static_bg=1
-        if [[ "$worker_scoped" -eq 1 && ${#worker_wildcard_files[@]} -eq 0 ]]; then
-            worker_run_wildcard=0
-        fi
-        worker_static_jobs="$(bg_job_limit)"
-        (
-            export PYTHONDONTWRITEBYTECODE=1
-            bg_pool_pids=()
-            trap bg_pool_cleanup EXIT INT TERM
-            if [[ "$worker_scoped" -eq 1 ]]; then
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}"
-                if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
-                    bg_pool_launch "$worker_static_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}"
-                fi
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}"
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}"
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}"
-                if [[ "$worker_run_wildcard" -eq 1 ]]; then
-                    bg_pool_launch "$worker_static_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
-                fi
-            else
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py
-                if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
-                    bg_pool_launch "$worker_static_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py
-                fi
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
-                bg_pool_launch "$worker_static_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
-            fi
-            bg_pool_wait_all
-            trap - EXIT INT TERM
-        ) &
-        worker_static_pid=$!
+        worker_run_static=0
+        worker_run_wildcard=0
+    elif [[ "$worker_scoped" -eq 1 && ${#worker_wildcard_files[@]} -eq 0 ]]; then
+        worker_run_wildcard=0
     fi
 
-    worker_fg_rc=0
+    worker_firewall_bin=""
+    worker_metadata_json=""
     if [[ "$worker_run_firewall" -eq 1 ]]; then
-        step_rc "locked dependency qualification and build firewall" cargo run -q --locked -p pqvcs-build-firewall --no-default-features -- . || worker_fg_rc=$?
+        target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
+        worker_firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
+        worker_metadata_json="$worker_tmp/cargo-metadata.json"
+        run_bg_step "$worker_tmp/metadata" generate_static_cargo_metadata "$worker_metadata_json" &
+        worker_metadata_pid=$!
+        step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+        wait "$worker_metadata_pid" || true
+        worker_metadata_pid=""
+        worker_metadata_rc=0
+        flush_bg_step "cargo metadata (shared static graph)" "$worker_tmp/metadata" || worker_metadata_rc=$?
+        if [[ "$worker_metadata_rc" -ne 0 ]]; then
+            exit "$worker_metadata_rc"
+        fi
     else
         printf '\033[36m==> locked dependency qualification and build firewall (skipped; no dependency or manifest changes)\033[0m\n'
     fi
 
-    if [[ "$worker_fg_rc" -eq 0 ]]; then
-        if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
-            step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
-        else
-            step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
-        fi
+    worker_has_bg=0
+    if [[ "$worker_run_static" -eq 1 || "$worker_run_firewall" -eq 1 ]]; then
+        worker_has_bg=1
+        worker_bg_jobs="$(bg_job_limit)"
+        (
+            export PYTHONDONTWRITEBYTECODE=1
+            bg_pool_pids=()
+            trap bg_pool_cleanup EXIT INT TERM
+            if [[ "$worker_run_static" -eq 1 ]]; then
+                if [[ "$worker_scoped" -eq 1 ]]; then
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py "${worker_existing_files[@]}"
+                    if [[ "$worker_run_wildcard" -eq 1 ]]; then
+                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py "${worker_wildcard_files[@]}"
+                    fi
+                    if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py "${worker_existing_files[@]}"
+                    fi
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack "${worker_existing_files[@]}"
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py "${worker_existing_files[@]}"
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py "${worker_existing_files[@]}"
+                else
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/fmt" "$python" scripts/check_fmt.py
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
+                    if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+                        bg_pool_launch "$worker_bg_jobs" "$worker_tmp/legacy_names" "$python" scripts/naming-guard.py
+                    fi
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
+                    bg_pool_launch "$worker_bg_jobs" "$worker_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+                fi
+            fi
+            if [[ "$worker_run_firewall" -eq 1 ]]; then
+                bg_pool_launch "$worker_bg_jobs" "$worker_tmp/firewall" "$worker_firewall_bin" --metadata-path "$worker_metadata_json" .
+            fi
+            bg_pool_wait_all
+            trap - EXIT INT TERM
+        ) &
+        worker_bg_pid=$!
+    fi
+
+    worker_fg_rc=0
+    if [[ "$worker_scoped" -eq 1 && ${#worker_clippy_pkg_args[@]} -gt 0 ]]; then
+        step_rc "cargo clippy" cargo clippy --locked "${worker_clippy_pkg_args[@]}" --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
+    else
+        step_rc "cargo clippy" cargo clippy --locked --workspace --all-targets ${feature_args[@]+"${feature_args[@]}"} -- -D warnings || worker_fg_rc=$?
     fi
 
     if [[ "$worker_fg_rc" -eq 0 ]]; then
@@ -1401,32 +1412,37 @@ if (( ${#worker_tests[@]} )); then
         fi
     fi
 
-    if [[ "$worker_has_static_bg" -eq 1 ]]; then
-        wait "$worker_static_pid" || true
-        worker_static_pid=""
+    worker_bg_rc=0
+    if [[ "$worker_has_bg" -eq 1 ]]; then
+        wait "$worker_bg_pid" || true
+        worker_bg_pid=""
+        if [[ "$worker_run_static" -eq 1 ]]; then
+            flush_bg_step "cargo fmt --check" "$worker_tmp/fmt" || worker_bg_rc=$?
+            if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
+                flush_bg_step "legacy naming guard" "$worker_tmp/legacy_names" || worker_bg_rc=$?
+            else
+                printf '\033[36m==> legacy naming guard (skipped; already verified by pre-push)\033[0m\n'
+            fi
+            flush_bg_step "no #[path] attributes" "$worker_tmp/no_path_attrs" || worker_bg_rc=$?
+            flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_bg_rc=$?
+            flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_bg_rc=$?
+            flush_bg_step "visibility ratchet" "$worker_tmp/visibility_ratchet" || worker_bg_rc=$?
+            if [[ "$worker_run_wildcard" -eq 1 ]]; then
+                flush_bg_step "wildcard re-export check" "$worker_tmp/wildcard_reexports" || worker_bg_rc=$?
+            fi
+        fi
+        if [[ "$worker_run_firewall" -eq 1 ]]; then
+            flush_bg_step "locked dependency qualification and build firewall" "$worker_tmp/firewall" || worker_bg_rc=$?
+        fi
+    fi
 
-        worker_static_rc=0
-        flush_bg_step "cargo fmt --check" "$worker_tmp/fmt" || worker_static_rc=$?
-        if [[ "$worker_skip_naming_guard" -eq 0 ]]; then
-            flush_bg_step "legacy naming guard" "$worker_tmp/legacy_names" || worker_static_rc=$?
-        else
-            printf '\033[36m==> legacy naming guard (skipped; already verified by pre-push)\033[0m\n'
-        fi
-        flush_bg_step "no #[path] attributes" "$worker_tmp/no_path_attrs" || worker_static_rc=$?
-        flush_bg_step "CLI mldsa-context cfg guard" "$worker_tmp/cli_mldsa_cfg" || worker_static_rc=$?
-        flush_bg_step "file-size ratchet" "$worker_tmp/file_size_ratchet" || worker_static_rc=$?
-        flush_bg_step "visibility ratchet" "$worker_tmp/visibility_ratchet" || worker_static_rc=$?
-        if [[ "$worker_run_wildcard" -eq 1 ]]; then
-            flush_bg_step "wildcard re-export check" "$worker_tmp/wildcard_reexports" || worker_static_rc=$?
-        fi
-        if [[ "$worker_fg_rc" -ne 0 ]]; then
-            exit "$worker_fg_rc"
-        fi
-        if [[ "$worker_static_rc" -ne 0 ]]; then
-            exit "$worker_static_rc"
-        fi
-    elif [[ "$worker_fg_rc" -ne 0 ]]; then
+    cleanup_worker_static
+    trap - EXIT INT TERM
+    if [[ "$worker_fg_rc" -ne 0 ]]; then
         exit "$worker_fg_rc"
+    fi
+    if [[ "$worker_bg_rc" -ne 0 ]]; then
+        exit "$worker_bg_rc"
     fi
 
     step_tests "worker: targeted nextest" "${nextest[@]}" "${worker_tests[@]}"
@@ -1445,6 +1461,7 @@ fi
 local_static_tmp_base="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 local_static_tmp="$(mktemp -d "${local_static_tmp_base%/}/ord-local-static-XXXXXX")"
 local_static_pid=""
+local_metadata_pid=""
 e5_evidence_tmp=""
 local_tmp=""
 bg_pool_pids=()
@@ -1453,6 +1470,10 @@ cleanup_local_run() {
     if [[ -n "${local_static_pid:-}" ]]; then
         kill_pid_tree "$local_static_pid"
         local_static_pid=""
+    fi
+    if [[ -n "${local_metadata_pid:-}" ]]; then
+        kill_pid_tree "$local_metadata_pid"
+        local_metadata_pid=""
     fi
     if [[ -n "${local_tmp:-}" ]]; then
         rm -rf "$local_tmp"
@@ -1470,11 +1491,21 @@ cleanup_local_run() {
 trap cleanup_local_run EXIT INT TERM
 
 target_dir="$(resolve_path "${CARGO_TARGET_DIR:-target}")"
-step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
 firewall_bin="${target_dir%/}/debug/pqvcs-build-firewall"
 local_static_metadata_json="$local_static_tmp/cargo-metadata.json"
 local_static_fmt_receipt="$local_static_tmp/fmt-parity.json"
-step "cargo metadata (shared static graph)" generate_static_cargo_metadata "$local_static_metadata_json"
+mkdir -p "$local_static_tmp/pre"
+local_metadata_prefix="$local_static_tmp/pre/metadata"
+run_bg_step "$local_metadata_prefix" generate_static_cargo_metadata "$local_static_metadata_json" &
+local_metadata_pid=$!
+step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+wait "$local_metadata_pid" || true
+local_metadata_pid=""
+local_metadata_rc=0
+flush_bg_step "cargo metadata (shared static graph)" "$local_metadata_prefix" || local_metadata_rc=$?
+if [[ "$local_metadata_rc" -ne 0 ]]; then
+    exit "$local_metadata_rc"
+fi
 
 local_static_jobs="$(bg_job_limit)"
 (
@@ -1482,21 +1513,21 @@ local_static_jobs="$(bg_job_limit)"
     bg_pool_pids=()
     trap bg_pool_cleanup EXIT INT TERM
     if [[ -z "$compile_only" ]]; then
+        bg_pool_launch "$local_static_jobs" "$local_static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/deny" run_cargo_deny "$local_static_metadata_json"
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/fmt" "$python" scripts/check_fmt.py --metadata-path "$local_static_metadata_json" --verify-parity --parity-receipt "$local_static_fmt_receipt"
     fi
-    bg_pool_launch "$local_static_jobs" "$local_static_tmp/firewall" "$firewall_bin" --metadata-path "$local_static_metadata_json" .
+    bg_pool_launch "$local_static_jobs" "$local_static_tmp/python_imports" "$python" scripts/check-python-imports.py
+    bg_pool_launch "$local_static_jobs" "$local_static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
     if [[ -z "$compile_only" ]]; then
         bg_pool_launch "$local_static_jobs" "$local_static_tmp/legacy_names" "$python" scripts/naming-guard.py
-        bg_pool_launch "$local_static_jobs" "$local_static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
+        bg_pool_launch "$local_static_jobs" "$local_static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
     fi
-    bg_pool_launch "$local_static_jobs" "$local_static_tmp/wildcard_reexports" "$python" scripts/check-wildcard-reexports.py
-    bg_pool_launch "$local_static_jobs" "$local_static_tmp/python_imports" "$python" scripts/check-python-imports.py
     bg_pool_launch "$local_static_jobs" "$local_static_tmp/cli_mldsa_cfg" "$python" scripts/check-cli-mldsa-cfg.py
     if [[ -z "$compile_only" ]]; then
-        bg_pool_launch "$local_static_jobs" "$local_static_tmp/file_size_ratchet" "$python" scripts/check-file-size-ratchet.py --check-slack
-        bg_pool_launch "$local_static_jobs" "$local_static_tmp/visibility_ratchet" "$python" scripts/check-visibility-ratchet.py
+        bg_pool_launch "$local_static_jobs" "$local_static_tmp/no_path_attrs" "$python" scripts/check-no-path-attrs.py
     fi
+    bg_pool_launch "$local_static_jobs" "$local_static_tmp/firewall" "$firewall_bin" --metadata-path "$local_static_metadata_json" .
     bg_pool_wait_all
     trap - EXIT INT TERM
 ) &

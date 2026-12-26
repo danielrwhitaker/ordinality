@@ -55,19 +55,19 @@ class WorkerOverlapContractTests(unittest.TestCase):
         )
         self.assertIn("ORD_WORKER_SKIP_NAMING_GUARD", worker_block)
         self.assertIn("export PYTHONDONTWRITEBYTECODE=1", worker_block)
-        self.assertIn('kill_pid_tree "$worker_static_pid"', worker_block)
+        self.assertIn('kill_pid_tree "$pid"', worker_block)
         self.assertIn("trap 'cleanup_worker_static; exit 130' INT", worker_block)
         self.assertIn("trap 'cleanup_worker_static; exit 143' TERM", worker_block)
 
         launched = re.findall(r'bg_pool_launch\s+"[^"]+"\s+"\$worker_tmp/([a-z0-9_]+)"', worker_block)
         flushed = re.findall(r'flush_bg_step\s+"[^"]+"\s+"\$worker_tmp/([a-z0-9_]+)"', worker_block)
         self.assertTrue(launched, "expected background steps in --worker")
-        self.assertEqual(set(launched), set(flushed), "every launched --worker step must be paired with a flush_bg_step")
+        self.assertEqual(set(launched), set(flushed) - {"metadata"}, "every launched --worker step must be paired with a flush_bg_step")
         self.assertIn("visibility_ratchet", launched)
 
-        bg_launch_pos = worker_block.index("worker_static_pid=$!")
+        bg_launch_pos = worker_block.index("worker_bg_pid=$!")
         clippy_pos = worker_block.index('step_rc "cargo clippy"')
-        wait_pos = worker_block.index('wait "$worker_static_pid"')
+        wait_pos = worker_block.index('wait "$worker_bg_pid"')
         nextest_pos = worker_block.index('step_tests "worker: targeted nextest"')
         self.assertLess(bg_launch_pos, clippy_pos, "static checks must launch before cargo clippy")
         self.assertLess(clippy_pos, wait_pos, "cargo clippy must run before waiting on background static checks")
@@ -116,6 +116,18 @@ class WorkerOverlapBehaviorTests(unittest.TestCase):
             args = sys.argv[1:]
             with Path(os.environ["STUB_CARGO_LOG"]).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(args) + "\\n")
+
+            if args[:1] == ["metadata"]:
+                print("{}")
+                raise SystemExit(0)
+
+            if args[:1] == ["build"] and "pqvcs-build-firewall" in args:
+                target_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug"
+                target_dir.mkdir(parents=True, exist_ok=True)
+                fw_path = target_dir / "pqvcs-build-firewall"
+                fw_path.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+                fw_path.chmod(0o755)
+                raise SystemExit(0)
 
             if args[:1] == ["clippy"]:
                 marker = os.environ.get("STUB_CLIPPY_MARKER", "")

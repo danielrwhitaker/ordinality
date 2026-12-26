@@ -708,6 +708,7 @@
   <link rel="stylesheet" href="./walkthrough-chrome.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <div class="workspace-shell wb-shell" data-purpose="workspace-shell">
     <!-- 1. Top Command Bar (1280px) -->
     <header class="top-bar wb-topbar" data-purpose="top-bar">
@@ -770,7 +771,7 @@
     </div>
 
     <!-- 2. Upper Split Pane (300px Working Copy + 940px Diff & Command Output) -->
-    <main class="upper-split-pane wb-split" data-purpose="upper-split-pane">
+    <main id="main-content" tabindex="-1" class="upper-split-pane wb-split" data-purpose="upper-split-pane">
       <aside class="file-tree-panel wb-rail" data-purpose="file-tree-panel" aria-label="Working Copy">
         <div class="panel-header">
           <h1 class="section-heading">Working Copy</h1>
