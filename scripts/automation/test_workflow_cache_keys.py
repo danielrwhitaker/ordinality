@@ -700,6 +700,16 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn("local-bin-hit=", text)
         self.assertIn("steps.cache_keys.outputs.local-bin-hit != 'true'", text)
         self.assertIn("ord.cache-stamp", text)
+        prefix = "ord-verify-proof-build-${{ runner.os }}-${{ runner.arch }}-release-dist-"
+        for expected in (
+            "~/.cargo/registry/index",
+            "~/.cargo/registry/cache",
+            "~/.cargo/git/db",
+            "${{ runner.temp }}/ord-verify-proof-target",
+            prefix + "${{ steps.cache_keys.outputs.toolchain-hash }}-${{ steps.cache_keys.outputs.cargo-lock-hash }}-",
+            prefix + "${{ steps.cache_keys.outputs.toolchain-hash }}-",
+        ):
+            self.assertIn(expected, text)
         self.assertIn("-path 'crates/*/tests'", text)
         self.assertIn("-path 'crates/*/benches'", text)
         self.assertIn("-path 'crates/*/examples'", text)
@@ -730,15 +740,15 @@ class WorkflowCacheKeysTest(unittest.TestCase):
         self.assertIn('bin="$target/release-dist/$bin_name"', cache_keys_step.run)
         self.assertIn('echo "bin-name=$bin_name"', cache_keys_step.run)
 
-        expected_cache_path = (
-            "${{ runner.temp }}/ord-verify-proof-target/release-dist/${{ steps.cache_keys.outputs.bin-name }}"
-        )
+        expected_target = "${{ runner.temp }}/ord-verify-proof-target"
         for step_name in ("Restore pqvcs-cli build cache", "Save pqvcs-cli build cache"):
             step = steps.get(step_name)
             self.assertIsNotNone(step, f"missing step {step_name!r}")
             assert step is not None
-            self.assertEqual(step.with_inputs.get("path"), expected_cache_path)
-            self.assertNotIn("*", step.with_inputs.get("path", ""))
+            cache_path = step.with_inputs.get("path", "")
+            self.assertIn(expected_target, cache_path)
+            self.assertNotIn("release-dist/ord", cache_path)
+            self.assertNotIn("*", cache_path)
 
         build_step = steps.get("Build ord (pqvcs-cli, from source)")
         self.assertIsNotNone(build_step)
