@@ -100,28 +100,33 @@ impl CatFile {
     /// Git child.
     pub fn start(git: &Git) -> Result<Self, CliError> {
         let allow_in_process = !replacement_refs_may_apply_without_config(git);
-        Ok(Self {
-            git: git.clone(),
-            no_replace: false,
-            allow_in_process,
-            packs: None,
-            packs_loaded: false,
-            batch: None,
-        })
+        Ok(Self::start_with_allow_in_process(git, allow_in_process))
     }
 
     /// Creates a replacement-aware reader using `cfg` to determine whether
     /// replacement refs may apply before allowing in-process object reads.
     pub(crate) fn start_with_config(git: &Git, cfg: &GitConfig) -> Result<Self, CliError> {
         let allow_in_process = !replacement_refs_may_apply(git, cfg);
-        Ok(Self {
+        Ok(Self::start_with_allow_in_process(git, allow_in_process))
+    }
+
+    /// Creates a replacement-aware reader using a caller-probed `allow_in_process`
+    /// decision without probing the filesystem for replacement refs again.
+    pub(crate) fn start_with_allow_in_process(git: &Git, allow_in_process: bool) -> Self {
+        Self {
             git: git.clone(),
             no_replace: false,
             allow_in_process,
             packs: None,
             packs_loaded: false,
             batch: None,
-        })
+        }
+    }
+
+    /// Whether this reader allows direct in-process object reads (i.e.
+    /// replacement refs were probed as absent or ignored).
+    pub(crate) fn allow_in_process(&self) -> bool {
+        self.allow_in_process
     }
 
     /// Creates a reader that ignores Git replacement refs, allowing in-process

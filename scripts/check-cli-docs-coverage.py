@@ -90,6 +90,10 @@ class CoverageResult(NamedTuple):
     errors: list[str]
 
 
+_RUST_OUTSIDE_RE = re.compile(r'"(?:\\.|[^"\\])*(?:"|$)|//[^\n]*|/\*', re.DOTALL)
+_RUST_BLOCK_DELIM_RE = re.compile(r"/\*|\*/")
+
+
 def strip_rust_comments(source: str) -> str:
     """Remove // line comments and /* ... */ block comments while preserving newlines."""
     if "/*" not in source:
@@ -98,49 +102,42 @@ def strip_rust_comments(source: str) -> str:
         return LINE_COMMENT_OR_STRING_RE.sub(r"\1", source)
 
     out: list[str] = []
-    i = 0
+    pos = 0
     n = len(source)
-    in_string = False
-    while i < n:
-        ch = source[i]
-        nxt = source[i + 1] if i + 1 < n else ""
-        if in_string:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(nxt)
-                i += 2
-                continue
-            if ch == '"':
-                in_string = False
-            i += 1
+    while pos < n:
+        match = _RUST_OUTSIDE_RE.search(source, pos)
+        if match is None:
+            out.append(source[pos:])
+            break
+        tok = match.group(0)
+        if tok[0] == '"':
+            out.append(source[pos : match.end()])
+            pos = match.end()
             continue
-        if ch == '"':
-            in_string = True
-            out.append(ch)
-            i += 1
-            continue
-        if ch == "/" and nxt == "/":
-            i += 2
-            while i < n and source[i] != "\n":
-                i += 1
-            continue
-        if ch == "/" and nxt == "*":
+        if tok == "/*":
+            out.append(source[pos : match.start()])
             depth = 1
-            i += 2
-            while i < n and depth > 0:
-                if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+            scan = match.end()
+            while scan < n and depth > 0:
+                delim = _RUST_BLOCK_DELIM_RE.search(source, scan)
+                if delim is None:
+                    nl_count = source.count("\n", scan, n)
+                    if nl_count:
+                        out.append("\n" * nl_count)
+                    scan = n
+                    break
+                nl_count = source.count("\n", scan, delim.start())
+                if nl_count:
+                    out.append("\n" * nl_count)
+                if delim.group(0) == "/*":
                     depth += 1
-                    i += 2
-                elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
-                    depth -= 1
-                    i += 2
                 else:
-                    if source[i] == "\n":
-                        out.append("\n")
-                    i += 1
+                    depth -= 1
+                scan = delim.end()
+            pos = scan
             continue
-        out.append(ch)
-        i += 1
+        out.append(source[pos : match.start()])
+        pos = match.end()
     return "".join(out)
 
 

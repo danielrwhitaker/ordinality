@@ -1343,7 +1343,6 @@ dependencies = [
  "pqvcs-server-foundation",
  "pqvcs-server-identity",
  "pqvcs-server-ops",
- "pqvcs-server-qualification",
  "pqvcs-wire",
  "pqvcs-wire-proofs",
  "pqvcs-wire-test-support",

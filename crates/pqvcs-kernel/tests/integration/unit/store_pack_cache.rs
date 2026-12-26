@@ -333,3 +333,69 @@ fn single_hits_perform_only_dir_stats_and_zero_index_stats() {
         total_objects
     );
 }
+
+#[test]
+fn consolidation_drops_old_pack_handles_and_serves_reads_from_new_pack() {
+    use pqvcs_kernel::history::{EntryKind, Tree, TreeEntry};
+    use pqvcs_kernel::store::{FsStore, ObjectStore};
+
+    let dir = TestDir::new("pack-cache-consolidate");
+    let store = FsStore::new(dir.path(), HashAlgorithm::Sha384);
+
+    let make_tree = |rev: usize| {
+        let mut entries = Vec::with_capacity(40);
+        for i in 0..40 {
+            let content = if i == rev % 40 {
+                format!("rev-{rev}-file-{i}").into_bytes()
+            } else {
+                format!("base-file-{i}").into_bytes()
+            };
+            let blob = Blob { content }.encode().unwrap();
+            let target = ObjectId::of_encoded(HashAlgorithm::Sha384, &blob);
+            entries.push(TreeEntry {
+                name: format!("f_{i:03}.txt").into_bytes(),
+                kind: EntryKind::File,
+                target,
+            });
+        }
+        Tree::new(entries).unwrap().encode().unwrap()
+    };
+
+    let mut all_objects = Vec::new();
+    for batch in 0..3 {
+        let mut batch_ids = Vec::new();
+        for j in 0..4 {
+            let bytes = make_tree(batch * 4 + j);
+            let id = store.put(&bytes).unwrap();
+            batch_ids.push(id.clone());
+            all_objects.push((id, bytes));
+        }
+        store.pack_objects(&batch_ids).unwrap();
+        store.remove_loose_objects(&batch_ids).unwrap();
+    }
+
+    // Warm PackCache across all 3 packs so handles and delta base cache are populated.
+    for (id, expected) in &all_objects {
+        assert_eq!(store.get(id).unwrap(), *expected);
+    }
+    assert_eq!(store.pack_cache().open_handle_count(), 3);
+    assert!(store.pack_cache().delta_cache_entries() > 0);
+    assert!(store.pack_cache().delta_cache_bytes() > 0);
+
+    // Consolidate all 3 packs into one v2 packfile.
+    let all_ids: Vec<ObjectId> = all_objects.iter().map(|(id, _)| id.clone()).collect();
+    let summary = store.consolidate_packs(Vec::new(), &all_ids).unwrap();
+    assert_eq!(summary.packs_removed, 3);
+    assert!(summary.pack_bytes_removed > 0);
+    assert_eq!(store.list_packs().unwrap().len(), 1);
+
+    // Old handles must have been dropped; only the new pack is opened on subsequent reads.
+    assert_eq!(store.pack_cache().open_handle_count(), 0);
+    assert_eq!(store.pack_cache().delta_cache_entries(), 0);
+
+    for (id, expected) in &all_objects {
+        assert_eq!(store.get(id).unwrap(), *expected);
+    }
+    assert_eq!(store.pack_cache().open_handle_count(), 1);
+    assert!(store.pack_cache().delta_cache_entries() > 0);
+}

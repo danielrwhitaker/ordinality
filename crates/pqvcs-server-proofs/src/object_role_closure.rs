@@ -24,7 +24,7 @@ use crate::proof_preimage::{
     capsule_typed_id, decode_capsule_section12_borrowed, validate_manifest_ids, InputRef,
     NativeHasher, PreimageError, PreimageErrorKind,
 };
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::config::ProfileSet;
 use pqvcs_server_foundation::rec_codec::{HashAlg, RecordError, RecordErrorKind, TypedId};
 use pqvcs_server_ops::redacted::{CapsuleVariant, CapsuleVariantRef, Redacted};
@@ -76,22 +76,26 @@ impl ObjectClosureErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A closure refusal. Byte offsets are preserved for codec failures; semantic
-    /// failures use offset zero and a stable field name rather than payload bytes.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct ObjectClosureError {
-        /// Refusal label.
-        pub kind: ObjectClosureErrorKind,
-        /// Byte offset for byte-backed failures, zero for state errors.
-        pub offset: usize,
-        /// Stable field or predicate name; never proof payload bytes.
-        pub field: &'static str,
-    }
-    format: "{} in {} at byte {}",
+/// A closure refusal. Byte offsets are preserved for codec failures; semantic
+/// failures use offset zero and a stable field name rather than payload bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectClosureError {
+    /// Refusal label.
+    pub kind: ObjectClosureErrorKind,
+    /// Byte offset for byte-backed failures, zero for state errors.
+    pub offset: usize,
+    /// Stable field or predicate name; never proof payload bytes.
+    pub field: &'static str,
 }
 
+impl_positioned_error!(ObjectClosureError, offset, "{} in {} at byte {}");
+
 impl ObjectClosureError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     fn new(kind: ObjectClosureErrorKind, field: &'static str) -> Self {
         Self {
             kind,
