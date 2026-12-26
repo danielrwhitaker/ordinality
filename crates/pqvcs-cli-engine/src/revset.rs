@@ -447,11 +447,11 @@ fn by_revision_prefix(
     full_expr: &str,
     digits: &str,
 ) -> Result<ObjectId, CliError> {
+    let revisions = idx.revisions()?;
     let extra_wc = view
         .map(|v| &v.working_copy)
-        .filter(|wc| !idx.revisions().contains(wc));
-    let matches: Vec<&ObjectId> = idx
-        .revisions()
+        .filter(|wc| !revisions.contains(wc));
+    let matches: Vec<&ObjectId> = revisions
         .iter()
         .chain(extra_wc)
         .filter(|r| hex::encode(r.digest()).starts_with(digits))
@@ -480,11 +480,12 @@ fn by_change_prefix(
     cache: &mut HashMap<ObjectId, Change>,
 ) -> Result<ObjectId, CliError> {
     // Each matching Change_ID with its latest Revision, in first-seen order.
+    let revisions = idx.revisions()?;
     let extra_wc = view
         .map(|v| &v.working_copy)
-        .filter(|wc| !idx.revisions().contains(wc));
+        .filter(|wc| !revisions.contains(wc));
     let mut found: Vec<(ChangeId, ObjectId)> = Vec::new();
-    for rev in idx.revisions().iter().chain(extra_wc) {
+    for rev in revisions.iter().chain(extra_wc) {
         let id = load_change_cached(store, rev, cache)?.id;
         let digits = id.0.iter().flat_map(|b| [b >> 4, b & 0x0f]);
         if !digits.zip(nibbles).all(|(a, b)| a == *b) {

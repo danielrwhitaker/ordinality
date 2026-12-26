@@ -15,7 +15,10 @@
 //! Op_IDs and head hashes are hashes of signed payloads only, never of
 //! signature bytes (Requirement 5.7; E1).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+#[cfg(any(test, debug_assertions))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use pqvcs_kernel::clock::{Clock, SystemClock};
 use pqvcs_kernel::crypto::KeyId;
@@ -25,7 +28,7 @@ use pqvcs_kernel::hash::ObjectId;
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::{OpLogFile, OpenReport, ReadReport};
 use pqvcs_kernel::record::{op_id, op_type, LocalOperationRecord, SignedRecord, StoredRecord};
-use pqvcs_kernel::store::ObjectStore;
+use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
@@ -66,6 +69,34 @@ pub struct IndexedOp {
     pub undone: bool,
 }
 
+/// How a Git sync operation's `GitSyncRecord` is applied to [`IndexData`].
+pub(crate) enum GitSyncApply {
+    /// Not a Git sync operation.
+    None,
+    /// A `GIT_EXPORT` operation (creates zero revisions).
+    Export(ObjectId),
+    /// A `GIT_IMPORT` operation whose `GitSyncRecord` was already decoded on the write path.
+    DecodedImport(ObjectId, Vec<ObjectId>),
+    /// A `GIT_IMPORT` operation replayed without reading its `GitSyncRecord` yet.
+    DeferredImport(ObjectId),
+}
+
+/// One replayed `GIT_IMPORT` operation whose `GitSyncRecord::revisions` are
+/// decoded and cached on demand.
+#[derive(Debug)]
+pub(crate) struct LazyGitImport {
+    position: usize,
+    sync_id: ObjectId,
+    revisions: OnceLock<Vec<ObjectId>>,
+}
+
+/// Cached creator map for lazily decoded `GIT_IMPORT` operations.
+#[derive(Debug, Default)]
+pub(crate) struct LazyCreatorCache {
+    creators: HashMap<ObjectId, usize>,
+    all_loaded: bool,
+}
+
 /// The index built by replaying Operations, before the open log that owns
 /// their stored bytes is attached.
 #[derive(Debug, Default)]
@@ -73,14 +104,16 @@ pub(crate) struct IndexData {
     ops: Vec<IndexedOp>,
     /// Op_Log_Head_Hash per signer.
     heads: HashMap<KeyId, Vec<u8>>,
-    /// Which Operation created each Revision.
+    /// Which Operation created each Revision (eagerly populated for non-deferred ops).
     revision_creator: HashMap<ObjectId, usize>,
-    /// Every created Revision, in the order created.
+    /// Every created Revision for non-deferred ops, in the order created.
     revisions: Vec<ObjectId>,
     /// Git_Sync_Record outputs, in log order (including undone imports).
     git_syncs: Vec<ObjectId>,
     /// `(operation_type, Git_Sync_Record Object_ID)` pairs, in log order.
     git_sync_entries: Vec<(u64, ObjectId)>,
+    /// Replayed `GIT_IMPORT` `(position, sync_id)` pairs deferred for lazy decoding.
+    pending_git_imports: Vec<(usize, ObjectId)>,
     /// Position of each Op_ID.
     positions: HashMap<ObjectId, usize>,
     /// For each Operation, the undo Operations whose marks make it undone.
@@ -96,34 +129,56 @@ pub(crate) struct IndexData {
 pub struct OpIndex {
     pub(crate) log: OpLogFile,
     pub(crate) index: IndexData,
+    /// Object store used for on-demand `GIT_IMPORT` sync-record decoding.
+    pub(crate) store: FsStore,
+    /// Replayed `GIT_IMPORT` operations awaiting or caching lazy decode, in ascending position order.
+    pub(crate) lazy_git_imports: Vec<LazyGitImport>,
+    /// Operation position -> index in `lazy_git_imports`.
+    pub(crate) lazy_git_import_positions: HashMap<usize, usize>,
+    /// Lazily populated revision -> creator position map for deferred `GIT_IMPORT`s.
+    pub(crate) lazy_revision_creator: Mutex<LazyCreatorCache>,
+    /// Lazily built full revision list in log order when `lazy_git_imports` is non-empty.
+    pub(crate) all_revisions: OnceLock<Vec<ObjectId>>,
     /// Byte length of `.ord/oplog` when this index was last synced.
     pub(crate) log_file_len: u64,
     /// Process-local notice that export recovery just preserved Git-side
     /// interference. Never persisted; a crash or a new command clears it.
     git_recovery_interference: bool,
+    /// Count of lazy `GitSyncRecord` object-store reads performed by this `OpIndex`.
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) lazy_git_sync_reads: AtomicUsize,
 }
 
 impl IndexData {
-    /// Adds the next Operation to the index, using its decoded Git_Sync_Record
-    /// for the created Revisions of a git import or git export.
-    pub(crate) fn apply(
-        &mut self,
-        id: ObjectId,
-        op: LocalOperationRecord,
-        git_sync: Option<(ObjectId, GitSyncRecord)>,
-    ) {
+    /// Adds the next Operation to the index, applying any Git sync metadata
+    /// without eagerly decoding `GIT_EXPORT` or replayed `GIT_IMPORT` objects.
+    pub(crate) fn apply(&mut self, id: ObjectId, op: LocalOperationRecord, git_sync: GitSyncApply) {
         let position = self.ops.len();
         let mut outputs = op.outputs.into_iter();
         let Some(output_view) = outputs.next() else {
             return;
         };
-        let created = if let Some((sync_id, sync)) = git_sync {
-            self.git_sync_entries
-                .push((op.operation_type, sync_id.clone()));
-            self.git_syncs.push(sync_id);
-            sync.revisions
-        } else {
-            outputs.collect()
+        let created = match git_sync {
+            GitSyncApply::Export(sync_id) => {
+                self.git_sync_entries
+                    .push((op.operation_type, sync_id.clone()));
+                self.git_syncs.push(sync_id);
+                Vec::new()
+            }
+            GitSyncApply::DecodedImport(sync_id, revisions) => {
+                self.git_sync_entries
+                    .push((op.operation_type, sync_id.clone()));
+                self.git_syncs.push(sync_id);
+                revisions
+            }
+            GitSyncApply::DeferredImport(sync_id) => {
+                self.git_sync_entries
+                    .push((op.operation_type, sync_id.clone()));
+                self.git_syncs.push(sync_id.clone());
+                self.pending_git_imports.push((position, sync_id));
+                Vec::new()
+            }
+            GitSyncApply::None => outputs.collect(),
         };
         let mut inputs = op.inputs.into_iter();
         let (input_view, second_input) = if op.operation_type == op_type::INIT {
@@ -206,9 +261,49 @@ impl IndexData {
 }
 
 impl OpIndex {
+    /// Builds lazy `GIT_IMPORT` tracking tables from replayed `IndexData`.
+    pub(crate) fn build_lazy_imports(
+        index: &mut IndexData,
+    ) -> (Vec<LazyGitImport>, HashMap<usize, usize>) {
+        let pending = std::mem::take(&mut index.pending_git_imports);
+        let mut lazy_imports = Vec::with_capacity(pending.len());
+        let mut positions = HashMap::with_capacity(pending.len());
+        for (slot, (position, sync_id)) in pending.into_iter().enumerate() {
+            positions.insert(position, slot);
+            lazy_imports.push(LazyGitImport {
+                position,
+                sync_id,
+                revisions: OnceLock::new(),
+            });
+        }
+        (lazy_imports, positions)
+    }
+
+    fn from_replayed(
+        log: OpLogFile,
+        mut index: IndexData,
+        store: FsStore,
+        log_file_len: u64,
+    ) -> Self {
+        let (lazy_git_imports, lazy_git_import_positions) = Self::build_lazy_imports(&mut index);
+        Self {
+            log,
+            index,
+            store,
+            lazy_git_imports,
+            lazy_git_import_positions,
+            lazy_revision_creator: Mutex::new(LazyCreatorCache::default()),
+            all_revisions: OnceLock::new(),
+            log_file_len,
+            git_recovery_interference: false,
+            #[cfg(any(test, debug_assertions))]
+            lazy_git_sync_reads: AtomicUsize::new(0),
+        }
+    }
+
     /// Opens `.ord/oplog` (Requirement 4 recovery rules) and replays it in one streaming pass.
-    /// Records with undecodable payloads or no output View fail with [`KernelError::Corrupt`].
-    /// Git sync Operations must also name a decodable Git_Sync_Record.
+    /// Records with undecodable payloads, no output View, or invalid Git sync shapes fail with
+    /// [`KernelError::Corrupt`]. `GIT_IMPORT` sync records are decoded lazily on demand.
     pub fn open(repo: &Repo) -> Result<(Self, OpenReport), CliError> {
         if repo.lock_mode() != LockMode::Write {
             return Err(KernelError::InvalidParams(
@@ -223,19 +318,14 @@ impl OpIndex {
         let alg = repo.config().hash;
         let (log, report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
+                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
             return Err(err);
         }
         let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         Ok((
-            Self {
-                log,
-                index,
-                log_file_len,
-                git_recovery_interference: false,
-            },
+            Self::from_replayed(log, index, repo.store().clone(), log_file_len),
             report,
         ))
     }
@@ -251,7 +341,7 @@ impl OpIndex {
         let alg = repo.config().hash;
         let (log, report, replay_err) =
             OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
-                crate::ops_rebase::apply_streamed_op(repo, alg, &mut index, position, payload, op)
+                crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
             })
             .map_err(|e| match e {
                 KernelError::Io(source) => CliError::Io {
@@ -265,14 +355,16 @@ impl OpIndex {
         }
         let log_file_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         Ok((
-            Self {
-                log,
-                index,
-                log_file_len,
-                git_recovery_interference: false,
-            },
+            Self::from_replayed(log, index, repo.store().clone(), log_file_len),
             report,
         ))
+    }
+
+    /// Number of lazy `GitSyncRecord` object-store reads performed by this `OpIndex`
+    /// since it was opened (or last refreshed).
+    #[cfg(any(test, debug_assertions))]
+    pub fn lazy_git_sync_reads(&self) -> usize {
+        self.lazy_git_sync_reads.load(Ordering::Relaxed)
     }
 
     /// Notes that export recovery preserved Git-side interference in this
@@ -293,14 +385,22 @@ impl OpIndex {
     }
 
     /// Adds the next Operation to the index, using its decoded Git_Sync_Record
-    /// for the created Revisions of a git import or git export.
+    /// for the created Revisions of a git import.
     fn apply(
         &mut self,
         id: ObjectId,
         op: LocalOperationRecord,
         git_sync: Option<(ObjectId, GitSyncRecord)>,
     ) {
-        self.index.apply(id, op, git_sync);
+        let apply = match git_sync {
+            Some((sync_id, _)) if op.operation_type == op_type::GIT_EXPORT => {
+                GitSyncApply::Export(sync_id)
+            }
+            Some((sync_id, sync)) => GitSyncApply::DecodedImport(sync_id, sync.revisions),
+            None => GitSyncApply::None,
+        };
+        self.index.apply(id, op, apply);
+        self.all_revisions = OnceLock::new();
     }
 
     /// Reads the single [`StoredRecord`] at `position` from `.ord/oplog` on demand.
@@ -338,18 +438,158 @@ impl OpIndex {
         self.index.heads.get(signer).map(Vec::as_slice)
     }
 
-    /// The Operation that created `revision`.
-    pub fn creator(&self, revision: &ObjectId) -> Option<&IndexedOp> {
+    /// Loads a single deferred `GIT_IMPORT` sync record under the lazy-creator
+    /// lock, caches its revisions in `entry.revisions`, and indexes them in `cache`.
+    fn load_lazy_import_locked<'a>(
+        &self,
+        entry: &'a LazyGitImport,
+        cache: &mut LazyCreatorCache,
+    ) -> Result<&'a [ObjectId], KernelError> {
+        if let Some(revs) = entry.revisions.get() {
+            return Ok(revs.as_slice());
+        }
+        #[cfg(any(test, debug_assertions))]
+        self.lazy_git_sync_reads.fetch_add(1, Ordering::Relaxed);
+        let corrupt = || KernelError::Corrupt {
+            index: u64::try_from(entry.position).unwrap_or(u64::MAX),
+        };
+        let bytes = self.store.get(&entry.sync_id).map_err(|e| match e {
+            KernelError::NotFound(_) | KernelError::Integrity(_) | KernelError::Decode(_) => {
+                corrupt()
+            }
+            other => other,
+        })?;
+        let sync = GitSyncRecord::decode(&bytes).map_err(|_| corrupt())?;
+        let revs = entry.revisions.get_or_init(|| sync.revisions);
+        for rev in revs {
+            if !self.index.revision_creator.contains_key(rev) {
+                cache
+                    .creators
+                    .entry(rev.clone())
+                    .and_modify(|existing| {
+                        if entry.position < *existing {
+                            *existing = entry.position;
+                        }
+                    })
+                    .or_insert(entry.position);
+            }
+        }
+        Ok(revs.as_slice())
+    }
+
+    /// The Revisions created by the Operation at `position`.
+    ///
+    /// For replayed `GIT_IMPORT` operations, this lazily reads, verifies, and
+    /// caches that operation's `GitSyncRecord` on first access.
+    pub fn created_revisions(&self, position: usize) -> Result<&[ObjectId], KernelError> {
+        if let Some(&slot) = self.lazy_git_import_positions.get(&position) {
+            let entry = self
+                .lazy_git_imports
+                .get(slot)
+                .ok_or(KernelError::InvalidParams(
+                    "operation position out of range",
+                ))?;
+            if let Some(revs) = entry.revisions.get() {
+                return Ok(revs.as_slice());
+            }
+            let mut cache = self
+                .lazy_revision_creator
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            return self.load_lazy_import_locked(entry, &mut cache);
+        }
         self.index
-            .revision_creator
-            .get(revision)
-            .and_then(|&p| self.index.ops.get(p))
+            .ops
+            .get(position)
+            .map(|op| op.created.as_slice())
+            .ok_or(KernelError::InvalidParams(
+                "operation position out of range",
+            ))
+    }
+
+    /// The Operation that created `revision`.
+    ///
+    /// Locally created revisions are satisfied directly from the in-memory
+    /// index without reading any `GIT_IMPORT` objects. Imported revisions
+    /// lazily decode and cache `GIT_IMPORT` sync records on demand.
+    pub fn creator(&self, revision: &ObjectId) -> Result<Option<&IndexedOp>, KernelError> {
+        if let Some(&p) = self.index.revision_creator.get(revision) {
+            return Ok(self.index.ops.get(p));
+        }
+        if self.lazy_git_imports.is_empty() {
+            return Ok(None);
+        }
+        let mut cache = self
+            .lazy_revision_creator
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(&p) = cache.creators.get(revision) {
+            return Ok(self.index.ops.get(p));
+        }
+        if cache.all_loaded {
+            return Ok(None);
+        }
+        for entry in self.lazy_git_imports.iter().rev() {
+            if entry.revisions.get().is_some() {
+                continue;
+            }
+            self.load_lazy_import_locked(entry, &mut cache)?;
+            if let Some(&p) = cache.creators.get(revision) {
+                return Ok(self.index.ops.get(p));
+            }
+        }
+        cache.all_loaded = true;
+        Ok(None)
     }
 
     /// Every Revision the Operation_Log names as created, Rescue_Revisions
     /// included, in the order created.
-    pub fn revisions(&self) -> &[ObjectId] {
-        &self.index.revisions
+    ///
+    /// When the log contains replayed `GIT_IMPORT` operations, this lazily
+    /// decodes and caches their `GitSyncRecord` revision lists on first call.
+    pub fn revisions(&self) -> Result<&[ObjectId], KernelError> {
+        if self.lazy_git_imports.is_empty() {
+            return Ok(self.index.revisions.as_slice());
+        }
+        if let Some(all) = self.all_revisions.get() {
+            return Ok(all.as_slice());
+        }
+        {
+            let mut cache = self
+                .lazy_revision_creator
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !cache.all_loaded {
+                for entry in &self.lazy_git_imports {
+                    if entry.revisions.get().is_none() {
+                        self.load_lazy_import_locked(entry, &mut cache)?;
+                    }
+                }
+                cache.all_loaded = true;
+            }
+        }
+        let all = self.all_revisions.get_or_init(|| {
+            let mut ordered = Vec::with_capacity(self.index.revisions.len());
+            let mut seen: HashSet<&ObjectId> = HashSet::with_capacity(self.index.revisions.len());
+            for op in &self.index.ops {
+                let slice: &[ObjectId] =
+                    if let Some(&slot) = self.lazy_git_import_positions.get(&op.position) {
+                        self.lazy_git_imports
+                            .get(slot)
+                            .and_then(|entry| entry.revisions.get())
+                            .map_or(&[], Vec::as_slice)
+                    } else {
+                        op.created.as_slice()
+                    };
+                for rev in slice {
+                    if seen.insert(rev) {
+                        ordered.push(rev.clone());
+                    }
+                }
+            }
+            ordered
+        });
+        Ok(all.as_slice())
     }
 
     /// Git_Sync_Record IDs named by git import and git export Operations.
@@ -439,11 +679,12 @@ fn is_undoable_op(op: &IndexedOp) -> bool {
     }
 }
 
-/// Reads a Git sync output before applying the Operation or appending it.
-pub(crate) fn read_git_sync(
-    repo: &Repo,
+/// Validates the input/output shape of a `GIT_IMPORT` or `GIT_EXPORT`
+/// operation without reading any objects from the store. Returns
+/// `Ok(Some(sync_id))` for Git sync operations and `Ok(None)` for all others.
+pub(crate) fn validate_git_sync_shape(
     op: &LocalOperationRecord,
-) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
+) -> Result<Option<&ObjectId>, KernelError> {
     if !matches!(op.operation_type, op_type::GIT_IMPORT | op_type::GIT_EXPORT) {
         return Ok(None);
     }
@@ -458,6 +699,18 @@ pub(crate) fn read_git_sync(
             "this operation type keeps the view unchanged",
         ));
     }
+    Ok(Some(sync_id))
+}
+
+/// Reads and validates a Git sync output eagerly on the write path before
+/// appending an Operation to `.ord/oplog`.
+pub(crate) fn read_git_sync(
+    repo: &Repo,
+    op: &LocalOperationRecord,
+) -> Result<Option<(ObjectId, GitSyncRecord)>, KernelError> {
+    let Some(sync_id) = validate_git_sync_shape(op)? else {
+        return Ok(None);
+    };
     let sync = GitSyncRecord::decode(&repo.store().get(sync_id)?)?;
     Ok(Some((sync_id.clone(), sync)))
 }

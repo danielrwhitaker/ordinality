@@ -1,21 +1,25 @@
 //! View-delta rebasing for concurrent multi-workspace operation log appends.
 
 use std::collections::BTreeMap;
+#[cfg(any(test, debug_assertions))]
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, OnceLock};
 
 use pqvcs_kernel::encoding::Canonical;
 use pqvcs_kernel::hash::{HashAlgorithm, ObjectId};
 use pqvcs_kernel::history::View;
 use pqvcs_kernel::log::OpLogFile;
-use pqvcs_kernel::record::LocalOperationRecord;
+use pqvcs_kernel::record::{op_type, LocalOperationRecord};
 use pqvcs_kernel::store::ObjectStore;
 use pqvcs_kernel::KernelError;
 
 use crate::error::CliError;
-use crate::ops::{read_git_sync, IndexData, OpIndex, PendingOp};
+use crate::ops::{
+    validate_git_sync_shape, GitSyncApply, IndexData, LazyCreatorCache, OpIndex, PendingOp,
+};
 use crate::repo::Repo;
 
 pub(crate) fn apply_streamed_op(
-    repo: &Repo,
     alg: HashAlgorithm,
     index: &mut IndexData,
     position: usize,
@@ -29,13 +33,17 @@ pub(crate) fn apply_streamed_op(
         return Err(corrupt().into());
     }
     let id = ObjectId::of_encoded(alg, payload);
-    let git_sync = read_git_sync(repo, &op).map_err(|e| match e {
-        KernelError::Decode(_)
-        | KernelError::NotFound(_)
-        | KernelError::Integrity(_)
-        | KernelError::InvalidParams(_) => corrupt(),
-        other => other,
-    })?;
+    let sync_id = validate_git_sync_shape(&op)
+        .map_err(|e| match e {
+            KernelError::InvalidParams(_) => corrupt(),
+            other => other,
+        })?
+        .cloned();
+    let git_sync = match sync_id {
+        Some(sync_id) if op.operation_type == op_type::GIT_EXPORT => GitSyncApply::Export(sync_id),
+        Some(sync_id) => GitSyncApply::DeferredImport(sync_id),
+        None => GitSyncApply::None,
+    };
     index.apply(id, op, git_sync);
     Ok(())
 }
@@ -96,14 +104,22 @@ impl OpIndex {
         let alg = repo.config().hash;
         let (log, _report, replay_err) =
             OpLogFile::open_and_stream(&path, |position, payload, op| {
-                apply_streamed_op(repo, alg, &mut index, position, payload, op)
+                apply_streamed_op(alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
             return Err(err);
         }
+        let (lazy_git_imports, lazy_git_import_positions) = Self::build_lazy_imports(&mut index);
         self.log = log;
         self.index = index;
+        self.store = repo.store().clone();
+        self.lazy_git_imports = lazy_git_imports;
+        self.lazy_git_import_positions = lazy_git_import_positions;
+        self.lazy_revision_creator = Mutex::new(LazyCreatorCache::default());
+        self.all_revisions = OnceLock::new();
         self.log_file_len = current_len;
+        #[cfg(any(test, debug_assertions))]
+        self.lazy_git_sync_reads.store(0, Ordering::Relaxed);
         Ok(true)
     }
 }

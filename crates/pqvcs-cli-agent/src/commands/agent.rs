@@ -1554,7 +1554,7 @@ fn run_timeline(
         .filter(|op| op_belongs_to_run(op, start, end))
     {
         let time = decode_record(idx, op.position)?.client_time;
-        let revision = op.created.first().cloned();
+        let revision = idx.created_revisions(op.position)?.first().cloned();
         let description = match revision.as_ref() {
             Some(rev) => store
                 .get(rev)

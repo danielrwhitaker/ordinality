@@ -82,13 +82,13 @@ pub(super) fn make_topo_key(
     changes: &HashMap<ObjectId, Change>,
     idx: &OpIndex,
     working_copy: Option<&ObjectId>,
-) -> TopoKey {
-    TopoKey {
+) -> Result<TopoKey, CliError> {
+    Ok(TopoKey {
         time: changes.get(id).map_or(0, |c| c.time),
         is_working_copy: working_copy == Some(id),
-        op_position: idx.creator(id).map(|op| op.position),
+        op_position: idx.creator(id)?.map(|op| op.position),
         id: id.clone(),
-    }
+    })
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -124,7 +124,7 @@ pub(super) fn topo_sort_revisions(
     changes: &HashMap<ObjectId, Change>,
     idx: &OpIndex,
     working_copy: Option<&ObjectId>,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, CliError> {
     let mut in_degree: HashMap<ObjectId, usize> = HashMap::with_capacity(selected.len());
     for id in selected {
         in_degree.insert(id.clone(), 0);
@@ -137,17 +137,12 @@ pub(super) fn topo_sort_revisions(
         }
     }
 
-    let make_key = |id: &ObjectId| TopoKey {
-        time: changes.get(id).map_or(0, |c| c.time),
-        is_working_copy: working_copy == Some(id),
-        op_position: idx.creator(id).map(|op| op.position),
-        id: id.clone(),
-    };
+    let make_key = |id: &ObjectId| make_topo_key(id, changes, idx, working_copy);
 
     let mut heap: BinaryHeap<TopoKey> = BinaryHeap::new();
     for (id, &deg) in &in_degree {
         if deg == 0 {
-            heap.push(make_key(id));
+            heap.push(make_key(id)?);
         }
     }
 
@@ -160,7 +155,7 @@ pub(super) fn topo_sort_revisions(
                 if let Some(deg) = in_degree.get_mut(parent) {
                     *deg = deg.saturating_sub(1);
                     if *deg == 0 {
-                        heap.push(make_key(parent));
+                        heap.push(make_key(parent)?);
                     }
                 }
             }
@@ -175,10 +170,10 @@ pub(super) fn topo_sort_revisions(
             .iter()
             .filter(|id| !emitted.contains(id))
             .map(make_key)
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         remaining.sort_by(|a, b| b.cmp(a));
         ordered.extend(remaining.into_iter().map(|k| k.id));
     }
 
-    ordered
+    Ok(ordered)
 }

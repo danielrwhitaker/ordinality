@@ -337,7 +337,12 @@ fn rescue_tree_importer_stages_in_batch_and_ensure_rescue_flushes_before_marker(
         .contains(&rescue.revision)
         .unwrap());
     assert!(marker_path(&scratch.fixture.repo).exists());
-    assert!(scratch.fixture.idx.creator(&rescue.revision).is_some());
+    assert!(scratch
+        .fixture
+        .idx
+        .creator(&rescue.revision)
+        .unwrap()
+        .is_some());
 }
 
 #[test]

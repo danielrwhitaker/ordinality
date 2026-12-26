@@ -124,7 +124,9 @@ pub(in crate::commands) struct ExportInput<'a> {
     pub idx: &'a OpIndex,
 }
 
-pub(in crate::commands) fn render_export_format(input: &ExportInput<'_>) -> String {
+pub(in crate::commands) fn render_export_format(
+    input: &ExportInput<'_>,
+) -> Result<String, CliError> {
     let mut export_nodes = Vec::with_capacity(input.ordered.len());
     for id in input.ordered {
         let Some(change) = input.changes.get(id) else {
@@ -134,7 +136,7 @@ pub(in crate::commands) fn render_export_format(input: &ExportInput<'_>) -> Stri
         let is_wc = input.working_copy == Some(id);
         let run_id = input
             .idx
-            .creator(id)
+            .creator(id)?
             .and_then(|op| op.run.as_deref())
             .map(|run| hex_prefix(run, RUN_PREFIX));
         let is_agent = run_id.is_some();
@@ -162,12 +164,12 @@ pub(in crate::commands) fn render_export_format(input: &ExportInput<'_>) -> Stri
             has_conflict,
         });
     }
-    match input.format {
+    Ok(match input.format {
         LogFormat::Dot => log_export::render_dot(&export_nodes),
         LogFormat::Mermaid => log_export::render_mermaid(&export_nodes),
         LogFormat::Html => log_export::render_html(&export_nodes),
         LogFormat::Text => String::new(),
-    }
+    })
 }
 
 /// Formats affected revision details for a non-Git operation:

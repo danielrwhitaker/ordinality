@@ -199,8 +199,8 @@ fn path_report_json(
 
     let mut rows = Vec::with_capacity(matched.len());
     for (action, rev_id, rev_change) in matched {
-        let (timestamp_ns, signer, raw_tag) = listing.revision_origin(&rev_id, &rev_change);
-        let creator = idx.creator(&rev_id);
+        let (timestamp_ns, signer, raw_tag) = listing.revision_origin(&rev_id, &rev_change)?;
+        let creator = idx.creator(&rev_id)?;
         let signer_key_id = creator.map(|op| hex::encode(op.signer.as_bytes()));
         let tag = raw_tag
             .trim()

@@ -124,10 +124,10 @@ pub fn show(args: &ShowArgs, ctx: &RunContext) -> Result<(), CliError> {
         |r| warn_unreadable_key(r, ctx),
         ctx.presentation(),
     )?;
-    let (time, signer, raw_tag) = listing.revision_origin(&to_id, &to_change);
+    let (time, signer, raw_tag) = listing.revision_origin(&to_id, &to_change)?;
     let tag_clean = raw_tag.trim().trim_matches(['[', ']']);
 
-    let creator = idx.creator(&to_id);
+    let creator = idx.creator(&to_id)?;
     let signer_key_id = creator.map(|op| hex::encode(op.signer.as_bytes()));
     let agent_run = creator.and_then(|op| op.run.as_deref()).map(hex::encode);
 

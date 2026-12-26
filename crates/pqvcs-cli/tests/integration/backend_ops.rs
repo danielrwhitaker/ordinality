@@ -475,9 +475,15 @@ fn every_operation_type_has_the_data_models_inputs_and_outputs() {
     // Each signer's chain: previous = H(its previous payload), zero first.
     let reopened = OpIndex::open(&f.repo).unwrap().0;
     assert_eq!(reopened.ops(), f.idx.ops());
-    assert_eq!(reopened.revisions(), f.idx.revisions());
-    assert_eq!(reopened.creator(&rescue).unwrap().op_type, op_type::RESCUE);
-    assert_eq!(reopened.creator(&described).unwrap().op_type, op_type::SAVE);
+    assert_eq!(reopened.revisions().unwrap(), f.idx.revisions().unwrap());
+    assert_eq!(
+        reopened.creator(&rescue).unwrap().unwrap().op_type,
+        op_type::RESCUE
+    );
+    assert_eq!(
+        reopened.creator(&described).unwrap().unwrap().op_type,
+        op_type::SAVE
+    );
     let device_last = ops.last().unwrap().1.clone();
     assert_eq!(
         reopened.head(&f.device.key().key_id()),

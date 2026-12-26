@@ -393,7 +393,7 @@ pub(super) fn record_rescue_operation(
     signer: &(impl SignerProvider + ?Sized),
     revision: &ObjectId,
 ) -> Result<(), CliError> {
-    if idx.creator(revision).is_some() {
+    if idx.creator(revision)?.is_some() {
         return Ok(());
     }
     let view = current_view(repo, idx)?;

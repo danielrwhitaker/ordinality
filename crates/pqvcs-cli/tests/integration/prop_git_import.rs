@@ -739,7 +739,7 @@ fn before_state(ord: &OrdHarness) -> Before {
             }
         }
         let mut latest = HashMap::new();
-        for revision in idx.revisions() {
+        for revision in idx.revisions().unwrap() {
             let change: Change = load(repo, revision);
             latest.insert(change.id, revision.clone());
         }

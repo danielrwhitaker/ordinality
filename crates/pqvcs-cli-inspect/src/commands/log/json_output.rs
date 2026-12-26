@@ -147,9 +147,9 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                         let Some(change) = changes.get(id) else {
                             continue;
                         };
-                        let (time, signer, raw_tag) = self.revision_origin(id, change);
+                        let (time, signer, raw_tag) = self.revision_origin(id, change)?;
                         let tag_clean = raw_tag.trim().trim_matches(['[', ']']);
-                        let creator = self.idx.creator(id);
+                        let creator = self.idx.creator(id)?;
                         let signer_key_id = creator.map(|op| hex::encode(op.signer.as_bytes()));
                         let agent_run = creator.and_then(|op| op.run.as_deref()).map(hex::encode);
                         let is_wc = working_copy == Some(id);

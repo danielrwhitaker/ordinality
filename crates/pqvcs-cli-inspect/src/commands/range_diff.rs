@@ -419,17 +419,19 @@ fn order_oldest_first(
         }
     }
 
-    let make_key = |id: &ObjectId| RangeTopoKey {
-        time: changes.get(id).map_or(0, |c| c.time),
-        is_working_copy: working_copy == Some(id),
-        op_position: idx.creator(id).map(|op| op.position),
-        id: id.clone(),
+    let make_key = |id: &ObjectId| -> Result<RangeTopoKey, CliError> {
+        Ok(RangeTopoKey {
+            time: changes.get(id).map_or(0, |c| c.time),
+            is_working_copy: working_copy == Some(id),
+            op_position: idx.creator(id)?.map(|op| op.position),
+            id: id.clone(),
+        })
     };
 
     let mut heap: BinaryHeap<RangeTopoKey> = BinaryHeap::new();
     for (id, &deg) in &in_degree {
         if deg == 0 {
-            heap.push(make_key(id));
+            heap.push(make_key(id)?);
         }
     }
 
@@ -442,7 +444,7 @@ fn order_oldest_first(
                 if let Some(deg) = in_degree.get_mut(parent) {
                     *deg = deg.saturating_sub(1);
                     if *deg == 0 {
-                        heap.push(make_key(parent));
+                        heap.push(make_key(parent)?);
                     }
                 }
             }
@@ -455,7 +457,7 @@ fn order_oldest_first(
             .iter()
             .filter(|id| !emitted.contains(id))
             .map(make_key)
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         remaining.sort_by(|a, b| b.cmp(a));
         ordered.extend(remaining.into_iter().map(|k| k.id));
     }
@@ -478,13 +480,11 @@ fn load_revision_data<S: ObjectStore>(
 ) -> Result<RevisionData, CliError> {
     let change = load_change(store, id)?;
     let has_conflict = tree_cache.has_conflict(&change.tree)?;
-    let creator = idx.creator(id).or_else(|| {
-        if used_simulated && id == effective_wc {
-            idx.creator(stored_wc)
-        } else {
-            None
-        }
-    });
+    let creator = match idx.creator(id)? {
+        Some(op) => Some(op),
+        None if used_simulated && id == effective_wc => idx.creator(stored_wc)?,
+        None => None,
+    };
     let signer = match creator {
         Some(op) => listing.signer(op),
         None => "unknown signer".to_owned(),

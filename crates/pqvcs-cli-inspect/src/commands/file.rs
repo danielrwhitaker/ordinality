@@ -247,7 +247,7 @@ pub(crate) fn annotate_with_listing<S: ObjectStore>(
                     loaded
                 }
             };
-            let (time, signer, _tag) = listing.revision_origin(origin_id, &change);
+            let (time, signer, _tag) = listing.revision_origin(origin_id, &change)?;
             rev_meta.insert(
                 origin_id.clone(),
                 RevisionMeta {

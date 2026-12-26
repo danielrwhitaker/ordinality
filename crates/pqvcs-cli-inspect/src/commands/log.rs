@@ -556,7 +556,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         if self.observed_identities.contains_key(id) {
             return Ok(self.observed_identities.get(id).and_then(Option::as_ref));
         }
-        let Some(op) = self.idx.creator(id) else {
+        let Some(op) = self.idx.creator(id)? else {
             self.observed_identities.insert(id.clone(), None);
             return Ok(None);
         };
@@ -781,7 +781,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             &changes,
             self.idx,
             working_copy.as_ref(),
-        );
+        )?;
         ordered.truncate(query.limit);
         if query.reverse {
             ordered.reverse();
@@ -843,7 +843,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         for root in roots {
             if discovered.insert(root.clone()) {
                 ensure_change_cached(self.store, &root, &mut changes)?;
-                heap.push(make_topo_key(&root, &changes, self.idx, Some(active_wc)));
+                heap.push(make_topo_key(&root, &changes, self.idx, Some(active_wc))?);
             }
         }
 
@@ -910,7 +910,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                             &changes,
                             self.idx,
                             Some(&view.working_copy),
-                        ));
+                        )?);
                     }
                 }
             }
@@ -935,7 +935,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             &changes,
             self.idx,
             Some(&view.working_copy),
-        );
+        )?;
         if query.reverse {
             ordered.reverse();
         }
@@ -1041,7 +1041,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
 
         let displayed_set: HashSet<&ObjectId> = ordered.iter().collect();
         if query.format != LogFormat::Text {
-            return Ok(render_export_format(&ExportInput {
+            return render_export_format(&ExportInput {
                 format: query.format,
                 ordered,
                 displayed_set: &displayed_set,
@@ -1053,7 +1053,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                 remote_map: &remote_map,
                 working_copy,
                 idx: self.idx,
-            }));
+            });
         }
 
         if query.no_graph {
@@ -1135,7 +1135,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             };
             let has_conflict = conflict_by_rev.get(id).copied().unwrap_or(false);
             let is_wc = working_copy == Some(id);
-            let is_agent = self.idx.creator(id).is_some_and(|op| op.run.is_some());
+            let is_agent = self.idx.creator(id)?.is_some_and(|op| op.run.is_some());
             let kind = classify_node(is_wc, has_conflict, is_agent);
             let branches = branch_map.get(id).map_or(&[][..], Vec::as_slice);
             let remotes = remote_map.get(id).map_or(&[][..], Vec::as_slice);
@@ -1320,7 +1320,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             tags,
             has_conflict,
         } = decorations;
-        let (time, signer, tag) = self.revision_origin(id, change);
+        let (time, signer, tag) = self.revision_origin(id, change)?;
         let style = self.presentation.style();
         let time_mode = self.presentation.time;
         let now_ms = self.now_ms;
@@ -1397,12 +1397,17 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         Ok(row)
     }
 
+    /// Returns the underlying [`OpIndex`] borrowed by this listing.
+    pub(crate) fn idx(&self) -> &'a OpIndex {
+        self.idx
+    }
+
     /// The signer label of a Revision (without needing its `Change` object).
-    fn revision_signer(&mut self, id: &ObjectId) -> String {
-        match self.idx.creator(id) {
+    fn revision_signer(&mut self, id: &ObjectId) -> Result<String, CliError> {
+        Ok(match self.idx.creator(id)? {
             Some(op) => self.signer(op),
             None => "unknown signer".to_owned(),
-        }
+        })
     }
 
     /// The time, signer and tag of a Revision: its own time, and the signer
@@ -1412,16 +1417,16 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
         &mut self,
         id: &ObjectId,
         change: &Change,
-    ) -> (u64, String, &'static str) {
-        let Some(op) = self.idx.creator(id) else {
-            return (change.time, "unknown signer".to_owned(), "");
+    ) -> Result<(u64, String, &'static str), CliError> {
+        let Some(op) = self.idx.creator(id)? else {
+            return Ok((change.time, "unknown signer".to_owned(), ""));
         };
         let tag = match op.op_type {
             op_type::RESCUE => " [rescue]",
             op_type::RUN_CLOSED => " [run closed]",
             _ => "",
         };
-        (change.time, self.signer(op), tag)
+        Ok((change.time, self.signer(op), tag))
     }
 
     /// An Operation's signer as listings show it (Requirement 15.2).
@@ -1551,7 +1556,7 @@ fn cached_lookup_paths(
 
 impl<S: ObjectStore> RevsetContext for Listing<'_, S> {
     fn author_fields(&mut self, id: &ObjectId) -> Result<Vec<String>, CliError> {
-        let signer = self.revision_signer(id);
+        let signer = self.revision_signer(id)?;
         let mut fields = vec![signer];
         if let Some(identity) = self.observed_identity(id)? {
             fields.push(utf8_or_escape(&identity.author).into_owned());
@@ -1560,14 +1565,14 @@ impl<S: ObjectStore> RevsetContext for Listing<'_, S> {
     }
 
     fn is_mine(&mut self, id: &ObjectId) -> Result<bool, CliError> {
-        let Some(op) = self.idx.creator(id) else {
+        let Some(op) = self.idx.creator(id)? else {
             return Ok(false);
         };
         Ok(op.run.is_none() && self.you.as_ref() == Some(&op.signer))
     }
 
     fn agent_fields(&mut self, id: &ObjectId) -> Result<Option<Vec<String>>, CliError> {
-        let Some(op) = self.idx.creator(id) else {
+        let Some(op) = self.idx.creator(id)? else {
             return Ok(None);
         };
         let Some(run) = op.run.clone() else {

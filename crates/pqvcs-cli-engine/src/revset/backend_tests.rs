@@ -10,13 +10,16 @@ fn ambiguous_revision_prefix_lists_at_most_five_candidates() {
     for i in 0..6u8 {
         snapshot(&mut f, ChangeId::random().unwrap(), &[i]);
     }
-    assert_eq!(f.idx.revisions().len(), 7);
+    assert_eq!(f.idx.revisions().unwrap().len(), 7);
     // The empty prefix (below the minimum, so asked of the matcher
     // directly) matches all seven Revisions.
     match by_revision_prefix(&f.idx, None, "x", "x", "").unwrap_err() {
         CliError::AmbiguousRevision { prefix, candidates } => {
             assert_eq!(prefix, "x");
-            let first: Vec<String> = f.idx.revisions()[..5].iter().map(|r| r.render()).collect();
+            let first: Vec<String> = f.idx.revisions().unwrap()[..5]
+                .iter()
+                .map(|r| r.render())
+                .collect();
             assert_eq!(candidates, first);
         }
         other => panic!("expected ambiguity, got {other}"),

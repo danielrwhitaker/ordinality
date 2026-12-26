@@ -36,7 +36,7 @@ mod git_tests {
         let wc = init(&mut f);
         let imported_revision = revision(&f.repo, ChangeId([6; 16]), None, b"import");
         let imported_view = view(&wc, Some(&imported_revision));
-        let sync = sync_record(&f, vec![imported_revision]);
+        let sync = sync_record(&f, vec![imported_revision.clone()]);
         record(
             &f.repo,
             &mut f.idx,
@@ -48,11 +48,24 @@ mod git_tests {
         )
         .unwrap();
         std::fs::remove_file(f.repo.store().object_path(&sync)).unwrap();
-        let error = OpIndex::open_read_only(&f.repo).unwrap_err();
-        assert!(
-            matches!(error, CliError::Kernel(KernelError::Corrupt { index: 1 })),
-            "{error}"
-        );
+        let (replayed, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(replayed.lazy_git_sync_reads(), 0);
+        // Locally created revisions are resolved without reading GIT_IMPORT objects.
+        assert_eq!(replayed.creator(&wc).unwrap().unwrap().position, 0);
+        assert_eq!(replayed.lazy_git_sync_reads(), 0);
+        // Lazily loading the missing GIT_IMPORT reports Corrupt at operation position 1.
+        assert!(matches!(
+            replayed.creator(&imported_revision),
+            Err(KernelError::Corrupt { index: 1 })
+        ));
+        assert!(matches!(
+            replayed.revisions(),
+            Err(KernelError::Corrupt { index: 1 })
+        ));
+        assert!(matches!(
+            replayed.created_revisions(1),
+            Err(KernelError::Corrupt { index: 1 })
+        ));
     }
 
     #[test]
@@ -61,7 +74,7 @@ mod git_tests {
         let wc = init(&mut f);
         let imported_revision = revision(&f.repo, ChangeId([7; 16]), None, b"import");
         let imported_view = view(&wc, Some(&imported_revision));
-        let sync = sync_record(&f, vec![imported_revision]);
+        let sync = sync_record(&f, vec![imported_revision.clone()]);
         record(
             &f.repo,
             &mut f.idx,
@@ -77,11 +90,20 @@ mod git_tests {
         let last = bytes.len() - 1;
         bytes[last] ^= 0xff;
         std::fs::write(&path, &bytes).unwrap();
-        let error = OpIndex::open_read_only(&f.repo).unwrap_err();
-        assert!(
-            matches!(error, CliError::Kernel(KernelError::Corrupt { index: 1 })),
-            "{error}"
-        );
+        let (replayed, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(replayed.lazy_git_sync_reads(), 0);
+        assert!(matches!(
+            replayed.creator(&imported_revision),
+            Err(KernelError::Corrupt { index: 1 })
+        ));
+        assert!(matches!(
+            replayed.revisions(),
+            Err(KernelError::Corrupt { index: 1 })
+        ));
+        assert!(matches!(
+            replayed.created_revisions(1),
+            Err(KernelError::Corrupt { index: 1 })
+        ));
     }
 
     #[test]
@@ -148,13 +170,18 @@ mod git_tests {
         assert_eq!(op.outputs, [output, sync]);
 
         let (replayed, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(replayed.lazy_git_sync_reads(), 0);
         for idx in [&f.idx, &replayed] {
             assert_eq!(
-                idx.revisions(),
+                idx.revisions().unwrap(),
                 &[wc.clone(), first.clone(), second.clone()]
             );
+            assert_eq!(
+                idx.created_revisions(last_pos).unwrap(),
+                &[first.clone(), second.clone()]
+            );
             for (change, rev) in [(first_change, &first), (second_change, &second)] {
-                assert_eq!(idx.creator(rev).unwrap().op_id, imported);
+                assert_eq!(idx.creator(rev).unwrap().unwrap().op_id, imported);
                 assert_eq!(&revset::resolve(&f.repo, idx, &rev.render()).unwrap(), rev);
                 assert_eq!(
                     &revset::resolve(&f.repo, idx, &change.render()).unwrap(),
@@ -162,6 +189,7 @@ mod git_tests {
                 );
             }
         }
+        assert_eq!(replayed.lazy_git_sync_reads(), 1);
     }
 
     #[test]
@@ -184,9 +212,10 @@ mod git_tests {
         .unwrap();
         assert_eq!(f.idx.undo_target().unwrap().op_id, imported);
 
+        // GIT_EXPORT creates zero revisions during replay, matching validate_sync_revisions.
         let export_revision = revision(&f.repo, ChangeId([5; 16]), None, b"export");
-        let sync = sync_record(&f, vec![export_revision.clone()]);
-        let exported = record(
+        let sync = sync_record(&f, vec![]);
+        let _exported = record(
             &f.repo,
             &mut f.idx,
             f.device,
@@ -196,6 +225,7 @@ mod git_tests {
             None,
         )
         .unwrap();
+        let export_pos = f.idx.ops().len() - 1;
         assert_eq!(f.idx.undo_target().unwrap().op_id, imported);
 
         let sync = sync_record(&f, vec![]);
@@ -210,7 +240,10 @@ mod git_tests {
         )
         .unwrap();
         let (replayed, _) = OpIndex::open_read_only(&f.repo).unwrap();
-        assert_eq!(replayed.creator(&export_revision).unwrap().op_id, exported);
+        assert_eq!(replayed.lazy_git_sync_reads(), 0);
+        assert!(replayed.created_revisions(export_pos).unwrap().is_empty());
+        assert_eq!(replayed.lazy_git_sync_reads(), 0);
+        assert!(replayed.creator(&export_revision).unwrap().is_none());
         assert_eq!(replayed.undo_target().unwrap().op_id, imported);
         let undo_op = undo(&mut f, &imported);
         assert_eq!(f.idx.undo_target().unwrap().op_id, snapshot_op);
@@ -390,5 +423,241 @@ mod git_tests {
         assert_eq!(undone_flags(&replayed), undone_flags(&f.idx));
         assert_eq!(replayed.redo_target(), f.idx.redo_target());
         assert_eq!(replayed.undo_target(), f.idx.undo_target());
+    }
+
+    #[test]
+    fn open_and_open_read_only_perform_zero_git_sync_reads_with_50_plus_sync_ops() {
+        let mut f = fixture();
+        let wc = init(&mut f);
+        let mut imported_revs = Vec::new();
+        let mut import_positions = Vec::new();
+        let mut import_sync_ids = Vec::new();
+        let mut export_sync_ids = Vec::new();
+
+        for i in 0..30u8 {
+            let rev = revision(&f.repo, ChangeId([100 + i; 16]), None, &[i]);
+            let v = view(&wc, Some(&rev));
+            let import_sync = sync_record(&f, vec![rev.clone()]);
+            record(
+                &f.repo,
+                &mut f.idx,
+                f.device,
+                op_type::GIT_IMPORT,
+                &v,
+                std::slice::from_ref(&import_sync),
+                None,
+            )
+            .unwrap();
+            import_positions.push(f.idx.ops().len() - 1);
+            import_sync_ids.push(import_sync);
+            imported_revs.push(rev);
+
+            let export_sync_obj = GitSyncRecord::new(
+                ObjectFormat::Sha1,
+                HeadState::Unborn(format!("refs/heads/export-{i}").into_bytes()),
+                vec![],
+                vec![],
+                vec![],
+            )
+            .unwrap();
+            let export_sync = f
+                .repo
+                .store()
+                .put(&export_sync_obj.encode().unwrap())
+                .unwrap();
+            record(
+                &f.repo,
+                &mut f.idx,
+                f.device,
+                op_type::GIT_EXPORT,
+                &v,
+                std::slice::from_ref(&export_sync),
+                None,
+            )
+            .unwrap();
+            export_sync_ids.push(export_sync);
+        }
+
+        let (native_op, native_rev) = snapshot(&mut f, ChangeId([200; 16]), b"native tip");
+
+        // Remove all GIT_EXPORT sync objects from disk to prove OpIndex never reads them.
+        for export_sync in &export_sync_ids {
+            std::fs::remove_file(f.repo.store().object_path(export_sync)).unwrap();
+        }
+
+        let (ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(ro.lazy_git_sync_reads(), 0);
+        assert_eq!(ro.git_syncs().len(), 60);
+        assert_eq!(ro.git_sync_entries().len(), 60);
+
+        let (rw, _) = OpIndex::open(&f.repo).unwrap();
+        assert_eq!(rw.lazy_git_sync_reads(), 0);
+        assert_eq!(rw.git_syncs().len(), 60);
+        assert_eq!(rw.git_sync_entries().len(), 60);
+
+        // Local revision lookup performs zero GIT_IMPORT reads.
+        assert_eq!(ro.creator(&native_rev).unwrap().unwrap().op_id, native_op);
+        assert_eq!(ro.lazy_git_sync_reads(), 0);
+
+        // Latest imported revision lookup reads only the newest GIT_IMPORT sync record.
+        let latest_rev = imported_revs.last().unwrap();
+        let latest_pos = *import_positions.last().unwrap();
+        assert_eq!(
+            ro.creator(latest_rev).unwrap().unwrap().position,
+            latest_pos
+        );
+        assert_eq!(ro.lazy_git_sync_reads(), 1);
+
+        // Repeated creator and created_revisions queries hit the cache (0 additional reads).
+        assert_eq!(
+            ro.creator(latest_rev).unwrap().unwrap().position,
+            latest_pos
+        );
+        assert_eq!(
+            ro.created_revisions(latest_pos).unwrap(),
+            std::slice::from_ref(latest_rev)
+        );
+        assert_eq!(ro.lazy_git_sync_reads(), 1);
+
+        // Querying created_revisions for a specific earlier import reads only that one object.
+        let first_rev = &imported_revs[0];
+        let first_pos = import_positions[0];
+        assert_eq!(
+            ro.created_revisions(first_pos).unwrap(),
+            std::slice::from_ref(first_rev)
+        );
+        assert_eq!(ro.lazy_git_sync_reads(), 2);
+        assert_eq!(ro.creator(first_rev).unwrap().unwrap().position, first_pos);
+        assert_eq!(ro.lazy_git_sync_reads(), 2);
+
+        // Even after deleting the cached GIT_IMPORT objects on disk, repeated queries succeed
+        // from the in-process cache.
+        std::fs::remove_file(f.repo.store().object_path(&import_sync_ids[0])).unwrap();
+        std::fs::remove_file(f.repo.store().object_path(import_sync_ids.last().unwrap())).unwrap();
+        assert_eq!(
+            ro.creator(latest_rev).unwrap().unwrap().position,
+            latest_pos
+        );
+        assert_eq!(
+            ro.created_revisions(first_pos).unwrap(),
+            std::slice::from_ref(first_rev)
+        );
+        assert_eq!(ro.lazy_git_sync_reads(), 2);
+
+        // Full revisions() on rw hydrates all 30 GIT_IMPORT records in exact log order and caches them.
+        // Restore the two deleted files first for rw? Instead, check rw on a fresh fixture below.
+        drop(rw);
+    }
+
+    #[test]
+    fn lazy_revisions_hydrates_in_exact_log_order_and_caches() {
+        let mut f = fixture();
+        let wc = init(&mut f);
+        let imp1 = revision(&f.repo, ChangeId([210; 16]), None, b"imp1");
+        let v1 = view(&wc, Some(&imp1));
+        let sync1 = sync_record(&f, vec![imp1.clone()]);
+        record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &v1,
+            &[sync1],
+            None,
+        )
+        .unwrap();
+        let (_, snap1) = snapshot(&mut f, ChangeId([211; 16]), b"snap1");
+        let snap1_view = view(&snap1, None);
+        let exp_sync = sync_record(&f, vec![]);
+        record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_EXPORT,
+            &snap1_view,
+            &[exp_sync],
+            None,
+        )
+        .unwrap();
+        let imp2 = revision(&f.repo, ChangeId([212; 16]), None, b"imp2");
+        let v2 = view(&snap1, Some(&imp2));
+        let sync2 = sync_record(&f, vec![imp2.clone()]);
+        record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &v2,
+            &[sync2],
+            None,
+        )
+        .unwrap();
+        let (_, snap2) = snapshot(&mut f, ChangeId([213; 16]), b"snap2");
+
+        let (ro, _) = OpIndex::open_read_only(&f.repo).unwrap();
+        assert_eq!(ro.lazy_git_sync_reads(), 0);
+        assert_eq!(ro.revisions().unwrap(), &[wc, imp1, snap1, imp2, snap2]);
+        assert_eq!(ro.revisions().unwrap(), f.idx.revisions().unwrap());
+        assert_eq!(ro.lazy_git_sync_reads(), 2);
+        // Repeated revisions() call is cached.
+        assert_eq!(ro.revisions().unwrap(), f.idx.revisions().unwrap());
+        assert_eq!(ro.lazy_git_sync_reads(), 2);
+    }
+
+    #[test]
+    fn refresh_under_lock_resets_lazy_git_import_state_when_oplog_grows() {
+        let mut f = fixture();
+        let wc = init(&mut f);
+        let imp1 = revision(&f.repo, ChangeId([220; 16]), None, b"imp1");
+        let v1 = view(&wc, Some(&imp1));
+        let sync1 = sync_record(&f, vec![imp1.clone()]);
+        record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &v1,
+            &[sync1],
+            None,
+        )
+        .unwrap();
+
+        // Open a second writable OpIndex and populate its lazy cache (including a miss).
+        let (mut stale, _) = OpIndex::open(&f.repo).unwrap();
+        let imp2 = revision(&f.repo, ChangeId([221; 16]), None, b"imp2");
+        assert!(stale.creator(&imp2).unwrap().is_none());
+        assert_eq!(stale.revisions().unwrap(), &[wc.clone(), imp1.clone()]);
+
+        // Append a new GIT_IMPORT via f.idx so .ord/oplog grows.
+        let v2 = view(&wc, Some(&imp2));
+        let sync2 = sync_record(&f, vec![imp2.clone()]);
+        let imp2_op = record(
+            &f.repo,
+            &mut f.idx,
+            f.device,
+            op_type::GIT_IMPORT,
+            &v2,
+            &[sync2],
+            None,
+        )
+        .unwrap();
+
+        // Recording through `stale` triggers `refresh_under_lock`, resetting lazy caches.
+        let (_, snap_rev) = {
+            let rev = revision(&f.repo, ChangeId([222; 16]), None, b"after refresh");
+            let op = record(
+                &f.repo,
+                &mut stale,
+                f.device,
+                op_type::SNAPSHOT,
+                &view(&rev, Some(&imp2)),
+                std::slice::from_ref(&rev),
+                None,
+            )
+            .unwrap();
+            (op, rev)
+        };
+        assert_eq!(stale.creator(&imp2).unwrap().unwrap().op_id, imp2_op);
+        assert_eq!(stale.revisions().unwrap(), &[wc, imp1, imp2, snap_rev]);
     }
 }

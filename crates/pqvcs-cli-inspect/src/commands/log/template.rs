@@ -46,7 +46,7 @@ impl<S: ObjectStore> Listing<'_, S> {
         change_unique_len: usize,
         rev_unique_len: usize,
     ) -> Result<String, CliError> {
-        let (time, signer, raw_tag) = self.revision_origin(id, change);
+        let (time, signer, raw_tag) = self.revision_origin(id, change)?;
         let style = self.presentation.style();
         let time_mode = self.presentation.time;
         let now_ms = self.now_ms;

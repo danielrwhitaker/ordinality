@@ -100,7 +100,7 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
     let working_copy = view.as_ref().map(|v| v.working_copy.clone());
 
     let changes = collect_predecessors(&listing, &start_id)?;
-    let mut ordered = topo_sort_predecessors(&start_id, &changes, &idx);
+    let mut ordered = topo_sort_predecessors(&start_id, &changes, &idx)?;
     ordered.truncate(limit);
 
     let want_diffs = args.stat || args.patch;
@@ -127,15 +127,16 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
 
     if ctx.is_json() {
         let start_rev = start_id.render();
-        return json::print_success_stream(ctx, "evolog", |w| {
-            w.object(|root| {
+        let capacity = 160usize.saturating_add(ordered.len().saturating_mul(384));
+        let body = json::try_success_stream("evolog", capacity, |w| {
+            w.object(|root| -> Result<(), CliError> {
                 root.field_str("revision", &start_rev);
-                root.field_array("entries", |arr| {
+                root.field_array("entries", |arr| -> Result<(), CliError> {
                     for id in &ordered {
                         let Some(change) = changes.get(id) else {
                             continue;
                         };
-                        let creator = idx.creator(id);
+                        let creator = idx.creator(id)?;
                         let signer = match creator {
                             Some(op) => listing.signer(op),
                             None => "unknown signer".to_owned(),
@@ -200,9 +201,11 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
                             }
                         });
                     }
-                });
-            });
-        });
+                    Ok(())
+                })
+            })
+        })?;
+        return crate::commands::log::print(&body, ctx);
     }
 
     if ordered.is_empty() {
@@ -258,7 +261,7 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
             remote_map: &remote_map,
             working_copy: working_copy.as_ref(),
             idx: &idx,
-        });
+        })?;
         return print_paged(&exported, ctx);
     }
 
@@ -271,13 +274,12 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
         .iter()
         .map(|id| (id, hex::encode(id.digest())))
         .collect();
-    let op_hex_strings: HashMap<&ObjectId, String> = ordered
-        .iter()
-        .filter_map(|id| {
-            idx.creator(id)
-                .map(|op| (id, hex::encode(op.op_id.digest())))
-        })
-        .collect();
+    let mut op_hex_strings: HashMap<&ObjectId, String> = HashMap::with_capacity(ordered.len());
+    for id in &ordered {
+        if let Some(op) = idx.creator(id)? {
+            op_hex_strings.insert(id, hex::encode(op.op_id.digest()));
+        }
+    }
     let change_unique = shortest_unique_prefixes(
         change_id_strings.values().map(String::as_str),
         MIN_UNIQUE_PREFIX,
@@ -325,7 +327,7 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
                     .copied()
                     .unwrap_or(MIN_UNIQUE_PREFIX),
             };
-            let row = format_evolog_row(&mut listing, &idx, id, change, prefixes);
+            let row = format_evolog_row(&mut listing, &idx, id, change, prefixes)?;
             let _ = writeln!(out, "{marker} {row}");
             if let Some(diffs) = diffs_by_rev.get(id)
                 && !diffs.is_empty()
@@ -381,7 +383,7 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
                 .copied()
                 .unwrap_or(MIN_UNIQUE_PREFIX),
         };
-        let row = format_evolog_row(&mut listing, &idx, id, change, prefixes);
+        let row = format_evolog_row(&mut listing, &idx, id, change, prefixes)?;
         let parents: Vec<ObjectId> = change
             .predecessors
             .iter()
@@ -414,7 +416,7 @@ pub fn evolog(args: &EvologArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
         let is_wc = working_copy.as_ref() == Some(id);
         let has_conflict = conflict_by_rev.get(id).copied().unwrap_or(false);
-        let is_agent = idx.creator(id).is_some_and(|op| op.run.is_some());
+        let is_agent = idx.creator(id)?.is_some_and(|op| op.run.is_some());
         let kind = classify_node(is_wc, has_conflict, is_agent);
         nodes.push(GraphNode {
             id: id.clone(),
@@ -450,11 +452,11 @@ fn format_evolog_row(
     id: &ObjectId,
     change: &Change,
     prefixes: RowUniquePrefixes,
-) -> String {
+) -> Result<String, CliError> {
     let style = listing.presentation().style();
     let time_mode = listing.presentation().time;
     let now_ms = listing.now_ms();
-    let (signer, op_badge, tag) = match idx.creator(id) {
+    let (signer, op_badge, tag) = match idx.creator(id)? {
         Some(op) => {
             let signer = listing.signer(op);
             let op_full = hex::encode(op.op_id.digest());
@@ -494,7 +496,7 @@ fn format_evolog_row(
         row.push_str("  ");
         row.push_str(&escape(&change.description));
     }
-    row
+    Ok(row)
 }
 
 fn diff_tree_file_diffs(
@@ -579,7 +581,7 @@ fn topo_sort_predecessors(
     start: &ObjectId,
     changes: &HashMap<ObjectId, Change>,
     idx: &OpIndex,
-) -> Vec<ObjectId> {
+) -> Result<Vec<ObjectId>, CliError> {
     let mut in_degree: HashMap<ObjectId, usize> = HashMap::with_capacity(changes.len());
     for id in changes.keys() {
         in_degree.insert(id.clone(), 0);
@@ -592,17 +594,19 @@ fn topo_sort_predecessors(
         }
     }
 
-    let make_key = |id: &ObjectId| EvoKey {
-        is_start: id == start,
-        time: changes.get(id).map_or(0, |c| c.time),
-        op_position: idx.creator(id).map(|op| op.position),
-        id: id.clone(),
+    let make_key = |id: &ObjectId| -> Result<EvoKey, CliError> {
+        Ok(EvoKey {
+            is_start: id == start,
+            time: changes.get(id).map_or(0, |c| c.time),
+            op_position: idx.creator(id)?.map(|op| op.position),
+            id: id.clone(),
+        })
     };
 
     let mut heap: BinaryHeap<EvoKey> = BinaryHeap::new();
     for (id, &deg) in &in_degree {
         if deg == 0 {
-            heap.push(make_key(id));
+            heap.push(make_key(id)?);
         }
     }
 
@@ -615,7 +619,7 @@ fn topo_sort_predecessors(
                 if let Some(deg) = in_degree.get_mut(pred) {
                     *deg = deg.saturating_sub(1);
                     if *deg == 0 {
-                        heap.push(make_key(pred));
+                        heap.push(make_key(pred)?);
                     }
                 }
             }
@@ -628,12 +632,12 @@ fn topo_sort_predecessors(
             .keys()
             .filter(|id| !emitted.contains(id))
             .map(make_key)
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         remaining.sort_by(|a, b| b.cmp(a));
         ordered.extend(remaining.into_iter().map(|k| k.id));
     }
 
-    ordered
+    Ok(ordered)
 }
 
 #[cfg(test)]
@@ -683,7 +687,7 @@ mod tests {
             },
         );
 
-        let ordered = topo_sort_predecessors(&id_a, &changes, &f.idx);
+        let ordered = topo_sort_predecessors(&id_a, &changes, &f.idx).unwrap();
         assert_eq!(ordered, vec![id_a, id_b]);
     }
 }

@@ -378,7 +378,7 @@ impl<S: SignerProvider + ?Sized> Exporter<'_, S> {
         let (body, boundary_parents) = if let Some(old) = old {
             self.rebuild_body(old, &tree, &change.parents, &parents)?
         } else {
-            let creator = self.idx.creator(revision);
+            let creator = self.idx.creator(revision).map_err(CliError::from)?;
             let key = match creator {
                 Some(op) => op.signer,
                 None => self.signer.resolve()?.key().key_id(),
