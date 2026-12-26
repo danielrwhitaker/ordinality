@@ -485,7 +485,7 @@ fn direct_workspace_runs_execute_sequential_phases_without_archives() {
         for target in [
             "integration",
             "integration_prop",
-            "integration_unit_backend",
+            "unit_backend",
             "backend_integration",
         ] {
             assert!(call.windows(2).any(|w| w == ["--test", target]));

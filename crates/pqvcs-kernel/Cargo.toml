@@ -45,6 +45,9 @@ syn.workspace = true
 pqvcs-kernel-test-support.workspace = true
 proptest.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
@@ -54,12 +57,12 @@ name = "integration_prop"
 path = "tests/integration/prop.rs"
 
 [[test]]
-name = "integration_unit_backend"
-path = "tests/integration/unit/backend.rs"
+name = "unit_backend"
+path = "tests/unit_backend/main.rs"
 
 [[test]]
-name = "integration_unit_core"
-path = "tests/integration/unit/core.rs"
+name = "unit_core"
+path = "tests/unit_core/main.rs"
 
 [lints]
 workspace = true

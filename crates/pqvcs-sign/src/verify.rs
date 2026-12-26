@@ -644,16 +644,11 @@ fn verify_batch_with_workers(
         .collect()
 }
 
-/// `pqvcs-sign verify`: verifies one or more files (Requirement 9). `main`
-/// prints a single-file verification failure as `NOT VERIFIED: <reason>`,
-/// pre-verification setup failures as `pqvcs-sign: <reason>`, and batch
-/// failures as per-file `NOT VERIFIED <file>: <reason>` lines followed by a
-/// summary line.
-pub fn verify(args: &VerifyArgs) -> Result<(), ToolError> {
-    verify_with_mode(args, OutputMode::Human)
-}
-
-/// Like [`verify`], formatting output according to `mode`.
+/// `pqvcs-sign verify`: verifies one or more files (Requirement 9), formatting
+/// output according to `mode`. `main` prints a single-file verification failure
+/// as `NOT VERIFIED: <reason>`, pre-verification setup failures as
+/// `pqvcs-sign: <reason>`, and batch failures as per-file
+/// `NOT VERIFIED <file>: <reason>` lines followed by a summary line.
 pub fn verify_with_mode(args: &VerifyArgs, mode: OutputMode) -> Result<(), ToolError> {
     if args.files.len() != 1 {
         if args.sig.is_some() {
@@ -855,12 +850,7 @@ pub fn verify_with_mode(args: &VerifyArgs, mode: OutputMode) -> Result<(), ToolE
 }
 
 /// `pqvcs-sign inspect`: shows a Signature_File without trusting it
-/// (Requirement 10).
-pub fn inspect(args: &InspectArgs) -> Result<(), ToolError> {
-    inspect_with_mode(args, OutputMode::Human)
-}
-
-/// Like [`inspect`], formatting output according to `mode`.
+/// (Requirement 10), formatting output according to `mode`.
 pub fn inspect_with_mode(args: &InspectArgs, mode: OutputMode) -> Result<(), ToolError> {
     let bytes = read_sig(&args.signature)?;
     let malformed = |e| ToolError::Verify(ArtifactError::Malformed(e));

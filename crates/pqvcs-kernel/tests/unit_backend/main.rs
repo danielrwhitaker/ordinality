@@ -1,8 +1,10 @@
-//! Backend-dependent unit integration tests for `pqvcs-kernel`.
+//! Consolidated backend-dependent unit tests for `pqvcs-kernel`.
 
 mod artifact_backend_tests;
 mod crypto_backend_backend_tests;
 mod crypto_keys_backend_tests;
+#[cfg(feature = "mldsa-context")]
+mod crypto_mldsa_ctx;
 mod crypto_secret_backend_tests;
 mod crypto_sign_backend_tests;
 mod identity_backend_tests;

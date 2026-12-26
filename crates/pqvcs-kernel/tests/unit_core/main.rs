@@ -1,11 +1,9 @@
-//! Backend-independent unit integration tests for `pqvcs-kernel`.
+//! Consolidated core (backend-independent) unit tests for `pqvcs-kernel`.
 
 mod atomic_rename;
 mod chunk;
 mod clock;
 mod crypto_jws;
-#[cfg(feature = "mldsa-context")]
-mod crypto_mldsa_ctx;
 mod crypto_verify_pool;
 mod encoding;
 mod error;

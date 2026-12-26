@@ -33,7 +33,7 @@ pub(crate) fn target_args(kind: RunKind) -> &'static [&'static str] {
             "--test",
             "integration_prop",
             "--test",
-            "integration_unit_backend",
+            "unit_backend",
             "--test",
             "backend_integration",
         ],

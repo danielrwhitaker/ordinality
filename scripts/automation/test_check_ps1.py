@@ -10,10 +10,12 @@ from pathlib import Path
 
 try:
     from scripts.automation.check_ps1_fault_workers_test import CheckPs1FaultWorkersMixin
+    from scripts.automation.check_ps1_partitioner_test import CheckPs1PartitionerModelingMixin
     from scripts.automation.check_ps1_worker_mode_test import CheckPs1WorkerModeMixin
     from scripts.automation.harness_helpers import write_stub_binary as _write_stub_binary
 except ModuleNotFoundError:
     from check_ps1_fault_workers_test import CheckPs1FaultWorkersMixin
+    from check_ps1_partitioner_test import CheckPs1PartitionerModelingMixin
     from check_ps1_worker_mode_test import CheckPs1WorkerModeMixin
     from harness_helpers import write_stub_binary as _write_stub_binary
 
@@ -116,7 +118,7 @@ class CheckPs1ActiveUnitsTest(
     def test_check_ps1_ci_build_uses_fast_zstd_level_1_for_nextest_archives(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
         self.assertIn(
-            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs",
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs",
             text,
         )
         self.assertIn('"--exclude", "pqvcs-e5-test-adapter"', text)
@@ -124,6 +126,10 @@ class CheckPs1ActiveUnitsTest(
         self.assertIn("Invoke-AdapterLibTests", text)
         self.assertIn(
             "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs -p pqvcs-cli --features fault-injection --test fault_integration",
+            text,
+        )
+        self.assertIn(
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test integration_prop --test unit_backend --test backend_integration",
             text,
         )
 
@@ -457,7 +463,7 @@ def _expected_matching_tests(payload: dict) -> set[tuple[str, str]]:
     return expected
 
 
-class CheckPs1WindowsShardBinPackingTest(unittest.TestCase):
+class CheckPs1WindowsShardBinPackingTest(CheckPs1PartitionerModelingMixin, unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -533,6 +539,7 @@ class CheckPs1WindowsShardBinPackingTest(unittest.TestCase):
         weights_file: Path | None = None,
         firewall_graph: Path | None = None,
         junit_output: Path | None = None,
+        runner_threads: int | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
         env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
@@ -542,6 +549,10 @@ class CheckPs1WindowsShardBinPackingTest(unittest.TestCase):
         env["RUSTC_WRAPPER"] = ""
         env.pop("CI", None)
         env.pop("PQVCS_FIREWALL_PRECOMPUTED_GRAPH", None)
+        if runner_threads is not None:
+            env["ORD_WINDOWS_SHARD_RUNNER_THREADS"] = str(runner_threads)
+        else:
+            env.pop("ORD_WINDOWS_SHARD_RUNNER_THREADS", None)
         if junit_output is not None:
             env["STUB_WRITE_JUNIT"] = "1"
         else:

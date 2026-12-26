@@ -44,12 +44,12 @@ fn parse(text: &str) -> Vector {
 }
 
 fn mldsa87_vector() -> Vector {
-    parse(include_str!("../../../vectors/rfc10073/id-ml-dsa-87.txt"))
+    parse(include_str!("../../vectors/rfc10073/id-ml-dsa-87.txt"))
 }
 
 fn composite_vector() -> Vector {
     parse(include_str!(
-        "../../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt"
+        "../../vectors/rfc10073/id-mldsa87-ecdsa-p384-sha512.txt"
     ))
 }
 
