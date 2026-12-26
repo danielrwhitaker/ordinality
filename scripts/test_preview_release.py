@@ -295,11 +295,20 @@ class PreviewReleaseContractTests(unittest.TestCase):
             assert match is not None
             return match.group(1)
 
-        for job_name in ("linux_sign_action_cold", "linux_verify_proof_action_cold"):
-            body = job_body(job_name)
-            self.assertNotIn("./actions/setup-rust-toolchain", body)
-            self.assertIn('build-from-source: "true"', body)
-            self.assertIn("fetch-preview-binary.sh", body)
+        sign_cold_body = job_body("linux_sign_action_cold")
+        self.assertNotIn("./actions/setup-rust-toolchain", sign_cold_body)
+        self.assertIn('build-from-source: "true"', sign_cold_body)
+        self.assertIn("fetch-preview-binary.sh", sign_cold_body)
+
+        verify_cold_body = job_body("linux_verify_proof_action_cold")
+        self.assertIn("needs: [scope]", verify_cold_body)
+        self.assertNotIn("./actions/setup-rust-toolchain", verify_cold_body)
+        self.assertNotIn("sccache", verify_cold_body)
+        self.assertNotIn("aws-lc-prefix", verify_cold_body)
+        self.assertNotIn("./actions/cargo-registry-cache", verify_cold_body)
+        self.assertIn('cache: "false"', verify_cold_body)
+        self.assertIn('build-from-source: "true"', verify_cold_body)
+        self.assertIn("fetch-preview-binary.sh", verify_cold_body)
 
         linux_body = job_body("linux")
         self.assertIn("linux_sign_action_cold", linux_body)
