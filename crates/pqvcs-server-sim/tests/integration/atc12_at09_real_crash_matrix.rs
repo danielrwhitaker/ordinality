@@ -204,7 +204,7 @@ fn first_row_mut(
         .expect("matrix lane exists")
 }
 
-use crate::common::storage::read_all;
+use pqvcs_server_sim_test_support::storage::read_all;
 
 // Feature: m4-server-core, Task 7.3: complete simulation plus dm-flakey and power-cut ext4/xfs/btrfs matrices qualify every filesystem boundary through the recorder/checker oracle
 #[test]
