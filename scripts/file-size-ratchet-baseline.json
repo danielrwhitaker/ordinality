@@ -179,7 +179,6 @@
     "crates/pqvcs-wire-proofs/src/protected_proof/tests.rs": 1200,
     "docs/m4/test_python_replay.py": 1125,
     "scripts/automation/test_prune_target_cache.py": 1925,
-    "scripts/experiment-2/selftest.sh": 1201,
-    "scripts/test_artifact_schemas.py": 1327
+    "scripts/experiment-2/selftest.sh": 1201
   }
 }
