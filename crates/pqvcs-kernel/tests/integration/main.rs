@@ -16,6 +16,7 @@ mod backend_golden_history;
 mod backend_golden_keys;
 mod backend_golden_log;
 mod backend_golden_onramp;
+mod backend_golden_oplog_checkpoint;
 mod backend_golden_records;
 mod backend_golden_root;
 mod backend_golden_view_v3;

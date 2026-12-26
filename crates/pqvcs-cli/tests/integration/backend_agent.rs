@@ -778,9 +778,8 @@ fn agent_child_operations_are_agent_signed_and_the_delegation_is_stored() {
         assert_eq!(op.signer, start.signer);
     }
     assert!(middle.iter().any(|op| !op.created.is_empty()));
-    assert_eq!(middle.len(), 2);
-    assert_eq!(middle.first().unwrap().op_type, op_type::SNAPSHOT);
-    assert_eq!(middle.last().unwrap().op_type, op_type::SAVE);
+    assert_eq!(middle.len(), 1);
+    assert_eq!(middle[0].op_type, op_type::SAVE);
     assert!(work
         .join(".ord/signers")
         .join(hex::encode(start.signer.as_bytes()))
@@ -1142,23 +1141,25 @@ fn save_reuse_child(work: &Path) {
         );
     }
 
-    // Verify GIT_IMPORT precedes SNAPSHOT and SAVE in the operation log.
+    // Verify GIT_IMPORT precedes SAVE in the operation log without a redundant SNAPSHOT.
     let ops_after_save1 = operation_records(work);
     let import_pos = ops_after_save1
         .iter()
         .rposition(|r| r.operation_type == op_type::GIT_IMPORT)
         .expect("expected GIT_IMPORT before agent save");
-    let snap_pos = ops_after_save1
-        .iter()
-        .rposition(|r| r.operation_type == op_type::SNAPSHOT)
-        .expect("expected SNAPSHOT for agent save");
     let save_pos = ops_after_save1
         .iter()
         .rposition(|r| r.operation_type == op_type::SAVE)
         .expect("expected SAVE for agent save");
     assert!(
-        import_pos < snap_pos && snap_pos < save_pos,
-        "expected GIT_IMPORT ({import_pos}) < SNAPSHOT ({snap_pos}) < SAVE ({save_pos})"
+        import_pos < save_pos,
+        "expected GIT_IMPORT ({import_pos}) < SAVE ({save_pos})"
+    );
+    assert!(
+        !ops_after_save1[import_pos + 1..save_pos]
+            .iter()
+            .any(|r| r.operation_type == op_type::SNAPSHOT),
+        "full-tree agent save should not record a redundant SNAPSHOT between GIT_IMPORT and SAVE"
     );
 
     // 2. Test `--include` and snapshot warning reporting through the reused scan.
@@ -1265,8 +1266,8 @@ fn agent_save_reuses_proof_scan_and_preserves_invariants() {
         .collect();
     assert_eq!(types.last(), Some(&op_type::RUN_END));
     assert!(types.contains(&op_type::GIT_IMPORT));
-    assert!(types.contains(&op_type::SNAPSHOT));
     assert!(types.contains(&op_type::SAVE));
+    assert!(!types.contains(&op_type::SNAPSHOT));
 }
 
 fn scoped_agent_command(
