@@ -179,6 +179,63 @@ class CheckPythonImportsTests(unittest.TestCase):
         violations = CHECKER.find_violations_in_source(source, "aliased.py")
         self.assertEqual([line for line, _ in violations], [3, 4])
 
+    def test_single_pass_ast_walk_and_deferred_import_aliases(self) -> None:
+        source = (
+            "def caller_a() -> None:\n"
+            "    s.path.insert(0, 'a')\n"
+            "def caller_b() -> None:\n"
+            "    sp.append('b')\n"
+            "def register() -> None:\n"
+            "    import sys as s\n"
+            "    from sys import path as sp\n"
+        )
+        with mock.patch.object(
+            CHECKER.ast, "walk", wraps=CHECKER.ast.walk
+        ) as walk_mock:
+            violations = CHECKER.find_violations_in_source(source, "deferred.py")
+        self.assertEqual(walk_mock.call_count, 1)
+        self.assertEqual([line for line, _ in violations], [2, 4])
+
+    def test_candidate_syntax_error_reported_and_non_candidate_bypassed(self) -> None:
+        candidate_broken = "import sys\nsys.path.insert(0, '/tmp'\n"
+        violations = CHECKER.find_violations_in_source(candidate_broken, "broken_candidate.py")
+        self.assertEqual(len(violations), 1)
+        self.assertIn("failed to parse Python file", violations[0][1])
+
+        non_candidate_broken = "def broken(:\n    pass\n"
+        self.assertEqual(
+            CHECKER.find_violations_in_source(non_candidate_broken, "broken_non_candidate.py"),
+            [],
+        )
+
+    def test_check_file_reuses_display_path_without_duplicate_resolve(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "sample.py"
+            sample.write_text("import sys\nsys.path.insert(0, '.')\n", encoding="utf-8")
+
+            with mock.patch.object(
+                Path, "resolve", side_effect=AssertionError("resolve() should not be called")
+            ):
+                violations = CHECKER.check_file(sample, display_path="custom/sample.py")
+            self.assertEqual([line for line, _ in violations], [2])
+
+            orig_resolve = Path.resolve
+            resolve_calls: list[Path] = []
+
+            def tracking_resolve(self_path: Path, *args: object, **kwargs: object) -> Path:
+                resolve_calls.append(self_path)
+                return orig_resolve(self_path, *args, **kwargs)
+
+            stderr_buf = io.StringIO()
+            with (
+                mock.patch.object(CHECKER, "iter_python_files", return_value=[sample]),
+                mock.patch.object(Path, "resolve", new=tracking_resolve),
+                contextlib.redirect_stderr(stderr_buf),
+            ):
+                rc = CHECKER.main([])
+            self.assertEqual(rc, 1)
+            self.assertEqual(resolve_calls, [sample])
+
     def test_cli_returns_nonzero_on_violation_and_zero_on_clean_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "bad.py"

@@ -257,7 +257,7 @@ git -C $repo worktree add --detach $Work HEAD | Out-Null
 $epoch = (git -C $Work log -1 --format=%ct).Trim()
 $rawCargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
 $cargoHome = [IO.Path]::GetFullPath($rawCargoHome).TrimEnd('\', '/')
-$flags = "-C link-arg=/Brepro --remap-path-prefix=$Work=/src --remap-path-prefix=$cargoHome=/cargo -C codegen-units=1 -C link-arg=/PDBALTPATH:%_PDB%"
+$flags = "-C link-arg=/Brepro --remap-path-prefix=$Work=/src --remap-path-prefix=$cargoHome=/cargo -C link-arg=/PDBALTPATH:%_PDB%"
 $cFlags = "/experimental:deterministic /pathmap:$Work=/src /pathmap:$cargoHome=/cargo"
 # The record stores the flags with the environment-specific paths replaced by placeholders.
 $flagsRecord = $flags.Replace($Work, '<work>').Replace($cargoHome, '<cargo-home>')

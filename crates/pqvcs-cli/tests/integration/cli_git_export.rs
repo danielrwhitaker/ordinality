@@ -18,8 +18,8 @@ mod tests {
     use pqvcs_kernel::store::{FsStore, ObjectStore};
 
     use crate::cli_git_colocate::{git_ok, git_sync_ids, ok, ord_command, GitProbe};
-    use crate::git_common::{git, git_ignorecase};
     use pqvcs_cli_test_support::git::{colocated_repo, colocated_with_save_repo, git_text};
+    use pqvcs_cli_test_support::git::{git, git_ignorecase};
     use pqvcs_cli_test_support::OrdHarness;
 
     const CHILD_TIMEOUT: Duration = Duration::from_secs(15);
