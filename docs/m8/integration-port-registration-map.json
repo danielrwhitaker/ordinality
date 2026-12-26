@@ -39,8 +39,8 @@
         "path": "Cargo.toml",
         "role": "shared-manifest",
         "required": true,
-        "bytes": 9030,
-        "sha384": "sha384:40a7f17ef9e10087e26b16c3e813b03906ae6f95c09d199f7c8ee0ade7b71c20db9efee7dc35d7a272dfdce7358f833b",
+        "bytes": 9993,
+        "sha384": "sha384:5a29af27735fec10267f9b4aa6fe8d9ee5b3d4331b6d9f61eb9c91ed36b5616c57776f6674b9afc2aa58265f2272748a",
         "notes": "workspace dependency pins, feature requests and workspace membership"
       },
       {
@@ -48,8 +48,8 @@
         "path": "Cargo.lock",
         "role": "lockfile",
         "required": true,
-        "bytes": 50944,
-        "sha384": "sha384:6af0450ed3b24bb1f5adc844854c190b205d6df9bc8ceff8c13e36dc16ee1e692bd9cb402446a356ff8f0e4276593f54",
+        "bytes": 50913,
+        "sha384": "sha384:a14e87997aa485fdf96e624ae8b8aa8affac198346f70006703471995a27f06cef8d1796f956dd5ebc56f3fb8ed15e65",
         "notes": "locked dependency resolution; any mutation requires integrator review"
       },
       {
@@ -129,8 +129,8 @@
         "path": "crates/pqvcs-build-firewall/Cargo.toml",
         "role": "workspace-member-manifest",
         "required": true,
-        "bytes": 510,
-        "sha384": "sha384:faa630902070adbc295e41b23e5bc43501ff48291016c1ea4fdd94cc6d917876ad843badfbc6f40e5a95307324e79b0b",
+        "bytes": 498,
+        "sha384": "sha384:3330eac6b4a4f5e85ea7110f13496c7b742cee55ca9f0c7c47f3a36b84383ffb37334ebff555e59958112356ebe34345",
         "notes": "integrator-owned manifest for pqvcs-build-firewall"
       },
       {
@@ -345,8 +345,8 @@
         "path": "crates/pqvcs-server-proofs/Cargo.toml",
         "role": "workspace-member-manifest",
         "required": true,
-        "bytes": 780,
-        "sha384": "sha384:e1eb702359a5dfb6933db0b6b9fd8383a75f22bd714926e6bbbfa7b1fed9727f9f701feb768c0cba6a0c546e64240670",
+        "bytes": 736,
+        "sha384": "sha384:0bacc589555a117f3c7b7bd4c7efcf974ca37634ae0e28c792cba1ff16cd14d99c8ee724a08e28c54baeb62f590ea882",
         "notes": "integrator-owned manifest for pqvcs-server-proofs"
       },
       {
@@ -547,16 +547,16 @@
       "registryPackageCount": 176,
       "pin": {
         "path": "Cargo.lock",
-        "bytes": 50944,
-        "sha384": "sha384:6af0450ed3b24bb1f5adc844854c190b205d6df9bc8ceff8c13e36dc16ee1e692bd9cb402446a356ff8f0e4276593f54"
+        "bytes": 50913,
+        "sha384": "sha384:a14e87997aa485fdf96e624ae8b8aa8affac198346f70006703471995a27f06cef8d1796f956dd5ebc56f3fb8ed15e65"
       }
     },
     "workspaceManifest": {
       "path": "Cargo.toml",
       "pin": {
         "path": "Cargo.toml",
-        "bytes": 9030,
-        "sha384": "sha384:40a7f17ef9e10087e26b16c3e813b03906ae6f95c09d199f7c8ee0ade7b71c20db9efee7dc35d7a272dfdce7358f833b"
+        "bytes": 9993,
+        "sha384": "sha384:5a29af27735fec10267f9b4aa6fe8d9ee5b3d4331b6d9f61eb9c91ed36b5616c57776f6674b9afc2aa58265f2272748a"
       }
     },
     "denyPolicy": {
