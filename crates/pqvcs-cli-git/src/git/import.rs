@@ -54,7 +54,7 @@ use self::lazy::{
     record_latest_revisions_load, record_reachable_from_sync_call, record_shallow_commits_call,
 };
 use self::lazy::{ImportCaches, LazyCatFile, LazyParkedNumbering};
-pub use self::overlay_tree::{convert_git_tree, Converted};
+pub use self::overlay_tree::{convert_git_tree, Converted, OverlayTreeCaches};
 #[cfg(debug_assertions)]
 use self::probe::record_conversion_dir_enter;
 use self::probe::{
