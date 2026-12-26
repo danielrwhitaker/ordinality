@@ -374,6 +374,7 @@ fn child_helper() {
                 run_child_git(&work, &args);
             }
             "S" => {
+                pqvcs_cli::register_runtime_hooks();
                 let ctx = RunContext::resolve_from(&work, &[], None).unwrap();
                 let mut sink = std::io::sink();
                 pqvcs_cli::commands::status::status_to_writer(

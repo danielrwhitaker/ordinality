@@ -32,7 +32,7 @@ use super::mapping::Mapping;
 use super::objects::{check_object_type, loose_object_exists, CatFile, CatFileCheck};
 use super::refs::{self, GitState, HeadUpdate, RefUpdate};
 use super::{GitUnavailablePolicy, MAX_EXPORT_MARKER_BYTES};
-use crate::bridge_context::{BridgeContext, DesiredHead};
+use crate::bridge_context::{BridgeContext, BridgeContextGitExt, DesiredHead};
 use pqvcs_cli_core::display::escape;
 use pqvcs_cli_core::keys::SignerProvider;
 use pqvcs_cli_core::ops::{record, record_batch_coalesced, OpIndex, PendingOp};
@@ -1586,7 +1586,7 @@ pub fn export_with_context_and_policy(
                 .map(|sync| sync.format)
                 .or_else(|| {
                     ctx.as_deref()
-                        .and_then(BridgeContext::config)
+                        .and_then(BridgeContextGitExt::config)
                         .map(|c| c.object_format)
                 })
                 .or_else(|| {

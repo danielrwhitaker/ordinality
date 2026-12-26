@@ -12,6 +12,7 @@ GUARD_SCRIPT = ROOT / "scripts" / "check-cli-mldsa-cfg.py"
 CLEAN_LIB_RS = "pub fn ok() {}\n"
 CLI_CRATES = (
     "pqvcs-cli-core",
+    "pqvcs-cli-bridge-api",
     "pqvcs-cli-runtime",
     "pqvcs-cli-hosted",
     "pqvcs-cli-wc",

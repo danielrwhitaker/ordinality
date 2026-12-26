@@ -30,7 +30,7 @@ use crate::keys::{ensure_key_store_outside_repo, VerifiedKeyStore};
 use crate::ops::{record_batch_coalesced, OpIndex, PendingOp};
 use crate::proof::{self, AuthorityScope, CaptureInput};
 use crate::repo::{LockMode, Repo};
-use crate::wc::scan::{RevisionScan, SnapshotReport};
+use crate::wc::scan::RevisionScan;
 
 mod format;
 mod patch;
@@ -855,25 +855,9 @@ fn empty_tree_id(repo: &Repo) -> Result<ObjectId, CliError> {
     Ok(ObjectId::of_encoded(repo.config().hash, &empty))
 }
 
-/// The short form errors print for an Operation ID.
-pub fn id_prefix(id: &ObjectId) -> String {
-    let hex = hex::encode(id.digest());
-    let prefix: String = hex.chars().take(12).collect();
-    format!("{}:{prefix}", id.alg().name())
-}
-
-/// Prints a Snapshot's warnings on standard error. Printing is best-effort,
-/// as it is for warnings everywhere else in the CLI.
-pub fn print_snapshot_warnings(ctx: &RunContext, report: &SnapshotReport) {
-    for warning in &report.warnings {
-        ctx.write_warning(&warning.to_string());
-    }
-}
-
-/// Writes command output to standard output as one pipe-safe operation.
-pub fn write_stdout(ctx: &RunContext, text: &str) -> Result<(), CliError> {
-    ctx.print_stdout(text)
-}
+pub use pqvcs_cli_engine::commands::save_helpers::{
+    id_prefix, print_snapshot_warnings, write_stdout,
+};
 
 #[cfg(test)]
 mod tests;
