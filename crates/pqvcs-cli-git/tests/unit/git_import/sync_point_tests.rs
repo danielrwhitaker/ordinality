@@ -173,3 +173,53 @@ fn packed_lightweight_tag_verifies_from_sync_point_without_loading_full_mapping(
     assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
     assert_eq!(fs::read(&cache_path).unwrap(), v1);
 }
+
+#[test]
+fn has_pending_import_handles_missing_corrupt_and_non_regular_bridge_config() {
+    let mut f = fixture();
+    let mut env = EnvGuard::new();
+    isolate_git_env(&mut env, &root(&f));
+    init_git(&f);
+    let repo_root = root(&f);
+    fs::write(repo_root.join("file.txt"), "one\n").unwrap();
+    git(&repo_root, &["add", "file.txt"]);
+    git(&repo_root, &["commit", "-qm", "one"]);
+
+    init(&mut f);
+    // 1. Missing .ord/git/config -> not colocated, returns Ok(false).
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+
+    // 2. Valid colocated repo -> Ok(false) when synced, Ok(true) after drift.
+    colocate::colocate(&f.repo).unwrap();
+    import(&f.repo, &mut f.idx, &f.device).unwrap();
+    let _ = mapping::load(&f.repo, &f.idx).unwrap();
+    mapping::reset_cache_read_counts();
+    assert!(!has_pending_import(&f.repo, &f.idx).unwrap());
+    assert_eq!(mapping::header_cache_read_count(), 1);
+    assert_eq!(mapping::full_cache_read_count(), 0);
+
+    // 3. Malformed .ord/git/config -> returns Err(CliError::GitData(_)).
+    let cfg_path = colocate::config_path(&f.repo);
+    let original_cfg = fs::read(&cfg_path).unwrap();
+    fs::write(&cfg_path, b"not valid bridge config\n").unwrap();
+    assert!(matches!(
+        has_pending_import(&f.repo, &f.idx),
+        Err(pqvcs_cli_core::CliError::GitData(_))
+    ));
+
+    // 4. Non-regular .ord/git/config (directory) -> returns Err(CliError::GitData(_)).
+    fs::remove_file(&cfg_path).unwrap();
+    fs::create_dir(&cfg_path).unwrap();
+    assert!(matches!(
+        has_pending_import(&f.repo, &f.idx),
+        Err(pqvcs_cli_core::CliError::GitData(_))
+    ));
+
+    // Restore valid config and verify drift detection still works.
+    fs::remove_dir(&cfg_path).unwrap();
+    fs::write(&cfg_path, &original_cfg).unwrap();
+    fs::write(repo_root.join("file.txt"), "two\n").unwrap();
+    git(&repo_root, &["add", "file.txt"]);
+    git(&repo_root, &["commit", "-qm", "two"]);
+    assert!(has_pending_import(&f.repo, &f.idx).unwrap());
+}
