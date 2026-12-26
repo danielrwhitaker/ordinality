@@ -334,9 +334,45 @@ cat "{caches_file.as_posix()}"
         self.assertEqual(text.count(expected_rw_expr), export_count)
         self.assertNotIn("runner.environment != 'github-hosted' && steps.sccache.outputs.enabled", text)
         self.assertEqual(text.count("run: sccache --show-stats"), export_count)
-        self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 2)
+        self.assertEqual(text.count('RUSTC_WRAPPER: ""'), 3)
         self.assertEqual(text.count("scripts/ci-scope-graph.py --repo-root . --lane-cache-hash"), 5)
         self.assertEqual(text.count("steps.lane_cache_key.outputs.source_hash"), 5)
+
+        def job_body(job_name: str) -> str:
+            match = re.search(
+                rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+                text,
+                flags=re.MULTILINE | re.DOTALL,
+            )
+            self.assertIsNotNone(match, f"missing job {job_name} in check.yml")
+            assert match is not None
+            return match.group(1)
+
+        linux_static = job_body("linux_static")
+        self.assertIn('RUSTC_WRAPPER: ""', linux_static)
+        for token in (
+            "Cache sccache",
+            "Restore sccache cache",
+            "Save sccache cache",
+            "Check preinstalled sccache",
+            "Install sccache",
+            "uses: ./actions/export-gha-cache-env",
+            "scripts/sccache-probe.sh",
+            "run: sccache --show-stats",
+        ):
+            self.assertNotIn(token, linux_static)
+
+        windows_static = job_body("windows_static")
+        for expected_snippet in (
+            "- name: Restore sccache cache\n        id: sccache_cache\n        if: runner.environment == 'github-hosted' && needs.scope.outputs.e5 == 'true'",
+            "- name: Check preinstalled sccache\n        id: preinstalled_sccache\n        if: runner.environment == 'github-hosted' && needs.scope.outputs.e5 == 'true'",
+            "- name: Install sccache\n        if: runner.environment == 'github-hosted' && needs.scope.outputs.e5 == 'true' && steps.preinstalled_sccache.outputs.sccache != 'true'",
+            "- name: Save sccache cache\n        if: runner.environment == 'github-hosted' && needs.scope.outputs.e5 == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.sccache_cache.outputs.cache-hit != 'true'",
+            "- name: Export GitHub Actions cache env\n        if: runner.environment == 'github-hosted' && needs.scope.outputs.e5 == 'true'",
+            "- name: Configure sccache\n        id: sccache\n        if: needs.scope.outputs.e5 == 'true'",
+            "- name: sccache stats\n        if: always() && needs.scope.outputs.e5 == 'true' && steps.sccache.outputs.enabled == 'true'",
+        ):
+            self.assertIn(expected_snippet, windows_static)
 
         self.assertGreaterEqual(
             text.count("Get-Command sccache -CommandType Application -ErrorAction SilentlyContinue"),
@@ -455,7 +491,7 @@ cat "{caches_file.as_posix()}"
             ("windows_sentry_sidecar", "Restore sidecar Cargo registry cache", "Save sidecar Cargo registry cache", "sidecar_registry_cache"),
             ("windows_sentry_sidecar", "Restore sidecar target cache", "Save sidecar target cache", "sidecar_target_cache"),
         ]
-        for job in ("linux_build", "linux_static", "linux_secondary", "linux_verify_proof_action", "windows_build", "windows_static", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_pr_core_build", "macos_build", "macos_clippy", "macos_secondary"):
+        for job in ("linux_build", "linux_secondary", "linux_verify_proof_action", "windows_build", "windows_static", "windows_e5", "windows_secondary_fault_build", "windows_secondary_no_default_build", "windows_pr_core_build", "macos_build", "macos_clippy", "macos_secondary"):
             expected_pairs.append((job, "Restore sccache cache", "Save sccache cache", "sccache_cache"))
         for job in ("linux_build", "linux_static", "linux_secondary", "linux_sign_action", "linux_verify_proof_action"):
             expected_pairs.append((job, "Restore mold cache", "Save mold cache", "mold_cache"))

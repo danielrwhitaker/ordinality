@@ -208,12 +208,6 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
         )
         rust_guarded_steps = (
             "Setup pinned Rust toolchain",
-            "Restore sccache cache",
-            "Check preinstalled sccache",
-            "Install sccache",
-            "Save sccache cache",
-            "Export GitHub Actions cache env",
-            "Configure sccache",
             "Restore mold cache",
             "Check preinstalled mold",
             "Install mold",

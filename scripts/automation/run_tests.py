@@ -151,6 +151,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     "scripts/cargo-env.sh": ("test_cargo_env_windows_linker", "test_githooks_launcher_env"),
     "scripts/check.sh": (
         "test_check_archive_bin_allowlist",
+        "test_check_clippy_wrapper",
         "test_check_debuginfo",
         "test_check_static_workers",
         "test_ci_scope_push_doctest",
@@ -162,6 +163,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "scripts/check.ps1": (
         "test_check_archive_bin_allowlist",
+        "test_check_clippy_wrapper",
         "test_check_debuginfo",
         "test_check_ps1",
         "test_check_static_workers",
@@ -269,6 +271,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     ),
     "scripts/automation/harness_helpers.py": (
         "test_check_action_pins",
+        "test_check_clippy_wrapper",
         "test_check_debuginfo",
         "test_check_ps1",
         "test_check_static_workers",
