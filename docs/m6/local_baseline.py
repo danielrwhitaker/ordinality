@@ -654,11 +654,13 @@ def run_baseline(
     ord_sha384: str | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, str]]:
     started = time.monotonic()
+    ord_path = resolve_ord(ord_bin)
     if ord_sha384 is not None:
         if not isinstance(ord_sha384, str) or not re.fullmatch(r"[0-9a-f]{96}", ord_sha384):
-            fail("ERR_M6_INPUT_INVALID", "ord_sha384", "expected 96 lowercase hex digits")
-    ord_path = resolve_ord(ord_bin)
-    ord_digest = f"sha384:{ord_sha384}" if ord_sha384 is not None else file_sha384(Path(ord_path))
+            fail("ERR_M6_INVALID_ARGUMENT", "ord_sha384", "expected 96 lowercase hex digits")
+        ord_digest = f"sha384:{ord_sha384}"
+    else:
+        ord_digest = file_sha384(Path(ord_path))
     with tempfile.TemporaryDirectory(prefix="ord-m6-baseline-") as temp_name:
         root = Path(temp_name)
         env = base_env(root)
@@ -718,7 +720,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--ord-sha384",
         default=None,
-        help="precomputed 96-character lowercase hex SHA-384 digest of the ord binary",
+        help="precomputed 96-character lowercase hex SHA-384 digest of the selected ord binary",
     )
     parser.add_argument(
         "--offline-runner",
@@ -739,7 +741,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        summary, transcript, refusal_artifacts = run_baseline(args.ord, args.offline_runner, args.ord_sha384)
+        summary, transcript, refusal_artifacts = run_baseline(
+            args.ord,
+            args.offline_runner,
+            ord_sha384=args.ord_sha384,
+        )
         if args.archive_dir is not None:
             write_archive(args.archive_dir, summary, transcript, refusal_artifacts)
     except HarnessFailure as error:

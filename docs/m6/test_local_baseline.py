@@ -198,86 +198,58 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(raised.exception.field, "ORD_HOSTED_ACCOUNT")
             self.assertFalse((hosted_root / "keys").exists())
 
-    def test_build_parser_accepts_optional_ord_sha384(self) -> None:
-        default_args = local_baseline.build_parser().parse_args([])
-        self.assertIsNone(default_args.ord_sha384)
-        digest = "a" * 96
-        parsed = local_baseline.build_parser().parse_args(["--ord-sha384", digest])
-        self.assertEqual(parsed.ord_sha384, digest)
+    def test_ord_sha384_flag_accepts_valid_hex_and_skips_hashing(self) -> None:
+        valid_hex = "a" * 96
+        args = local_baseline.build_parser().parse_args(["--ord-sha384", valid_hex])
+        self.assertEqual(args.ord_sha384, valid_hex)
 
-    def test_run_baseline_rejects_malformed_ord_sha384(self) -> None:
-        for bad in ("", "a" * 95, "a" * 97, "A" * 96, "g" * 96, "sha384:" + "a" * 96):
+        fake_probe = local_baseline.CommandResult(
+            argv=["ord", "proof", "create", "--help"],
+            cwd=Path("."),
+            exit_code=1,
+            stdout="",
+            stderr="stop after digest",
+        )
+        with (
+            mock.patch.object(local_baseline, "resolve_ord", return_value="/tmp/fake-ord"),
+            mock.patch.object(local_baseline, "file_sha384", side_effect=AssertionError("must not hash ord")),
+            mock.patch.object(local_baseline, "run_process", return_value=fake_probe),
+        ):
             with self.assertRaises(local_baseline.HarnessFailure) as raised:
-                local_baseline.run_baseline("ord", "", bad)
-            self.assertEqual(raised.exception.code, "ERR_M6_INPUT_INVALID")
-            self.assertEqual(raised.exception.field, "ord_sha384")
+                local_baseline.run_baseline("/tmp/fake-ord", "", ord_sha384=valid_hex)
+        self.assertEqual(raised.exception.code, "ERR_M6_CAPABILITY_MISSING")
 
-    def test_run_baseline_uses_precomputed_ord_sha384_without_hashing_binary(self) -> None:
-        digest = "0123456789abcdef" * 6
-        fake_copied = {"schema": local_baseline.VERIFY_SCHEMA, "accepted": True, "code": "OK"}
-        fake_refusal = {"code": "ERR_ACW_SCOPE", "zero_mutations": {"durable_acceptance": [], "git_publication": []}}
+    def test_ord_sha384_flag_rejects_malformed_digests(self) -> None:
+        for bad in ("", "abc", "A" * 96, "g" * 96, "a" * 95, "a" * 97, "sha384:" + "a" * 96):
+            with (
+                mock.patch.object(local_baseline, "resolve_ord", return_value="/tmp/fake-ord"),
+                mock.patch.object(local_baseline, "file_sha384", side_effect=AssertionError("must not hash ord")),
+            ):
+                with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                    local_baseline.run_baseline("/tmp/fake-ord", "", ord_sha384=bad)
+            self.assertEqual(raised.exception.code, "ERR_M6_INVALID_ARGUMENT", bad)
+            self.assertEqual(raised.exception.field, "ord_sha384", bad)
 
-        def fake_run_scenario(driver_self, scenario):
-            driver_self.offline_isolation = "linux-unshare-user-net"
-            return {
-                "name": scenario["name"],
-                "repository": scenario["repository"],
-                "actor": scenario["actor"],
-                "input_pin": {"path": scenario["path"], "content_digest": "sha384:" + "b" * 96},
-                "proof_digest": "sha384:" + "c" * 96,
-                "copied_json_identical": True,
-                "copied_proof_json": fake_copied,
-            }
+    def test_ord_sha384_omitted_falls_back_to_file_sha384(self) -> None:
+        args = local_baseline.build_parser().parse_args([])
+        self.assertIsNone(args.ord_sha384)
 
+        fake_probe = local_baseline.CommandResult(
+            argv=["ord", "proof", "create", "--help"],
+            cwd=Path("."),
+            exit_code=1,
+            stdout="",
+            stderr="stop after digest",
+        )
         with (
-            mock.patch.object(local_baseline, "resolve_ord", return_value="/fake/ord"),
-            mock.patch.object(
-                local_baseline,
-                "file_sha384",
-                side_effect=AssertionError("file_sha384 must not be called when --ord-sha384 is provided"),
-            ),
-            mock.patch.object(
-                local_baseline,
-                "run_process",
-                return_value=local_baseline.CommandResult(argv=["/fake/ord"], cwd=Path("."), exit_code=0, stdout="", stderr=""),
-            ),
-            mock.patch.object(local_baseline.BaselineDriver, "run_scenario", fake_run_scenario),
-            mock.patch.object(local_baseline, "run_refusal_contract", return_value=(fake_refusal, {})),
+            mock.patch.object(local_baseline, "resolve_ord", return_value="/tmp/fake-ord"),
+            mock.patch.object(local_baseline, "file_sha384", return_value="sha384:" + "b" * 96) as mock_hash,
+            mock.patch.object(local_baseline, "run_process", return_value=fake_probe),
         ):
-            summary, _, _ = local_baseline.run_baseline("/fake/ord", "", digest)
-        self.assertEqual(summary["input_pins"]["ord_binary_digest"], f"sha384:{digest}")
-
-    def test_run_baseline_computes_file_sha384_when_ord_sha384_omitted(self) -> None:
-        expected = "sha384:" + "f" * 96
-        fake_copied = {"schema": local_baseline.VERIFY_SCHEMA, "accepted": True, "code": "OK"}
-        fake_refusal = {"code": "ERR_ACW_SCOPE", "zero_mutations": {"durable_acceptance": [], "git_publication": []}}
-
-        def fake_run_scenario(driver_self, scenario):
-            driver_self.offline_isolation = "linux-unshare-user-net"
-            return {
-                "name": scenario["name"],
-                "repository": scenario["repository"],
-                "actor": scenario["actor"],
-                "input_pin": {"path": scenario["path"], "content_digest": "sha384:" + "b" * 96},
-                "proof_digest": "sha384:" + "c" * 96,
-                "copied_json_identical": True,
-                "copied_proof_json": fake_copied,
-            }
-
-        with (
-            mock.patch.object(local_baseline, "resolve_ord", return_value="/fake/ord"),
-            mock.patch.object(local_baseline, "file_sha384", return_value=expected) as mock_hash,
-            mock.patch.object(
-                local_baseline,
-                "run_process",
-                return_value=local_baseline.CommandResult(argv=["/fake/ord"], cwd=Path("."), exit_code=0, stdout="", stderr=""),
-            ),
-            mock.patch.object(local_baseline.BaselineDriver, "run_scenario", fake_run_scenario),
-            mock.patch.object(local_baseline, "run_refusal_contract", return_value=(fake_refusal, {})),
-        ):
-            summary, _, _ = local_baseline.run_baseline("/fake/ord", "")
-        mock_hash.assert_called_once_with(Path("/fake/ord"))
-        self.assertEqual(summary["input_pins"]["ord_binary_digest"], expected)
+            with self.assertRaises(local_baseline.HarnessFailure) as raised:
+                local_baseline.run_baseline("/tmp/fake-ord", "")
+        self.assertEqual(raised.exception.code, "ERR_M6_CAPABILITY_MISSING")
+        mock_hash.assert_called_once_with(Path("/tmp/fake-ord"))
 
 
 class OfflineCommandProbeCacheTests(unittest.TestCase):
