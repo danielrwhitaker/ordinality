@@ -20,7 +20,7 @@ use pqvcs_wire::hosted_enrollment::{
     RetentionTerms, TransferChoices, TransferKind,
 };
 
-use crate::common::m6_signed_proof::{
+use pqvcs_server_sim_test_support::m6_signed_proof::{
     scope_from_proof, signed_agent_proof_for_scope, SignedM6Proof, POSITIVE_PROOF,
 };
 
@@ -91,7 +91,9 @@ fn flip_id(mut id: [u8; 16]) -> [u8; 16] {
 }
 
 fn beta_scope() -> HostedScope {
-    crate::common::hosted::beta_scope(crate::common::m6_signed_proof::POSITIVE_PROOF)
+    pqvcs_server_sim_test_support::hosted::beta_scope(
+        pqvcs_server_sim_test_support::m6_signed_proof::POSITIVE_PROOF,
+    )
 }
 
 fn preview(scope: &HostedScope) -> EnrollmentPreview {

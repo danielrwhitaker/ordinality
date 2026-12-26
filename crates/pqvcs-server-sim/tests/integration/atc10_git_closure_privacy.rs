@@ -1,10 +1,10 @@
 //! AT-C10 Git closure privacy admission coverage (M4 task 4.20).
 
-use crate::common::git_closure_privacy::{
-    finish, input, input_with_closure, metadata, object, prepared, prepared_with, prestate, source,
-};
 use pqvcs_server_hosted::git_closure_privacy::{
     GitBodyMode, GitClosureObjectKind, GitClosurePrivacyErrorKind,
+};
+use pqvcs_server_sim_test_support::git_closure_privacy::{
+    finish, input, input_with_closure, metadata, object, prepared, prepared_with, prestate, source,
 };
 
 // Feature: m4-server-core, AT-C10: authorized regional mode admits a body-bearing closure exactly once
