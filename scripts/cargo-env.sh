@@ -160,6 +160,50 @@ if [ -z "${AWS_LC_SYS_CC+x}" ]; then
     fi
 fi
 
+# Activate a validated prebuilt AWS-LC static prefix when present and not
+# explicitly disabled or overridden (read-only on disk; never compiles or writes).
+if [ "${ORD_DISABLE_AWS_LC_PREFIX:-0}" != "1" ] && [ -z "${AWS_LC_SYS_SYSTEM_DIR+x}" ]; then
+    _cargo_env_prefix_dir="${ORD_AWS_LC_PREFIX_DIR:-${HOME:+$HOME/.cache/aws-lc-prefix}}"
+    case "$_cargo_env_prefix_dir" in
+        "~"|"~/"*)
+            if [ -n "${HOME:-}" ]; then
+                _cargo_env_prefix_dir="${HOME}${_cargo_env_prefix_dir#\~}"
+            fi
+            ;;
+    esac
+    if [ -n "$_cargo_env_prefix_dir" ] && [ -d "$_cargo_env_prefix_dir" ]; then
+        _cargo_env_python=""
+        if command -v python3 >/dev/null 2>&1; then
+            _cargo_env_python="python3"
+        elif command -v python >/dev/null 2>&1; then
+            _cargo_env_python="python"
+        fi
+        _cargo_env_root=""
+        if [ -f "./scripts/aws-lc-prefix.py" ] && [ -f "./Cargo.lock" ]; then
+            _cargo_env_root="."
+        elif command -v git >/dev/null 2>&1; then
+            _cargo_env_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+        fi
+        if [ -n "$_cargo_env_python" ] && [ -n "$_cargo_env_root" ] \
+            && [ -f "$_cargo_env_root/scripts/aws-lc-prefix.py" ] \
+            && [ -f "$_cargo_env_root/Cargo.lock" ]; then
+            if _cargo_env_prefix_exports="$("$_cargo_env_python" \
+                "$_cargo_env_root/scripts/aws-lc-prefix.py" verify \
+                --prefix "$_cargo_env_prefix_dir" \
+                --cargo-lock "$_cargo_env_root/Cargo.lock" \
+                --cargo-toml "$_cargo_env_root/Cargo.toml" \
+                --cargo-config "$_cargo_env_root/.cargo/config.toml" \
+                --allow-missing \
+                --shell-env sh 2>/dev/null)"; then
+                if [ -n "$_cargo_env_prefix_exports" ]; then
+                    eval "$_cargo_env_prefix_exports"
+                fi
+            fi
+        fi
+    fi
+fi
+
 unset _cargo_env_os _cargo_env_arch _cargo_env_sysroot _cargo_env_cr _cargo_env_sysroot_bin \
-    _cargo_env_sccache_opt_out _cargo_env_sccache _cargo_env_cc_first
+    _cargo_env_sccache_opt_out _cargo_env_sccache _cargo_env_cc_first \
+    _cargo_env_prefix_dir _cargo_env_python _cargo_env_root _cargo_env_prefix_exports
 unset -f _cargo_env_mold_link_works _cargo_env_sccache_live
