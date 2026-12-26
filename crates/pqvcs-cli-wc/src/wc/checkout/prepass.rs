@@ -13,19 +13,20 @@ use rustix::fs::{statat, AtFlags, FileType};
 #[cfg(any(unix, windows))]
 use std::collections::HashMap;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use pqvcs_kernel::store::ObjectStore;
 
-#[cfg(unix)]
-use super::dir_cache::{
-    note_recheck_hit, note_settled_prepass_hit, stat_exec_bit, stat_of_unix, DirLookup,
-};
 #[cfg(any(unix, windows))]
-use super::dir_cache::{FileFingerprint, PrepassFile};
+use super::dir_cache::{note_recheck_hit, note_settled_prepass_hit, FileFingerprint, PrepassFile};
+#[cfg(unix)]
+use super::dir_cache::{stat_exec_bit, stat_of_unix, DirLookup};
+#[cfg(unix)]
+use super::os_name;
+#[cfg(windows)]
+use super::{abs_path, Stat};
 #[cfg(any(unix, windows))]
 use super::{
-    os_name, split_last, CliError, Ctx, Disk, Entry, EntryKind, PathState, Repo, WcFingerprint,
-    WcState,
+    split_last, CliError, Ctx, Disk, Entry, EntryKind, PathState, Repo, WcFingerprint, WcState,
 };
 #[cfg(any(unix, windows))]
 use crate::wc::state::FAST_PATH_MARGIN_NS;
