@@ -371,6 +371,6 @@ impl BridgeProvider for GitBridgeProvider {
         {
             return Ok(BTreeMap::new());
         }
-        Ok(mapping::load(repo, idx)?.remote_branches())
+        Ok(mapping::load_read_only(repo, idx)?.remote_branches())
     }
 }

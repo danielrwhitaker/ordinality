@@ -291,9 +291,10 @@ fn resolve_ranges<S: ObjectStore>(
     listing: &mut Listing<'_, S>,
     args: &RangeDiffArgs,
 ) -> Result<(Vec<ObjectId>, Vec<ObjectId>), CliError> {
+    let mut resolver = revset::RevsetResolver::with_view(repo, store, idx, Some(view));
     if let Some(rev_expr) = &args.revision {
-        let new_id = revset::resolve_with(repo, store, idx, Some(view), rev_expr)?;
-        let new_change = load_change(store, &new_id)?;
+        let new_id = resolver.resolve(rev_expr)?;
+        let new_change = resolver.load_change(&new_id)?;
         let old_id = new_change
             .predecessors
             .first()
@@ -307,23 +308,23 @@ fn resolve_ranges<S: ObjectStore>(
     let wc = repo.workspace_working_copy(view)?;
     match args.specs.as_slice() {
         [range1, range2] => {
-            let left_set = revset::resolve_set_with(repo, store, idx, Some(view), range1, listing)?;
-            let right_set =
-                revset::resolve_set_with(repo, store, idx, Some(view), range2, listing)?;
+            let left_set = resolver.resolve_set(range1, listing)?;
+            let right_set = resolver.resolve_set(range2, listing)?;
             let left_ordered = order_oldest_first(store, idx, Some(wc), &left_set)?;
             let right_ordered = order_oldest_first(store, idx, Some(wc), &right_set)?;
             Ok((left_ordered, right_ordered))
         }
         [base_expr, rev1_expr, rev2_expr] => {
-            let base_id = revset::resolve_with(repo, store, idx, Some(view), base_expr)?;
-            let rev1_id = revset::resolve_with(repo, store, idx, Some(view), rev1_expr)?;
-            let rev2_id = revset::resolve_with(repo, store, idx, Some(view), rev2_expr)?;
+            let base_id = resolver.resolve(base_expr)?;
+            let rev1_id = resolver.resolve(rev1_expr)?;
+            let rev2_id = resolver.resolve(rev2_expr)?;
 
-            let mut cache = HashMap::new();
-            let base_anc = revset::ancestors_of_cached(store, [base_id], &mut cache)?;
-            let mut left_set = revset::ancestors_of_cached(store, [rev1_id], &mut cache)?;
+            let base_anc = revset::ancestors_of_cached(store, [base_id], resolver.changes_mut())?;
+            let mut left_set =
+                revset::ancestors_of_cached(store, [rev1_id], resolver.changes_mut())?;
             left_set.retain(|id| !base_anc.contains(id));
-            let mut right_set = revset::ancestors_of_cached(store, [rev2_id], &mut cache)?;
+            let mut right_set =
+                revset::ancestors_of_cached(store, [rev2_id], resolver.changes_mut())?;
             right_set.retain(|id| !base_anc.contains(id));
 
             let left_ordered = order_oldest_first(store, idx, Some(wc), &left_set)?;
