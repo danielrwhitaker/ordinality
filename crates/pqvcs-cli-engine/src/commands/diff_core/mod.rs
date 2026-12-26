@@ -28,7 +28,7 @@ pub use self::render::{
 };
 
 /// Maximum blob size considered for fuzzy rename/copy similarity scoring.
-pub const MAX_SIMILARITY_BLOB_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_SIMILARITY_BLOB_BYTES: usize = 1024 * 1024;
 /// Maximum number of candidate files scored pairwise for fuzzy rename/copy detection.
 pub const MAX_FUZZY_CANDIDATES: usize = 256;
 

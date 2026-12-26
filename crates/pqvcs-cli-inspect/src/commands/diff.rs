@@ -26,7 +26,7 @@ use super::{open_index_read_only, RunContext};
 use crate::error::CliError;
 use crate::json;
 use crate::repo::{LockMode, Repo};
-use crate::revset;
+use crate::revset::{self, ResolvedRevision};
 use crate::wc::overlay::ScanOverlayStore;
 use crate::wc::scan::scan_revision_with_store_scoped;
 
@@ -277,7 +277,8 @@ fn resolve_endpoints(
     args: &DiffArgs,
 ) -> Result<ResolvedEndpoints, CliError> {
     if let Some(rev_expr) = &args.revision {
-        let to = revset::resolve_with_metadata(repo, store, idx, Some(view), rev_expr)?;
+        let to: ResolvedRevision =
+            revset::resolve_with_metadata(repo, store, idx, Some(view), rev_expr)?;
         let to_change = load_change(store, &to.id)?;
         let from_id = to_change.parents.first().cloned();
         return Ok(ResolvedEndpoints {
