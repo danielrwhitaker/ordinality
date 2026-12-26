@@ -749,6 +749,105 @@ pub fn calculate(input: i32) -> i32 {
 }
 
 #[test]
+fn diff_historical_at_revsets_scoped_wc_and_renames() {
+    let ord = OrdHarness::new("diff-lazy-scan-scoped");
+    let init = ord.run(["init", "--no-git"]);
+    assert_eq!(init.status.code(), Some(0), "{}", stderr(&init));
+
+    fs::create_dir_all(ord.work().join("a")).unwrap();
+    fs::create_dir_all(ord.work().join("b")).unwrap();
+    fs::write(ord.work().join("a/file.txt"), b"v1\n").unwrap();
+    fs::write(ord.work().join("b/other.txt"), b"b1\n").unwrap();
+    assert_eq!(ord.run(["save", "-m", "c1"]).status.code(), Some(0));
+
+    fs::write(ord.work().join("a/file.txt"), b"v2\n").unwrap();
+    assert_eq!(ord.run(["save", "-m", "c2"]).status.code(), Some(0));
+
+    fs::write(ord.work().join("a/file.txt"), b"v3\n").unwrap();
+    assert_eq!(ord.run(["save", "-m", "c3"]).status.code(), Some(0));
+
+    fs::write(ord.work().join("b/other.txt"), b"b2\n").unwrap();
+    assert_eq!(ord.run(["save", "-m", "c4"]).status.code(), Some(0));
+
+    // Create unsaved working-copy edits in both directories.
+    fs::write(ord.work().join("a/file.txt"), b"unsaved-a\n").unwrap();
+    fs::write(ord.work().join("b/other.txt"), b"unsaved-b\n").unwrap();
+
+    // Historical `-r @~1` shows c4 (`b1 -> b2`) without seeing unsaved WC edits.
+    let hist_single = ord.run(["diff", "-r", "@~1"]);
+    assert_eq!(
+        hist_single.status.code(),
+        Some(0),
+        "{}",
+        stderr(&hist_single)
+    );
+    let hist_single_out = stdout(&hist_single);
+    assert!(hist_single_out.contains("-b1\n+b2\n"), "{hist_single_out}");
+    assert!(!hist_single_out.contains("unsaved"), "{hist_single_out}");
+
+    // Historical `--from @~3 --to @~1` shows c2 -> c4 (`v2 -> v3` and `b1 -> b2`).
+    let hist_range = ord.run(["diff", "--from", "@~3", "--to", "@~1"]);
+    assert_eq!(hist_range.status.code(), Some(0), "{}", stderr(&hist_range));
+    let hist_range_out = stdout(&hist_range);
+    assert!(hist_range_out.contains("-v2\n+v3\n"), "{hist_range_out}");
+    assert!(hist_range_out.contains("-b1\n+b2\n"), "{hist_range_out}");
+    assert!(!hist_range_out.contains("unsaved"), "{hist_range_out}");
+
+    // Single-path working-copy diff shows only `a/file.txt` live edit.
+    let scoped = ord.run(["diff", "a/file.txt"]);
+    assert_eq!(scoped.status.code(), Some(0), "{}", stderr(&scoped));
+    let scoped_out = stdout(&scoped);
+    assert!(scoped_out.contains("-v3\n+unsaved-a\n"), "{scoped_out}");
+    assert!(!scoped_out.contains("b/other.txt"), "{scoped_out}");
+
+    // `--name-only` and `--name-status` on working copy match expected output.
+    let name_only = ord.run(["diff", "--name-only"]);
+    assert_eq!(name_only.status.code(), Some(0), "{}", stderr(&name_only));
+    assert_eq!(stdout(&name_only), "a/file.txt\nb/other.txt\n");
+
+    let name_status = ord.run(["--color=never", "diff", "--name-status"]);
+    assert_eq!(
+        name_status.status.code(),
+        Some(0),
+        "{}",
+        stderr(&name_status)
+    );
+    assert_eq!(stdout(&name_status), "M a/file.txt\nM b/other.txt\n");
+
+    // `--json` with `--name-only` preserves `binary`, `insertions`, `deletions`, and `summary`.
+    let json_name_only = ord.run(["diff", "--name-only", "--json"]);
+    assert_eq!(
+        json_name_only.status.code(),
+        Some(0),
+        "{}",
+        stderr(&json_name_only)
+    );
+    let json_body = stdout(&json_name_only);
+    assert!(json_body.contains("\"binary\":false"), "{json_body}");
+    assert!(json_body.contains("\"insertions\":1"), "{json_body}");
+    assert!(json_body.contains("\"deletions\":1"), "{json_body}");
+    assert!(json_body.contains("\"files\":2"), "{json_body}");
+    assert!(!json_body.contains("\"patch\":"), "{json_body}");
+
+    // Cross-directory rename with `-M` still works when path-filtered.
+    let rename_content = "line1\nline2\nline3\nline4\n";
+    fs::write(ord.work().join("a/move_me.txt"), rename_content).unwrap();
+    assert_eq!(ord.run(["save", "-m", "add-move"]).status.code(), Some(0));
+    fs::remove_file(ord.work().join("a/move_me.txt")).unwrap();
+    fs::write(ord.work().join("b/moved.txt"), rename_content).unwrap();
+
+    let rename_ns = ord.run(["--color=never", "diff", "-M", "--name-status"]);
+    assert_eq!(rename_ns.status.code(), Some(0), "{}", stderr(&rename_ns));
+    assert_eq!(stdout(&rename_ns), "R a/move_me.txt -> b/moved.txt\n");
+
+    // Copy detection with `-c` works with `--name-status`.
+    fs::write(ord.work().join("a/move_me.txt"), rename_content).unwrap();
+    let copy_ns = ord.run(["--color=never", "diff", "-c", "--name-status"]);
+    assert_eq!(copy_ns.status.code(), Some(0), "{}", stderr(&copy_ns));
+    assert_eq!(stdout(&copy_ns), "C a/move_me.txt -> b/moved.txt\n");
+}
+
+#[test]
 fn diff_and_show_emit_raw_when_piped_and_sanitize_for_color_tty_and_pager() {
     let mut b = Built::new_default("diff-show-render-mode");
     let before = b.blob(b"\tctx\\dir\r\nold\\line\r\n");
