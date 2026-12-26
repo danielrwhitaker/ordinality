@@ -267,31 +267,27 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
         _git(repo, "commit", "-m", "workspace manifests")
         return repo, _git(repo, "rev-parse", "HEAD")
 
-    def test_ci_scope_emits_windows_secondary_build_lanes_and_shards(self) -> None:
+    def test_ci_scope_emits_windows_secondary_lane_flags(self) -> None:
         repo, base = self._init_workspace_repo()
         cases = (
-            ("none_enabled", "crates/pqvcs-server-sim/tests/pr545.rs", [], []),
-            ("e5_only", "crates/pqvcs-server-ops/src/lib.rs", [], []),
+            ("none_enabled", "crates/pqvcs-server-sim/tests/pr545.rs", [], "false", "false"),
+            ("e5_only", "crates/pqvcs-server-ops/src/lib.rs", [], "false", "false"),
             (
                 "no_default_only",
                 "crates/pqvcs-sign/src/lib.rs",
                 ["NoDefaultTests"],
-                [
-                    {"lane": "NoDefaultTests", "shard": 1, "shard_count": 1},
-                ],
+                "false",
+                "true",
             ),
             (
                 "fault_and_no_default",
                 "crates/pqvcs-cli/src/main.rs",
                 ["NoDefaultTests", "FaultTests"],
-                [
-                    {"lane": "NoDefaultTests", "shard": 1, "shard_count": 1},
-                    {"lane": "FaultTests", "shard": 1, "shard_count": 2},
-                    {"lane": "FaultTests", "shard": 2, "shard_count": 2},
-                ],
+                "true",
+                "true",
             ),
         )
-        for idx, (label, rel_path, expected_build_lanes, expected_shards) in enumerate(cases):
+        for idx, (label, rel_path, expected_lanes, expected_fault, expected_no_default) in enumerate(cases):
             with self.subTest(case=label):
                 _git(repo, "checkout", "-B", f"win-sec-shards-{idx}", base)
                 target = repo / rel_path
@@ -321,33 +317,37 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 out = _parse_kv(output_file.read_text(encoding="utf-8"))
-                self.assertEqual(
-                    json.loads(out["windows_secondary_build_lanes"]),
-                    expected_build_lanes,
-                )
-                self.assertEqual(
-                    json.loads(out["windows_secondary_shards"]),
-                    expected_shards,
-                )
+                self.assertEqual(json.loads(out["windows_secondary_lanes"]), expected_lanes)
+                self.assertEqual(out["fault"], expected_fault)
+                self.assertEqual(out["no_default"], expected_no_default)
+                self.assertNotIn("windows_secondary_build_lanes", out)
+                self.assertNotIn("windows_secondary_shards", out)
 
     def test_windows_secondary_workflow_topology_and_gate_cases(self) -> None:
         workflow_text = CHECK_WORKFLOW.read_text(encoding="utf-8")
 
-        fault_build_body = _job_body(workflow_text, "windows_fault_build")
+        fault_build = _job_body(workflow_text, "windows_secondary_fault_build")
+        self.assertIn("name: check (windows FaultTests build)", fault_build)
+        self.assertIn("needs: [scope]", fault_build)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
-            fault_build_body,
+            fault_build,
         )
-        self.assertIn("retention-days: 1", fault_build_body)
-        self.assertIn("compression-level: 0", fault_build_body)
+        self.assertIn("name: windows-FaultTests-archive", fault_build)
+        self.assertIn("retention-days: 1", fault_build)
+        self.assertIn("compression-level: 0", fault_build)
+        self.assertIn(
+            "key: rust-target-FaultTests-${{ runner.os }}-${{ runner.arch }}-",
+            fault_build,
+        )
         self.assertIn(
             'run: ./scripts/check.ps1 -CiBuild -CiLane FaultTests -ArchiveFile "$env:RUNNER_TEMP\\windows-FaultTests-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
-            fault_build_body,
+            fault_build,
         )
-        self.assertIn("steps.prune_target_cache.outputs.should_save == 'true'", fault_build_body)
+        self.assertIn("steps.prune_target_cache.outputs.should_save == 'true'", fault_build)
         fault_upload_match = re.search(
             r"^      - name: Upload Windows FaultTests nextest archive\n(.*?)(?=^      - |\Z)",
-            fault_build_body,
+            fault_build,
             flags=re.MULTILINE | re.DOTALL,
         )
         self.assertIsNotNone(fault_upload_match)
@@ -357,34 +357,45 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             fault_upload_match.group(1),
         )
 
-        fault_shard_body = _job_body(workflow_text, "windows_fault_shard")
-        self.assertIn("needs: [scope, windows_fault_build]", fault_shard_body)
+        fault_shard = _job_body(workflow_text, "windows_secondary_fault_shard")
+        self.assertIn("name: check (windows FaultTests shard ${{ matrix.shard }}/2)", fault_shard)
+        self.assertIn("needs: [scope, windows_secondary_fault_build]", fault_shard)
+        self.assertNotIn("windows_secondary_no_default_build", fault_shard)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
-            fault_shard_body,
+            fault_shard,
         )
+        self.assertIn("shard: [1, 2]", fault_shard)
+        self.assertIn("name: windows-FaultTests-archive", fault_shard)
         self.assertIn(
             'run: ./scripts/check.ps1 -CiLane FaultTests -CiShard ${{ matrix.shard }} -CiShardCount 2 -ArchiveFile "$env:RUNNER_TEMP\\windows-FaultTests-archive.tar.zst"',
-            fault_shard_body,
+            fault_shard,
         )
-        self.assertNotIn("Swatinem/rust-cache", fault_shard_body)
-        self.assertNotIn("./actions/setup-rust-toolchain", fault_shard_body)
+        self.assertNotIn("Swatinem/rust-cache", fault_shard)
+        self.assertNotIn("./actions/setup-rust-toolchain", fault_shard)
 
-        no_default_build_body = _job_body(workflow_text, "windows_no_default_build")
+        no_default_build = _job_body(workflow_text, "windows_secondary_no_default_build")
+        self.assertIn("name: check (windows NoDefaultTests build)", no_default_build)
+        self.assertIn("needs: [scope]", no_default_build)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
-            no_default_build_body,
+            no_default_build,
         )
-        self.assertIn("retention-days: 1", no_default_build_body)
-        self.assertIn("compression-level: 0", no_default_build_body)
+        self.assertIn("name: windows-NoDefaultTests-archive", no_default_build)
+        self.assertIn("retention-days: 1", no_default_build)
+        self.assertIn("compression-level: 0", no_default_build)
+        self.assertIn(
+            "key: rust-target-NoDefaultTests-${{ runner.os }}-${{ runner.arch }}-",
+            no_default_build,
+        )
         self.assertIn(
             'run: ./scripts/check.ps1 -CiBuild -CiLane NoDefaultTests -ArchiveFile "$env:RUNNER_TEMP\\windows-NoDefaultTests-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"',
-            no_default_build_body,
+            no_default_build,
         )
-        self.assertIn("steps.prune_target_cache.outputs.should_save == 'true'", no_default_build_body)
+        self.assertIn("steps.prune_target_cache.outputs.should_save == 'true'", no_default_build)
         no_default_upload_match = re.search(
             r"^      - name: Upload Windows NoDefaultTests nextest archive\n(.*?)(?=^      - |\Z)",
-            no_default_build_body,
+            no_default_build,
             flags=re.MULTILINE | re.DOTALL,
         )
         self.assertIsNotNone(no_default_upload_match)
@@ -394,23 +405,27 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             no_default_upload_match.group(1),
         )
 
-        no_default_shard_body = _job_body(workflow_text, "windows_no_default_shard")
-        self.assertIn("needs: [scope, windows_no_default_build]", no_default_shard_body)
+        no_default_shard = _job_body(workflow_text, "windows_secondary_no_default_shard")
+        self.assertIn("name: check (windows NoDefaultTests shard 1/1)", no_default_shard)
+        self.assertIn("needs: [scope, windows_secondary_no_default_build]", no_default_shard)
+        self.assertNotIn("windows_secondary_fault_build", no_default_shard)
         self.assertIn(
             "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
-            no_default_shard_body,
+            no_default_shard,
         )
+        self.assertIn("name: windows-NoDefaultTests-archive", no_default_shard)
         self.assertIn(
             'run: ./scripts/check.ps1 -CiLane NoDefaultTests -CiShard 1 -CiShardCount 1 -ArchiveFile "$env:RUNNER_TEMP\\windows-NoDefaultTests-archive.tar.zst"',
-            no_default_shard_body,
+            no_default_shard,
         )
-        self.assertNotIn("Swatinem/rust-cache", no_default_shard_body)
-        self.assertNotIn("./actions/setup-rust-toolchain", no_default_shard_body)
+        self.assertNotIn("Swatinem/rust-cache", no_default_shard)
+        self.assertNotIn("./actions/setup-rust-toolchain", no_default_shard)
 
         prune_body = _job_body(workflow_text, "prune_target_caches")
         self.assertIn("windows_e5", prune_body)
-        self.assertIn("windows_fault_build", prune_body)
-        self.assertIn("windows_no_default_build", prune_body)
+        self.assertIn("windows_secondary_fault_build", prune_body)
+        self.assertIn("windows_secondary_no_default_build", prune_body)
+        self.assertNotIn("windows_secondary_build", prune_body)
 
         gate_body = _job_body(workflow_text, "windows")
         gate_match = re.search(
@@ -439,10 +454,10 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
             "WINDOWS_STATIC_RESULT": "success",
             "WINDOWS_E5_RESULT": "skipped",
             "WINDOWS_PR_CORE_RESULT": "skipped",
-            "WINDOWS_FAULT_BUILD_RESULT": "skipped",
-            "WINDOWS_FAULT_SHARD_RESULT": "skipped",
-            "WINDOWS_NO_DEFAULT_BUILD_RESULT": "skipped",
-            "WINDOWS_NO_DEFAULT_SHARD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped",
+            "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
             "WINDOWS_SHARD_RESULT": "success",
             "WINDOWS_SENTRY_SIDECAR_RESULT": "skipped",
         }
@@ -451,8 +466,8 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                 "no_default_only_succeeded_passes",
                 {
                     "SCOPE_NO_DEFAULT": "true",
-                    "WINDOWS_NO_DEFAULT_BUILD_RESULT": "success",
-                    "WINDOWS_NO_DEFAULT_SHARD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "success",
                 },
                 0,
             ),
@@ -460,8 +475,18 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                 "no_default_only_shard_failed_fails",
                 {
                     "SCOPE_NO_DEFAULT": "true",
-                    "WINDOWS_NO_DEFAULT_BUILD_RESULT": "success",
-                    "WINDOWS_NO_DEFAULT_SHARD_RESULT": "failure",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "failure",
+                },
+                1,
+            ),
+            (
+                "no_default_only_disabled_fault_build_failed_fails",
+                {
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "failure",
                 },
                 1,
             ),
@@ -471,15 +496,53 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                     "SCOPE_FAULT": "true",
                     "SCOPE_E5": "true",
                     "WINDOWS_E5_RESULT": "success",
-                    "WINDOWS_FAULT_BUILD_RESULT": "success",
-                    "WINDOWS_FAULT_SHARD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "success",
                 },
                 0,
             ),
             (
-                "disabled_but_fault_build_failed_fails",
+                "fault_only_shard_failed_fails",
                 {
-                    "WINDOWS_FAULT_BUILD_RESULT": "failure",
+                    "SCOPE_FAULT": "true",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "failure",
+                },
+                1,
+            ),
+            (
+                "fault_only_disabled_no_default_shard_cancelled_fails",
+                {
+                    "SCOPE_FAULT": "true",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "cancelled",
+                },
+                1,
+            ),
+            (
+                "both_lanes_enabled_succeeded_passes",
+                {
+                    "SCOPE_FAULT": "true",
+                    "SCOPE_NO_DEFAULT": "true",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "success",
+                },
+                0,
+            ),
+            (
+                "disabled_but_secondary_fault_build_failed_fails",
+                {
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "failure",
+                },
+                1,
+            ),
+            (
+                "disabled_but_secondary_no_default_build_failed_fails",
+                {
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "failure",
                 },
                 1,
             ),
@@ -494,10 +557,10 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                     "WINDOWS_BUILD_RESULT": "skipped",
                     "WINDOWS_STATIC_RESULT": "skipped",
                     "WINDOWS_PR_CORE_RESULT": "success",
-                    "WINDOWS_FAULT_BUILD_RESULT": "skipped",
-                    "WINDOWS_FAULT_SHARD_RESULT": "skipped",
-                    "WINDOWS_NO_DEFAULT_BUILD_RESULT": "skipped",
-                    "WINDOWS_NO_DEFAULT_SHARD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "skipped",
                 },
                 0,
@@ -513,16 +576,16 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                     "WINDOWS_BUILD_RESULT": "success",
                     "WINDOWS_STATIC_RESULT": "success",
                     "WINDOWS_PR_CORE_RESULT": "success",
-                    "WINDOWS_FAULT_BUILD_RESULT": "success",
-                    "WINDOWS_FAULT_SHARD_RESULT": "skipped",
-                    "WINDOWS_NO_DEFAULT_BUILD_RESULT": "success",
-                    "WINDOWS_NO_DEFAULT_SHARD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_NO_DEFAULT_SHARD_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "skipped",
                 },
                 0,
             ),
             (
-                "cache_pruning_pr_fails_when_fault_build_skipped",
+                "cache_pruning_pr_fails_when_secondary_build_skipped",
                 {
                     "EVENT_NAME": "pull_request",
                     "FULL_CI": "false",
@@ -531,21 +594,21 @@ class WindowsSecondaryScopeAndGateTest(unittest.TestCase):
                     "WINDOWS_BUILD_RESULT": "success",
                     "WINDOWS_STATIC_RESULT": "success",
                     "WINDOWS_PR_CORE_RESULT": "success",
-                    "WINDOWS_FAULT_BUILD_RESULT": "skipped",
-                    "WINDOWS_FAULT_SHARD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
                     "WINDOWS_SHARD_RESULT": "skipped",
                 },
                 1,
             ),
             (
-                "full_ci_pr_requires_fault_build_and_shard_fails_when_skipped",
+                "full_ci_pr_requires_secondary_build_and_shard_fails_when_skipped",
                 {
                     "EVENT_NAME": "pull_request",
                     "FULL_CI": "true",
                     "SCOPE_CACHE_PRUNING": "false",
                     "SCOPE_FAULT": "true",
-                    "WINDOWS_FAULT_BUILD_RESULT": "success",
-                    "WINDOWS_FAULT_SHARD_RESULT": "skipped",
+                    "WINDOWS_SECONDARY_FAULT_BUILD_RESULT": "success",
+                    "WINDOWS_SECONDARY_FAULT_SHARD_RESULT": "skipped",
                 },
                 1,
             ),

@@ -886,8 +886,7 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
 
         proc = subprocess.run(
             ["bash", str(check_sh_copy), "--ci-lane", "E5", "--archive-file", str(archive_file)],
-            cwd=repo,
-            env=env,
+            cwd=repo, env=env,
             capture_output=True,
             text=True,
         )
