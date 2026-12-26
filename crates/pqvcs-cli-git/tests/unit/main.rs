@@ -15,6 +15,7 @@ mod git_index_refresh;
 mod git_lfs;
 mod git_mapping;
 mod git_objects;
+mod git_objects_pack;
 mod git_objects_zlib;
 mod git_refs;
 mod git_sync;
