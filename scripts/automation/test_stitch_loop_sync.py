@@ -579,7 +579,7 @@ class StitchLoopSyncTest(unittest.TestCase):
         self.assertIn("[REDACTED]", str(ctx_500.exception))
 
     def test_http_json_request_fails_immediately_on_non_retryable_4xx(self) -> None:
-        secret = "non-retryable-4xx-secret"
+        canary = "test-redaction-value-0000"
         for status_code in (400, 403):
             calls = 0
             slept: list[float] = []
@@ -592,7 +592,7 @@ class StitchLoopSyncTest(unittest.TestCase):
                     code,
                     "Client Error",
                     hdrs=None,
-                    fp=io.BytesIO(f"denied {secret}".encode("utf-8")),
+                    fp=io.BytesIO(f"denied {canary}".encode("utf-8")),
                 )
 
             with (
@@ -602,13 +602,13 @@ class StitchLoopSyncTest(unittest.TestCase):
                 with self.assertRaises(SYNC.SyncError) as ctx:
                     SYNC._http_json_request(
                         "https://api.example/status",
-                        secrets=[secret],
+                        secrets=[canary],
                         max_retries=3,
                         sleep_fn=slept.append,
                     )
             self.assertEqual(calls, 1, f"HTTP {status_code} must not be retried")
             self.assertEqual(slept, [])
-            self.assertNotIn(secret, str(ctx.exception))
+            self.assertNotIn(canary, str(ctx.exception))
             self.assertIn("[REDACTED]", str(ctx.exception))
 
     def test_mismatched_commit_sha_and_stale_status_fail_validation(self) -> None:
