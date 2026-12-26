@@ -78,7 +78,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.skip != 'true'
         with:
-          fetch-depth: 1
+          fetch-depth: 0
+          filter: blob:none
       - name: Classify changed paths
         id: scope
         if: steps.gate.outputs.skip != 'true'
@@ -1705,33 +1706,6 @@ jobs:
           assert by_file[accepted_path]["status"] == "accepted" and by_file[accepted_path]["exit_code"] == 0
           assert by_file[refused_path]["status"] == "refused" and by_file[refused_path]["exit_code"] == 1
           PY
-      - name: Package test preview archive for cold-runner verification
-        shell: bash
-        env:
-          FIXTURE_DIR: ${{ steps.prepare.outputs.fixture-dir }}
-        run: |
-          set -euo pipefail
-          pkg="ordinality-v0.1.0-preview.0-x86_64-unknown-linux-gnu"
-          stage="$RUNNER_TEMP/$pkg"
-          out="$RUNNER_TEMP/verify-cold-fixtures"
-          rm -rf "$stage" "$out"
-          mkdir -p "$stage" "$out"
-          install -m 0755 "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" "$stage/ord"
-          tar -C "$RUNNER_TEMP" -czf "$out/${pkg}.tar.gz" "$pkg"
-          (
-            cd "$out"
-            sha256sum "${pkg}.tar.gz" > SHA256SUMS.txt
-          )
-          cp "$FIXTURE_DIR/valid.ocp" "$out/valid.ocp"
-          cp "$FIXTURE_DIR/refused.ocp" "$out/refused.ocp"
-          cp -R "$FIXTURE_DIR/signers" "$out/signers"
-      - name: Upload test preview archive for cold-runner verify-proof job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verify-proof-action-cold-fixtures
-          path: ${{ runner.temp }}/verify-cold-fixtures
-          retention-days: 1
-          if-no-files-found: error
       - name: sccache stats
         if: always() && steps.sccache.outputs.enabled == 'true'
         continue-on-error: true
@@ -1739,7 +1713,7 @@ jobs:
 
   linux_verify_proof_action_cold:
     name: check (linux verify-proof action cold runner)
-    needs: [scope, linux_verify_proof_action]
+    needs: [scope]
     if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.verify_proof_action == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1747,16 +1721,95 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - name: Download test preview archive and proof fixtures
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Prepare bootstrap placeholder for cold source-build
+        id: bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-cold-smoke.XXXXXX")"
+          printf 'bootstrap\n' > "$smoke_dir/bootstrap.ocp"
+          mkdir -p "$smoke_dir/bootstrap-signers"
+          fixture_dir="$(basename "$smoke_dir")"
+          echo "fixture-dir=$fixture_dir" >> "$GITHUB_OUTPUT"
+      - name: Build ord via actions/verify-proof (cold runner uncached source-build)
+        id: verify_source_bootstrap
+        continue-on-error: true
+        uses: ./actions/verify-proof
         with:
-          name: verify-proof-action-cold-fixtures
-          path: ${{ runner.temp }}/cold-verify-server
-      - name: Start local preview server, test checksum mismatch fail-closed, and stage proofs
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/bootstrap-signers
+          cache: "false"
+          build-from-source: "true"
+      - name: Generate proof fixtures and package local preview archive
+        shell: bash
+        env:
+          FIXTURE_DIR: ${{ steps.bootstrap.outputs.fixture-dir }}
+        run: |
+          set -euo pipefail
+          ord_bin="$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord"
+          if [[ ! -x "$ord_bin" ]]; then
+            echo "Cold source-build bootstrap did not produce $ord_bin" >&2
+            exit 1
+          fi
+          smoke_home="$RUNNER_TEMP/verify-cold-home"
+          smoke_repo="$RUNNER_TEMP/verify-cold-repo"
+          rm -rf "$smoke_home" "$smoke_repo"
+          mkdir -p "$smoke_home" "$smoke_repo"
+
+          smoke_dir="${GITHUB_WORKSPACE}/${FIXTURE_DIR}"
+          rm -rf "$smoke_dir/bootstrap.ocp" "$smoke_dir/bootstrap-signers"
+          (
+            cd "$smoke_repo"
+            HOME="$smoke_home" "$ord_bin" init --no-git >/dev/null
+            printf 'ordinality verify-proof smoke fixture\n' > hello.txt
+            HOME="$smoke_home" "$ord_bin" proof create -m "smoke test" --output "$smoke_dir/valid.ocp" --json >/dev/null
+          )
+          cp -R "$smoke_repo/.ord/signers" "$smoke_dir/signers"
+          cp "$smoke_dir/valid.ocp" "$smoke_dir/refused.ocp"
+          python3 - "$smoke_dir/refused.ocp" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          data = bytearray(path.read_bytes())
+          data[-1] ^= 0xFF
+          path.write_bytes(data)
+          PY
+
+          pkg="ordinality-v0.1.0-preview.0-x86_64-unknown-linux-gnu"
+          stage="$RUNNER_TEMP/$pkg"
+          server_dir="$RUNNER_TEMP/cold-verify-server"
+          rm -rf "$stage" "$server_dir"
+          mkdir -p "$stage" "$server_dir"
+          install -m 0755 "$ord_bin" "$stage/ord"
+          tar -C "$RUNNER_TEMP" -czf "$server_dir/${pkg}.tar.gz" "$pkg"
+          (
+            cd "$server_dir"
+            sha256sum "${pkg}.tar.gz" > SHA256SUMS.txt
+          )
+      - name: Run actions/verify-proof (cold runner source-build fallback path)
+        id: verify_source
+        uses: ./actions/verify-proof
+        with:
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/valid.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/signers
+          cache: "false"
+          build-from-source: "true"
+      - name: Verify cold-runner source-build fallback outcome
+        shell: bash
+        env:
+          SOURCE_STATUS: ${{ steps.verify_source.outputs.status }}
+          SOURCE_COUNT: ${{ steps.verify_source.outputs.verified-count }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_STATUS" == "accepted" && "$SOURCE_COUNT" == "1" ]]
+          [[ -x "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" ]]
+      - name: Clear source-built binary, start local preview server, and test checksum mismatch fail-closed
         id: prepare
         shell: bash
         run: |
           set -euo pipefail
+          rm -rf "$RUNNER_TEMP/ord-verify-proof-target"
           server_dir="$RUNNER_TEMP/cold-verify-server"
           port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
           python3 -m http.server "$port" --bind 127.0.0.1 --directory "$server_dir" >/dev/null 2>&1 &
@@ -1791,14 +1844,7 @@ jobs:
           fi
           kill "$bad_pid" 2>/dev/null || true
 
-          smoke_dir="$(mktemp -d "${GITHUB_WORKSPACE}/verify-cold-smoke.XXXXXX")"
-          cp "$server_dir/valid.ocp" "$smoke_dir/valid.ocp"
-          cp "$server_dir/refused.ocp" "$smoke_dir/refused.ocp"
-          cp -R "$server_dir/signers" "$smoke_dir/signers"
-          fixture_dir="$(basename "$smoke_dir")"
-
           {
-            echo "fixture-dir=$fixture_dir"
             echo "base-url=http://127.0.0.1:${port}"
             echo "server-pid=$server_pid"
           } >> "$GITHUB_OUTPUT"
@@ -1809,8 +1855,8 @@ jobs:
           ORDINALITY_RELEASE_BASE_URL: ${{ steps.prepare.outputs.base-url }}
           ORDINALITY_RELEASE_TAG: v0.1.0-preview.0
         with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/valid.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/valid.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/signers
       - name: Run actions/verify-proof (cold runner prebuilt binary path - refused)
         id: verify_binary_refuse
         continue-on-error: true
@@ -1819,8 +1865,8 @@ jobs:
           ORDINALITY_RELEASE_BASE_URL: ${{ steps.prepare.outputs.base-url }}
           ORDINALITY_RELEASE_TAG: v0.1.0-preview.0
         with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/refused.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
+          files: ${{ steps.bootstrap.outputs.fixture-dir }}/refused.ocp
+          trust-anchors: ${{ steps.bootstrap.outputs.fixture-dir }}/signers
       - name: Verify prebuilt binary outcomes and stop local server
         shell: bash
         env:
@@ -1839,23 +1885,6 @@ jobs:
             echo "Unexpected source build during prebuilt binary path." >&2
             exit 1
           fi
-      - name: Run actions/verify-proof (cold runner source-build fallback path)
-        id: verify_source
-        uses: ./actions/verify-proof
-        with:
-          files: ${{ steps.prepare.outputs.fixture-dir }}/valid.ocp
-          trust-anchors: ${{ steps.prepare.outputs.fixture-dir }}/signers
-          cache: "false"
-          build-from-source: "true"
-      - name: Verify cold-runner source-build fallback outcome
-        shell: bash
-        env:
-          SOURCE_STATUS: ${{ steps.verify_source.outputs.status }}
-          SOURCE_COUNT: ${{ steps.verify_source.outputs.verified-count }}
-        run: |
-          set -euo pipefail
-          [[ "$SOURCE_STATUS" == "accepted" && "$SOURCE_COUNT" == "1" ]]
-          [[ -x "$RUNNER_TEMP/ord-verify-proof-target/release-dist/ord" ]]
 
   linux_sentry_sidecar:
     name: check (linux sentry sidecar)
@@ -2561,7 +2590,7 @@ jobs:
   windows_static:
     name: check (windows static)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -2962,7 +2991,7 @@ jobs:
   windows_fault_build:
     name: check (windows FaultTests build)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -3137,6 +3166,7 @@ jobs:
         shell: pwsh
         run: ./scripts/check.ps1 -CiBuild -CiLane FaultTests -ArchiveFile "$env:RUNNER_TEMP\windows-FaultTests-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"
       - name: Upload Windows FaultTests nextest archive
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-FaultTests-archive
@@ -3230,7 +3260,7 @@ jobs:
   windows_fault_shard:
     name: check (windows FaultTests shard ${{ matrix.shard }}/2)
     needs: [scope, windows_fault_build]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.fault == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -3303,7 +3333,7 @@ jobs:
   windows_no_default_build:
     name: check (windows NoDefaultTests build)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -3478,6 +3508,7 @@ jobs:
         shell: pwsh
         run: ./scripts/check.ps1 -CiBuild -CiLane NoDefaultTests -ArchiveFile "$env:RUNNER_TEMP\windows-NoDefaultTests-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"
       - name: Upload Windows NoDefaultTests nextest archive
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-NoDefaultTests-archive
@@ -3571,7 +3602,7 @@ jobs:
   windows_no_default_shard:
     name: check (windows NoDefaultTests shard 1/1)
     needs: [scope, windows_no_default_build]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.no_default == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -4066,15 +4097,6 @@ jobs:
             fi
           done
           failed=0
-          for pair in \
-            "windows_static:$WINDOWS_STATIC_RESULT"; do
-            job="${pair%%:*}"
-            result="${pair#*:}"
-            if [[ "$result" != "success" ]]; then
-              echo "$job failed, was cancelled, or did not complete (result=$result)."
-              failed=1
-            fi
-          done
           if [[ "$SCOPE_E5" == "true" ]]; then
             if [[ "$WINDOWS_E5_RESULT" != "success" ]]; then
               echo "windows_e5 failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_E5_RESULT)."
@@ -4087,16 +4109,24 @@ jobs:
             fi
           fi
           if [[ "$SCOPE_FAULT" == "true" ]]; then
-            for pair in \
-              "windows_fault_build:$WINDOWS_FAULT_BUILD_RESULT" \
-              "windows_fault_shard:$WINDOWS_FAULT_SHARD_RESULT"; do
-              job="${pair%%:*}"
-              result="${pair#*:}"
-              if [[ "$result" != "success" ]]; then
-                echo "$job failed, was cancelled, or was unexpectedly skipped (result=$result)."
+            if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
+              if [[ "$WINDOWS_FAULT_BUILD_RESULT" != "skipped" && "$WINDOWS_FAULT_BUILD_RESULT" != "success" ]]; then
+                echo "windows_fault_build failed, was cancelled, or did not complete (result=$WINDOWS_FAULT_BUILD_RESULT)."
                 failed=1
               fi
-            done
+            elif [[ "$WINDOWS_FAULT_BUILD_RESULT" != "success" ]]; then
+              echo "windows_fault_build failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_FAULT_BUILD_RESULT)."
+              failed=1
+            fi
+            if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
+              if [[ "$WINDOWS_FAULT_SHARD_RESULT" != "skipped" && "$WINDOWS_FAULT_SHARD_RESULT" != "success" ]]; then
+                echo "windows_fault_shard failed, was cancelled, or did not complete (result=$WINDOWS_FAULT_SHARD_RESULT)."
+                failed=1
+              fi
+            elif [[ "$WINDOWS_FAULT_SHARD_RESULT" != "success" ]]; then
+              echo "windows_fault_shard failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_FAULT_SHARD_RESULT)."
+              failed=1
+            fi
           else
             for pair in \
               "windows_fault_build:$WINDOWS_FAULT_BUILD_RESULT" \
@@ -4110,16 +4140,24 @@ jobs:
             done
           fi
           if [[ "$SCOPE_NO_DEFAULT" == "true" ]]; then
-            for pair in \
-              "windows_no_default_build:$WINDOWS_NO_DEFAULT_BUILD_RESULT" \
-              "windows_no_default_shard:$WINDOWS_NO_DEFAULT_SHARD_RESULT"; do
-              job="${pair%%:*}"
-              result="${pair#*:}"
-              if [[ "$result" != "success" ]]; then
-                echo "$job failed, was cancelled, or was unexpectedly skipped (result=$result)."
+            if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
+              if [[ "$WINDOWS_NO_DEFAULT_BUILD_RESULT" != "skipped" && "$WINDOWS_NO_DEFAULT_BUILD_RESULT" != "success" ]]; then
+                echo "windows_no_default_build failed, was cancelled, or did not complete (result=$WINDOWS_NO_DEFAULT_BUILD_RESULT)."
                 failed=1
               fi
-            done
+            elif [[ "$WINDOWS_NO_DEFAULT_BUILD_RESULT" != "success" ]]; then
+              echo "windows_no_default_build failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_NO_DEFAULT_BUILD_RESULT)."
+              failed=1
+            fi
+            if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
+              if [[ "$WINDOWS_NO_DEFAULT_SHARD_RESULT" != "skipped" && "$WINDOWS_NO_DEFAULT_SHARD_RESULT" != "success" ]]; then
+                echo "windows_no_default_shard failed, was cancelled, or did not complete (result=$WINDOWS_NO_DEFAULT_SHARD_RESULT)."
+                failed=1
+              fi
+            elif [[ "$WINDOWS_NO_DEFAULT_SHARD_RESULT" != "success" ]]; then
+              echo "windows_no_default_shard failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_NO_DEFAULT_SHARD_RESULT)."
+              failed=1
+            fi
           else
             for pair in \
               "windows_no_default_build:$WINDOWS_NO_DEFAULT_BUILD_RESULT" \
@@ -4133,13 +4171,27 @@ jobs:
             done
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
-            if [[ "$WINDOWS_BUILD_RESULT" != "skipped" && "$WINDOWS_BUILD_RESULT" != "success" ]]; then
-              echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
-              failed=1
-            fi
-          elif [[ "$WINDOWS_BUILD_RESULT" != "success" ]]; then
-            echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
-            failed=1
+            for pair in \
+              "windows_build:$WINDOWS_BUILD_RESULT" \
+              "windows_static:$WINDOWS_STATIC_RESULT"; do
+              job="${pair%%:*}"
+              result="${pair#*:}"
+              if [[ "$result" != "skipped" && "$result" != "success" ]]; then
+                echo "$job failed, was cancelled, or did not complete (result=$result)."
+                failed=1
+              fi
+            done
+          else
+            for pair in \
+              "windows_build:$WINDOWS_BUILD_RESULT" \
+              "windows_static:$WINDOWS_STATIC_RESULT"; do
+              job="${pair%%:*}"
+              result="${pair#*:}"
+              if [[ "$result" != "success" ]]; then
+                echo "$job failed, was cancelled, or did not complete (result=$result)."
+                failed=1
+              fi
+            done
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
             if [[ "$WINDOWS_PR_CORE_RESULT" != "success" ]]; then
@@ -4263,15 +4315,25 @@ jobs:
           rm -f "$active_units"
           python3 scripts/prune-target-cache.py --prepare --skip-atime-rewind --target target --marker "${RUNNER_TEMP}/target-cache-marker.json"
           echo "CARGO_ACTIVE_UNITS_FILE=${active_units}" >> "$GITHUB_ENV"
-      - name: Cache cargo-nextest
+      - name: Restore cargo-nextest cache
+        id: nextest_cache
         if: runner.environment == 'github-hosted'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cargo/bin/cargo-nextest*
+          path: |
+            ~/.cargo/bin/cargo-nextest*
+            ~/.install-action/bin/cargo-nextest*
           key: cargo-nextest-${{ runner.os }}-${{ runner.arch }}-0.9.152
       - name: Check preinstalled cargo-nextest
         id: preinstalled
         run: |
+          for candidate_dir in "$HOME/.cargo/bin" "$HOME/.install-action/bin"; do
+            if [[ -x "$candidate_dir/cargo-nextest" ]]; then
+              export PATH="$candidate_dir:$PATH"
+              echo "$candidate_dir" >> "$GITHUB_PATH"
+              break
+            fi
+          done
           if [[ "$(cargo nextest --version 2>/dev/null)" == "cargo-nextest 0.9.152"* ]]; then
             echo "nextest=true" >> "$GITHUB_OUTPUT"
           fi
@@ -4280,6 +4342,14 @@ jobs:
         uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with:
           tool: nextest@0.9.152
+      - name: Save cargo-nextest cache
+        if: runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-nextest*
+            ~/.install-action/bin/cargo-nextest*
+          key: ${{ steps.nextest_cache.outputs.cache-primary-key }}
       - name: Build workspace on Apple Silicon macOS
         run: |
           if [[ -n "${CARGO_ACTIVE_UNITS_FILE:-}" ]]; then
