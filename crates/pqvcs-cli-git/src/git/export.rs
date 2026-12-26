@@ -70,7 +70,7 @@ pub(crate) fn stage_export_with_batch(
     desired_head: Option<&DesiredHead>,
     batch: &pqvcs_kernel::store::FsStoreBatch,
     view: &View,
-) -> Result<(ExportReport, LooseWriter), CliError> {
+) -> Result<(ExportReport, LooseWriter, Option<bool>), CliError> {
     let observed = match observed {
         Some(state) => state,
         None => refs::read_state_with_mapping(git.git_dir(), cfg, git, Some(mapping))?,
@@ -139,8 +139,8 @@ pub(crate) fn stage_export_with_batch(
         .warnings
         .extend(std::mem::take(&mut exporter.warnings));
     report.commits = std::mem::take(&mut exporter.commits);
-    let writer = exporter.objects.writer;
-    Ok((report, writer))
+    let replacements_may_apply = exporter.objects.reader.as_ref().map(|r| !r.allow_loose());
+    Ok((report, exporter.objects.writer, replacements_may_apply))
 }
 
 fn load_from<T: Canonical>(store: &dyn ObjectStore, id: &ObjectId) -> Result<T, CliError> {

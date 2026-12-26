@@ -94,24 +94,31 @@ impl CatFile {
     /// (when replacement refs cannot apply) and a lazily started Git child.
     pub fn start(git: &Git) -> Result<Self, CliError> {
         let allow_loose = !replacement_refs_may_apply_without_config(git);
-        Ok(Self {
-            git: git.clone(),
-            no_replace: false,
-            allow_loose,
-            batch: None,
-        })
+        Ok(Self::start_with_allow_loose(git, allow_loose))
     }
 
     /// Creates a replacement-aware reader using `cfg` to determine whether
     /// replacement refs may apply before allowing loose-object reads.
     pub(crate) fn start_with_config(git: &Git, cfg: &GitConfig) -> Result<Self, CliError> {
         let allow_loose = !replacement_refs_may_apply(git, cfg);
-        Ok(Self {
+        Ok(Self::start_with_allow_loose(git, allow_loose))
+    }
+
+    /// Creates a replacement-aware reader using a caller-probed `allow_loose`
+    /// decision without probing the filesystem for replacement refs again.
+    pub(crate) fn start_with_allow_loose(git: &Git, allow_loose: bool) -> Self {
+        Self {
             git: git.clone(),
             no_replace: false,
             allow_loose,
             batch: None,
-        })
+        }
+    }
+
+    /// Whether this reader allows direct loose-object inflation (i.e.
+    /// replacement refs were probed as absent or ignored).
+    pub(crate) fn allow_loose(&self) -> bool {
+        self.allow_loose
     }
 
     /// Creates a reader that ignores Git replacement refs, allowing loose

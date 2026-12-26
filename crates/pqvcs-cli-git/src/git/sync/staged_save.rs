@@ -78,21 +78,22 @@ pub(super) fn export_once(
     let observed = ctx.as_deref_mut().and_then(BridgeContext::take_git_state);
     let initial_state = if interrupted_export { None } else { observed };
     let export_batch = repo.store().batch();
-    let (report, writer) = if let Some(view_id) = idx.current_view() {
+    let (report, writer, replacements_may_apply) = if let Some(view_id) = idx.current_view() {
         let view: View = load(repo, view_id)?;
-        let (report, writer) = super::super::export::stage_export_with_batch(
-            repo,
-            idx,
-            signer,
-            mapping,
-            &git,
-            &cfg,
-            initial_state,
-            desired_head,
-            &export_batch,
-            &view,
-        )?;
-        (report, Some(writer))
+        let (report, writer, replacements_may_apply) =
+            super::super::export::stage_export_with_batch(
+                repo,
+                idx,
+                signer,
+                mapping,
+                &git,
+                &cfg,
+                initial_state,
+                desired_head,
+                &export_batch,
+                &view,
+            )?;
+        (report, Some(writer), replacements_may_apply)
     } else {
         let observed = match initial_state {
             Some(state) => state,
@@ -107,6 +108,7 @@ pub(super) fn export_once(
                 commits: Vec::new(),
                 warnings: Vec::new(),
             },
+            None,
             None,
         )
     };
@@ -310,6 +312,7 @@ pub(super) fn export_once(
         &mut marker,
         Some(&marks),
         defer_barrier,
+        replacements_may_apply,
     )?;
     let actual_state =
         if apply_outcome == ApplyRefsOutcome::Atomic && !pending && !interrupted_export {
@@ -374,6 +377,7 @@ pub struct StagedSaveExport {
     index_base_commit: Option<GitId>,
     marker: Marker,
     defer_barrier: bool,
+    replacements_may_apply: Option<bool>,
 }
 
 impl std::fmt::Debug for StagedSaveExport {
@@ -473,6 +477,7 @@ impl StagedSaveExport {
             &mut self.marker,
             Some(&self.marks),
             self.defer_barrier,
+            self.replacements_may_apply,
         )?;
         let actual_state = if apply_outcome == ApplyRefsOutcome::Atomic && !pending {
             let derived =
@@ -580,7 +585,7 @@ pub fn try_stage_save_export(
     };
     let observed = bridge.take_git_state();
     let desired_head = bridge.take_desired_head();
-    let (report, writer) = super::super::export::stage_export_with_batch(
+    let (report, writer, replacements_may_apply) = super::super::export::stage_export_with_batch(
         repo,
         idx,
         signer,
@@ -699,6 +704,7 @@ pub fn try_stage_save_export(
             index_base_commit,
             marker,
             defer_barrier,
+            replacements_may_apply,
         },
     )))
 }
