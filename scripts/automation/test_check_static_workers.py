@@ -799,13 +799,13 @@ class CheckShCiStaticBehaviorTest(unittest.TestCase):
         self.assertEqual(proc_empty.returncode, 0, proc_empty.stdout + proc_empty.stderr)
         self.assertEqual([c for c in calls_empty if "--message-format=json-render-diagnostics" in c], [])
 
-        # 3. --ci-static honors CARGO_ACTIVE_UNITS_FILE for firewall, 4 clippy passes (including provenance), sign, adapter crates, and firewall provenance tests.
+        # 3. --ci-static honors CARGO_ACTIVE_UNITS_FILE for firewall, 5 clippy passes (including https-transport and provenance), sign, adapter crates, and firewall provenance tests.
         units_static = root / "units-static.jsonl"
         proc_st, calls_st = run_sh(["--ci-static"], {"CARGO_ACTIVE_UNITS_FILE": str(units_static)})
         self.assertEqual(proc_st.returncode, 0, proc_st.stdout + proc_st.stderr)
         st_json = [c for c in calls_st if "--message-format=json-render-diagnostics" in c]
-        self.assertEqual(len(st_json), 8, st_json)
-        self.assertEqual(len(units_static.read_text(encoding="utf-8").splitlines()), 8)
+        self.assertEqual(len(st_json), 9, st_json)
+        self.assertEqual(len(units_static.read_text(encoding="utf-8").splitlines()), 9)
         fw_build_calls = [c for c in calls_st if c[:1] == ["build"] and "pqvcs-build-firewall" in c]
         self.assertEqual(len(fw_build_calls), 1, fw_build_calls)
         self.assertNotIn("--no-default-features", fw_build_calls[0])

@@ -628,7 +628,7 @@ map_failed_job_to_flags() {
             saw_windows_leaf_failure=true
             saw_mapped_leaf_failure=true
             ;;
-        "check (windows build)"|windows_build|"check (windows shard "*|windows_shard|"check (windows pr core shard "*|windows_pr_core)
+        "check (windows build)"|windows_build|"check (windows shard "*|windows_shard|"check (windows pr core build)"|windows_pr_core_build|"check (windows pr core shard "*|windows_pr_core_shard|windows_pr_core)
             force_rust=true
             force_windows_rust=true
             saw_windows_leaf_failure=true

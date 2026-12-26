@@ -12,6 +12,8 @@ the target git ref (default: `refs/heads/main`) across managed cache families:
   - `cargo-deny-advisory-db-<os>-<arch>-*`
   - `sentry-sidecar`: `sentry-sidecar-target-<os>-<arch>-*` and
     `sentry-sidecar-cargo-registry-<os>-<arch>-*`
+  - `aws-lc-prefix-[v<N>-]<os>-<arch>-*`
+  - `sccache-gha-<os>-<arch>-*` (age-only expiration)
 
 Keeps the newest `--keep` entry/entries per lane or prefix (default: 1),
 deletes all older superseded entries, and expires retained managed entries on
@@ -22,8 +24,9 @@ request is closed or exceeds the configurable inactivity threshold
 (`--pr-max-age-days`, default: 3).
 
 Pinned tool and toolchain caches (`ord-verify-proof-toolchain-*`,
-`rust-toolchain-*`, `mold-*`, `cargo-deny-<os>-<arch>-<version>`,
-`gitleaks-cache-*`, `cargo-nextest-*`) on `refs/heads/main` are never modified.
+`rust-toolchain-*`, `playwright-chromium-*`, `sccache-*`, `mold-*`,
+`cargo-deny-<os>-<arch>-<version>`, `gitleaks-cache-*`, `cargo-nextest-*`)
+on `refs/heads/main` are never modified.
 
 Usage:
     python3 scripts/prune-gha-target-caches.py [--repo OWNER/REPO] [--ref refs/heads/main] [--keep 1] [--main-max-age-days 5] [--sccache-max-mib 2560] [--pr-max-age-days 3] [--max-workers 4] [--dry-run]
@@ -58,6 +61,10 @@ ADVISORY_DB_KEY_RE = re.compile(r"^(cargo-deny-advisory-db-[^-]+-[^-]+)-")
 SENTRY_SIDECAR_KEY_RE = re.compile(
     r"^(sentry-sidecar-(?:target|cargo-registry)-[^-]+-[^-]+)-"
 )
+AWS_LC_PREFIX_KEY_RE = re.compile(
+    r"^aws-lc-prefix-(?:v\d+-)?((?:Linux|Windows|macOS)-[^-]+)-",
+    re.IGNORECASE,
+)
 SCCACHE_GHA_KEY_RE = re.compile(r"^(sccache-gha-[^-]+-[^-]+)-")
 PR_REF_RE = re.compile(r"^refs/pull/(\d+)/merge$")
 
@@ -73,6 +80,7 @@ FAMILY_ORDER = (
     "action-build",
     "cargo-deny-advisory-db",
     "sentry-sidecar",
+    "aws-lc-prefix",
     "sccache-gha",
     "stale-pr",
 )
@@ -134,6 +142,9 @@ def classify_cache_key(cache_key: str) -> tuple[str, str] | None:
     if cache_key.startswith(("sentry-sidecar-target-", "sentry-sidecar-cargo-registry-")):
         match = SENTRY_SIDECAR_KEY_RE.match(cache_key)
         return ("sentry-sidecar", match.group(1)) if match else None
+    if cache_key.startswith("aws-lc-prefix-"):
+        match = AWS_LC_PREFIX_KEY_RE.match(cache_key)
+        return ("aws-lc-prefix", f"aws-lc-prefix-{match.group(1)}") if match else None
     if cache_key.startswith("sccache/"):
         return ("sccache-gha", "sccache/")
     if cache_key.startswith("sccache-gha-"):
@@ -525,8 +536,9 @@ def main(argv: list[str]) -> int:
         description=(
             "Delete superseded or stale rust-target-*, v0-rust-*, cargo-registry-packed-*, "
             "codeql-rust-target-*, ord-verify-proof-build-*, pqvcs-sign-build-*, "
-            "pqvcs-build-firewall-*, and cargo-deny-advisory-db-* GitHub Actions caches on main, "
-            "plus all caches on stale PR refs."
+            "pqvcs-build-firewall-*, cargo-deny-advisory-db-*, sentry-sidecar-target-*, "
+            "sentry-sidecar-cargo-registry-*, aws-lc-prefix-*, and sccache-gha-* GitHub Actions "
+            "caches on main, plus all caches on stale PR refs."
         )
     )
     parser.add_argument(
