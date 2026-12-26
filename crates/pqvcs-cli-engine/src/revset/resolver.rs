@@ -69,7 +69,7 @@ impl LazyAliases<'_> {
 /// Strictly read-only for preferences and Git sync metadata so dry-run overlays
 /// passing a custom `store` and `view` work without side effects.
 pub struct RevsetResolver<'a> {
-    repo: &'a Repo,
+    pub(super) repo: &'a Repo,
     pub(super) store: &'a dyn ObjectStore,
     idx: &'a OpIndex,
     view: LazyView<'a>,

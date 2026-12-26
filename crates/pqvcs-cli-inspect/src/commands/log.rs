@@ -38,6 +38,7 @@ use pqvcs_kernel::store::{FsStore, ObjectStore};
 use pqvcs_kernel::KernelError;
 use pqvcs_keystore::{device_entry_name, KeyStore, KeyStoreError};
 
+use super::diff::PatchRenderMode;
 #[cfg(test)]
 use super::log_graph::GraphStyle;
 use super::log_graph::{self, GraphNode, RenderOptions};
@@ -239,17 +240,18 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         }
     } else {
         let prefs = LayeredPreferences::load(Some(repo.dir()))?;
-        let render_options = if ctx.is_json() {
-            RenderOptions::ascii_plain()
+        let (render_options, patch_mode) = if ctx.is_json() {
+            (RenderOptions::ascii_plain(), PatchRenderMode::Raw)
         } else {
             let is_terminal = ctx.stdout_is_terminal();
-            let no_color_unset = crate::env::var_os("NO_COLOR").is_none();
-            resolve_render_options(
+            let mode = PatchRenderMode::from_presentation(is_terminal, ctx.presentation());
+            let opts = resolve_render_options(
                 args.graph_style,
                 ctx.presentation().color,
                 is_terminal,
-                no_color_unset,
-            )
+                crate::env::var_os("NO_COLOR").is_none(),
+            );
+            (opts, mode)
         };
         let configured_revset = prefs
             .configured_get(&PrefKey::LogDefaultRevset)
@@ -262,17 +264,12 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
         let revset_aliases = effective_revision.is_some().then(|| prefs.revset_aliases());
         let template = if ctx.is_json() {
             None
+        } else if let Some(raw) = args.template.as_deref() {
+            Some(LogTemplate::parse_cli(raw)?)
+        } else if let Some((raw, _)) = prefs.configured_get(&PrefKey::LogTemplate) {
+            Some(LogTemplate::parse(raw)?)
         } else {
-            let configured_template = prefs
-                .configured_get(&PrefKey::LogTemplate)
-                .map(|(v, _)| v.to_owned());
-            match args.template.as_deref() {
-                Some(raw) => Some(LogTemplate::parse_cli(raw)?),
-                None => match configured_template.as_deref() {
-                    Some(raw) => Some(LogTemplate::parse(raw)?),
-                    None => None,
-                },
-            }
+            None
         };
         let query = RevisionQuery {
             limit,
@@ -291,6 +288,7 @@ pub fn log(args: &LogArgs, ctx: &RunContext) -> Result<(), CliError> {
             stat: args.stat,
             name_status: args.name_status,
             patch: args.patch,
+            patch_mode,
             reverse: args.reverse,
             json: ctx.is_json(),
             paths: &paths,
@@ -317,6 +315,7 @@ struct RevisionQuery<'a> {
     stat: bool,
     name_status: bool,
     patch: bool,
+    patch_mode: PatchRenderMode,
     reverse: bool,
     json: bool,
     paths: &'a [Vec<Vec<u8>>],
@@ -776,11 +775,11 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
             selected = kept;
         }
 
-        if let Some(diff_filter) = query.diff_filter
+        if let Some(df) = query.diff_filter
             && !selected.is_empty()
         {
-            selected =
-                diff_filter.filter_revisions(self.store, &selected, &mut changes, query.paths)?;
+            let ci = self.repo.config().case_insensitive;
+            selected = df.filter_revisions(self.store, &selected, &mut changes, query.paths, ci)?;
         }
 
         if selected.is_empty() {
@@ -789,8 +788,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
 
         // Compute effective parent edges within `selected` (nearest selected
         // ancestors), preserving edges when intermediate revisions are filtered.
-        let mut effective_parents: HashMap<ObjectId, Vec<ObjectId>> =
-            HashMap::with_capacity(selected.len());
+        let mut effective_parents = HashMap::with_capacity(selected.len());
         for id in &selected {
             let parents = find_effective_parents(self.store, id, &selected, &mut changes)?;
             effective_parents.insert(id.clone(), parents);
@@ -913,6 +911,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                     &mut changes,
                     &mut tree_cache,
                     query.paths,
+                    self.repo.config().case_insensitive,
                 )?;
             }
             if keep {
@@ -1016,6 +1015,7 @@ impl<'a, S: ObjectStore> Listing<'a, S> {
                         changes,
                         &patch_filters,
                         style,
+                        query.patch_mode,
                     )?;
                     details.extend(patch_lines);
                 }
