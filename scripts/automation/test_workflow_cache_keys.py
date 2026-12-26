@@ -306,7 +306,6 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
             ".github/workflows/check.yml": 7,
             ".github/workflows/codeql.yml": 1,
             ".github/workflows/preview-release.yml": 3,
-            ".github/workflows/repro.yml": 1,
             ".github/workflows/nightly.yml": 2,
             ".github/workflows/bencher.yml": 1,
             "actions/compare-repro-records/action.yml": 1,
@@ -356,13 +355,19 @@ def assert_cargo_registry_cache_contract(test_case: unittest.TestCase) -> None:
         compare_action,
     )
 
-    for wf_rel in (".github/workflows/repro.yml", ".github/workflows/bencher.yml"):
-        wf_text = texts_by_rel[wf_rel]
-        test_case.assertEqual(
-            wf_text.count("'actions/cargo-registry-cache/**'"),
-            2,
-            f"{wf_rel} must list 'actions/cargo-registry-cache/**' in both push.paths and pull_request.paths",
-        )
+    bencher_text = texts_by_rel[".github/workflows/bencher.yml"]
+    test_case.assertEqual(
+        bencher_text.count("'actions/cargo-registry-cache/**'"),
+        2,
+        ".github/workflows/bencher.yml must list 'actions/cargo-registry-cache/**' in both push.paths and pull_request.paths",
+    )
+
+    repro_text = texts_by_rel[".github/workflows/repro.yml"]
+    test_case.assertEqual(
+        repro_text.count("'actions/cargo-registry-cache/**'"),
+        0,
+        ".github/workflows/repro.yml must not list 'actions/cargo-registry-cache/**' after migrating to packed Windows registry cache",
+    )
 
 
 class WorkflowCacheKeysTest(unittest.TestCase):
@@ -448,6 +453,50 @@ class WorkflowCacheKeysTest(unittest.TestCase):
                     self.assertNotIn("~/.cargo/registry/src", save_path)
                 else:
                     self.assertEqual(save_steps, [], f"{job_name} must not save packed registry cache")
+
+    def test_repro_workflow_uses_readonly_windows_packed_cargo_registry_cache(self) -> None:
+        repro_path = ROOT / ".github" / "workflows" / "repro.yml"
+        text = repro_path.read_text(encoding="utf-8")
+
+        self.assertNotIn("Swatinem/rust-cache", text)
+        self.assertNotIn(CARGO_REGISTRY_CACHE_ACTION, text)
+        self.assertNotIn("'actions/cargo-registry-cache/**'", text)
+        self.assertEqual(text.count("'scripts/repro-record.ps1'"), 2)
+        self.assertEqual(text.count("'.github/workflows/repro.yml'"), 2)
+
+        steps = extract_steps(text)
+        restore_steps = [
+            s for s in steps if s.name == "Restore packed Cargo registry cache"
+        ]
+        self.assertEqual(len(restore_steps), 1, "repro.yml missing packed registry restore step")
+        restore_step = restore_steps[0]
+        self.assertEqual(
+            restore_step.uses_raw,
+            f"actions/cache/restore@{EXPECTED_ACTIONS_CACHE_SHA} # {EXPECTED_ACTIONS_CACHE_VERSION}",
+        )
+        cache_path = restore_step.with_inputs.get("path", "")
+        self.assertIn("~/.cargo/registry/cache", cache_path)
+        self.assertIn("~/.cargo/registry/index", cache_path)
+        self.assertIn("~/.cargo/git/db", cache_path)
+        self.assertNotIn("~/.cargo/registry/src", cache_path)
+        self.assertEqual(
+            restore_step.with_inputs.get("key"),
+            "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+            "${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}",
+        )
+        self.assertEqual(
+            restore_step.with_inputs.get("restore-keys"),
+            "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-"
+            "${{ hashFiles('rust-toolchain.toml') }}-\n"
+            "cargo-registry-packed-${{ runner.os }}-${{ runner.arch }}-",
+        )
+
+        save_steps = [
+            s
+            for s in steps
+            if s.uses_raw and strip_yaml_scalar(s.uses_raw).startswith("actions/cache/save@")
+        ]
+        self.assertEqual(save_steps, [], "repro.yml must stay a read-only packed registry cache consumer")
 
     def test_secondary_and_windows_jobs_cache_nextest_precompute_list_and_gate_build_cache_save(
         self,
@@ -787,11 +836,11 @@ def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     match = re.search(
-        r"^  macos:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+        r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
         workflow_text,
         flags=re.MULTILINE | re.DOTALL,
     )
-    test_case.assertIsNotNone(match, "missing job macos in check.yml")
+    test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
     assert match is not None
     body = match.group(1)
 

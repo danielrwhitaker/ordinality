@@ -20,16 +20,12 @@ import os
 import random
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-AUTOMATION_DIR = REPO_ROOT / "scripts" / "automation"
 
 try:
     from scripts.automation import stitch_snapshot
@@ -252,6 +248,9 @@ def _http_json_request(
     on_retry: Callable[[], None] | None = None,
     sleep_fn: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
     req_headers = {"Accept": "application/json", "User-Agent": "ordinality-stitch-loop-sync/1"}
     if payload is not None:
         req_headers["Content-Type"] = "application/json"
@@ -348,10 +347,12 @@ def _exchange_github_oidc_for_gcp_token(
     if not (wif_provider and service_account and req_url and req_token):
         return None
 
+    from urllib.parse import quote
+
     audience = f"https://iam.googleapis.com/{wif_provider.lstrip('/')}"
     sep = "&" if "?" in req_url else "?"
     oidc_resp = _http_json_request(
-        f"{req_url}{sep}audience={urllib.request.quote(audience, safe='')}",
+        f"{req_url}{sep}audience={quote(audience, safe='')}",
         payload=None,
         headers={"Authorization": f"Bearer {req_token}"},
         method="GET",
@@ -531,36 +532,6 @@ def extract_references_resolved_pct(spannercg: Mapping[str, Any]) -> float | int
     return None
 
 
-def _run_stitch_snapshot(
-    args: list[str],
-    *,
-    repo_root: Path,
-    env: Mapping[str, str],
-    secrets: Sequence[str],
-) -> None:
-    snapshot_script = repo_root / "scripts" / "automation" / "stitch_snapshot.py"
-    if not snapshot_script.is_file():
-        snapshot_script = AUTOMATION_DIR / "stitch_snapshot.py"
-    cmd = [sys.executable, str(snapshot_script), *args]
-    proc = subprocess.run(
-        cmd,
-        cwd=str(repo_root),
-        env=sanitize_subprocess_env(env),
-        check=False,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()
-        raise SyncError(
-            redact_secrets(
-                f"stitch_snapshot.py {' '.join(args[:1])} failed (exit {proc.returncode}): {detail}",
-                secrets,
-            )
-        )
-
-
 def publish_snapshot_to_stitch(
     snapshot_bytes: bytes,
     *,
@@ -662,11 +633,13 @@ def run_sync(
     retry_lock = threading.Lock()
     mode = "dry-run" if dry_run else "update"
 
+    explicit_sha = commit_sha.strip() if commit_sha and commit_sha.strip() else ""
+
     telemetry: dict[str, Any] = {
         "schema": TELEMETRY_SCHEMA,
         "mode": mode,
         "status": "error",
-        "commit_sha": commit_sha or "",
+        "commit_sha": explicit_sha,
         "repo": env.get("SPANNERCG_REPO_ID", "").strip() or None,
         "project": env.get("SPANNERCG_PROJECT", "").strip() or None,
         "instance": env.get("SPANNERCG_INSTANCE", "").strip() or None,
@@ -694,136 +667,129 @@ def run_sync(
             dry_run=dry_run,
             using_spannercg_file=spannercg_json is not None,
         )
-        resolved_sha = resolve_commit_sha(repo_root, explicit_sha=commit_sha)
-        telemetry["commit_sha"] = resolved_sha
+        if explicit_sha:
+            resolved_sha = explicit_sha
+        elif spannercg_json is None:
+            resolved_sha = resolve_commit_sha(repo_root)
+        else:
+            resolved_sha = ""
+        if resolved_sha:
+            telemetry["commit_sha"] = resolved_sha
 
-        with tempfile.TemporaryDirectory(prefix="stitch-loop-sync-") as tmp_dir:
-            tmp_path = Path(tmp_dir)
-            target_snapshot = snapshot_out if snapshot_out is not None else (tmp_path / "snapshot.json")
-            if snapshot_out is not None:
-                target_snapshot.parent.mkdir(parents=True, exist_ok=True)
-
-            build_args = [
-                "build",
-                "--repo-root",
-                str(repo_root),
-                "--allow-missing-spannercg",
-                "--output",
-                str(target_snapshot),
-            ]
-            if compact:
-                build_args.append("--compact")
-            if allow_dirty:
-                build_args.append("--allow-dirty")
-            if ord_bin:
-                build_args.extend(["--ord-bin", ord_bin])
-
-            build_secrets = _snapshot_secrets(secrets, secrets_lock)
-
-            def _fetch_cg_branch() -> tuple[dict[str, Any], float]:
-                t0 = time.monotonic()
-                data = fetch_spannercg_status(
-                    spannercg_json_path=spannercg_json,
-                    env=env,
-                    commit_sha=resolved_sha,
-                    dry_run=dry_run,
-                    timeout=timeout,
-                    secrets=secrets,
-                    repo_root=repo_root,
-                    secrets_lock=secrets_lock,
-                    max_retries=max_retries,
-                    on_retry=record_retry,
-                )
-                return data, round(time.monotonic() - t0, 4)
-
-            def _build_local_branch() -> float:
-                t0 = time.monotonic()
-                _run_stitch_snapshot(build_args, repo_root=repo_root, env=env, secrets=build_secrets)
-                return round(time.monotonic() - t0, 4)
-
-            t_overlap_start = time.monotonic()
-            cg_error: BaseException | None = None
-            build_error: BaseException | None = None
-            spannercg_data: dict[str, Any] | None = None
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                cg_future = pool.submit(_fetch_cg_branch)
-                build_future = pool.submit(_build_local_branch)
-                try:
-                    spannercg_data, telemetry["spannercg_s"] = cg_future.result()
-                except BaseException as exc:
-                    cg_error = exc
-                try:
-                    telemetry["snapshot_build_s"] = build_future.result()
-                except BaseException as exc:
-                    build_error = exc
-            telemetry["overlap_wall_s"] = round(time.monotonic() - t_overlap_start, 4)
-
-            if cg_error is not None:
-                raise cg_error
-            if build_error is not None:
-                raise build_error
-            assert spannercg_data is not None
-
-            telemetry["repo"] = spannercg_data.get("repo") or telemetry["repo"]
-            telemetry["project"] = spannercg_data.get("project") or telemetry["project"]
-            telemetry["instance"] = spannercg_data.get("instance") or telemetry["instance"]
-            telemetry["spannercg_status"] = spannercg_data.get("status")
-            telemetry["references_resolved_pct"] = extract_references_resolved_pct(spannercg_data)
-
-            cg_errors = stitch_snapshot.validate_spannercg_block(
-                spannercg_data,
-                expected_commit_sha=resolved_sha,
-            )
-            if cg_errors:
-                raise SyncError(
-                    "SpannerCG status validation failed: " + "; ".join(cg_errors)
-                )
-
-            snapshot_payload = json.loads(target_snapshot.read_text(encoding="utf-8"))
-            snapshot_payload["spannercg"] = spannercg_data
-            rendered = (
-                json.dumps(snapshot_payload, separators=(",", ":"))
-                if compact
-                else json.dumps(snapshot_payload, indent=2)
-            ) + "\n"
-            target_snapshot.write_text(rendered, encoding="utf-8")
-
-            t_validate_start = time.monotonic()
-            validate_args = [
-                "validate",
-                str(target_snapshot),
-                "--repo-root",
-                str(repo_root),
-            ]
-            if allow_dirty:
-                validate_args.append("--allow-dirty")
-            _run_stitch_snapshot(
-                validate_args,
-                repo_root=repo_root,
+        def _fetch_cg_branch() -> tuple[dict[str, Any], float]:
+            t0 = time.monotonic()
+            data = fetch_spannercg_status(
+                spannercg_json_path=spannercg_json,
                 env=env,
-                secrets=_snapshot_secrets(secrets, secrets_lock),
+                commit_sha=resolved_sha,
+                dry_run=dry_run,
+                timeout=timeout,
+                secrets=secrets,
+                repo_root=repo_root,
+                secrets_lock=secrets_lock,
+                max_retries=max_retries,
+                on_retry=record_retry,
             )
-            telemetry["snapshot_validate_s"] = round(time.monotonic() - t_validate_start, 4)
+            return data, round(time.monotonic() - t0, 4)
 
-            snapshot_bytes = target_snapshot.read_bytes()
-            telemetry["payload_bytes"] = len(snapshot_bytes)
-
-            if not dry_run:
-                t_upload_start = time.monotonic()
-                stitch_url = env.get("STITCH_API_URL", "").strip() or DEFAULT_STITCH_API_URL
-                publish_snapshot_to_stitch(
-                    snapshot_bytes,
-                    api_url=stitch_url,
-                    api_key=config["STITCH_API_KEY"],
-                    commit_sha=resolved_sha,
-                    timeout=timeout,
-                    secrets=secrets,
-                    secrets_lock=secrets_lock,
-                    max_retries=max_retries,
-                    on_retry=record_retry,
+        def _build_local_branch() -> tuple[dict[str, Any], float]:
+            t0 = time.monotonic()
+            try:
+                built = stitch_snapshot.build_snapshot(
+                    repo_root,
+                    spannercg=None,
+                    ord_bin=ord_bin,
+                    require_clean=not allow_dirty,
+                    require_spannercg=False,
+                    compact=compact,
                 )
-                telemetry["stitch_upload_s"] = round(time.monotonic() - t_upload_start, 4)
-                telemetry["published"] = True
+            except (ValueError, subprocess.CalledProcessError, OSError) as exc:
+                detail = str(exc)
+                if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
+                    detail = f"{detail}: {exc.stderr.strip()}"
+                raise SyncError(
+                    redact_secrets(
+                        f"snapshot build failed: {detail}",
+                        _snapshot_secrets(secrets, secrets_lock),
+                    )
+                ) from None
+            return built, round(time.monotonic() - t0, 4)
+
+        t_overlap_start = time.monotonic()
+        cg_error: BaseException | None = None
+        build_error: BaseException | None = None
+        spannercg_data: dict[str, Any] | None = None
+        payload: dict[str, Any] | None = None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            cg_future = pool.submit(_fetch_cg_branch)
+            build_future = pool.submit(_build_local_branch)
+            try:
+                spannercg_data, telemetry["spannercg_s"] = cg_future.result()
+            except BaseException as exc:
+                cg_error = exc
+            try:
+                payload, telemetry["snapshot_build_s"] = build_future.result()
+            except BaseException as exc:
+                build_error = exc
+        telemetry["overlap_wall_s"] = round(time.monotonic() - t_overlap_start, 4)
+
+        if cg_error is not None:
+            raise cg_error
+        if build_error is not None:
+            raise build_error
+        assert spannercg_data is not None
+        assert payload is not None
+
+        if not resolved_sha:
+            head_full = str((payload.get("git") or {}).get("head_full") or "").strip()
+            resolved_sha = head_full if head_full else resolve_commit_sha(repo_root)
+            telemetry["commit_sha"] = resolved_sha
+
+        telemetry["repo"] = spannercg_data.get("repo") or telemetry["repo"]
+        telemetry["project"] = spannercg_data.get("project") or telemetry["project"]
+        telemetry["instance"] = spannercg_data.get("instance") or telemetry["instance"]
+        telemetry["spannercg_status"] = spannercg_data.get("status")
+        telemetry["references_resolved_pct"] = extract_references_resolved_pct(spannercg_data)
+
+        t_validate_start = time.monotonic()
+        cg_errors = stitch_snapshot.validate_spannercg_block(
+            spannercg_data,
+            expected_commit_sha=resolved_sha,
+        )
+        if cg_errors:
+            raise SyncError(
+                "SpannerCG status validation failed: " + "; ".join(cg_errors)
+            )
+        payload["spannercg"] = spannercg_data
+        telemetry["snapshot_validate_s"] = round(time.monotonic() - t_validate_start, 4)
+
+        rendered = (
+            json.dumps(payload, separators=(",", ":"))
+            if compact
+            else json.dumps(payload, indent=2)
+        ) + "\n"
+        snapshot_bytes = rendered.encode("utf-8")
+        if snapshot_out is not None:
+            snapshot_out.parent.mkdir(parents=True, exist_ok=True)
+            snapshot_out.write_bytes(snapshot_bytes)
+        telemetry["payload_bytes"] = len(snapshot_bytes)
+
+        if not dry_run:
+            t_upload_start = time.monotonic()
+            stitch_url = env.get("STITCH_API_URL", "").strip() or DEFAULT_STITCH_API_URL
+            publish_snapshot_to_stitch(
+                snapshot_bytes,
+                api_url=stitch_url,
+                api_key=config["STITCH_API_KEY"],
+                commit_sha=resolved_sha,
+                timeout=timeout,
+                secrets=secrets,
+                secrets_lock=secrets_lock,
+                max_retries=max_retries,
+                on_retry=record_retry,
+            )
+            telemetry["stitch_upload_s"] = round(time.monotonic() - t_upload_start, 4)
+            telemetry["published"] = True
 
         telemetry["status"] = "ok"
         telemetry["total_turnaround_s"] = round(time.monotonic() - t_total_start, 4)
