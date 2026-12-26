@@ -11,7 +11,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     """Verify mtime restore steps are gated on cache-matched-key and use cmd on Windows."""
     check_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
     windows_jobs = {
-        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core_build",
         "windows_secondary_fault_build", "windows_secondary_no_default_build",
     }
     target_cache_jobs = (
@@ -21,7 +21,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_build",
         "windows_static",
         "windows_e5",
-        "windows_pr_core",
+        "windows_pr_core_build",
         "windows_secondary_fault_build",
         "windows_secondary_no_default_build",
         "macos_build",
