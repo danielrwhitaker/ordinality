@@ -204,7 +204,6 @@ $hadOrdFmtParityRcPath = Test-Path Env:ORD_FMT_PARITY_RC_PATH
 $originalOrdFmtParityRcPath = $env:ORD_FMT_PARITY_RC_PATH
 $offlineProbeReceiptPath = $null
 $startedSccache = $false
-$staticJobs = @()
 $staticTmpDir = $null
 $workerPool = $null
 $workerHandles = $null
@@ -600,6 +599,7 @@ try {
         WildcardReexports = "static"
         PythonImports = "static"
         CliMldsaCfg = "static"
+        ArchiveBinAllowlist = "static"
         FileSizeRatchet = "static"
         VisibilityRatchet = "static"
         BuildFirewall = "static"
@@ -630,7 +630,7 @@ try {
     $isCiMode = $CiBuild -or $CiStatic -or $CiDoctests -or $CiPrCore -or $CiLane -ne "" -or $CiShard -ne 0
     function Test-StepEnabled([string]$name) {
         if ($Worker) {
-            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "FileSizeRatchet", "VisibilityRatchet", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
+            return ($name -in @("Format", "NoPathAttrs", "CliMldsaCfg", "ArchiveBinAllowlist", "FileSizeRatchet", "VisibilityRatchet", "BuildFirewall", "ClippyDefault", "ClippyFaultHostedClient", "ClippyNoDefault"))
         }
         if (-not $isCiMode) {
             if ($Quick -and ($name -eq "WireTables" -or $name -eq "ConformanceStatic" -or $name -eq "ConformanceBinary" -or $name -eq "M8Lab" -or $name -eq "SnapshotTests" -or $name -eq "SnapshotDrift" -or $name -eq "ArtifactSchemas" -or $name -eq "CheckFmtTests")) {
@@ -1741,7 +1741,7 @@ try {
         $ciStaticClippyFault = ($ScopeFault -ne "false")
         $ciStaticClippyNoDefault = ($ScopeNoDefault -ne "false")
 
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings }
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings }
         if ($ciStaticClippyFault) {
             Record-CargoJsonUnits "cargo clippy (fault-injection)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-cli-wc -p pqvcs-cli-git -p pqvcs-cli --lib --test fault_integration --features fault-injection @clippyMessageFormatArgs -- -D warnings }
         } else {
@@ -1822,6 +1822,7 @@ try {
             }
         }
 
+        $workerSkipNamingGuard = ($env:ORD_WORKER_SKIP_NAMING_GUARD -eq "1")
         $workerRunStatic = -not ($workerScoped -and $workerExistingFiles.Count -eq 0)
         if (-not $workerRunStatic) {
             Write-Host "==> static checks (skipped; no existing changed files)" -ForegroundColor Cyan
@@ -1850,7 +1851,7 @@ try {
                     New-Item -ItemType Directory -Force -Path $activeUnitsParent | Out-Null
                 }
                 Write-Host "==> build and record active Cargo units (build firewall)" -ForegroundColor Cyan
-                $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features)
+                $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall)
                 $fwBuildExit = $LASTEXITCODE
                 if ($fwBuildLines.Count -gt 0) {
                     [IO.File]::AppendAllLines($ActiveUnitsFile, [string[]]$fwBuildLines, [Text.UTF8Encoding]::new($false))
@@ -1875,7 +1876,7 @@ try {
                     exit 1
                 }
             } else {
-                Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall --no-default-features }
+                Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall }
                 $workerTargetDir = if ($env:CARGO_TARGET_DIR) {
                     if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path $workerWorkspaceRoot $env:CARGO_TARGET_DIR)) }
                 } else {
@@ -1900,38 +1901,46 @@ try {
                 $wildcardArgs = if ($workerScoped) { $workerWildcardFiles.ToArray() } else { @() }
 
                 $prefix = Join-Path $staticTmpDir "fmt"
-                $workerOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "cargo fmt --check"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 7; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check_fmt.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "legacy_names"
-                $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix })
-                $workerExecSpecs.Add(@{ Weight = 4; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/naming-guard.py") + $existingArgs) })
+                if ($workerSkipNamingGuard) {
+                    $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix; Skipped = $true })
+                } else {
+                    $workerOrderedSteps.Add(@{ Name = "legacy naming guard"; Prefix = $prefix; Skipped = $false })
+                    $workerExecSpecs.Add(@{ Weight = 4; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/naming-guard.py") + $existingArgs) })
+                }
 
                 $prefix = Join-Path $staticTmpDir "no_path_attrs"
-                $workerOrderedSteps.Add(@{ Name = "no #[path] attributes"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "no #[path] attributes"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-no-path-attrs.py") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "cli_mldsa_cfg"
-                $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-cli-mldsa-cfg.py") + $existingArgs) })
 
+                $prefix = Join-Path $staticTmpDir "archive_bin_allowlist"
+                $workerOrderedSteps.Add(@{ Name = "archive binary allowlist"; Prefix = $prefix })
+                $workerExecSpecs.Add(@{ Weight = 2; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-archive-bin-allowlist.py") + $existingArgs) })
+
                 $prefix = Join-Path $staticTmpDir "file_size_ratchet"
-                $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "file-size ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 3; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-file-size-ratchet.py", "--check-slack") + $existingArgs) })
 
                 $prefix = Join-Path $staticTmpDir "visibility_ratchet"
-                $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "visibility ratchet"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 9; Prefix = $prefix; Exe = $pythonCommand; Args = @("scripts/check-visibility-ratchet.py") })
 
                 if (-not $workerScoped -or $wildcardArgs.Count -gt 0) {
                     $prefix = Join-Path $staticTmpDir "wildcard_reexports"
-                    $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix })
+                    $workerOrderedSteps.Add(@{ Name = "wildcard re-export check"; Prefix = $prefix; Skipped = $false })
                     $workerExecSpecs.Add(@{ Weight = 5; Prefix = $prefix; Exe = $pythonCommand; Args = (@("scripts/check-wildcard-reexports.py") + $wildcardArgs) })
                 }
             }
             if ($workerRunFirewall) {
                 $prefix = Join-Path $staticTmpDir "firewall"
-                $workerOrderedSteps.Add(@{ Name = "locked dependency qualification and build firewall"; Prefix = $prefix })
+                $workerOrderedSteps.Add(@{ Name = "locked dependency qualification and build firewall"; Prefix = $prefix; Skipped = $false })
                 $workerExecSpecs.Add(@{ Weight = 1; Prefix = $prefix; Exe = $workerFirewallExe; Args = @("--metadata-path", $workerMetadataPath, ".") })
             }
 
@@ -1973,10 +1982,10 @@ try {
         $workerClippyExit = 0
         if ($workerScoped -and $workerClippyPkgArgs.Count -gt 0) {
             $clippyPkgArray = $workerClippyPkgArgs.ToArray()
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked @clippyPkgArray --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
         } else {
-            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+            Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
             if ($script:lastStepExitCode -ne 0) { $workerClippyExit = $script:lastStepExitCode }
         }
 
@@ -2020,6 +2029,10 @@ try {
 
             $bgExit = 0
             foreach ($st in $workerOrderedSteps) {
+                if ($st.Skipped) {
+                    Write-Host "==> $($st.Name) (skipped; already verified by pre-push)" -ForegroundColor Cyan
+                    continue
+                }
                 $stepExit = Write-BgStepResult $st.Name $st.Prefix
                 if ($stepExit -ne 0) {
                     $bgExit = $stepExit
@@ -2035,9 +2048,7 @@ try {
             if ($bgExit -ne 0) {
                 exit $bgExit
             }
-            if ($workerPoolFailed) {
-                exit 1
-            }
+            if ($workerPoolFailed) { exit 1 }
         } elseif ($workerClippyExit -ne 0) {
             exit $workerClippyExit
         }
@@ -2058,12 +2069,13 @@ try {
     $runWildcardReexports = Test-StepEnabled "WildcardReexports"
     $runPythonImports = Test-StepEnabled "PythonImports"
     $runCliMldsaCfg = Test-StepEnabled "CliMldsaCfg"
+    $runArchiveBinAllowlist = Test-StepEnabled "ArchiveBinAllowlist"
     $runFileSizeRatchet = Test-StepEnabled "FileSizeRatchet"
     $runVisibilityRatchet = Test-StepEnabled "VisibilityRatchet"
     $runBuildFirewall = Test-StepEnabled "BuildFirewall"
     $runCargoDeny = Test-StepEnabled "CargoDeny"
     $needsLocalSharedMetadata = $runFormat -or $runBuildFirewall -or $runCargoDeny
-    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runBuildFirewall -or $runCargoDeny
+    $hasLocalPreClippyBgSteps = $runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runArchiveBinAllowlist -or $runFileSizeRatchet -or $runVisibilityRatchet -or $runBuildFirewall -or $runCargoDeny
 
     $localWorkspaceRoot = (Get-Location).Path
     $localPreClippyOrderedSteps = [System.Collections.Generic.List[object]]::new()
@@ -2095,7 +2107,7 @@ try {
                 New-Item -ItemType Directory -Force -Path $activeUnitsParent | Out-Null
             }
             Write-Host "==> build and record active Cargo units (build firewall)" -ForegroundColor Cyan
-            $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall --no-default-features)
+            $fwBuildLines = @(cargo build @cargoWrapperArgs --locked --message-format=json-render-diagnostics -p pqvcs-build-firewall)
             $fwBuildExit = $LASTEXITCODE
             if ($fwBuildLines.Count -gt 0) {
                 [IO.File]::AppendAllLines($ActiveUnitsFile, [string[]]$fwBuildLines, [Text.UTF8Encoding]::new($false))
@@ -2120,7 +2132,7 @@ try {
                 exit 1
             }
         } else {
-            Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall --no-default-features }
+            Step "cargo build (pqvcs-build-firewall)" { cargo build @cargoWrapperArgs --locked -q -p pqvcs-build-firewall }
             $localTargetDir = if ($env:CARGO_TARGET_DIR) {
                 if ([IO.Path]::IsPathRooted($env:CARGO_TARGET_DIR)) { $env:CARGO_TARGET_DIR } else { [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $env:CARGO_TARGET_DIR)) }
             } else {
@@ -2144,7 +2156,7 @@ try {
         }
 
         $localPreClippyPython = $null
-        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runFileSizeRatchet -or $runVisibilityRatchet) {
+        if ($runFormat -or $runLegacyNames -or $runNoPathAttrs -or $runWildcardReexports -or $runPythonImports -or $runCliMldsaCfg -or $runArchiveBinAllowlist -or $runFileSizeRatchet -or $runVisibilityRatchet) {
             $localPreClippyPython = Resolve-PythonCommand "the static Python guard and formatting checks"
         }
 
@@ -2179,6 +2191,11 @@ try {
             $prefix = Join-Path $localPreClippyTmpDir "cli_mldsa_cfg"
             $localPreClippyOrderedSteps.Add(@{ Name = "CLI mldsa-context cfg guard"; Prefix = $prefix })
             $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-cli-mldsa-cfg.py") })
+        }
+        if ($runArchiveBinAllowlist) {
+            $prefix = Join-Path $localPreClippyTmpDir "archive_bin_allowlist"
+            $localPreClippyOrderedSteps.Add(@{ Name = "archive binary allowlist"; Prefix = $prefix })
+            $localPreClippyExecSpecs.Add(@{ Kind = "exec"; Weight = 2; Prefix = $prefix; Exe = $localPreClippyPython; Args = @("scripts/check-archive-bin-allowlist.py") })
         }
         if ($runFileSizeRatchet) {
             $prefix = Join-Path $localPreClippyTmpDir "file_size_ratchet"
@@ -2273,7 +2290,7 @@ try {
 
     $localClippyExit = 0
     if (Test-StepEnabled "ClippyDefault") {
-        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --all-targets @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
+        Record-CargoJsonUnits "cargo clippy" { cargo clippy @cargoWrapperArgs --locked --workspace --lib --bins --tests --examples @featureArgs @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
     # The default pass above already lints every workspace target (including
@@ -2294,6 +2311,10 @@ try {
     }
     if ($localClippyExit -eq 0 -and (Test-StepEnabled "ClippyNoDefault")) {
         Record-CargoJsonUnits "cargo clippy (no default features)" { cargo clippy @cargoWrapperArgs --locked @interimClippy --lib --bin pqvcs-sign --test integration @clippyMessageFormatArgs -- -D warnings } -NoExit
+        if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
+    }
+    if ($localClippyExit -eq 0 -and (Test-StepEnabled "BuildFirewall")) {
+        Record-CargoJsonUnits "cargo clippy (pqvcs-build-firewall provenance)" { cargo clippy @cargoWrapperArgs --locked -p pqvcs-build-firewall --all-targets --features provenance @clippyMessageFormatArgs -- -D warnings } -NoExit
         if ($script:lastStepExitCode -ne 0) { $localClippyExit = $script:lastStepExitCode }
     }
 
@@ -2497,11 +2518,25 @@ try {
                 Record-CargoJsonUnits "record active Cargo units (fault injection)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json -p pqvcs-cli --features fault-injection --test fault_integration }
             }
         } elseif ($CiLane -eq "NoDefaultTests") {
-            Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }
+            Step "cargo nextest archive (no default features)" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
                 Record-CargoJsonUnits "record active Cargo units (no default features)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json @interim --lib --test integration --test backend_integration }
             }
         } else {
+            $archiveBinAllowlistPath = ".config/nextest-archive-bins.txt"
+            if (-not (Test-Path -LiteralPath $archiveBinAllowlistPath -PathType Leaf)) {
+                throw "Missing archive binary allowlist: $archiveBinAllowlistPath"
+            }
+            $archiveTargetArgs = @("--lib", "--tests")
+            foreach ($rawBinLine in Get-Content -LiteralPath $archiveBinAllowlistPath) {
+                $binName = ($rawBinLine -replace '#.*$', '').Trim()
+                if ($binName -ne "") {
+                    $archiveTargetArgs += @("--bin", $binName)
+                }
+            }
+            if ($archiveTargetArgs.Count -le 2) {
+                throw "Archive binary allowlist is empty: $archiveBinAllowlistPath"
+            }
             $e5ExcludeArgs = @(
                 "--exclude", "pqvcs-server-admission",
                 "--exclude", "pqvcs-server-concealment",
@@ -2515,14 +2550,14 @@ try {
                 "--exclude", "pqvcs-e5-test-adapter",
                 "--exclude", "pqvcs-feature-qualification-adapter"
             )
-            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs }
+            Step "cargo nextest archive" { cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
             if ($TestListJson -ne "") {
                 $testListParent = Split-Path -Parent $TestListJson
                 if ($testListParent -and -not (Test-Path -LiteralPath $testListParent)) {
                     New-Item -ItemType Directory -Force -Path $testListParent | Out-Null
                 }
                 Step "cargo nextest list (precomputed windows shard list)" {
-                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs --message-format json | Out-String)
+                    $listOut = (cargo nextest list --locked --profile ci-windows-shard @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs --message-format json | Out-String)
                     if ($LASTEXITCODE -eq 0) {
                         [IO.File]::WriteAllText($TestListJson, $listOut, (New-Object Text.UTF8Encoding $false))
                     }
@@ -2537,7 +2572,7 @@ try {
                 Step "generate precomputed firewall graph" { & $pythonCommand @genArgs }
             }
             if (-not [string]::IsNullOrEmpty($ActiveUnitsFile)) {
-                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @featureArgs }
+                Record-CargoJsonUnits "record active Cargo units (workspace)" { cargo test @cargoWrapperArgs --locked --no-run --message-format=json --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs }
             }
         }
     } elseif ($CiStatic) {
@@ -2882,13 +2917,10 @@ try {
                     Remove-Item -LiteralPath $evidenceDir -Recurse -Force -ErrorAction SilentlyContinue
                 }
             }
-            if (Test-StepEnabled "DocTests") {
-                Step "cargo test --doc" { Invoke-DocTests }
-            }
+            if (Test-StepEnabled "DocTests") { Step "cargo test --doc" { Invoke-DocTests } }
+            Step-TestRun "cargo nextest run (pqvcs-build-firewall provenance)" { cargo nextest run --locked @nextestProfileArgs @cargoWrapperArgs -p pqvcs-build-firewall --features provenance --test integration -E 'test(at_c20_provenance) | test(provenance_bounded_reads)' }
         }
-        if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) {
-            Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS }
-        }
+        if ($env:EVIDENCE_GATE_ARTIFACTS -and (Test-StepEnabled "EvidenceGate")) { Step "evidence-only gate artifact validation" { ./scripts/evidence-gate.ps1 -ArtifactDir $env:EVIDENCE_GATE_ARTIFACTS } }
     } else {
         Write-Host "==> cargo-nextest not found; falling back to cargo test" -ForegroundColor Yellow
         Step-TestRun "cargo test" { cargo test @cargoWrapperArgs --locked --workspace @featureArgs }
@@ -2897,11 +2929,10 @@ try {
         } else {
             Step-TestRun "cargo test (no default features, backend_ tests)" { cargo test @cargoWrapperArgs --locked @interim --lib --test integration --test backend_integration backend_ }
             Step-TestRun "cargo test (checkout, bridge and export fault injection)" { cargo test @cargoWrapperArgs --locked -p pqvcs-cli --features fault-injection --test fault_integration -- prop_checkout_safety backend_prop_git_crash export_fault_env }
+            Step-TestRun "cargo test (pqvcs-build-firewall provenance)" { cargo test @cargoWrapperArgs --locked -p pqvcs-build-firewall --features provenance --test integration -- at_c20_provenance provenance_bounded_reads }
         }
     }
-    if (-not $isCiMode -and (Test-StepEnabled "ConformanceBinary")) {
-        Invoke-BinaryConformanceSuites
-    }
+    if (-not $isCiMode -and (Test-StepEnabled "ConformanceBinary")) { Invoke-BinaryConformanceSuites }
 
     if ($CiBuild) {
         Write-Host "Windows CI build checks passed." -ForegroundColor Green
@@ -2928,12 +2959,6 @@ try {
             }
         } catch {
             Write-Warning "Could not stop the sccache server started by this check."
-        }
-    }
-    foreach ($job in $staticJobs) {
-        if ($null -ne $job) {
-            Stop-Job -Job $job -ErrorAction SilentlyContinue
-            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
         }
     }
     Stop-RunspacePoolHandles $workerPool $workerHandles

@@ -591,12 +591,14 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_githooks_worker",
                     "test_githooks_zero_diff",
                     "test_naming_guard",
+                    "test_worker_overlap",
                 ],
             ),
             (["scripts/cargo-env.sh"], ["test_cargo_env_windows_linker", "test_githooks_launcher_env"]),
             (
                 ["scripts/check.sh"],
                 [
+                    "test_check_archive_bin_allowlist",
                     "test_check_debuginfo",
                     "test_check_static_workers",
                     "test_ci_scope_push_doctest",
@@ -604,11 +606,13 @@ class CiScopeAutomationRunnerTest(CiScopeTestBase):
                     "test_gha_sccache_and_scoped_caches",
                     "test_githooks_worker",
                     "test_sparse_registry_config",
+                    "test_worker_overlap",
                 ],
             ),
             (
                 ["scripts/check.ps1"],
                 [
+                    "test_check_archive_bin_allowlist",
                     "test_check_debuginfo",
                     "test_check_ps1",
                     "test_check_static_workers",

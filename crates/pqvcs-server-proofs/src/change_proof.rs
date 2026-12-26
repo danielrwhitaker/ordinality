@@ -20,7 +20,6 @@ use pqvcs_server_ops::merge::{
     MergedTree, TreeSnapshot, MERGE_ENGINE_ID, MERGE_ENGINE_VERSION,
 };
 use pqvcs_server_ops::merge_conflict::MergeConflict as MergeConflictObject;
-use pqvcs_server_qualification::m5_handoff::M5BuildEvidenceInput;
 
 pub use pqvcs_wire_proofs::change_proof::{
     authorization_digest, authorization_record, bool_field, bytes_field, canonical_digest_preimage,
@@ -482,12 +481,13 @@ pub struct PccEvaluationInput<'a> {
     pub composition_requirements: ProofCompositionRequirements,
     /// Orthogonal facts observed outside the capsule sections.
     pub composition_observations: ProofCompositionObservations,
-    /// Optional validated M4 handoff build/evidence input for producer-build
+    /// Optional validated M4 handoff producer-build identifier (for example
+    /// `M5BuildEvidenceInput::producer_build_id()`) for producer-build
     /// provenance. When supplied it must match `header.producerBuildId`; when
     /// absent the proof is still evaluated solely on its per-change evidence.
     /// This input never authorizes a change and its performance qualification
     /// is not an authorization predicate.
-    pub build_evidence: Option<&'a M5BuildEvidenceInput>,
+    pub build_evidence: Option<&'a str>,
     /// Typed policy evidence and replayed result.
     pub policy: Option<PccPolicyEvaluation<'a>>,
     /// Typed signed-action authorization facts.
@@ -813,10 +813,10 @@ fn missing_for_incomplete_refusal(code: RefusalCode) -> Option<MissingDependency
 
 fn check_build_evidence(
     envelope: &ProofEnvelope,
-    capability: &M5BuildEvidenceInput,
+    producer_build_id: &str,
 ) -> Result<(), PccRefusal> {
     let recorded = bytes_field(envelope, RecordKind::Header, 8, "header.producerBuildId")?;
-    if recorded != capability.producer_build_id().as_bytes() {
+    if recorded != producer_build_id.as_bytes() {
         return Err(refusal(
             RefusalCode::PccDigestMismatch,
             "header.producerBuildId",
@@ -1526,8 +1526,8 @@ pub fn evaluate_pcc(input: &PccEvaluationInput<'_>) -> PccEvaluation {
         push_hard_or_missing(&mut hard, &mut missing, category, error);
     }
 
-    if let Some(capability) = input.build_evidence
-        && let Err(error) = check_build_evidence(envelope, capability)
+    if let Some(producer_build_id) = input.build_evidence
+        && let Err(error) = check_build_evidence(envelope, producer_build_id)
     {
         push_hard_or_missing(
             &mut hard,

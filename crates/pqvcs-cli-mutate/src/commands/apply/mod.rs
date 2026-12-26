@@ -196,8 +196,7 @@ pub fn apply(args: &ApplyArgs, ctx: &RunContext) -> Result<(), CliError> {
         enforce_agent_scope(&repo, signer.resolve()?, &target_paths, SystemClock.now())?;
     }
 
-    let (report, mut bridge) =
-        super::prepare(&repo, &mut idx, &signer, signer.verified_key_store(), &[])?;
+    let (report, mut bridge) = super::prepare(&repo, &mut idx, &signer, &signer, &[])?;
     print_snapshot_warnings(ctx, &report);
     let snapshot_op = report.op.clone();
 

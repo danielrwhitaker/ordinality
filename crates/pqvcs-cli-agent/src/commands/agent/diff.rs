@@ -1,4 +1,11 @@
-use super::*;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use super::{
+    changed_by_run_with_cache, corrupt, json, paths_for_repo, resolve_run, run_end,
+    view_root_tree_cached, AgentDiffArgs, CliError, IndexedOp, LockMode, ObjectStore, RunContext,
+    TreeCache, DEFAULT_CONTEXT_LINES,
+};
 use crate::commands::diff::{collect_matching_paths, diff_path_entries, resolve_changed_filter};
 pub(super) use crate::commands::diff::{
     render_patches_styled, render_stat_entries_styled, render_stat_summary_styled,

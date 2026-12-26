@@ -118,7 +118,7 @@ class CheckPs1ActiveUnitsTest(
     def test_check_ps1_ci_build_uses_fast_zstd_level_1_for_nextest_archives(self) -> None:
         text = CHECK_PS1.read_text(encoding="utf-8")
         self.assertIn(
-            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @featureArgs",
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs --workspace @e5ExcludeArgs @archiveTargetArgs @featureArgs",
             text,
         )
         self.assertIn('"--exclude", "pqvcs-e5-test-adapter"', text)
@@ -126,6 +126,10 @@ class CheckPs1ActiveUnitsTest(
         self.assertIn("Invoke-AdapterLibTests", text)
         self.assertIn(
             "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs -p pqvcs-cli --features fault-injection --test fault_integration",
+            text,
+        )
+        self.assertIn(
+            "cargo nextest archive --archive-file $ArchiveFile --zstd-level 1 --locked @cargoWrapperArgs @interim --lib --test integration --test backend_integration",
             text,
         )
 

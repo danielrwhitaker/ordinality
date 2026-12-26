@@ -12,8 +12,8 @@ use std::fmt;
 
 use aws_lc_rs::digest::{digest, SHA384, SHA512};
 
-use pqvcs_server_error::define_positioned_error;
 use pqvcs_server_error::error::StorageFailure;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_foundation::rec_codec::{
     check_record_size, put_b, put_id, put_n, put_u64, Reader, RecordError, RecordErrorKind,
     TypedId, MAX_RECORD_BYTES,
@@ -23,7 +23,7 @@ use pqvcs_server_foundation::storage::{
     PublishMode, StorageFs, StorageObjectMetadata, StoragePath,
 };
 use pqvcs_server_governance::request_index::RequestToken;
-use pqvcs_server_hosted::prepare::{HeadPosition, IfMatch};
+use pqvcs_server_hosted_types::prepare::{HeadPosition, IfMatch};
 use pqvcs_server_ops::envelope_v2::NativeHash;
 
 const TAG: &[u8] = b"pqvcs/real-process-history/v1\0";
@@ -760,23 +760,27 @@ impl RealProcessRecorderErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// Exact recorder failure with stable field and position.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct RealProcessRecorderError {
-        /// Failure family.
-        pub kind: RealProcessRecorderErrorKind,
-        /// Responsible field or structural location.
-        pub field: &'static str,
-        /// Candidate event position or record byte offset.
-        pub position: usize,
-        /// Underlying storage failure when present.
-        pub storage: Option<StorageFailure>,
-    }
-    format: "{} at {} position {}",
+/// Exact recorder failure with stable field and position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RealProcessRecorderError {
+    /// Failure family.
+    pub kind: RealProcessRecorderErrorKind,
+    /// Responsible field or structural location.
+    pub field: &'static str,
+    /// Candidate event position or record byte offset.
+    pub position: usize,
+    /// Underlying storage failure when present.
+    pub storage: Option<StorageFailure>,
 }
 
+impl_positioned_error!(RealProcessRecorderError, position, "{} at {} position {}");
+
 impl RealProcessRecorderError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(kind: RealProcessRecorderErrorKind, field: &'static str, position: usize) -> Self {
         Self {
             kind,
@@ -2254,6 +2258,13 @@ impl RealProcessRecorder {
                 self.record.events.len(),
             ));
         }
+        let corrupt = |len| {
+            RealProcessRecorderError::new(
+                RealProcessRecorderErrorKind::CorruptRecord,
+                "completion",
+                len,
+            )
+        };
         if let Some(existing) = self.record.completion {
             if existing != completion {
                 return Err(RealProcessRecorderError::new(
@@ -2262,13 +2273,9 @@ impl RealProcessRecorder {
                     self.record.events.len(),
                 ));
             }
-            let witness = self.witness().ok_or_else(|| {
-                RealProcessRecorderError::new(
-                    RealProcessRecorderErrorKind::CorruptRecord,
-                    "completion",
-                    self.record.events.len(),
-                )
-            })?;
+            let witness = self
+                .witness()
+                .ok_or_else(|| corrupt(self.record.events.len()))?;
             return Ok(RealProcessSealOutcome {
                 witness,
                 reused_existing_seal: true,
@@ -2279,13 +2286,9 @@ impl RealProcessRecorder {
         let bytes = encode_record(&candidate)?;
         self.publish(storage, &bytes)?;
         self.record.completion = Some(completion);
-        let witness = self.witness().ok_or_else(|| {
-            RealProcessRecorderError::new(
-                RealProcessRecorderErrorKind::CorruptRecord,
-                "completion",
-                self.record.events.len(),
-            )
-        })?;
+        let witness = self
+            .witness()
+            .ok_or_else(|| corrupt(self.record.events.len()))?;
         Ok(RealProcessSealOutcome {
             witness,
             reused_existing_seal: false,
@@ -2301,26 +2304,23 @@ impl RealProcessRecorder {
         let mut reads = 0u64;
         let mut pins = BTreeSet::new();
         for event in &self.record.events {
-            match &event.kind {
+            let client_pin = match &event.kind {
                 RealProcessEventKind::Invocation { client_pin, .. } => {
                     invocations = invocations.checked_add(1)?;
-                    if let Some(pin) = client_pin {
-                        pins.insert(pin.pin_digest.clone());
-                    }
+                    client_pin.as_ref()
                 }
                 RealProcessEventKind::Response { client_pin, .. } => {
                     responses = responses.checked_add(1)?;
-                    if let Some(pin) = client_pin {
-                        pins.insert(pin.pin_digest.clone());
-                    }
+                    client_pin.as_ref()
                 }
-                RealProcessEventKind::Restart { .. } => {}
+                RealProcessEventKind::Restart { .. } => None,
                 RealProcessEventKind::PostRecoveryRead { client_pin, .. } => {
                     reads = reads.checked_add(1)?;
-                    if let Some(pin) = client_pin {
-                        pins.insert(pin.pin_digest.clone());
-                    }
+                    client_pin.as_ref()
                 }
+            };
+            if let Some(pin) = client_pin {
+                pins.insert(pin.pin_digest.clone());
             }
         }
         Some(RealProcessWitness {

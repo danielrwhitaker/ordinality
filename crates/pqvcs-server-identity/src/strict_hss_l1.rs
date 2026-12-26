@@ -16,7 +16,7 @@
 //! the provider's incremental SHA-256 context.
 
 use aws_lc_rs::digest;
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 
 /// HSS level count admitted by this strict verifier.
 pub const HSS_L1_LEVELS: u32 = 1;
@@ -92,21 +92,25 @@ impl HssL1ErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A deterministic strict HSS L=1 parse or verification failure.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct HssL1Error {
-        /// Failure classification.
-        pub kind: HssL1ErrorKind,
-        /// Zero-based byte offset decisive for the failure, when meaningful.
-        pub offset: usize,
-        /// Stable field name in the HSS/LMS/LM-OTS XDR structure.
-        pub field: &'static str,
-    }
-    format: "{} in {} at byte {}",
+/// A deterministic strict HSS L=1 parse or verification failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HssL1Error {
+    /// Failure classification.
+    pub kind: HssL1ErrorKind,
+    /// Zero-based byte offset decisive for the failure, when meaningful.
+    pub offset: usize,
+    /// Stable field name in the HSS/LMS/LM-OTS XDR structure.
+    pub field: &'static str,
 }
 
+impl_positioned_error!(HssL1Error, offset, "{} in {} at byte {}");
+
 impl HssL1Error {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     #[doc(hidden)]
     pub const fn new(kind: HssL1ErrorKind, field: &'static str, offset: usize) -> Self {
         Self {

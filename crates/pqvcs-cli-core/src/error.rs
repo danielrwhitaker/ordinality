@@ -82,6 +82,9 @@ pub enum CliError {
     /// `ord save` found no change against the parent Revision.
     #[error("nothing to save")]
     NothingToSave,
+    /// `ord proof create` found no uncommitted working-copy changes to capture.
+    #[error("no uncommitted working-copy changes to include in proof")]
+    ProofNothingToCapture,
     /// `--no-verify` was passed during an `ord agent` session.
     #[error("refusing --no-verify during an agent run: repository hooks are mandatory for agents")]
     AgentNoVerify,
@@ -360,6 +363,17 @@ pub enum CliError {
     /// Hosted enrollment preview, pinning or local sync-state handling failed.
     #[error("hosted enrollment failed: {0}")]
     HostedEnrollment(String),
+    /// Local working-copy metadata under `.ord/` is corrupt or unreadable.
+    #[error(
+        "corrupt local metadata {}: {reason}",
+        crate::display::escape(.path.as_os_str().as_encoded_bytes())
+    )]
+    CorruptLocalMetadata {
+        /// Path to the damaged local metadata file (e.g. `.ord/wc-state`, `.ord/wc-rev`).
+        path: PathBuf,
+        /// Short description of the corruption.
+        reason: String,
+    },
     /// A file system operation failed. The path is escaped for display
     /// (Requirement 18.3): a repository or file name can hold control bytes.
     #[error("{}: {source}", crate::display::escape(.path.as_os_str().as_encoded_bytes()))]
@@ -419,6 +433,14 @@ impl CliError {
         crate::diagnostic::format_cli_diagnostic(self)
     }
 
+    /// Constructs a [`CliError::CorruptLocalMetadata`] from a path-like value and reason.
+    pub fn corrupt_local_metadata(path: impl Into<PathBuf>, reason: impl Into<String>) -> Self {
+        Self::CorruptLocalMetadata {
+            path: path.into(),
+            reason: reason.into(),
+        }
+    }
+
     /// Constructs a [`CliError::Io`] from a path-like value and underlying I/O error.
     pub fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         Self::Io {
@@ -443,7 +465,7 @@ impl CliError {
             Self::Kernel(_) => "kernel_error",
             Self::KeyStore(_) => "key_store_error",
             Self::KeyStoreInWorkingCopy { .. } => "key_store_in_working_copy",
-            Self::NothingToSave => "nothing_to_save",
+            Self::NothingToSave | Self::ProofNothingToCapture => "nothing_to_save",
             Self::AgentNoVerify => "agent_no_verify",
             Self::AgentGcForce => "agent_gc_force",
             Self::GcBlocked(_) => "gc_blocked_by_orphans",
@@ -503,6 +525,7 @@ impl CliError {
             Self::NotColocatable(_) => "not_colocatable",
             Self::NotColocated => "not_colocated",
             Self::HostedEnrollment(_) => "hosted_enrollment_failed",
+            Self::CorruptLocalMetadata { .. } => "corrupt_local_metadata",
             Self::Io { .. } => "io",
             Self::ProofCreate { .. } => "proof_creation_failed",
             Self::ProofVerify { .. } => "proof_verification_failed",
