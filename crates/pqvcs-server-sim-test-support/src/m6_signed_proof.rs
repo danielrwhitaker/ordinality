@@ -643,11 +643,3 @@ pub fn trust_anchors_from_signer_keys(
         anchors
     })
 }
-
-/// Loads all enrolled device signer public keys from `<repo>/.ord/signers/*`.
-/// When `use_kernel_verifier` is true, attaches a `pqvcs-kernel` signature verifier
-/// so default-profile (`id-MLDSA87-ECDSA-P384-SHA512`) proofs verify end-to-end.
-pub fn load_repo_trust_anchors(repo_dir: &Path, use_kernel_verifier: bool) -> ProofTrustAnchors {
-    let keys = load_repo_signer_keys(repo_dir);
-    trust_anchors_from_signer_keys(&keys, use_kernel_verifier).expect("trust anchors")
-}
