@@ -1,10 +1,27 @@
 //! Interactive conflict resolution wizard and inline preview (`ord resolve`, `ord resolve --show`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, IsTerminal, Write};
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use pqvcs_kernel::clock::Clock;
+use pqvcs_kernel::encoding::Canonical;
+use pqvcs_kernel::store::ObjectStore;
 
 use crate::term::Style;
 
-use super::*;
+use super::{
+    after_snapshot, apply_conflict_side, apply_disk_state, build_tree, check_disk_markers,
+    checkout, commit_tool_resolution, conflict, conflict_entries, escape, format_conflict_entry,
+    id_prefix, is_conflict_modified_on_disk, json, load_conflict, load_target_revision,
+    load_working_copy, mergetool, not_conflicted_error, op_type, paths_for_repo, prepare_tool_file,
+    print_snapshot_warnings, record, render_conflict_list, render_resolved,
+    resolve_configured_tool, resolve_conflict_path, scan, select_side,
+    write_conflict_summary_fields, write_stdout, Change, CheckoutReport, CliError, ConflictOrigin,
+    ConflictSideArg, Entry, EntryKind, LazySigner, LockMode, ObjectId, ResolutionMode, RunContext,
+    SystemClock, View, WcState, PREVIEW_CONTEXT_LINES, RESOLVE_JSON_SCHEMA,
+};
 
 pub(super) fn resolve_interactive(
     ctx: &RunContext,
