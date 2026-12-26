@@ -1,0 +1,31 @@
+//! ATC, publication, backup/restore, and operations simulation integration tests for `pqvcs-server-sim`.
+
+mod at02_at18_at19_publication_recovery;
+mod at02_publication_pairs;
+mod at03_closure_backup_restore;
+mod at04_log_config;
+mod at06_at18_warm_artifact;
+mod at06_atc13_release_closure;
+mod at06_atc18_artifact_export;
+mod at07_conditional_strict_adapter;
+mod at07_strict_readiness;
+mod at08_atc08_delivery_predicate;
+mod at08_preseal_issuance;
+mod at12_durable_cas;
+mod at18_at19_witness_intake_reconciliation;
+mod at18_network_faults;
+mod at19_determinism_seams;
+mod at20_atc18_history_horizon;
+mod atc02_atc12_operations_automation;
+mod atc02_closure_backup;
+mod atc08_json_cli_parity;
+mod atc12_at09_history_checker;
+mod atc12_at09_real_crash_matrix;
+mod atc18_export_parity;
+mod atc18_prepare_conditional_cas;
+mod atc21_at13_operations_guide;
+mod atc21_atc11_profile_promotion;
+mod atc21_evidence_operations_checkpoint;
+mod m6_scope;
+mod m7_witness_rotation;
+mod measurement_checkpoint;

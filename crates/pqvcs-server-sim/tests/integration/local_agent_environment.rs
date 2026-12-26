@@ -6,7 +6,7 @@ use pqvcs_server_governance::local_agent_environment::{
     ENVIRONMENT_ASSURANCE_CODE, MAX_EXECUTABLE_DIRS, MAX_PASS_THROUGH_REQUESTS,
 };
 
-use crate::common::test_keys::TEST_ONLY_STRICT_AGENT_ENV_KEY;
+use pqvcs_server_sim_test_support::test_keys::TEST_ONLY_STRICT_AGENT_ENV_KEY;
 
 const RUN: [u8; 16] = [0x42; 16];
 const ENV_PATH: &str = "PATH";

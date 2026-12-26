@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
-use crate::common::test_keys::{
+use crate::test_keys::{
     load_key_pair, TEST_ONLY_STRICT_M6_AGENT_KEY, TEST_ONLY_STRICT_M6_DEVICE_KEY,
 };
 
@@ -30,7 +30,7 @@ use pqvcs_wire::capsule;
 use pqvcs_wire::hosted_enrollment::{EvidenceClass, HostedRepositoryIdentity, HostedScope};
 
 pub const POSITIVE_PROOF: &[u8] =
-    include_bytes!("../../../pqvcs-cli/tests/fixtures/positive-agent-change.ocp");
+    include_bytes!("../../pqvcs-cli/tests/fixtures/positive-agent-change.ocp");
 
 pub struct SignedM6Proof {
     pub proof_bytes: Vec<u8>,
@@ -189,7 +189,7 @@ pub fn signed_agent_proof_for_scope(
 ) -> SignedM6Proof {
     let cache_key = crate::m6_signed_proof_cache::signed_proof_cache_key(scope, not_before, expiry);
     crate::m6_signed_proof_cache::load_or_build_signed_proof_in(
-        &crate::m6_cache::m6_cache_dir(),
+        &crate::m6_signed_proof_cache::m6_cache_dir(),
         &cache_key,
         scope,
         not_before,
@@ -198,11 +198,11 @@ pub fn signed_agent_proof_for_scope(
     )
 }
 
-pub(crate) fn build_signed_agent_proof_for_scope(
+pub fn build_signed_agent_proof_for_scope(
     scope: &HostedScope,
     not_before: u64,
     expiry: u64,
-) -> (SignedM6Proof, crate::m6_cache::SignerKeyPairs) {
+) -> (SignedM6Proof, crate::m6_signed_proof_cache::SignerKeyPairs) {
     static DEVICE_KP: LazyLock<KeyPair> =
         LazyLock::new(|| load_key_pair(TEST_ONLY_STRICT_M6_DEVICE_KEY));
     static AGENT_KP: LazyLock<KeyPair> =

@@ -9,8 +9,8 @@ mod tests {
     use std::process::Command;
     use std::sync::OnceLock;
 
-    use crate::git_common::{git, git_executable, init_git, isolate_git};
     use pqvcs_cli_test_support::git::{colocated_repo, ok, ord_command, RepoTemplate};
+    use pqvcs_cli_test_support::git::{git, git_executable, init_git, isolate_git};
     use pqvcs_cli_test_support::{shared_keys, stdout, OrdHarness};
 
     fn git_in(ord: &OrdHarness, dir: &Path, args: &[&str]) -> String {
