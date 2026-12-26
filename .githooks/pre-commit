@@ -1013,7 +1013,7 @@ if [ "$deps" = "true" ]; then
     pid_deps_metadata=$!
     pre_commit_bg_pids="$pid_deps_metadata"
 
-    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall --no-default-features
+    step "cargo build (pqvcs-build-firewall)" cargo build --locked -q -p pqvcs-build-firewall
 
     rc_deps_metadata=0
     wait "$pid_deps_metadata" || rc_deps_metadata=$?

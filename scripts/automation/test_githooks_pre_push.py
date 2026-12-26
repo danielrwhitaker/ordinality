@@ -9,6 +9,7 @@ import unittest
 
 try:
     from scripts.automation.githooks_binary_replay_test import PrePushBinaryReplayHooksMixin
+    from scripts.automation.githooks_parallel_test import ParallelPrePushHooksMixin
     from scripts.automation.githooks_test_support import (
         BAD_EMAIL,
         BAD_LINUX_HOME,
@@ -24,6 +25,7 @@ try:
     )
 except ModuleNotFoundError:
     from githooks_binary_replay_test import PrePushBinaryReplayHooksMixin
+    from githooks_parallel_test import ParallelPrePushHooksMixin
     from githooks_test_support import (
         BAD_EMAIL,
         BAD_LINUX_HOME,
@@ -39,7 +41,7 @@ except ModuleNotFoundError:
     )
 
 
-class PrePushHooksTest(PrePushBinaryReplayHooksMixin, GitHooksTestBase):
+class PrePushHooksTest(PrePushBinaryReplayHooksMixin, ParallelPrePushHooksMixin, GitHooksTestBase):
     def test_pre_push_classifies_the_source_path_of_a_rename_for_an_existing_ref(self):
         old_sha, new_sha = self.commit_staged_rename()
         self.assert_rename_probe(f"{old_sha}...{new_sha}")
