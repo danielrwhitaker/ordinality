@@ -788,14 +788,9 @@ def build_snapshot(
 
 def _parse_yaml_scalar(raw: str) -> str:
     value = raw.strip()
-    if value and value[0] in ('"', "'"):
-        quote = value[0]
-        end = value.find(quote, 1)
-        if end != -1:
-            return value[1:end].strip()
-    if "#" in value:
-        value = value.split("#", 1)[0].strip()
-    return value
+    if value and value[0] in ('"', "'") and (end := value.find(value[0], 1)) != -1:
+        return value[1:end].strip()
+    return value.split("#", 1)[0].strip() if "#" in value else value
 
 
 def check_pulumi_esc_spannercg_repo(repo_root: Path) -> list[str]:
@@ -831,20 +826,14 @@ def run_offline_check(repo_root: Path) -> list[str]:
         "ordCli": {
             "available": True, "binary": "ord",
             "version": {"schema": CLI_SCHEMA, "command": "version", "ok": True, "data": {"product": "Ordinality", "binary": "ord", "version": "0.1.0", "package": "pqvcs-cli"}},
-            "status": {
-                "schema": CLI_SCHEMA, "command": "status", "ok": True,
-                "data": {
-                    "working_copy": "ord-change:0000000000000000", "working_copy_prefix": "ord-chan",
-                    "parent": None, "parent_prefix": None, "changes": [], "conflicts": [],
-                    "unmaterialized_paths": [], "pending_paths": [], "too_large": [],
-                    "rescues": [], "portability_warnings": [], "git": None, "warnings": [],
-                },
-            },
+            "status": {"schema": CLI_SCHEMA, "command": "status", "ok": True, "data": {
+                "working_copy": "ord-change:0000000000000000", "working_copy_prefix": "ord-chan",
+                "parent": None, "parent_prefix": None, "changes": [], "conflicts": [],
+                "unmaterialized_paths": [], "pending_paths": [], "too_large": [],
+                "rescues": [], "portability_warnings": [], "git": None, "warnings": [],
+            }},
         },
-        "spannercg": {
-            "repo": CANONICAL_SPANNERCG_REPO, "project": "ordinality-spannercg", "instance": "spannercg-free",
-            "status": "ready", "files": 741, "nodes": 39700, "edges": 195000, "references_resolved_pct": 99.2,
-        },
+        "spannercg": {"repo": CANONICAL_SPANNERCG_REPO, "project": "ordinality-spannercg", "instance": "spannercg-free", "status": "ready", "files": 741, "nodes": 39700, "edges": 195000, "references_resolved_pct": 99.2},
     }
     errors.extend(validate_snapshot(fixture_payload, repo_root=repo_root, workspace_crates=crates, doc_hashes=doc_hashes))
     return errors
@@ -899,8 +888,14 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
         if tok in bool_flags:
             ns[bool_flags[tok]] = True
             idx += 1
-        elif "=" in tok and tok.startswith("--"):
-            flag, raw_val = tok.split("=", 1)
+        elif (tok.startswith("--") and "=" in tok) or tok in val_flags:
+            if "=" in tok:
+                flag, raw_val = tok.split("=", 1)
+                step = 1
+            else:
+                if idx + 1 >= len(rest):
+                    return None
+                flag, raw_val, step = tok, rest[idx + 1], 2
             if flag not in val_flags:
                 return None
             dest, conv = val_flags[flag]
@@ -908,16 +903,7 @@ def _fast_parse_args(argv: list[str]) -> _ParsedArgs | None:
                 ns[dest] = conv(raw_val)
             except ValueError:
                 return None
-            idx += 1
-        elif tok in val_flags:
-            if idx + 1 >= len(rest):
-                return None
-            dest, conv = val_flags[tok]
-            try:
-                ns[dest] = conv(rest[idx + 1])
-            except ValueError:
-                return None
-            idx += 2
+            idx += step
         elif not tok.startswith("-") and pos_key is not None and ns[pos_key] is None:
             ns[pos_key] = Path(tok)
             idx += 1
@@ -953,25 +939,24 @@ def _parse_args_argparse(argv: list[str] | None) -> Any:
     return parser.parse_args(argv)
 
 
+def _report_check_result(errors: list[str], ok_message: str) -> int:
+    if errors:
+        for err in errors:
+            print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(ok_message)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    args = _fast_parse_args(raw_argv)
-    if args is None:
-        args = _parse_args_argparse(raw_argv)
+    args = _fast_parse_args(raw_argv) or _parse_args_argparse(raw_argv)
 
     if args.command == "check":
-        errors = run_offline_check(args.repo_root.resolve())
-        if errors:
-            for err in errors:
-                print(f"error: {err}", file=sys.stderr)
-            return 1
-        print("OK: workspace crates, context docs, and snapshot schema checks passed.")
-        return 0
+        return _report_check_result(run_offline_check(args.repo_root.resolve()), "OK: workspace crates, context docs, and snapshot schema checks passed.")
 
     if args.command == "workspace-map":
-        return _import_workspace_map().run_workspace_map_cli(
-            args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates
-        )
+        return _import_workspace_map().run_workspace_map_cli(args.repo_root.resolve(), compact=args.compact, parse_crates_fn=parse_workspace_crates)
 
     if args.command == "build":
         import json
@@ -987,10 +972,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         rendered = (json.dumps(payload, separators=(",", ":")) if args.compact else json.dumps(payload, indent=2)) + "\n"
-        if args.output is not None:
-            args.output.write_text(rendered, encoding="utf-8")
-        else:
-            sys.stdout.write(rendered)
+        args.output.write_text(rendered, encoding="utf-8") if args.output is not None else sys.stdout.write(rendered)
         return 0
 
     if args.command == "validate":
@@ -998,16 +980,13 @@ def main(argv: list[str] | None = None) -> int:
 
         payload = json.loads(args.snapshot.read_text(encoding="utf-8"))
         repo_root = args.repo_root.resolve() if args.repo_root is not None else None
-        errors = validate_snapshot(
-            payload, repo_root=repo_root,
-            require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
+        return _report_check_result(
+            validate_snapshot(
+                payload, repo_root=repo_root,
+                require_clean=not args.allow_dirty, require_spannercg=not args.allow_missing_spannercg,
+            ),
+            "OK: snapshot payload is valid.",
         )
-        if errors:
-            for err in errors:
-                print(f"error: {err}", file=sys.stderr)
-            return 1
-        print("OK: snapshot payload is valid.")
-        return 0
 
     return 2
 

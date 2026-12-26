@@ -853,18 +853,10 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
         "windows_secondary_fault_build", "windows_secondary_no_default_build",
     }
     target_cache_jobs = (
-        "linux_build",
-        "linux_static",
-        "linux_secondary",
-        "windows_build",
-        "windows_static",
-        "windows_e5",
-        "windows_pr_core",
-        "windows_secondary_fault_build",
-        "windows_secondary_no_default_build",
-        "macos_build",
-        "macos_clippy",
-        "macos_secondary",
+        "linux_build", "linux_static", "linux_secondary",
+        "windows_build", "windows_static", "windows_e5", "windows_pr_core",
+        "windows_secondary_fault_build", "windows_secondary_no_default_build",
+        "macos_build", "macos_clippy", "macos_secondary",
     )
     for job_name in target_cache_jobs:
         with test_case.subTest(workflow="check.yml", job=job_name):
@@ -918,9 +910,7 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
     )
 
 
-def assert_secondary_jobs_restore_cargo_nextest_cache(
-    test_case: unittest.TestCase,
-) -> None:
+def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCase) -> None:
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     expected_restore_step = (
@@ -948,9 +938,7 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(
             test_case.assertNotIn("- name: Cache cargo-nextest", body)
 
 
-def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(
-    test_case: unittest.TestCase,
-) -> None:
+def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(test_case: unittest.TestCase) -> None:
     check_path = ROOT / ".github" / "workflows" / "check.yml"
     workflow_text = check_path.read_text(encoding="utf-8")
     match = re.search(
