@@ -174,7 +174,8 @@ fn open_with_options_records_command_label_and_uses_config_lock_timeout_ms() {
 fn write_lock_records_and_cleans_lock_info_while_readers_leave_it_absent() {
     let dir = TempDir::new();
     let writer = Repo::init(&dir.0, HashAlgorithm::Sha384, Profile::Default).unwrap();
-    let lock_info_path = dir.0.join(".ord").join(LOCK_INFO_FILE);
+    let ord_dir = dir.0.join(".ord");
+    let lock_info_path = ord_dir.join(LOCK_INFO_FILE);
     assert!(
         lock_info_path.is_file(),
         "write lock should create .ord/lock.info"
@@ -199,9 +200,45 @@ fn write_lock_records_and_cleans_lock_info_while_readers_leave_it_absent() {
     }
     drop(writer);
     assert!(
-        !lock_info_path.exists(),
-        "dropping write Repo should remove .ord/lock.info"
+        lock_info_path.is_file(),
+        "dropping write Repo should keep .ord/lock.info for in-place reuse"
     );
+    assert_eq!(
+        fs::metadata(&lock_info_path).unwrap().len(),
+        0,
+        "dropping write Repo should truncate .ord/lock.info to zero bytes"
+    );
+    assert_eq!(
+        read_lock_info(&lock_info_path),
+        LockHolderInfo::default(),
+        "truncated .ord/lock.info should yield empty LockHolderInfo"
+    );
+    let temp_files: Vec<_> = fs::read_dir(&ord_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("lock.info.tmp-"))
+        .collect();
+    assert!(
+        temp_files.is_empty(),
+        "in-place lock.info writes must not leave lock.info.tmp-* files: {temp_files:?}"
+    );
+
+    // Overwriting a longer pre-existing file trims trailing bytes in place.
+    fs::write(
+        &lock_info_path,
+        b"pid = 999999\ncommand = a-very-long-stale-command-name\ntimestamp = 1700000000\n",
+    )
+    .unwrap();
+    let short_writer =
+        Repo::open_with_options(&dir.0, LockMode::Write, Some(wait), Some("s")).unwrap();
+    assert_eq!(
+        read_lock_info(&lock_info_path).command.as_deref(),
+        Some("s"),
+        "overwriting lock.info in place should trim stale trailing bytes"
+    );
+    drop(short_writer);
+    assert_eq!(fs::metadata(&lock_info_path).unwrap().len(), 0);
 
     let r1 = Repo::open_with(&dir.0, LockMode::Read, wait).unwrap();
     let err = Repo::open_with(&dir.0, LockMode::Write, wait).unwrap_err();
@@ -219,6 +256,19 @@ fn write_lock_records_and_cleans_lock_info_while_readers_leave_it_absent() {
         other => panic!("expected CliError::Locked without holder metadata, got {other:?}"),
     }
     drop(r1);
+}
+
+#[cfg(unix)]
+#[test]
+fn write_lock_info_refuses_symlink_without_modifying_target() {
+    let dir = TempDir::new();
+    let target = dir.0.join("target.txt");
+    fs::write(&target, b"do-not-overwrite").unwrap();
+    let info_path = dir.0.join(LOCK_INFO_FILE);
+    std::os::unix::fs::symlink(&target, &info_path).unwrap();
+
+    assert!(super::write_lock_info(&info_path, Some("status")).is_none());
+    assert_eq!(fs::read(&target).unwrap(), b"do-not-overwrite");
 }
 
 #[test]

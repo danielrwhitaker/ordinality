@@ -1148,6 +1148,7 @@ dependencies = [
  "crc32c",
  "fastcdc",
  "hex",
+ "libc",
  "lz4_flex",
  "pqvcs-path-guard",
  "proptest",

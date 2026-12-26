@@ -242,20 +242,15 @@ where
 ///
 /// Resolution order:
 /// 1. `ORD_FAULT_BIN` environment variable (explicit path from CI/scripts).
-/// 2. `NEXTEST_BIN_EXE_ord-fault` or `CARGO_BIN_EXE_ord-fault`.
-/// 3. Sibling `ord-fault[.exe]` next to the test binary's `deps/` parent dir
+/// 2. Sibling `ord-fault[.exe]` next to the test binary's `deps/` parent dir
 ///    (used when running from a nextest archive without Cargo).
-/// 4. On-demand `cargo build --locked -p pqvcs-cli --bin ord-fault --features fault-injection`
+/// 3. On-demand `cargo build --locked -p pqvcs-cli --bin ord-fault --features fault-injection`
 ///    into the active target directory so direct `cargo test` / `cargo nextest run`
 ///    invocations work without a manual pre-build step.
 pub fn ord_fault_binary() -> &'static Path {
     ORD_FAULT_BIN
         .get_or_init(|| {
-            if let Some(path) = std::env::var_os("ORD_FAULT_BIN")
-                .filter(|v| !v.is_empty())
-                .or_else(|| std::env::var_os("NEXTEST_BIN_EXE_ord-fault"))
-                .or_else(|| std::env::var_os("CARGO_BIN_EXE_ord-fault"))
-            {
+            if let Some(path) = std::env::var_os("ORD_FAULT_BIN").filter(|v| !v.is_empty()) {
                 let bin = PathBuf::from(path);
                 assert!(
                     bin.is_file(),

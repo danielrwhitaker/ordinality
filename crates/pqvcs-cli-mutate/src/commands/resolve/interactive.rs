@@ -335,15 +335,21 @@ fn run_wizard_mergetool(
     path: &[u8],
     expected_conflict_id: &ObjectId,
 ) -> Result<(String, Option<CheckoutReport>), CliError> {
-    let (tool, configured_cmd) = resolve_configured_tool(ctx, None)?;
-    mergetool::validate_tool(&tool, configured_cmd.as_deref())?;
-    let key_store = crate::keys::device_key_store()?;
-    let (target_rev, verified_key_store) = {
+    let key_store;
+    let (tool, configured_cmd, target_rev, verified_key_store) = {
         let repo = ctx.open_repo(LockMode::Read)?;
+        let (tool, configured_cmd) = resolve_configured_tool(&repo, None, None)?;
+        mergetool::validate_tool(&tool, configured_cmd.as_deref())?;
+        key_store = crate::keys::device_key_store()?;
         let verified_key_store =
             crate::keys::ensure_key_store_outside_repo(repo.root(), &key_store)?;
         let idx = crate::commands::open_index_read_only(&repo)?;
-        (load_working_copy(&repo, &idx)?.rev_id, verified_key_store)
+        (
+            tool,
+            configured_cmd,
+            load_working_copy(&repo, &idx)?.rev_id,
+            verified_key_store,
+        )
     };
     let prepared = prepare_tool_file(ctx, &target_rev, true, path)?;
     if &prepared.conflict_id != expected_conflict_id {
@@ -391,12 +397,7 @@ fn commit_wizard_resolution(
     let key_store = crate::keys::device_key_store()?;
     let signer =
         LazySigner::new(&repo, &key_store, SystemClock.now())?.with_notice(ctx.stderr_writer());
-    let mut bridge = crate::commands::prepare_before_snapshot(
-        &repo,
-        &mut idx,
-        &signer,
-        signer.verified_key_store(),
-    )?;
+    let mut bridge = crate::commands::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
 
     let pre_wc = load_working_copy(&repo, &idx)?;
     let pre_entry = verify_expected_conflict(&pre_wc.flat, path, expected_conflict_id)?;

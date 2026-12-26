@@ -484,12 +484,12 @@ fn direct_workspace_runs_execute_sequential_phases_without_archives() {
             .windows(2)
             .any(|window| window[0] == "-p" && window[1] == "pqvcs-kernel"));
         assert!(call.iter().any(|arg| arg == "--lib"));
-        assert!(call
-            .windows(2)
-            .any(|window| window[0] == "--test" && window[1] == "integration"));
-        assert!(call
-            .windows(2)
-            .any(|window| window[0] == "--test" && window[1] == "backend_integration"));
+        // Every interim backend test binary must be explicitly selected.
+        for target in ["integration", "unit_backend", "backend_integration"] {
+            assert!(call
+                .windows(2)
+                .any(|window| window[0] == "--test" && window[1] == target));
+        }
     }
     // Phase 3: FaultInjection.
     for call in &calls[6..8] {
