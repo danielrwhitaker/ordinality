@@ -23,6 +23,8 @@
 #[macro_use]
 pub mod output;
 pub(crate) mod base64;
+#[doc(hidden)]
+pub mod cli;
 pub mod display;
 pub mod error;
 pub mod git_signer;

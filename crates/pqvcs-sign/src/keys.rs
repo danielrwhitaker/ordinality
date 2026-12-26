@@ -130,6 +130,41 @@ pub fn profile_label_for(profile: Profile, alg: SigAlgorithm) -> String {
     format!("{} ({})", profile_name(profile), escape(alg.id()))
 }
 
+/// Flags for `pqvcs-sign key` without nested lifecycle subcommands, used by
+/// two-stage lazy dispatch so `pqvcs-sign key` avoids constructing child
+/// subcommand parsers when no child is requested.
+#[derive(Debug, Args)]
+pub(crate) struct KeyBaseArgs {
+    /// Use the key in this file instead of PQVCS_SIGNING_KEY or the laptop key.
+    #[arg(long, value_name = "F")]
+    pub key_file: Option<PathBuf>,
+    /// Select a pluggable signer backend (`software`, `os-keychain`, `pkcs11`, `cloud-kms`).
+    #[arg(long = "signer-backend", value_enum, value_name = "BACKEND")]
+    pub signer_backend: Option<SignerBackendArg>,
+    /// Key URI for a pluggable signer backend (`keychain://...`, `pkcs11:...`, `kms://...`).
+    #[arg(long = "key-uri", value_name = "URI")]
+    pub key_uri: Option<String>,
+    /// Trusted PEM CA bundle for HTTPS cloud KMS endpoints.
+    #[arg(long = "ca-bundle", value_name = "PATH")]
+    pub ca_bundle: Option<PathBuf>,
+    /// The profile the key must have.
+    #[arg(long, value_enum, value_name = "P")]
+    pub profile: Option<ProfileArg>,
+}
+
+impl KeyBaseArgs {
+    pub(crate) fn into_key_args(self, action: Option<KeyCommand>) -> KeyArgs {
+        KeyArgs {
+            key_file: self.key_file,
+            signer_backend: self.signer_backend,
+            key_uri: self.key_uri,
+            ca_bundle: self.ca_bundle,
+            profile: self.profile,
+            action,
+        }
+    }
+}
+
 /// Flags for `pqvcs-sign key`.
 #[derive(Debug, Args)]
 pub struct KeyArgs {
