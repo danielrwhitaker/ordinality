@@ -614,3 +614,83 @@ fn batch_concurrent_duplicate_put_deduplicates_and_removes_extra_temp() {
     assert!(store.list_temp_files().unwrap().is_empty());
     assert_eq!(store.get(&expected_id).unwrap(), encoded);
 }
+
+#[test]
+fn batch_put_batch_hashes_small_bytes_inline_and_reuses_pool_for_large_batches() {
+    let dir = TestDir::new("fs-batch-worker-reuse");
+    let store = FsStore::new(dir.path(), HashAlgorithm::Sha384);
+    let batch = store.batch();
+    assert_eq!(batch.worker_count(), 0);
+
+    // Small byte volume (< 64 KiB) runs inline and spawns zero worker threads.
+    let small: Vec<Vec<u8>> = (0..16)
+        .map(|i| encoded_blob(format!("small-inline-{i}").as_bytes()))
+        .collect();
+    let small_refs: Vec<&[u8]> = small.iter().map(Vec::as_slice).collect();
+    let small_ids = batch.put_batch(&small_refs).unwrap();
+    assert_eq!(small_ids.len(), small.len());
+    assert_eq!(
+        batch.worker_count(),
+        0,
+        "small byte batches must hash inline with zero worker threads"
+    );
+    for (id, bytes) in small_ids.iter().zip(small.iter()) {
+        assert_eq!(*id, ObjectId::of_encoded(HashAlgorithm::Sha384, bytes));
+    }
+
+    // Large byte volume (>= 64 KiB) dispatches to the batch-owned pool and
+    // reuses the same workers across multiple put_batch calls.
+    let mut expected_workers = 0;
+    for round in 0..3usize {
+        let large: Vec<Vec<u8>> = (0..16)
+            .map(|i| {
+                let mut payload = vec![u8::try_from((round * 16 + i) % 251).unwrap(); 8 * 1024];
+                payload[0] = u8::try_from(round).unwrap();
+                payload[1] = u8::try_from(i).unwrap();
+                encoded_blob(&payload)
+            })
+            .collect();
+        let refs: Vec<&[u8]> = large.iter().map(Vec::as_slice).collect();
+        let ids = batch.put_batch(&refs).unwrap();
+        assert_eq!(ids.len(), large.len());
+        for (id, bytes) in ids.iter().zip(large.iter()) {
+            assert_eq!(*id, ObjectId::of_encoded(HashAlgorithm::Sha384, bytes));
+        }
+        if round == 0 {
+            expected_workers = batch.worker_count();
+        } else {
+            assert_eq!(
+                batch.worker_count(),
+                expected_workers,
+                "subsequent large batches must reuse existing workers"
+            );
+        }
+    }
+
+    // Invalid input in a large batch fails deterministically with no partial writes.
+    let mut bad_batch: Vec<Vec<u8>> = (0..16)
+        .map(|i| encoded_blob(&vec![u8::try_from(i).unwrap(); 6 * 1024]))
+        .collect();
+    let probe_id = ObjectId::of_encoded(HashAlgorithm::Sha384, &bad_batch[0]);
+    bad_batch[5] = b"not-a-valid-canonical-object".to_vec();
+    let bad_refs: Vec<&[u8]> = bad_batch.iter().map(Vec::as_slice).collect();
+    let err = batch.put_batch(&bad_refs).unwrap_err();
+    assert!(matches!(err, KernelError::Decode(_)), "got {err:?}");
+    assert!(!batch.contains(&probe_id).unwrap());
+
+    batch.finish().unwrap();
+    assert_no_temp_files(dir.path());
+    for (id, bytes) in small_ids.iter().zip(small.iter()) {
+        assert_eq!(store.get(id).unwrap(), *bytes);
+    }
+
+    // Dropping a batch with an active pool shuts down workers and removes temps cleanly.
+    let dropped_batch = store.batch();
+    let large_drop: Vec<Vec<u8>> = (0..16)
+        .map(|i| encoded_blob(&vec![u8::try_from(i + 100).unwrap(); 6 * 1024]))
+        .collect();
+    let drop_refs: Vec<&[u8]> = large_drop.iter().map(Vec::as_slice).collect();
+    let _ = dropped_batch.put_batch(&drop_refs).unwrap();
+    drop(dropped_batch);
+    assert_no_temp_files(dir.path());
+}
