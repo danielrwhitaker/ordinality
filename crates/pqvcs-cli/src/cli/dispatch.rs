@@ -12,14 +12,14 @@
 
 use std::ffi::{OsStr, OsString};
 
-use clap::{Args, Command as ClapCommand, CommandFactory, FromArgMatches, Subcommand};
+use clap::{Args, Command as ClapCommand, FromArgMatches, Subcommand};
 
 mod nested;
 
 pub(super) use nested::NestedChild;
 
 use super::color::{apply_clap_color, resolve_clap_color_choice};
-use super::help::CLI_AFTER_HELP;
+use super::help::{with_categorized_help, CLI_AFTER_HELP};
 use super::{Cli, Command, GlobalArgs};
 use crate::commands::abandon::AbandonArgs;
 use crate::commands::agent::AgentArgs;
@@ -715,7 +715,7 @@ pub(super) fn build_shallow_top_level_command() -> ClapCommand {
         }
         root = root.subcommand(sub);
     }
-    root
+    with_categorized_help(root)
 }
 
 pub(super) fn build_scoped_command(stage_one: StageOneMatch) -> ClapCommand {
@@ -828,6 +828,7 @@ pub(super) fn parse_cli_from(args: &[OsString]) -> Result<Cli, clap::Error> {
         let cmd = apply_clap_color(build_shallow_top_level_command(), clap_color);
         let _matches = cmd.try_get_matches_from(args)?;
     }
-    let matches = apply_clap_color(Cli::command(), clap_color).try_get_matches_from(args)?;
+    let matches =
+        apply_clap_color(super::build_cli_command(), clap_color).try_get_matches_from(args)?;
     Cli::from_arg_matches(&matches)
 }

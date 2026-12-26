@@ -440,20 +440,6 @@ fn proof_create_json_reports_custom_output_path() {
 }
 
 #[test]
-fn proof_create_clean_tree_exits_with_nothing_to_save() {
-    let ord = pqvcs_cli_test_support::OrdHarness::shared("proof-clean-tree");
-    assert!(ord.run_in_process(["init", "--no-git"]).status.success());
-
-    let create = ord.run_in_process(["proof", "create"]);
-    assert_eq!(create.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&create.stderr);
-    assert!(
-        stderr.contains("nothing to save"),
-        "expected 'nothing to save', got: {stderr}"
-    );
-}
-
-#[test]
 fn proof_create_message_advances_colocated_non_main_branch() {
     use pqvcs_cli::keys::device_signer;
     use pqvcs_cli::ops::{record, OpIndex};

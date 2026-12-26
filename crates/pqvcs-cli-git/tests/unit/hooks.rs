@@ -13,6 +13,8 @@ use pqvcs_cli_git::hooks::shebang::{
     parse_shebang, read_shebang_line, resolve_shebang_command_with, ShebangTarget,
     MAX_SHEBANG_BYTES,
 };
+#[cfg(any(windows, debug_assertions))]
+use pqvcs_cli_git::hooks::{build_powershell_hook_command, windows_hook_candidates};
 use pqvcs_cli_git::hooks::{
     resolve_git_pre_commit_hook, run_commit_msg, run_post_save, run_pre_push, run_pre_save,
     verify_no_symlink_components, SignerKind,
@@ -772,5 +774,107 @@ fn verify_no_symlink_components_walks_intermediate_dirs_across_windows_prefix_an
     assert!(
         matches!(err, CliError::HookFailed { ref reason, .. } if reason.contains("refusing symlink")),
         "expected symlink refusal across drive-letter casing mismatch, got {err:?}"
+    );
+}
+
+#[cfg(any(windows, debug_assertions))]
+#[test]
+fn windows_hook_candidates_include_ps1_and_powershell_command_preserves_arg_order() {
+    let dir = TestDir::new("hook-ps1-dispatch");
+    let base = dir.path().join(".ord").join("hooks").join("pre-save");
+    let candidates = windows_hook_candidates(&base);
+    assert!(
+        candidates.contains(&dir.path().join(".ord").join("hooks").join("pre-save.ps1")),
+        "expected .ps1 candidate in {candidates:?}"
+    );
+    assert_eq!(
+        candidates,
+        vec![
+            base.clone(),
+            dir.path().join(".ord").join("hooks").join("pre-save.cmd"),
+            dir.path().join(".ord").join("hooks").join("pre-save.bat"),
+            dir.path().join(".ord").join("hooks").join("pre-save.exe"),
+            dir.path().join(".ord").join("hooks").join("pre-save.ps1"),
+        ]
+    );
+
+    let bin_pwsh = dir.path().join("bin-pwsh");
+    let bin_legacy = dir.path().join("bin-legacy");
+    let bin_empty = dir.path().join("bin-empty");
+    fs::create_dir_all(&bin_pwsh).unwrap();
+    fs::create_dir_all(&bin_legacy).unwrap();
+    fs::create_dir_all(&bin_empty).unwrap();
+
+    #[cfg(windows)]
+    let (pwsh_name, ps_name) = ("pwsh.exe", "powershell.exe");
+    #[cfg(not(windows))]
+    let (pwsh_name, ps_name) = ("pwsh", "powershell");
+
+    write_hook(&bin_pwsh.join(pwsh_name), "#!/bin/sh\nexit 0\n", "");
+    write_hook(&bin_pwsh.join(ps_name), "#!/bin/sh\nexit 0\n", "");
+    write_hook(&bin_legacy.join(ps_name), "#!/bin/sh\nexit 0\n", "");
+
+    let hook_path = dir.path().join(".ord").join("hooks").join("commit-msg.ps1");
+    let mut env = EnvGuard::new();
+    #[cfg(windows)]
+    env.set("PATHEXT", ".EXE;.CMD;.BAT");
+
+    // 1. Prefers `pwsh` and preserves `-NoProfile -ExecutionPolicy Bypass -File <hook_path> <extra_args...>`.
+    env.set("PATH", &bin_pwsh);
+    let mut cmd =
+        build_powershell_hook_command(&hook_path, "commit-msg", ".ord/hooks/commit-msg").unwrap();
+    cmd.args([OsStr::new("COMMIT_EDITMSG"), OsStr::new("message")]);
+    assert!(
+        cmd.get_program()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(pwsh_name),
+        "expected pwsh, got {:?}",
+        cmd.get_program()
+    );
+    assert_eq!(
+        cmd.get_args().collect::<Vec<_>>(),
+        vec![
+            OsStr::new("-NoProfile"),
+            OsStr::new("-ExecutionPolicy"),
+            OsStr::new("Bypass"),
+            OsStr::new("-File"),
+            hook_path.as_os_str(),
+            OsStr::new("COMMIT_EDITMSG"),
+            OsStr::new("message"),
+        ]
+    );
+
+    // 2. Falls back to `powershell` when `pwsh` is absent.
+    env.set("PATH", &bin_legacy);
+    let fallback =
+        build_powershell_hook_command(&hook_path, "commit-msg", ".ord/hooks/commit-msg").unwrap();
+    assert!(
+        fallback
+            .get_program()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(ps_name),
+        "expected powershell, got {:?}",
+        fallback.get_program()
+    );
+
+    // 3. Returns clear CliError::HookFailed when neither `pwsh` nor `powershell` is on PATH.
+    env.set("PATH", &bin_empty);
+    let err =
+        build_powershell_hook_command(&hook_path, "pre-save", ".ord/hooks/pre-save").unwrap_err();
+    assert!(
+        matches!(
+            err,
+            CliError::HookFailed {
+                ref stage,
+                ref hook,
+                ref reason
+            } if stage == "pre-save"
+                && hook == ".ord/hooks/pre-save"
+                && reason.contains("pwsh")
+                && reason.contains("powershell")
+        ),
+        "expected descriptive HookFailed, got {err:?}"
     );
 }

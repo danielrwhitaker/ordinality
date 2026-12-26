@@ -104,7 +104,7 @@ class PreCommitBinaryReplayHooksMixin:
         self.assertIn("binary replay syntax check", res.stdout)
         self.assertTrue(cargo_log.exists())
         log_text = cargo_log.read_text(encoding="utf-8")
-        self.assertIn("clippy --locked -p pqvcs-cli --all-targets -- -D warnings", log_text)
+        self.assertIn("clippy --locked -p pqvcs-cli --lib --bins --tests --examples -- -D warnings", log_text)
         self.assertNotIn("--workspace", log_text)
 
 
