@@ -9,9 +9,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
+from email.message import Message
 from pathlib import Path
 from unittest import mock
 
@@ -544,6 +546,12 @@ class StitchLoopSyncTest(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read\n", text)
         self.assertIn("id-token: write", text)
         self.assertIn("github.repository == 'Ordinality-Labs/ordinality'", text)
+        self.assertIn("scripts/stitch_loop_sync.py", text)
+        self.assertEqual(
+            text.count("SPANNERCG_IGNORE_FILE: ${{ vars.SPANNERCG_IGNORE_FILE || '.spannercgignore' }}"),
+            1,
+            "live sync job must forward SPANNERCG_IGNORE_FILE",
+        )
 
         # Unified SPANNERCG_API_URL lookup (secrets || vars) and explicit skip diagnostics.
         self.assertIn("secrets.SPANNERCG_API_URL != '' || vars.SPANNERCG_API_URL != ''", text)
@@ -577,6 +585,329 @@ class StitchLoopSyncTest(unittest.TestCase):
         self.assertEqual(config["SPANNERCG_PROJECT"], "ordinality-spannercg")
         self.assertEqual(config["SPANNERCG_INSTANCE"], "spannercg-free")
         self.assertEqual(config["SPANNERCG_REPO_ID"], "Ordinality-Labs/ordinality")
+
+    def test_run_sync_overlaps_spannercg_fetch_and_local_build_then_merges(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _init_mini_git_repo(tmp_path / "repo")
+            snapshot_out = tmp_path / "snapshot.json"
+            telemetry_out = tmp_path / "telemetry.json"
+            summary_out = tmp_path / "summary.md"
+
+            head_sha = SYNC.resolve_commit_sha(repo)
+            barrier = threading.Barrier(2, timeout=5.0)
+            real_build_snapshot = SYNC.stitch_snapshot.build_snapshot
+
+            def overlapped_fetch(**kwargs):
+                barrier.wait()
+                return {**_sample_spannercg(), "commit_sha": head_sha}
+
+            def overlapped_build(*args, **kwargs):
+                self.assertIsNone(kwargs.get("spannercg"))
+                self.assertIs(kwargs.get("require_spannercg"), False)
+                barrier.wait()
+                return real_build_snapshot(*args, **kwargs)
+
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            with (
+                mock.patch.object(SYNC, "fetch_spannercg_status", side_effect=overlapped_fetch),
+                mock.patch.object(SYNC.stitch_snapshot, "build_snapshot", side_effect=overlapped_build),
+                redirect_stdout(stdout_buf),
+                redirect_stderr(stderr_buf),
+            ):
+                rc, telemetry = SYNC.run_sync(
+                    repo_root=repo,
+                    dry_run=True,
+                    compact=True,
+                    env={
+                        "PATH": os.environ.get("PATH", ""),
+                        "SPANNERCG_PROJECT": "ordinality-spannercg",
+                        "SPANNERCG_INSTANCE": "spannercg-free",
+                        "SPANNERCG_REPO_ID": "Ordinality-Labs/ordinality",
+                        "SPANNERCG_API_URL": "https://spannercg.example/v1/status",
+                    },
+                    snapshot_out=snapshot_out,
+                    telemetry_out=telemetry_out,
+                    step_summary=summary_out,
+                )
+
+            self.assertEqual(rc, 0, stderr_buf.getvalue())
+            self.assertEqual(telemetry["status"], "ok")
+            self.assertGreaterEqual(telemetry["overlap_wall_s"], 0.0)
+            self.assertGreaterEqual(telemetry["snapshot_validate_s"], 0.0)
+            self.assertEqual(telemetry["http_retries"], 0)
+            merged = json.loads(snapshot_out.read_text(encoding="utf-8"))
+            self.assertEqual(merged["spannercg"]["commit_sha"], head_sha)
+            summary_md = summary_out.read_text(encoding="utf-8")
+            self.assertIn("overlap=", summary_md)
+            self.assertIn("HTTP Retries", summary_md)
+
+    def test_run_sync_fails_when_either_overlapped_branch_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _init_mini_git_repo(tmp_path / "repo")
+            cg_file = tmp_path / "spannercg.json"
+            cg_file.write_text(json.dumps(_sample_spannercg()), encoding="utf-8")
+            base_env = {"PATH": os.environ.get("PATH", "")}
+
+            # Branch 1 failure: SpannerCG fetch raises SyncError.
+            stderr_cg = io.StringIO()
+            with (
+                mock.patch.object(
+                    SYNC, "fetch_spannercg_status", side_effect=SYNC.SyncError("cg branch boom")
+                ),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr_cg),
+            ):
+                rc_cg, tel_cg = SYNC.run_sync(
+                    repo_root=repo, dry_run=True, compact=True, env=base_env, spannercg_json=cg_file
+                )
+            self.assertEqual(rc_cg, 1)
+            self.assertEqual(tel_cg["status"], "error")
+            self.assertIn("cg branch boom", stderr_cg.getvalue())
+
+            # Branch 2 failure: local snapshot build raises ValueError.
+            stderr_build = io.StringIO()
+            with (
+                mock.patch.object(
+                    SYNC.stitch_snapshot, "build_snapshot", side_effect=ValueError("build branch boom")
+                ),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(stderr_build),
+            ):
+                rc_build, tel_build = SYNC.run_sync(
+                    repo_root=repo, dry_run=True, compact=True, env=base_env, spannercg_json=cg_file
+                )
+            self.assertEqual(rc_build, 1)
+            self.assertEqual(tel_build["status"], "error")
+            self.assertIn("build branch boom", stderr_build.getvalue())
+
+    def test_http_json_request_retries_429_5xx_and_urlerror_with_retry_after_and_redaction(
+        self,
+    ) -> None:
+        secret = "retry-secret-token-xyz"
+        hdrs_429 = Message()
+        hdrs_429["Retry-After"] = "2.5"
+        hdrs_huge = Message()
+        hdrs_huge["Retry-After"] = "999"
+
+        responses: list[object] = [
+            urllib.error.HTTPError(
+                "https://api.example/status",
+                429,
+                "Too Many Requests",
+                hdrs=hdrs_429,
+                fp=io.BytesIO(f"rate limit {secret}".encode("utf-8")),
+            ),
+            urllib.error.HTTPError(
+                "https://api.example/status",
+                503,
+                "Service Unavailable",
+                hdrs=hdrs_huge,
+                fp=io.BytesIO(f"upstream busy {secret}".encode("utf-8")),
+            ),
+            urllib.error.URLError(f"timed out for {secret}"),
+            _FakeHttpResponse({"ok": True}),
+        ]
+        slept: list[float] = []
+        retry_count = 0
+
+        def fake_urlopen(req, timeout=30.0):
+            nxt = responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+        def on_retry() -> None:
+            nonlocal retry_count
+            retry_count += 1
+
+        stderr_buf = io.StringIO()
+        with (
+            mock.patch("urllib.request.urlopen", side_effect=fake_urlopen),
+            redirect_stderr(stderr_buf),
+        ):
+            result = SYNC._http_json_request(
+                "https://api.example/status",
+                payload=b"{}",
+                secrets=[secret],
+                max_retries=3,
+                retry_base_delay=0.5,
+                retry_max_delay=10.0,
+                on_retry=on_retry,
+                sleep_fn=slept.append,
+            )
+
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(retry_count, 3)
+        self.assertEqual(len(slept), 3)
+        self.assertEqual(slept[0], 2.5)
+        self.assertEqual(slept[1], 10.0)
+        self.assertGreater(slept[2], 0.0)
+        self.assertLessEqual(slept[2], 10.0)
+        self.assertNotIn(secret, stderr_buf.getvalue())
+        self.assertIn("[REDACTED]", stderr_buf.getvalue())
+
+        # Exhausting retries on 500 raises redacted SyncError after 1 + max_retries attempts.
+        calls_500 = 0
+
+        def always_500(req, timeout=30.0):
+            nonlocal calls_500
+            calls_500 += 1
+            raise urllib.error.HTTPError(
+                req.full_url,
+                500,
+                "Internal Server Error",
+                hdrs=None,
+                fp=io.BytesIO(f"server crash {secret}".encode("utf-8")),
+            )
+
+        slept_500: list[float] = []
+        with (
+            mock.patch("urllib.request.urlopen", side_effect=always_500),
+            redirect_stderr(io.StringIO()),
+        ):
+            with self.assertRaises(SYNC.SyncError) as ctx_500:
+                SYNC._http_json_request(
+                    "https://api.example/status",
+                    secrets=[secret],
+                    max_retries=2,
+                    sleep_fn=slept_500.append,
+                )
+        self.assertEqual(calls_500, 3)
+        self.assertEqual(len(slept_500), 2)
+        self.assertNotIn(secret, str(ctx_500.exception))
+        self.assertIn("[REDACTED]", str(ctx_500.exception))
+
+    def test_http_json_request_fails_immediately_on_non_retryable_4xx(self) -> None:
+        canary = "test-redaction-value-0000"
+        for status_code in (400, 403):
+            calls = 0
+            slept: list[float] = []
+
+            def fail_4xx(req, timeout=30.0, code=status_code):
+                nonlocal calls
+                calls += 1
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    code,
+                    "Client Error",
+                    hdrs=None,
+                    fp=io.BytesIO(f"denied {canary}".encode("utf-8")),
+                )
+
+            with (
+                mock.patch("urllib.request.urlopen", side_effect=fail_4xx),
+                redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SYNC.SyncError) as ctx:
+                    SYNC._http_json_request(
+                        "https://api.example/status",
+                        secrets=[canary],
+                        max_retries=3,
+                        sleep_fn=slept.append,
+                    )
+            self.assertEqual(calls, 1, f"HTTP {status_code} must not be retried")
+            self.assertEqual(slept, [])
+            self.assertNotIn(canary, str(ctx.exception))
+            self.assertIn("[REDACTED]", str(ctx.exception))
+
+    def test_mismatched_commit_sha_and_stale_status_fail_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _init_mini_git_repo(tmp_path / "repo")
+            base_env = {"PATH": os.environ.get("PATH", "")}
+
+            # Mismatched commit_sha fails with actionable stale index message.
+            stale_sha_file = tmp_path / "stale-sha.json"
+            stale_sha_file.write_text(
+                json.dumps({**_sample_spannercg(), "commit_sha": "0" * 40}),
+                encoding="utf-8",
+            )
+            stderr_sha = io.StringIO()
+            with redirect_stdout(io.StringIO()), redirect_stderr(stderr_sha):
+                rc_sha, tel_sha = SYNC.run_sync(
+                    repo_root=repo,
+                    dry_run=True,
+                    compact=True,
+                    env=base_env,
+                    spannercg_json=stale_sha_file,
+                )
+            self.assertEqual(rc_sha, 1)
+            self.assertEqual(tel_sha["status"], "error")
+            self.assertIn("commit_sha mismatch", stderr_sha.getvalue())
+
+            # Non-ready / stale status fails validation.
+            for bad_status in ("stale", "indexing", "pending"):
+                bad_file = tmp_path / f"status-{bad_status}.json"
+                bad_file.write_text(
+                    json.dumps({**_sample_spannercg(), "status": bad_status}),
+                    encoding="utf-8",
+                )
+                stderr_st = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(stderr_st):
+                    rc_st, _ = SYNC.run_sync(
+                        repo_root=repo,
+                        dry_run=True,
+                        compact=True,
+                        env=base_env,
+                        spannercg_json=bad_file,
+                    )
+                self.assertEqual(rc_st, 1)
+                self.assertIn("non-ready", stderr_st.getvalue())
+
+    def test_spannercg_ignore_file_validated_and_included_in_post_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            repo = _init_mini_git_repo(tmp_path / "repo")
+            (repo / ".spannercgignore").write_text(
+                "# Comment line\n\nCargo.lock\ndocs/**/*.json\n  # Indented comment\n.github/badges/**\n",
+                encoding="utf-8",
+            )
+            outside = tmp_path / "outside.ignore"
+            outside.write_text("*.log\n", encoding="utf-8")
+
+            # Valid tracked ignore file is sent in POST payload without comments/blanks.
+            captured_bodies: list[dict[str, object]] = []
+
+            def fake_urlopen(req, timeout=30.0):
+                captured_bodies.append(json.loads((req.data or b"{}").decode("utf-8")))
+                return _FakeHttpResponse({"spannercg": _sample_spannercg()})
+
+            env = {
+                "SPANNERCG_PROJECT": "ordinality-spannercg",
+                "SPANNERCG_INSTANCE": "spannercg-free",
+                "SPANNERCG_REPO_ID": "Ordinality-Labs/ordinality",
+                "SPANNERCG_API_URL": "https://spannercg.example/v1/status",
+                "SPANNERCG_IGNORE_FILE": ".spannercgignore",
+            }
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                SYNC.fetch_spannercg_status(
+                    spannercg_json_path=None,
+                    env=env,
+                    commit_sha="a" * 40,
+                    dry_run=True,
+                    timeout=5.0,
+                    secrets=[],
+                    repo_root=repo,
+                )
+
+            self.assertEqual(len(captured_bodies), 1)
+            self.assertEqual(captured_bodies[0]["ignore_file"], ".spannercgignore")
+            self.assertEqual(
+                captured_bodies[0]["ignore_patterns"],
+                ["Cargo.lock", "docs/**/*.json", ".github/badges/**"],
+            )
+
+            # Path traversal and outside absolute paths are rejected.
+            for bad_path in ("../outside.ignore", str(outside)):
+                with self.assertRaisesRegex(SYNC.SyncError, "must stay inside repository root"):
+                    SYNC.load_spannercg_ignore_file(repo, {"SPANNERCG_IGNORE_FILE": bad_path})
+
+            # Missing file inside repo root is rejected.
+            with self.assertRaisesRegex(SYNC.SyncError, "not found"):
+                SYNC.load_spannercg_ignore_file(repo, {"SPANNERCG_IGNORE_FILE": ".does-not-exist"})
 
 
 if __name__ == "__main__":
