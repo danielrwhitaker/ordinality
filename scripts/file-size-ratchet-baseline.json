@@ -18,7 +18,7 @@
     "crates/pqvcs-cli-inspect/src/commands/log.rs": 1794,
     "crates/pqvcs-cli-inspect/src/commands/status.rs": 1135,
     "crates/pqvcs-cli-inspect/src/commands/verify.rs": 1180,
-    "crates/pqvcs-cli-mutate/src/commands/resolve.rs": 2249,
+    "crates/pqvcs-cli-mutate/src/commands/resolve.rs": 2248,
     "crates/pqvcs-cli-proof/src/commands/proof_create.rs": 1138,
     "crates/pqvcs-cli-wc/src/wc/checkout.rs": 3417,
     "crates/pqvcs-evidence-gate-adapter/src/portable.rs": 1753,

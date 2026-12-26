@@ -393,8 +393,7 @@ fn save_with_terminal_and_input(
     let signer = ctx.lazy_signer_from_verified(&repo, verified_key_store, SystemClock.now())?;
     let include = paths_for_repo(&repo, ctx.work_dir(), &args.include)?;
     let save_paths = paths_for_repo(&repo, ctx.work_dir(), &args.paths)?;
-    let mut bridge =
-        super::prepare_before_snapshot(&repo, &mut idx, &signer, signer.verified_key_store())?;
+    let mut bridge = super::prepare_before_snapshot(&repo, &mut idx, &signer, &signer)?;
     let needs_snapshot_op = args.amend || !save_paths.is_empty() || hunk_selection.is_some();
     let batch = repo.store().batch();
     let scan = if let Some(pre) = pre_editor_scan {
@@ -620,7 +619,7 @@ fn save_with_terminal_and_input(
             &repo,
             &batch,
             resolved,
-            signer.verified_key_store(),
+            signer.ensure_verified_key_store()?,
             &snapshot,
             ctx,
         )?;
