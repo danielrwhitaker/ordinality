@@ -51,6 +51,7 @@ EXACT_PATH_MODULES: dict[str, tuple[str, ...]] = {
     ".spannercgignore": ("test_agent_navigation_hygiene",),
     "infra/pulumi/esc/ordinality-dev.yaml": (
         "test_agent_navigation_hygiene",
+        "test_stitch_loop_sync",
         "test_stitch_snapshot",
     ),
     "CLAUDE.md": ("test_agent_navigation_hygiene",),
