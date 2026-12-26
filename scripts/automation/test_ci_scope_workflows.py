@@ -182,17 +182,18 @@ class CiScopeWorkflowsTest(CiScopeTestBase):
             self._extract_check_workflow_job_body(workflow_text, "linux_static"),
         )
 
-        for job_name in (
-            "windows_build",
-            "windows_static",
-            "windows_e5",
-            "windows_secondary_build",
-            "windows_secondary_shard",
-            "windows_shard",
-        ):
+        expected_windows_ifs = {
+            "windows_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_static": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_e5": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && needs.scope.outputs.e5 == 'true'",
+            "windows_secondary_build": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')",
+            "windows_secondary_shard": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
+            "windows_shard": "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))",
+        }
+        for job_name, expected_if in expected_windows_ifs.items():
             with self.subTest(windows_job=job_name):
                 self.assertIn(
-                    "if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true'",
+                    expected_if,
                     self._extract_check_workflow_job_body(workflow_text, job_name),
                 )
         linux_static_body = self._extract_check_workflow_job_body(workflow_text, "linux_static")

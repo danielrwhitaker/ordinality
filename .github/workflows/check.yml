@@ -2517,7 +2517,7 @@ jobs:
   windows_static:
     name: check (windows static)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true'
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -2918,7 +2918,7 @@ jobs:
   windows_secondary_build:
     name: check (windows ${{ matrix.lane }} build)
     needs: [scope]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || needs.scope.outputs.cache_pruning == 'true')
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -3097,6 +3097,7 @@ jobs:
         shell: pwsh
         run: ./scripts/check.ps1 -CiBuild -CiLane ${{ matrix.lane }} -ArchiveFile "$env:RUNNER_TEMP\windows-${{ matrix.lane }}-archive.tar.zst" -ActiveUnitsFile "$env:CARGO_ACTIVE_UNITS_FILE"
       - name: Upload Windows ${{ matrix.lane }} nextest archive
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-${{ matrix.lane }}-archive
@@ -3130,7 +3131,7 @@ jobs:
   windows_secondary_shard:
     name: check (windows ${{ matrix.entry.lane }} shard ${{ matrix.entry.shard }}/${{ matrix.entry.shard_count }})
     needs: [scope, windows_secondary_build]
-    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true')
+    if: needs.scope.outputs.skip != 'true' && needs.scope.outputs.windows_rust == 'true' && (needs.scope.outputs.fault == 'true' || needs.scope.outputs.no_default == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
@@ -3621,15 +3622,6 @@ jobs:
             fi
           done
           failed=0
-          for pair in \
-            "windows_static:$WINDOWS_STATIC_RESULT"; do
-            job="${pair%%:*}"
-            result="${pair#*:}"
-            if [[ "$result" != "success" ]]; then
-              echo "$job failed, was cancelled, or did not complete (result=$result)."
-              failed=1
-            fi
-          done
           if [[ "$SCOPE_E5" == "true" ]]; then
             if [[ "$WINDOWS_E5_RESULT" != "success" ]]; then
               echo "windows_e5 failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_E5_RESULT)."
@@ -3642,16 +3634,24 @@ jobs:
             fi
           fi
           if [[ "$SCOPE_FAULT" == "true" || "$SCOPE_NO_DEFAULT" == "true" ]]; then
-            for pair in \
-              "windows_secondary_build:$WINDOWS_SECONDARY_BUILD_RESULT" \
-              "windows_secondary_shard:$WINDOWS_SECONDARY_SHARD_RESULT"; do
-              job="${pair%%:*}"
-              result="${pair#*:}"
-              if [[ "$result" != "success" ]]; then
-                echo "$job failed, was cancelled, or was unexpectedly skipped (result=$result)."
+            if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
+              if [[ "$WINDOWS_SECONDARY_BUILD_RESULT" != "skipped" && "$WINDOWS_SECONDARY_BUILD_RESULT" != "success" ]]; then
+                echo "windows_secondary_build failed, was cancelled, or did not complete (result=$WINDOWS_SECONDARY_BUILD_RESULT)."
                 failed=1
               fi
-            done
+            elif [[ "$WINDOWS_SECONDARY_BUILD_RESULT" != "success" ]]; then
+              echo "windows_secondary_build failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_SECONDARY_BUILD_RESULT)."
+              failed=1
+            fi
+            if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
+              if [[ "$WINDOWS_SECONDARY_SHARD_RESULT" != "skipped" && "$WINDOWS_SECONDARY_SHARD_RESULT" != "success" ]]; then
+                echo "windows_secondary_shard failed, was cancelled, or did not complete (result=$WINDOWS_SECONDARY_SHARD_RESULT)."
+                failed=1
+              fi
+            elif [[ "$WINDOWS_SECONDARY_SHARD_RESULT" != "success" ]]; then
+              echo "windows_secondary_shard failed, was cancelled, or was unexpectedly skipped (result=$WINDOWS_SECONDARY_SHARD_RESULT)."
+              failed=1
+            fi
           else
             for pair in \
               "windows_secondary_build:$WINDOWS_SECONDARY_BUILD_RESULT" \
@@ -3665,13 +3665,27 @@ jobs:
             done
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" && "$SCOPE_CACHE_PRUNING" != "true" ]]; then
-            if [[ "$WINDOWS_BUILD_RESULT" != "skipped" && "$WINDOWS_BUILD_RESULT" != "success" ]]; then
-              echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
-              failed=1
-            fi
-          elif [[ "$WINDOWS_BUILD_RESULT" != "success" ]]; then
-            echo "windows_build failed, was cancelled, or did not complete (result=$WINDOWS_BUILD_RESULT)."
-            failed=1
+            for pair in \
+              "windows_build:$WINDOWS_BUILD_RESULT" \
+              "windows_static:$WINDOWS_STATIC_RESULT"; do
+              job="${pair%%:*}"
+              result="${pair#*:}"
+              if [[ "$result" != "skipped" && "$result" != "success" ]]; then
+                echo "$job failed, was cancelled, or did not complete (result=$result)."
+                failed=1
+              fi
+            done
+          else
+            for pair in \
+              "windows_build:$WINDOWS_BUILD_RESULT" \
+              "windows_static:$WINDOWS_STATIC_RESULT"; do
+              job="${pair%%:*}"
+              result="${pair#*:}"
+              if [[ "$result" != "success" ]]; then
+                echo "$job failed, was cancelled, or did not complete (result=$result)."
+                failed=1
+              fi
+            done
           fi
           if [[ "$EVENT_NAME" == "pull_request" && "$FULL_CI" != "true" ]]; then
             if [[ "$WINDOWS_PR_CORE_RESULT" != "success" ]]; then
