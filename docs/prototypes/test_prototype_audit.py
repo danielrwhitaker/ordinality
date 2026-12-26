@@ -23,6 +23,7 @@ from docs.prototypes.prototype_audit import (
     audit_html_text,
     audit_page_structural_a11y,
     audit_prototype_html_a11y,
+    audit_target_size_rules,
     audit_token_contrast,
     audit_walkthrough_chrome_css,
     audit_walkthrough_pages,
@@ -724,6 +725,46 @@ class PrototypeAuditTest(unittest.TestCase):
             self.assertIn('<html lang="en">', html)
             self.assertNotIn("has-sticky-header", html)
 
+    def test_target_size_audit_passes_on_shipped_files(self) -> None:
+        tokens_css = (PROTOTYPES_DIR / "tokens.css").read_text(encoding="utf-8")
+        styles_css = (PROTOTYPES_DIR / "styles.css").read_text(encoding="utf-8")
+        app_js = (PROTOTYPES_DIR / "app.js").read_text(encoding="utf-8")
+        errors = audit_target_size_rules(tokens_css, styles_css, app_js)
+        self.assertEqual(errors, [], errors)
+
+    def test_target_size_audit_rejects_dimensions_below_24px(self) -> None:
+        bad_tokens = ":root { --target-size-min: 20px; }\n"
+        good_styles = (
+            ".code-line-picker { min-width: var(--target-size-min); min-height: var(--target-size-min); }\n"
+            ".json-field-btn { min-height: var(--target-size-min); }\n"
+        )
+        token_errors = audit_target_size_rules(bad_tokens, good_styles)
+        joined_token_errors = "\n".join(token_errors)
+        self.assertIn("--target-size-min", joined_token_errors)
+        self.assertIn("20px", joined_token_errors)
+
+        good_tokens = ":root { --target-size-min: 24px; }\n"
+        shrunk_styles = (
+            ".code-line-picker { min-width: 18px; min-height: 20px; }\n"
+            ".json-field-btn { min-height: 21px; }\n"
+        )
+        style_errors = audit_target_size_rules(good_tokens, shrunk_styles)
+        self.assertEqual(len(style_errors), 3, style_errors)
+        joined_style_errors = "\n".join(style_errors)
+        self.assertIn(".code-line-picker", joined_style_errors)
+        self.assertIn("18px", joined_style_errors)
+        self.assertIn("20px", joined_style_errors)
+        self.assertIn(".json-field-btn", joined_style_errors)
+        self.assertIn("21px", joined_style_errors)
+
+        span_js = (
+            'pickerHtml = \'<span class="code-line-picker">\' + '
+            '\'<input type="checkbox" class="diff-line-checkbox">\';'
+        )
+        js_errors = audit_target_size_rules(good_tokens, good_styles, span_js)
+        self.assertGreaterEqual(len(js_errors), 1, js_errors)
+        self.assertTrue(any('<label class="code-line-picker">' in err for err in js_errors))
+
     def test_prohibited_generic_aria_allows_valid_landmarks_and_explicit_roles(self) -> None:
         valid_html = (
             '<section id="proof-fault-simulator" aria-label="Fault and Tamper Simulator"></section>\n'
@@ -797,10 +838,8 @@ class PrototypeAuditTest(unittest.TestCase):
             '<section class="view-panel" data-view-panel="demo"><h1>Title</h1>'
             '<div aria-label="Bad panel"></div>'
             "</section></main></body></html>",
-            "function switchView(n) { document.title = n; }\n"
-            "var x = '<span aria-label=\"Bad span\">~</span>';\n"
-            "OrdAriaState.syncPressedGroup([], null);\n"
-            "OrdAriaState.syncCurrentGroup([], null);\n",
+            "function switchView(n) { document.title = n; OrdAriaState.syncPressedGroup(); OrdAriaState.syncCurrentGroup(); }\n"
+            "var x = '<span aria-label=\"Bad span\">~</span>';\n",
         )
         self.assertEqual(len(core_errors), 2, core_errors)
         self.assertTrue(any("index.html:1: generic <div>" in err for err in core_errors))

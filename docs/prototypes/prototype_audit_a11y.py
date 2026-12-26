@@ -645,3 +645,112 @@ def audit_prototype_html_a11y(prototype_dir: Path = PROTOTYPE_DIR) -> list[str]:
         text = js_path.read_text(encoding="utf-8")
         errors.extend(audit_js_prohibited_generic_aria(rel_name, text))
     return errors
+
+
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_PX_VALUE_RE = re.compile(r"^(\d+(?:\.\d+)?)px$", re.IGNORECASE)
+_TARGET_VAR_RE = re.compile(
+    r"^var\(\s*--target-size-min(?:\s*,\s*(\d+(?:\.\d+)?)px)?\s*\)$",
+    re.IGNORECASE,
+)
+
+
+def _extract_css_declarations(css_text: str, selector: str) -> dict[str, str]:
+    """Extract property->value map for exact top-level CSS rule blocks matching selector."""
+    cleaned = _CSS_COMMENT_RE.sub("", css_text)
+    pattern = re.compile(
+        rf"(?:^|[}}\n])\s*{re.escape(selector)}\s*\{{([^}}]*)\}}",
+        re.MULTILINE,
+    )
+    declarations: dict[str, str] = {}
+    for match in pattern.finditer(cleaned):
+        body = match.group(1)
+        for decl in body.split(";"):
+            if ":" not in decl:
+                continue
+            prop, val = decl.split(":", 1)
+            declarations[prop.strip().lower()] = val.strip()
+    return declarations
+
+
+def _resolve_target_px(raw_value: str | None, token_px: float | None) -> float | None:
+    """Resolve a px length or var(--target-size-min) declaration into a float pixel value."""
+    if not raw_value:
+        return None
+    val = raw_value.strip()
+    px_match = _PX_VALUE_RE.match(val)
+    if px_match:
+        return float(px_match.group(1))
+    var_match = _TARGET_VAR_RE.match(val)
+    if var_match:
+        if token_px is not None:
+            return token_px
+        if var_match.group(1) is not None:
+            return float(var_match.group(1))
+    return None
+
+
+def audit_target_size_rules(
+    tokens_css_text: str,
+    styles_css_text: str,
+    app_js_text: str | None = None,
+    min_target_px: float = 24.0,
+) -> list[str]:
+    """Verify WCAG 2.2 SC 2.5.8 target-size token and minimum dimensions for workbench controls."""
+    errors: list[str] = []
+
+    cleaned_tokens = _CSS_COMMENT_RE.sub("", tokens_css_text)
+    token_match = re.search(
+        r"--target-size-min\s*:\s*(\d+(?:\.\d+)?)px\s*;",
+        cleaned_tokens,
+        re.IGNORECASE,
+    )
+    token_px: float | None = None
+    if not token_match:
+        errors.append(
+            f"tokens.css: missing required --target-size-min custom property (>= {int(min_target_px)}px)"
+        )
+    else:
+        token_px = float(token_match.group(1))
+        if token_px < min_target_px:
+            errors.append(
+                f"tokens.css: --target-size-min must be at least {int(min_target_px)}px, found {token_px:g}px"
+            )
+
+    required_selectors: tuple[tuple[str, tuple[str, ...]], ...] = (
+        (".code-line-picker", ("min-width", "min-height")),
+        (".json-field-btn", ("min-height",)),
+    )
+    for selector, props in required_selectors:
+        decls = _extract_css_declarations(styles_css_text, selector)
+        if not decls:
+            errors.append(f"styles.css: missing required target-size rule '{selector}'")
+            continue
+        for prop in props:
+            raw_val = decls.get(prop)
+            resolved = _resolve_target_px(raw_val, token_px)
+            if resolved is None:
+                errors.append(
+                    f"styles.css: '{selector}' must declare {prop} >= {int(min_target_px)}px "
+                    f"(found {raw_val!r})"
+                )
+            elif resolved < min_target_px:
+                errors.append(
+                    f"styles.css: '{selector}' {prop} must be at least {int(min_target_px)}px, "
+                    f"found {resolved:g}px ({raw_val})"
+                )
+
+    if app_js_text is not None:
+        if "<label class=\"code-line-picker\">" not in app_js_text and "<label class='code-line-picker'>" not in app_js_text:
+            errors.append(
+                'app.js: interactive .diff-line-checkbox must be wrapped in <label class="code-line-picker">'
+            )
+        if re.search(
+            r"""<span\s+class=["']code-line-picker["']>\s*['"]?\s*\+?\s*['"]?<input[^>]*diff-line-checkbox""",
+            app_js_text,
+        ):
+            errors.append(
+                'app.js: interactive .diff-line-checkbox must not be wrapped in <span class="code-line-picker">'
+            )
+
+    return errors
