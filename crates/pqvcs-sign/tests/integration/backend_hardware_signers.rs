@@ -2,13 +2,14 @@
 //! cloud KMS signer backends.
 
 use std::fs;
+#[cfg(feature = "https-transport")]
 use std::sync::Arc;
 
 use pqvcs_kernel_primitives::crypto::{KeyPair, Profile};
 
-use crate::backend_https_helpers::{
-    b64_std_decode, extract_json_str, write_private_key, LocalHttpsServer,
-};
+use crate::backend_https_helpers::write_private_key;
+#[cfg(feature = "https-transport")]
+use crate::backend_https_helpers::{b64_std_decode, extract_json_str, LocalHttpsServer};
 use crate::common::Tool;
 
 #[test]
@@ -127,6 +128,7 @@ fn os_keychain_and_pkcs11_signers_key_sign_and_verify() {
     );
 }
 
+#[cfg(feature = "https-transport")]
 #[test]
 fn cloud_kms_https_signer_never_exposes_private_key_to_cli() {
     let tool = Tool::new("cloud-kms-https");
@@ -220,6 +222,31 @@ fn cloud_kms_https_signer_never_exposes_private_key_to_cli() {
         "{}",
         String::from_utf8_lossy(&verify_out.stderr)
     );
+}
+
+#[cfg(not(feature = "https-transport"))]
+#[test]
+fn cloud_kms_https_signer_fails_closed_without_https_transport_feature() {
+    let tool = Tool::new("cloud-kms-https-disabled");
+    let key_out = tool
+        .command([
+            "--json",
+            "key",
+            "--signer-backend",
+            "cloud-kms",
+            "--key-uri",
+            "kms://ordinality-test/keys/prod-release",
+        ])
+        .env("PQVCS_KMS_ENDPOINT", "https://127.0.0.1:8443")
+        .output()
+        .unwrap();
+    assert_eq!(key_out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&key_out.stderr);
+    assert!(
+        stderr.contains("\"kind\":\"signer_backend_error\""),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--features https-transport"), "{stderr}");
 }
 
 // ---------------------------------------------------------------------------

@@ -44,6 +44,9 @@ syn.workspace = true
 [dev-dependencies]
 proptest.workspace = true
 
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"
@@ -59,6 +62,14 @@ path = "tests/integration/main_history_git.rs"
 [[test]]
 name = "integration_props"
 path = "tests/integration/main_props.rs"
+
+[[test]]
+name = "unit_backend"
+path = "tests/unit_backend/main.rs"
+
+[[test]]
+name = "unit_core"
+path = "tests/unit_core/main.rs"
 
 [lints]
 workspace = true

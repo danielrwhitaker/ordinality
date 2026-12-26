@@ -6,12 +6,19 @@
 //! verification, and RFC 3161 CMS SignedData + TSTInfo verification.
 
 use std::fs;
+#[cfg(feature = "https-transport")]
 use std::io::{Read, Write};
+#[cfg(feature = "https-transport")]
 use std::net::TcpListener;
+#[cfg(feature = "https-transport")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "https-transport")]
 use std::sync::Arc;
+#[cfg(feature = "https-transport")]
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(feature = "https-transport")]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_ASN1_SIGNING};
@@ -20,7 +27,9 @@ use pqvcs_kernel_primitives::hash::HashAlgorithm;
 use rcgen::{
     CertificateParams, PublicKeyData, SignatureAlgorithm, SigningKey, PKCS_ECDSA_P256_SHA256,
 };
+#[cfg(feature = "https-transport")]
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+#[cfg(feature = "https-transport")]
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 
 pub(crate) struct AwsLcP256Key {
@@ -105,9 +114,11 @@ pub(crate) fn node_hash(alg: HashAlgorithm, left: &[u8], right: &[u8]) -> Vec<u8
 // Minimal TLS 1.3 HTTPS test server using rcgen + rustls (aws-lc-rs)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "https-transport")]
 pub(crate) type RouteHandler =
     Box<dyn Fn(&str, &str, &[u8]) -> (u16, String) + Send + Sync + 'static>;
 
+#[cfg(feature = "https-transport")]
 pub(crate) struct LocalHttpsServer {
     pub(crate) port: u16,
     pub(crate) ca_pem: String,
@@ -115,6 +126,7 @@ pub(crate) struct LocalHttpsServer {
     handle: Option<thread::JoinHandle<()>>,
 }
 
+#[cfg(feature = "https-transport")]
 impl LocalHttpsServer {
     pub(crate) fn start(handler: RouteHandler) -> Self {
         let cert_key = AwsLcP256Key::generate();
@@ -239,6 +251,7 @@ impl LocalHttpsServer {
     }
 }
 
+#[cfg(feature = "https-transport")]
 impl Drop for LocalHttpsServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);

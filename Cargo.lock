@@ -1135,6 +1135,7 @@ dependencies = [
  "crc32c",
  "fastcdc",
  "hex",
+ "libc",
  "lz4_flex",
  "pqvcs-kernel-primitives",
  "pqvcs-path-guard",

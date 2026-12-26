@@ -5,11 +5,9 @@ mod reference;
 mod support;
 
 mod test_dir;
-mod test_root;
 mod vector_file;
 
 mod backend_golden_log;
 mod backend_golden_root;
 mod backend_malleability;
 mod spec_coverage;
-mod unit;

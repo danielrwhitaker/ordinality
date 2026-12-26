@@ -228,6 +228,42 @@ fn workspace_and_interim_subset_resolve_identical_features_for_syn_rand_and_wire
         );
     }
 
+    let workspace_libc = resolved_features(
+        &root,
+        precomputed.as_ref(),
+        "workspace-no-build",
+        &["--workspace", "-e", "no-build"],
+        "libc@0.2.191",
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        workspace_libc,
+        vec!["default,std"],
+        "unexpected workspace target libc@0.2.191 feature set on Unix: {workspace_libc:?}"
+    );
+    let interim_clippy_args = [
+        "-p",
+        "pqvcs-kernel",
+        "-p",
+        "pqvcs-sign",
+        "-p",
+        "pqvcs-keystore",
+        "--no-default-features",
+        "-e",
+        "no-build",
+    ];
+    let interim_clippy_libc = resolved_features(
+        &root,
+        precomputed.as_ref(),
+        "interim-clippy",
+        &interim_clippy_args,
+        "libc@0.2.191",
+    );
+    assert_eq!(
+        workspace_libc, interim_clippy_libc,
+        "target libc@0.2.191 feature drift in interim-clippy: workspace={workspace_libc:?}, interim-clippy={interim_clippy_libc:?}"
+    );
+
     for wire_crate in ["pqvcs-wire", "pqvcs-wire-proofs"] {
         assert!(
             resolved_features(
