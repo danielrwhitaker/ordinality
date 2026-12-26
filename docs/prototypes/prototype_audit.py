@@ -41,8 +41,11 @@ try:
         _IconAndWordmarkA11yParser,
         audit_core_suite_structure,
         audit_html_icon_and_wordmark_a11y,
+        audit_page_structural_a11y,
         audit_prototype_html_a11y,
         audit_target_size_rules,
+        audit_walkthrough_chrome_css,
+        audit_walkthrough_structural_a11y,
     )
     from docs.prototypes.prototype_content_audit import (
         CLI_COMMAND_DIRS,
@@ -68,8 +71,11 @@ except ModuleNotFoundError:
         _IconAndWordmarkA11yParser,
         audit_core_suite_structure,
         audit_html_icon_and_wordmark_a11y,
+        audit_page_structural_a11y,
         audit_prototype_html_a11y,
         audit_target_size_rules,
+        audit_walkthrough_chrome_css,
+        audit_walkthrough_structural_a11y,
     )
     from prototype_content_audit import (  # type: ignore[import-not-found,no-redef]
         CLI_COMMAND_DIRS,
@@ -822,6 +828,7 @@ def audit(exec_ord_bin: Path | None = None) -> dict[str, object]:
             a11y_errors.append(f"{page_name} must load live-announcer.js")
 
     a11y_errors.extend(audit_prototype_html_a11y(PROTOTYPE_DIR))
+    a11y_errors.extend(audit_walkthrough_structural_a11y(PROTOTYPE_DIR, WALKTHROUGH_PAGES))
 
     home_report = audit_home_workbench(PROTOTYPE_DIR)
     contrast_report = audit_token_contrast(PROTOTYPE_DIR / "tokens.css")
