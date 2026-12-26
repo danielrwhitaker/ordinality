@@ -26,6 +26,10 @@ use rustls::{
 };
 use zeroize::Zeroizing;
 
+mod verifier;
+
+use verifier::PinningClientVerifier;
+
 use crate::{
     client_framed_exchange_retryable, default_queue_capacity, default_worker_count,
     descriptor_from_bytes, serve_accept_loop, serve_framed_session, CancellationToken,
@@ -262,52 +266,83 @@ trait TlsConn {
     fn leaf_cert(&self) -> Option<Vec<u8>>;
 }
 
-macro_rules! impl_tls_conn {
-    ($ty:ty) => {
-        impl TlsConn for $ty {
-            fn complete_io_bounded(
-                &mut self,
-                stream: &mut TcpStream,
-                deadline: Deadline,
-                cancel: &CancellationToken,
-            ) -> Result<(), TransportError> {
-                while self.is_handshaking() {
-                    if cancel.is_cancelled() {
-                        return Err(TransportError::Cancelled);
-                    }
-                    deadline.remaining()?;
-                    match self.complete_io(stream) {
-                        Ok(_) => {}
-                        Err(error) => {
-                            if matches!(
-                                error.kind(),
-                                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                            ) {
-                                continue;
-                            }
-                            let _ = error;
-                            return Err(TransportError::AuthenticationFailed);
-                        }
-                    }
+fn complete_io_bounded_common<SideData>(
+    conn: &mut rustls::ConnectionCommon<SideData>,
+    stream: &mut TcpStream,
+    deadline: Deadline,
+    cancel: &CancellationToken,
+) -> Result<(), TransportError> {
+    while conn.is_handshaking() {
+        if cancel.is_cancelled() {
+            return Err(TransportError::Cancelled);
+        }
+        deadline.remaining()?;
+        match conn.complete_io(stream) {
+            Ok(_) => {}
+            Err(error) => {
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) {
+                    continue;
                 }
-                Ok(())
-            }
-            fn negotiated_protocol_tls13(&self) -> bool {
-                self.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3)
-            }
-            fn alpn(&self) -> Option<Vec<u8>> {
-                self.alpn_protocol().map(|p| p.to_vec())
-            }
-            fn leaf_cert(&self) -> Option<Vec<u8>> {
-                self.peer_certificates()
-                    .and_then(|certs| certs.first())
-                    .map(|cert| cert.as_ref().to_vec())
+                let _ = error;
+                return Err(TransportError::AuthenticationFailed);
             }
         }
-    };
+    }
+    Ok(())
 }
-impl_tls_conn!(ClientConnection);
-impl_tls_conn!(ServerConnection);
+
+impl TlsConn for ClientConnection {
+    fn complete_io_bounded(
+        &mut self,
+        stream: &mut TcpStream,
+        deadline: Deadline,
+        cancel: &CancellationToken,
+    ) -> Result<(), TransportError> {
+        complete_io_bounded_common(self, stream, deadline, cancel)
+    }
+
+    fn negotiated_protocol_tls13(&self) -> bool {
+        self.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3)
+    }
+
+    fn alpn(&self) -> Option<Vec<u8>> {
+        self.alpn_protocol().map(|p| p.to_vec())
+    }
+
+    fn leaf_cert(&self) -> Option<Vec<u8>> {
+        self.peer_certificates()
+            .and_then(|certs| certs.first())
+            .map(|cert| cert.as_ref().to_vec())
+    }
+}
+
+impl TlsConn for ServerConnection {
+    fn complete_io_bounded(
+        &mut self,
+        stream: &mut TcpStream,
+        deadline: Deadline,
+        cancel: &CancellationToken,
+    ) -> Result<(), TransportError> {
+        complete_io_bounded_common(self, stream, deadline, cancel)
+    }
+
+    fn negotiated_protocol_tls13(&self) -> bool {
+        self.protocol_version() == Some(rustls::ProtocolVersion::TLSv1_3)
+    }
+
+    fn alpn(&self) -> Option<Vec<u8>> {
+        self.alpn_protocol().map(|p| p.to_vec())
+    }
+
+    fn leaf_cert(&self) -> Option<Vec<u8>> {
+        self.peer_certificates()
+            .and_then(|certs| certs.first())
+            .map(|cert| cert.as_ref().to_vec())
+    }
+}
 
 fn verify_negotiated<C: TlsConn>(
     conn: &C,
@@ -345,74 +380,6 @@ fn verify_leaf<C: TlsConn>(
     record.role = Some(role);
     record.reached = TlsPhase::PeerVerification;
     Ok((identity, role, digest))
-}
-
-/// Client certificate verifier that first applies webpki chain, name and
-/// validity verification and then enforces the pinned-identity enrollment and
-/// revocation list inside the handshake. Rejection here means the peer never
-/// reaches a completed handshake, so no application bytes can flow.
-#[derive(Debug)]
-struct PinningClientVerifier {
-    inner: Arc<dyn rustls::server::danger::ClientCertVerifier>,
-    pins: Arc<BTreeMap<String, PeerPin>>,
-    revoked: Arc<BTreeSet<[u8; 48]>>,
-}
-
-impl rustls::server::danger::ClientCertVerifier for PinningClientVerifier {
-    fn offer_client_auth(&self) -> bool {
-        self.inner.offer_client_auth()
-    }
-    fn client_auth_mandatory(&self) -> bool {
-        self.inner.client_auth_mandatory()
-    }
-    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
-        self.inner.root_hint_subjects()
-    }
-    fn verify_client_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::server::danger::ClientCertVerified, rustls::Error> {
-        let verified = self
-            .inner
-            .verify_client_cert(end_entity, intermediates, now)?;
-        let digest = cert_digest(end_entity.as_ref());
-        if self.revoked.contains(&digest) {
-            return Err(rustls::Error::InvalidCertificate(
-                rustls::CertificateError::ApplicationVerificationFailure,
-            ));
-        }
-        let enrolled = self
-            .pins
-            .values()
-            .any(|pin| pin.leaf_digests.contains(&digest));
-        if !enrolled {
-            return Err(rustls::Error::InvalidCertificate(
-                rustls::CertificateError::ApplicationVerificationFailure,
-            ));
-        }
-        Ok(verified)
-    }
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        self.inner.verify_tls12_signature(message, cert, dss)
-    }
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        self.inner.verify_tls13_signature(message, cert, dss)
-    }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.inner.supported_verify_schemes()
-    }
 }
 
 fn server_config(
