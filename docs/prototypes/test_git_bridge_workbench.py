@@ -174,7 +174,6 @@ def run_verification(screenshots_dir: Path | None) -> None:
                 'button.ref-card[data-ord-ref="refs/ord/runs/8f2a"]',
                 "#run-sync-btn",
                 'button[data-diff-file-path="src/git/bridge.rs"]',
-                'button[data-diff-file-path="Cargo.toml"]',
                 "#bridge-diff-body",
                 "#tree-card-git",
                 "#tree-card-ord",
@@ -206,6 +205,36 @@ def run_verification(screenshots_dir: Path | None) -> None:
 
             missing = [s for s in selectors_to_verify if s not in reached_selectors]
             assert not missing, f"Keyboard Tab did not reach controls: {missing}"
+
+            # Inactive diff file tabs use roving tabindex and are reached via arrow keys
+            active_diff_tab = page.locator('#bridge-diff-tabs button[data-diff-file-path="src/git/bridge.rs"]')
+            cargo_diff_tab = page.locator('#bridge-diff-tabs button[data-diff-file-path="Cargo.toml"]')
+            assert active_diff_tab.get_attribute("tabindex") == "0"
+            assert cargo_diff_tab.get_attribute("tabindex") == "-1"
+            active_diff_tab.focus()
+            page.keyboard.press("ArrowRight")
+            arrow_info = page.evaluate(
+                """() => {
+                    const el = document.activeElement;
+                    if (!el) return null;
+                    const style = window.getComputedStyle(el);
+                    return {
+                        filePath: el.getAttribute('data-diff-file-path'),
+                        ariaSelected: el.getAttribute('aria-selected'),
+                        tabindex: el.getAttribute('tabindex'),
+                        hasOutline: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0,
+                        outline: style.outline,
+                    };
+                }"""
+            )
+            assert arrow_info is not None and arrow_info["filePath"] == "Cargo.toml", (
+                f"Expected ArrowRight to focus Cargo.toml tab, got {arrow_info}"
+            )
+            assert arrow_info["ariaSelected"] == "true" and arrow_info["tabindex"] == "0"
+            assert arrow_info["hasOutline"], f"Missing visible focus ring on Cargo.toml tab: {arrow_info['outline']}"
+            assert "gix-ref" in (page.locator("#bridge-diff-body").text_content() or "")
+            page.keyboard.press("ArrowLeft")
+            assert page.evaluate("document.activeElement && document.activeElement.getAttribute('data-diff-file-path')") == "src/git/bridge.rs"
 
             # Verify zero unfocusable scrollable regions
             unfocusable = page.evaluate(

@@ -4,8 +4,7 @@
 use aws_lc_rs::digest;
 use pqvcs_server_foundation::config::{Profile, ProfileSet};
 use pqvcs_server_foundation::rec_codec::{HashAlg, TypedId};
-use pqvcs_server_foundation::storage::StorageFs;
-use pqvcs_server_foundation::storage::StoragePath;
+use pqvcs_server_foundation::storage::{StorageFs, StoragePath};
 use pqvcs_server_identity::checkpoint_v2::{self, CheckpointKind, CheckpointPin};
 use pqvcs_server_identity::identity_replay::KeyIdDerivation;
 use pqvcs_server_ops::envelope_v2::NativeHash;
@@ -22,12 +21,13 @@ use pqvcs_server_proofs::publication_roles::{
 };
 use pqvcs_server_proofs::witness_quorum::{WitnessQuorumPaths, WitnessQuorumPins};
 use pqvcs_server_sim::SimFs;
+use pqvcs_server_sim_test_support as common;
 use pqvcs_wire::signer_roster::{Operator, Roster};
 use std::collections::BTreeSet;
 
-use crate::common::encoding::{base64_encode, sha384_array};
-use crate::common::publication::{operator_key, quorum_paths, witness_payload_with_key};
-use crate::common::{b, RingNativeHasher as Hasher};
+use common::encoding::{base64_encode, sha384_array};
+use common::publication::{operator_key, quorum_paths, witness_payload_with_key};
+use common::{b, RingNativeHasher as Hasher};
 
 fn witness_payload(
     checkpoint: &pqvcs_server_identity::checkpoint_v2::CheckpointV2,
@@ -45,7 +45,7 @@ fn witness_payload(
 }
 
 fn quorum_pins() -> WitnessQuorumPins {
-    crate::common::publication::quorum_pins(publication_pins(), roster(), PUBLISHER)
+    common::publication::quorum_pins(publication_pins(), roster(), PUBLISHER)
 }
 const DOMAIN: [u8; 16] = [0xd0; 16];
 const IDENTITY_LOG: [u8; 16] = [0x11; 16];
@@ -148,7 +148,7 @@ impl KeyIdDerivation for StrictKeys {
     }
 }
 
-use crate::common::publication::StrictSignatures;
+use common::publication::StrictSignatures;
 
 #[derive(Debug)]
 struct SignatureVerifier;
