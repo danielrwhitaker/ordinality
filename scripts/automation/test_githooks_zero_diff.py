@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 try:
-    from scripts.automation import test_githooks
-    from scripts.automation.test_githooks import (
+    from scripts.automation.githooks_test_support import (
         BAD_EMAIL,
+        GitHooksTestBase,
         ZERO_OID,
         git,
         shell_path,
@@ -19,9 +19,9 @@ try:
         write_text,
     )
 except ModuleNotFoundError:
-    import test_githooks
-    from test_githooks import (
+    from githooks_test_support import (
         BAD_EMAIL,
+        GitHooksTestBase,
         ZERO_OID,
         git,
         shell_path,
@@ -30,32 +30,7 @@ except ModuleNotFoundError:
     )
 
 
-@unittest.skipUnless(
-    shutil.which("git") and shutil.which("sh") and shutil.which("bash"),
-    "hook regression tests need git, sh, and bash",
-)
-class PrePushZeroDiffTest(unittest.TestCase):
-    _copy_hook_support_into = test_githooks.GitHooksTest._copy_hook_support_into
-
-    @classmethod
-    def setUpClass(cls):
-        test_githooks.GitHooksTest.setUpClass.__func__(cls)
-
-    @classmethod
-    def tearDownClass(cls):
-        test_githooks.GitHooksTest.tearDownClass.__func__(cls)
-
-    def setUp(self):
-        test_githooks.GitHooksTest.setUp(self)
-
-    def init_hook_repo(self, **kwargs):
-        return test_githooks.GitHooksTest.init_hook_repo(self, **kwargs)
-
-    def hook_env(self, *args, **kwargs):
-        return test_githooks.GitHooksTest.hook_env(self, *args, **kwargs)
-
-    def run_hook(self, *args, **kwargs):
-        return test_githooks.GitHooksTest.run_hook(self, *args, **kwargs)
+class PrePushZeroDiffTest(GitHooksTestBase):
 
     def test_pre_push_fast_paths_zero_diff_empty_commit_multi_ref_and_fail_open(self):
         self.init_hook_repo(real_privacy_guard=True, real_naming_guard=True, real_action_pins=True, real_m8_lab=True)

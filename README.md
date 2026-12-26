@@ -53,33 +53,46 @@ flowchart LR
 ## Quick terminal walkthrough
 
 The excerpt below was captured directly from a compiled `ord` binary in a
-disposable Git repository. It initializes Ordinality beside Git, runs a scoped
-coding agent, creates and verifies a portable proof bundle offline, and rolls
-back the agent run in one command:
+disposable Git repository. It initializes Ordinality beside Git, runs a
+path-scoped coding agent (`--scope "src/**"` with `--deny-path "src/secrets/**"`),
+refuses an out-of-scope write to `src/secrets/key.txt` with exit code `1` and
+unchanged history, creates and verifies a portable proof bundle offline, and
+rolls back the accepted agent run in one command:
 
 ```console
 $ export ORD="${ORD:-ordinality}"   # or path to target/release-dist/ord
 $ "$ORD" init
-initialized ord repository at /tmp/ord-demo.7B8HHZ/repo
+initialized ord repository at /tmp/ord-demo.TVKCTB/repo
   git colocation: active
   signing profile: default
-  device key: 97c468267181
+  device key: 7f05f2e8812c
   tracked files: 0
 next: ord status, ord save -m "<message>", ord verify
-$ "$ORD" agent --name coder -- sh -c 'printf "fn add(a: i32, b: i32) -> i32 { a + b }\n" > lib.rs && "$ORD" save -m "add helper"'
-saved pmqoruur (1 added, 0 modified, 0 deleted): add helper
-proof /tmp/ord-demo.7B8HHZ/repo/.ord/objects/sha384/e0/32c12b6bc89442e583246cc3a1b91a1f297095f7a9e13c7a04092fcaf20090b88da7bf8bb94ee4a76a550c05293a6e
+$ "$ORD" agent --name coder --scope "src/**" --deny-path "src/secrets/**" -- sh -c 'mkdir -p src && printf "fn add(a: i32, b: i32) -> i32 { a + b }\n" > src/lib.rs && "$ORD" save -m "add helper"'
+saved xqxyoqxz (1 added, 0 modified, 0 deleted): add helper
+proof /tmp/ord-demo.TVKCTB/repo/.ord/objects/sha384/4a/19b6afe6362f4fe6384039921ea710f33d22c42b839a9e5e9917a020b15a457ba88a0e158009f5f42f5619ff8ef6e1
+$ "$ORD" agent --name coder --scope "src/**" --deny-path "src/secrets/**" -- sh -c 'mkdir -p src/secrets && printf "top-secret\n" > src/secrets/key.txt && "$ORD" save -m "leak secret"'; echo "exit=$?"
+ord: path(s) out of delegation scope: src/secrets/key.txt (allowed: src/**; denied: src/secrets/**)
+hint: run 'ord restore src/secrets/key.txt'
+exit=1
+$ "$ORD" restore src/secrets/key.txt
+restored src/secrets/key.txt
 $ printf 'release notes\n' > NOTES.md && "$ORD" proof create -m "add notes" --output notes.ocp
-proof /tmp/ord-demo.7B8HHZ/repo/notes.ocp
-$ "$ORD" proof verify notes.ocp
+proof /tmp/ord-demo.TVKCTB/repo/notes.ocp
+$ "$ORD" proof verify --repo . notes.ocp
 proof accepted
 $ "$ORD" agent list
-2e7f0427  ended   2026-12-24T07:29:44Z  2026-12-24T07:29:44Z  0s       5 ops  local:coder  sh -c 'printf "fn add(a: i32, b: i32) -> i32 { a + b }\\n" > lib.rs &...
-$ "$ORD" undo --run 2e7f0427 --yes
-remove lib.rs
+2c87e580  failed(1)  2026-12-26T15:49:53Z  2026-12-26T15:49:53Z  0s       2 ops  local:coder  sh -c 'mkdir -p src/secrets && printf "top-secret\\n" > src/secrets/k...
+f7a21458  ended      2026-12-26T15:49:53Z  2026-12-26T15:49:53Z  0s       5 ops  local:coder  sh -c 'mkdir -p src && printf "fn add(a: i32, b: i32) -> i32 { a + b ...
+$ "$ORD" undo --run f7a21458 --yes
+remove src/lib.rs
 1 path to undo: 0 revert, 1 remove, 0 restore, 0 conflict
-undid agent run 2e7f0427c89c12b6be27a73dcadba115
+undid agent run f7a2145894f13b81d18e8ab9a4331381
 ```
+
+For reusable guardrail profiles (`agent.profile.<name>.*`), parallel agent runs
+with linked workspaces (`ord workspace`), and coding-tool wrapper patterns, see
+the [Agent workflows and parallel workspaces guide](docs/guides/agent-workflows.md).
 
 Want to see the full positive and negative path—including an out-of-scope agent
 refusal with zero Git mutations and network-isolated proof verification? Run
@@ -613,6 +626,7 @@ user documentation, draft format specifications, and archived engineering
 directories, or jump directly to a guide below:
 
 - [Five-minute proof demo guide](docs/guides/five-minute-demo.md)
+- [Agent workflows and parallel workspaces guide](docs/guides/agent-workflows.md)
 - [Local CLI user guide](docs/m2/README.md)
 - [Git colocation user guide](docs/m3/README.md)
 - [Revision integration and conflict resolution guide](docs/guides/integration-and-conflicts.md)
