@@ -481,17 +481,18 @@ impl OpIndex {
             )
             .into());
         }
-        repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Write)?;
         let path = repo.dir().join("oplog");
+        let (file, _) = repo.open_oplog_verified(true)?;
         let alg = repo.config().hash;
 
-        if let Some(ckpt) = read_checkpoint(repo) {
+        let file = if let Some(ckpt) = read_checkpoint(repo) {
             let mut index = ckpt.index;
             let expected_last = ckpt.last_op_id;
             let mut streamed_tail = false;
-            if let Some((log, report, replay_err)) = OpLogFile::open_from_offset_and_stream(
+            match OpLogFile::open_from_offset_and_stream(
                 &path,
+                file,
                 ckpt.oplog_offset,
                 ckpt.frames,
                 |payload| {
@@ -504,30 +505,35 @@ impl OpIndex {
                     crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
                 },
             )? {
-                if let Some(err) = replay_err {
-                    return Err(err);
+                Ok((log, report, replay_err)) => {
+                    if let Some(err) = replay_err {
+                        return Err(err);
+                    }
+                    let log_file_len = log.end_offset();
+                    if streamed_tail || report.discarded_tail_bytes > 0 {
+                        write_checkpoint(repo, &log, &index);
+                    }
+                    return Ok((
+                        Self {
+                            log,
+                            index,
+                            store: repo.store().clone(),
+                            hydrated: OnceLock::new(),
+                            log_file_len,
+                            git_recovery_interference: false,
+                        },
+                        report,
+                    ));
                 }
-                let log_file_len = log.end_offset();
-                if streamed_tail || report.discarded_tail_bytes > 0 {
-                    write_checkpoint(repo, &log, &index);
-                }
-                return Ok((
-                    Self {
-                        log,
-                        index,
-                        store: repo.store().clone(),
-                        hydrated: OnceLock::new(),
-                        log_file_len,
-                        git_recovery_interference: false,
-                    },
-                    report,
-                ));
+                Err(file) => file,
             }
-        }
+        } else {
+            file
+        };
 
         let mut index = IndexData::default();
         let (log, report, replay_err) =
-            OpLogFile::open_and_stream(&path, |position, payload, op| {
+            OpLogFile::open_from_file_and_stream(&path, file, |position, payload, op| {
                 crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
             })?;
         if let Some(err) = replay_err {
@@ -553,9 +559,9 @@ impl OpIndex {
     /// a missing log is [`CliError::Io`], and [`crate::ops::record`] on the result fails without
     /// writing.
     pub fn open_read_only(repo: &Repo) -> Result<(Self, ReadReport), CliError> {
-        repo.verify_oplog_owner()?;
         let _oplog_lock = repo.lock_oplog(LockMode::Read)?;
         let path = repo.dir().join("oplog");
+        let (file, _) = repo.open_oplog_verified(false)?;
         let alg = repo.config().hash;
         let map_io = |e: KernelError| -> CliError {
             match e {
@@ -567,48 +573,53 @@ impl OpIndex {
             }
         };
 
-        if let Some(ckpt) = read_checkpoint(repo) {
+        let file = if let Some(ckpt) = read_checkpoint(repo) {
             let mut index = ckpt.index;
             let expected_last = ckpt.last_op_id;
-            if let Some((log, report, replay_err)) =
-                OpLogFile::open_read_only_from_offset_and_stream(
-                    &path,
-                    ckpt.oplog_offset,
-                    ckpt.frames,
-                    |payload| {
-                        expected_last
-                            .as_ref()
-                            .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
-                    },
-                    |position, payload, op| {
-                        crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
-                    },
-                )
-                .map_err(map_io)?
+            match OpLogFile::open_read_only_from_offset_and_stream(
+                &path,
+                file,
+                ckpt.oplog_offset,
+                ckpt.frames,
+                |payload| {
+                    expected_last
+                        .as_ref()
+                        .is_some_and(|expected| ObjectId::of_encoded(alg, payload) == *expected)
+                },
+                |position, payload, op| {
+                    crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
+                },
+            )
+            .map_err(map_io)?
             {
-                if let Some(err) = replay_err {
-                    return Err(err);
+                Ok((log, report, replay_err)) => {
+                    if let Some(err) = replay_err {
+                        return Err(err);
+                    }
+                    let log_file_len = report
+                        .unrecovered_tail_offset
+                        .saturating_add(report.unrecovered_tail_bytes);
+                    return Ok((
+                        Self {
+                            log,
+                            index,
+                            store: repo.store().clone(),
+                            hydrated: OnceLock::new(),
+                            log_file_len,
+                            git_recovery_interference: false,
+                        },
+                        report,
+                    ));
                 }
-                let log_file_len = report
-                    .unrecovered_tail_offset
-                    .saturating_add(report.unrecovered_tail_bytes);
-                return Ok((
-                    Self {
-                        log,
-                        index,
-                        store: repo.store().clone(),
-                        hydrated: OnceLock::new(),
-                        log_file_len,
-                        git_recovery_interference: false,
-                    },
-                    report,
-                ));
+                Err(file) => file,
             }
-        }
+        } else {
+            file
+        };
 
         let mut index = IndexData::default();
         let (log, report, replay_err) =
-            OpLogFile::open_read_only_and_stream(&path, |position, payload, op| {
+            OpLogFile::open_read_only_from_file_and_stream(&path, file, |position, payload, op| {
                 crate::ops_rebase::apply_streamed_op(alg, &mut index, position, payload, op)
             })
             .map_err(map_io)?;

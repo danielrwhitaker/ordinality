@@ -261,7 +261,7 @@ pub fn hosted(command: &HostedCommand, ctx: &RunContext) -> Result<(), CliError>
         #[cfg(feature = "hosted-client")]
         HostedCommand::PolicyPull(_) => LockMode::Write,
     };
-    let repo = ctx.open_repo(mode)?;
+    let repo = ctx.open_repo_without_oplog_check(mode)?;
     match command {
         HostedCommand::Preview(args) => preview(&repo, args, ctx),
         HostedCommand::Enroll(args) => enroll(&repo, args, ctx),

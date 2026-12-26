@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pqvcs_kernel::encoding::Canonical;
@@ -17,10 +17,11 @@ use crate::repo::lock::open_or_create_lock_file;
 use crate::repo::nonblocking::probe_lock_file_nonblocking;
 use crate::repo::{
     check_entry_owner, check_file_owner, check_oplog_owner, claim, create_flushed, exists,
-    flush_dir, io_err, lock_open_file, make_init_dir, not_repo_dir_error, open_file_nofollow,
-    probe_repo_dir, read_config_from_file, resolve_lock_wait, set_metadata_entries_owner, unclaim,
-    validate_repo_owner, write_lock_info, LockMode, LockProbeStatus, OplogCheck, Repo,
-    DEFAULT_WORKSPACE_NAME, FORMAT, LOCK_INFO_FILE, LOCK_WAIT_ENV, REPO_DIR,
+    flush_dir, io_err, lock_open_file, make_init_dir, not_regular_file_error, not_repo_dir_error,
+    open_file_nofollow, probe_repo_dir, read_config_from_file, resolve_lock_wait,
+    set_metadata_entries_owner, unclaim, validate_repo_owner, verify_owner_subject,
+    write_lock_info, LockMode, LockProbeStatus, OplogCheck, Repo, DEFAULT_WORKSPACE_NAME, FORMAT,
+    LOCK_INFO_FILE, LOCK_WAIT_ENV, REPO_DIR,
 };
 use crate::temp_name;
 
@@ -661,5 +662,53 @@ impl Repo {
         let oplog_lock_info_path = self.dir.join("oplog.lock.info");
         let locked = lock_open_file(&path, &oplog_lock_info_path, file, mode, wait)?;
         Ok(OplogLockGuard { _file: locked })
+    }
+
+    /// Verifies reparse-point safety and ownership of `.ord/oplog` if it was
+    /// deferred when this repository handle was opened (for example via
+    /// [`Repo::open_without_oplog_check_with_options`]).
+    pub fn verify_oplog_owner(&self) -> Result<(), CliError> {
+        if self.oplog_owner_checked.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let oplog_path = self.dir.join("oplog");
+        let mut check_owner =
+            |path: &Path, subject: &OwnerCheckSubject| verify_owner_subject(path, subject);
+        check_oplog_owner(&oplog_path, &mut check_owner)?;
+        self.oplog_owner_checked.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Opens `.ord/oplog` without following symlinks or reparse points and
+    /// verifies its ownership on that exact handle when deferred, avoiding a
+    /// separate `FileAccess::SecurityOnly` handle open on Windows.
+    pub(crate) fn open_oplog_verified(
+        &self,
+        writable: bool,
+    ) -> Result<(File, fs::Metadata), CliError> {
+        let path = self.dir.join("oplog");
+        let (file, metadata) = pqvcs_kernel::regular_file::open_with_metadata(&path, writable)
+            .map_err(|err| {
+                #[cfg(unix)]
+                if err.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error())
+                    || err.raw_os_error() == Some(rustix::io::Errno::ISDIR.raw_os_error())
+                {
+                    return io_err(&path, not_regular_file_error());
+                }
+                #[cfg(windows)]
+                if err.kind() == io::ErrorKind::PermissionDenied
+                    && fs::symlink_metadata(&path).is_ok_and(|meta| !meta.is_file())
+                {
+                    return io_err(&path, not_regular_file_error());
+                }
+                io_err(&path, err)
+            })?;
+        if !self.oplog_owner_checked.load(Ordering::Acquire) {
+            let mut check_owner =
+                |p: &Path, subject: &OwnerCheckSubject| verify_owner_subject(p, subject);
+            check_file_owner(&path, &file, &metadata, &mut check_owner)?;
+            self.oplog_owner_checked.store(true, Ordering::Release);
+        }
+        Ok((file, metadata))
     }
 }

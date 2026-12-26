@@ -14,7 +14,7 @@ use std::fs::OpenOptions;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use pqvcs_kernel::atomic_rename::rename_with_retry;
@@ -174,21 +174,23 @@ impl Repo {
             let Some(dir_subject) = probe_repo_dir(&dir) else {
                 continue;
             };
-            if let Some(res) = crate::repo_workspace::try_discover_secondary_workspace_dir(
-                &dir,
-                &dir_subject,
-                &mut check_owner,
-            ) {
-                return res.map(Some);
-            }
             let config_path = dir.join("config");
             #[cfg(windows)]
             {
                 if let Err(e) = probe_config_regular_metadata(&config_path) {
-                    if e.kind() == io::ErrorKind::NotFound
-                        && fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_none())
-                    {
-                        continue;
+                    if e.kind() == io::ErrorKind::NotFound {
+                        if let Some(res) =
+                            crate::repo_workspace::try_discover_secondary_workspace_dir(
+                                &dir,
+                                &dir_subject,
+                                &mut check_owner,
+                            )
+                        {
+                            return res.map(Some);
+                        }
+                        if fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_none()) {
+                            continue;
+                        }
                     }
                     check_owner(&dir, &dir_subject)?;
                     return Err(CliError::io(config_path.as_path(), e));
@@ -201,6 +203,15 @@ impl Repo {
                 let config_subject = match probe_repo_file(&config_path) {
                     Ok(subject) => subject,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        if let Some(res) =
+                            crate::repo_workspace::try_discover_secondary_workspace_dir(
+                                &dir,
+                                &dir_subject,
+                                &mut check_owner,
+                            )
+                        {
+                            return res.map(Some);
+                        }
                         if fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_none()) {
                             continue;
                         }
@@ -237,13 +248,11 @@ impl Repo {
         lock_timeout: Option<Duration>,
         command: Option<&str>,
     ) -> Result<Self, CliError> {
-        Self::open_with_options_and_oplog_check(
-            cwd,
-            mode,
-            lock_timeout,
-            command,
-            OplogCheck::Verify,
-        )
+        #[cfg(windows)]
+        let oplog_check = OplogCheck::Defer;
+        #[cfg(not(windows))]
+        let oplog_check = OplogCheck::Verify;
+        Self::open_with_options_and_oplog_check(cwd, mode, lock_timeout, command, oplog_check)
     }
 
     /// Same as [`Repo::open_with_options`], but defers `.ord/oplog` ownership
@@ -325,24 +334,24 @@ impl Repo {
             let Some(dir_subject) = probe_repo_dir(&dir) else {
                 continue;
             };
-            if let Some(res) = crate::repo_workspace::try_open_secondary_workspace(
-                root,
-                &dir,
-                &dir_subject,
-                lock_access,
-                mode,
-                lock_timeout,
-                command,
-                oplog_check,
-                &mut check_owner,
-            ) {
-                return res;
-            }
             let config_path = dir.join("config");
             let (config_file, config_meta) =
                 match open_file_nofollow(&config_path, FileAccess::Read) {
                     Ok(opened) => opened,
                     Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        if let Some(res) = crate::repo_workspace::try_open_secondary_workspace(
+                            root,
+                            &dir,
+                            &dir_subject,
+                            lock_access,
+                            mode,
+                            lock_timeout,
+                            command,
+                            oplog_check,
+                            &mut check_owner,
+                        ) {
+                            return res;
+                        }
                         if fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_none()) {
                             continue;
                         }
@@ -418,36 +427,6 @@ impl Repo {
             command,
             true,
         )
-    }
-
-    /// Verifies reparse-point safety and ownership of `.ord/oplog` if it was
-    /// deferred when this repository handle was opened (for example via
-    /// [`Repo::open_without_oplog_check_with_options`]).
-    pub fn verify_oplog_owner(&self) -> Result<(), CliError> {
-        if self.oplog_owner_checked.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let oplog_path = self.dir.join("oplog");
-        #[cfg(unix)]
-        {
-            let uid = rustix::process::geteuid().as_raw();
-            let mut check_owner =
-                |path: &Path, metadata: &fs::Metadata| require_owner(path, metadata, uid);
-            check_oplog_owner(&oplog_path, &mut check_owner)?;
-        }
-        #[cfg(windows)]
-        {
-            let checker = WindowsOwnerChecker::current_process();
-            let mut check_owner = |path: &Path, file: &File| checker.check_handle(path, file);
-            check_oplog_owner(&oplog_path, &mut check_owner)?;
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let mut check_owner = |_: &Path, _: &fs::Metadata| Ok(());
-            check_oplog_owner(&oplog_path, &mut check_owner)?;
-        }
-        self.oplog_owner_checked.store(true, Ordering::Release);
-        Ok(())
     }
 
     /// The directory that holds `.ord`: this workspace's Working_Copy root.
@@ -570,11 +549,32 @@ fn normalize_cwd(cwd: &Path) -> Result<Cow<'_, Path>, CliError> {
         .map_err(|e| CliError::io(cwd, e))
 }
 
-fn not_regular_file_error() -> io::Error {
+pub(crate) fn not_regular_file_error() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         "expected a regular repository file",
     )
+}
+
+/// Verifies that `subject` (metadata on Unix, an open handle on Windows) is
+/// owned by the current process user before trusting repository state.
+pub(crate) fn verify_owner_subject(
+    path: &Path,
+    subject: &OwnerCheckSubject,
+) -> Result<(), CliError> {
+    #[cfg(unix)]
+    {
+        require_owner(path, subject, rustix::process::geteuid().as_raw())
+    }
+    #[cfg(windows)]
+    {
+        WindowsOwnerChecker::current_process().check_handle(path, subject)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, subject);
+        Ok(())
+    }
 }
 
 pub(crate) fn not_repo_dir_error(path: &Path) -> CliError {

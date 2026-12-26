@@ -405,7 +405,7 @@ fn push_dry_run(args: &ShelvePushArgs, ctx: &RunContext) -> Result<(), CliError>
 }
 
 fn list(_args: &ShelveListArgs, ctx: &RunContext) -> Result<(), CliError> {
-    let repo = ctx.open_repo(LockMode::Read)?;
+    let repo = ctx.open_repo_without_oplog_check(LockMode::Read)?;
     let shelves = load_all_shelves(&repo)?;
 
     if ctx.is_json() {
@@ -439,7 +439,7 @@ fn list(_args: &ShelveListArgs, ctx: &RunContext) -> Result<(), CliError> {
 
 fn show(args: &ShelveShowArgs, ctx: &RunContext) -> Result<(), CliError> {
     validate_shelf_name(&args.name)?;
-    let repo = ctx.open_repo(LockMode::Read)?;
+    let repo = ctx.open_repo_without_oplog_check(LockMode::Read)?;
     let shelf = load_shelf(&repo, &args.name)?;
 
     let include_patch = !args.stat;
@@ -748,7 +748,7 @@ fn apply_or_pop_dry_run(
 fn drop_shelf(args: &ShelveDropArgs, ctx: &RunContext) -> Result<(), CliError> {
     validate_shelf_name(&args.name)?;
     if args.dry_run {
-        let repo = ctx.open_repo(LockMode::Read)?;
+        let repo = ctx.open_repo_without_oplog_check(LockMode::Read)?;
         refuse_git_in_progress(&repo, args.force)?;
         let shelf = load_shelf(&repo, &args.name)?;
         if ctx.is_json() {
@@ -766,7 +766,7 @@ fn drop_shelf(args: &ShelveDropArgs, ctx: &RunContext) -> Result<(), CliError> {
         );
     }
 
-    let repo = ctx.open_repo(LockMode::Write)?;
+    let repo = ctx.open_repo_without_oplog_check(LockMode::Write)?;
     refuse_git_in_progress(&repo, args.force)?;
     // Verify the shelf exists (and report a clear error if missing).
     let _ = load_shelf(&repo, &args.name)?;

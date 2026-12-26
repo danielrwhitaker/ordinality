@@ -218,11 +218,18 @@ pub fn open_with_metadata(path: &Path, writable: bool) -> io::Result<(File, Meta
     use std::fs::OpenOptions;
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
+    const READ_CONTROL: u32 = 0x0002_0000;
+    const FILE_GENERIC_READ: u32 = 0x0012_0089;
+    const FILE_GENERIC_WRITE: u32 = 0x0012_0116;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    let access_mode = if writable {
+        READ_CONTROL | FILE_GENERIC_READ | FILE_GENERIC_WRITE
+    } else {
+        READ_CONTROL | FILE_GENERIC_READ
+    };
     let file = OpenOptions::new()
-        .read(true)
-        .write(writable)
+        .access_mode(access_mode)
         .create(writable)
         .truncate(false)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)

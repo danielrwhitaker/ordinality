@@ -257,19 +257,28 @@ fn init_and_open_minimize_security_handle_opens_and_token_queries() {
         "expected 7 set_owner + 4 validate_repo_owner security handles during Repo::init"
     );
 
-    // Repo::open: 1 open_dir_handle (.ord) + 1 SecurityOnly handle (oplog) = 2
-    // dedicated security handles (config and lock are checked on their data
-    // handles, for 4 owner-checked handles total).
+    // Repo::open on Windows: 1 open_dir_handle (.ord) only (config and lock
+    // are checked on their data handles, and oplog ownership is deferred to
+    // the streaming handle opened by OpIndex).
     security_handle_log::reset();
-    drop(Repo::open(&dir.0, LockMode::Write).unwrap());
+    let opened = Repo::open(&dir.0, LockMode::Write).unwrap();
     let open_handles = security_handle_log::count();
     assert_eq!(
-        open_handles, 2,
-        "expected 2 dedicated security handles during Repo::open (.ord + oplog)"
+        open_handles, 1,
+        "expected 1 dedicated security handle during Repo::open (.ord only)"
     );
+    // OpIndex::open_read_only verifies .ord/oplog ownership on the handle
+    // opened for streaming without opening a separate SecurityOnly handle.
+    let _ = crate::ops::OpIndex::open_read_only(&opened).unwrap();
+    assert_eq!(
+        security_handle_log::count(),
+        open_handles,
+        "OpIndex::open_read_only must not open a separate SecurityOnly handle"
+    );
+    drop(opened);
     assert!(
-        init_handles + open_handles <= 15,
-        "combined init + open security handles should stay within 11..=15"
+        init_handles + open_handles <= 14,
+        "combined init + open security handles should stay within 11..=14"
     );
 
     // Single-handle set_owner on an already-owned path.

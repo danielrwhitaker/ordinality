@@ -517,7 +517,7 @@ pub(super) fn scan_checked_from<T>(
 
 /// Scans `file` and applies `rule`'s corruption boundary without changing anything.
 /// Returns the scan and the file's length.
-fn scan_checked<T>(
+pub(super) fn scan_checked<T>(
     file: &File,
     rule: TailRule,
     decode: &mut impl FnMut(&[u8]) -> Option<T>,
@@ -639,44 +639,15 @@ pub(super) fn save_tail(
 pub fn open<T>(
     path: &Path,
     rule: TailRule,
-    mut decode: impl FnMut(&[u8]) -> Option<T>,
+    decode: impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<Opened<T>, KernelError> {
     let file = regular_file::open(path, true)?;
-    let (
-        Scan {
-            frames,
-            end,
-            bodies,
-            corruption,
-        },
-        file_len,
-    ) = scan_checked(&file, rule, &mut decode)?;
-    if let Some(index) = corruption {
-        return Err(KernelError::Corrupt { index });
-    }
-    let discarded_tail_bytes = file_len.saturating_sub(end);
-    let sidecar = if discarded_tail_bytes > 0 {
-        let sidecar = save_tail(&file, path, end, discarded_tail_bytes)?;
-        file.set_len(end)?;
-        file.sync_data()?;
-        Some(sidecar)
-    } else {
-        None
-    };
-    Ok(Opened {
-        file,
-        frames,
-        end,
-        bodies,
-        report: OpenReport {
-            discarded_tail_bytes,
-            discarded_tail_offset: end,
-            sidecar,
-        },
-    })
+    open_with_file(path, file, rule, decode)
 }
 
-pub(crate) use super::frames_resume::{open_from, read_from, refresh_from};
+pub(crate) use super::frames_resume::{
+    open_from_file, open_with_file, read_from_file, read_with_file, refresh_from,
+};
 
 /// Opens the existing frame file at `path` for reading only and reads every
 /// frame, keeping what `decode` returns for each good one. The file is never
@@ -692,16 +663,8 @@ pub fn read<T>(
     rule: TailRule,
     decode: impl FnMut(&[u8]) -> Option<T>,
 ) -> Result<ReadOnly<T>, KernelError> {
-    let (file, scan, file_len) = scan_file(path, rule, decode)?;
-    if let Some(index) = scan.corruption {
-        return Err(KernelError::Corrupt { index });
-    }
-    Ok(ReadOnly {
-        file,
-        frames: scan.frames,
-        bodies: scan.bodies,
-        report: read_report(scan.end, file_len, None),
-    })
+    let file = regular_file::open(path, false)?;
+    read_with_file(file, rule, decode)
 }
 
 /// Opens the existing frame file at `path` for reading only and returns the

@@ -261,12 +261,24 @@ impl OpLogFile {
     /// recovery complete without frame-level corruption.
     pub fn open_and_stream<E>(
         path: impl AsRef<Path>,
+        visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<(Self, OpenReport, Option<E>), KernelError> {
+        let path = path.as_ref();
+        let file = regular_file::open(path, true)?;
+        Self::open_from_file_and_stream(path, file, visit)
+    }
+
+    /// Same as [`open_and_stream`](Self::open_and_stream), using an
+    /// already-opened writable regular [`File`] handle for `path`.
+    pub fn open_from_file_and_stream<E>(
+        path: impl AsRef<Path>,
+        file: File,
         mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
     ) -> Result<(Self, OpenReport, Option<E>), KernelError> {
         let path = path.as_ref().to_path_buf();
         let mut position: usize = 0;
         let mut first_err: Option<E> = None;
-        let opened = frames::open(&path, STRICT_TAIL_RULE, |body| {
+        let opened = frames::open_with_file(&path, file, STRICT_TAIL_RULE, |body| {
             let (payload, decoded) =
                 StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body).ok()?;
             if first_err.is_none()
@@ -291,30 +303,34 @@ impl OpLogFile {
         ))
     }
 
-    /// [`open_and_stream`](Self::open_and_stream), resuming from a verified
-    /// checkpoint at `start_offset` with known `prefix_frames` and streaming
-    /// only frames at or after `start_offset`.
+    /// [`open_from_file_and_stream`](Self::open_from_file_and_stream), resuming
+    /// from a verified checkpoint at `start_offset` with known `prefix_frames`
+    /// and streaming only frames at or after `start_offset`.
     ///
-    /// Returns `Ok(None)` if the file is shorter than `start_offset`, if
+    /// Returns `Ok(Err(file))` if the file is shorter than `start_offset`, if
     /// `prefix_frames` does not end at `start_offset`, or if the boundary frame
     /// immediately before `start_offset` fails CRC/decoding or
     /// `expected_last_payload`. Callers should fall back to
-    /// [`open_and_stream`](Self::open_and_stream) on `Ok(None)`.
+    /// [`open_from_file_and_stream`](Self::open_from_file_and_stream) using the
+    /// returned `file`.
     #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
     pub fn open_from_offset_and_stream<E>(
         path: impl AsRef<Path>,
+        file: File,
         start_offset: u64,
         prefix_frames: Vec<Frame>,
         expected_last_payload: impl FnOnce(&[u8]) -> bool,
         mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
-    ) -> Result<Option<(Self, OpenReport, Option<E>)>, KernelError> {
+    ) -> Result<Result<(Self, OpenReport, Option<E>), File>, KernelError> {
         let path = path.as_ref().to_path_buf();
         let mut position: usize = prefix_frames.len();
         let mut first_err: Option<E> = None;
         let last_frame = prefix_frames.last().copied();
         let prefix_len = prefix_frames.len();
-        let Some(opened) = frames::open_from(
+        let opened = match frames::open_from_file(
             &path,
+            file,
             STRICT_TAIL_RULE,
             start_offset,
             prefix_frames,
@@ -339,11 +355,11 @@ impl OpLogFile {
                 position = position.saturating_add(1);
                 Some(())
             },
-        )?
-        else {
-            return Ok(None);
+        )? {
+            Ok(opened) => opened,
+            Err(file) => return Ok(Err(file)),
         };
-        Ok(Some((
+        Ok(Ok((
             Self {
                 path,
                 file: Some(opened.file),
@@ -401,12 +417,24 @@ impl OpLogFile {
     /// or truncated.
     pub fn open_read_only_and_stream<E>(
         path: impl AsRef<Path>,
+        visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
+    ) -> Result<(Self, ReadReport, Option<E>), KernelError> {
+        let path = path.as_ref();
+        let file = regular_file::open(path, false)?;
+        Self::open_read_only_from_file_and_stream(path, file, visit)
+    }
+
+    /// Same as [`open_read_only_and_stream`](Self::open_read_only_and_stream),
+    /// using an already-opened read-only regular [`File`] handle for `path`.
+    pub fn open_read_only_from_file_and_stream<E>(
+        path: impl AsRef<Path>,
+        file: File,
         mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
     ) -> Result<(Self, ReadReport, Option<E>), KernelError> {
         let path = path.as_ref().to_path_buf();
         let mut position: usize = 0;
         let mut first_err: Option<E> = None;
-        let read = frames::read(&path, STRICT_TAIL_RULE, |body| {
+        let read = frames::read_with_file(file, STRICT_TAIL_RULE, |body| {
             let (payload, decoded) =
                 StoredRecord::decode_borrowed_signed_payload::<LocalOperationRecord>(body).ok()?;
             if first_err.is_none()
@@ -431,32 +459,34 @@ impl OpLogFile {
         ))
     }
 
-    /// [`open_read_only_and_stream`](Self::open_read_only_and_stream), resuming
-    /// from a verified checkpoint at `start_offset` with known `prefix_frames`
-    /// and streaming only frames at or after `start_offset`. Never creates,
-    /// writes, copies, or truncates the file.
+    /// [`open_read_only_from_file_and_stream`](Self::open_read_only_from_file_and_stream),
+    /// resuming from a verified checkpoint at `start_offset` with known
+    /// `prefix_frames` and streaming only frames at or after `start_offset`.
+    /// Never creates, writes, copies, or truncates the file.
     ///
-    /// Returns `Ok(None)` if the file is shorter than `start_offset`, if
+    /// Returns `Ok(Err(file))` if the file is shorter than `start_offset`, if
     /// `prefix_frames` does not end at `start_offset`, or if the boundary frame
     /// immediately before `start_offset` fails CRC/decoding or
     /// `expected_last_payload`. Callers should fall back to
-    /// [`open_read_only_and_stream`](Self::open_read_only_and_stream) on
-    /// `Ok(None)`.
+    /// [`open_read_only_from_file_and_stream`](Self::open_read_only_from_file_and_stream)
+    /// using the returned `file`.
     #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
     pub fn open_read_only_from_offset_and_stream<E>(
         path: impl AsRef<Path>,
+        file: File,
         start_offset: u64,
         prefix_frames: Vec<Frame>,
         expected_last_payload: impl FnOnce(&[u8]) -> bool,
         mut visit: impl FnMut(usize, &[u8], LocalOperationRecord) -> Result<(), E>,
-    ) -> Result<Option<(Self, ReadReport, Option<E>)>, KernelError> {
+    ) -> Result<Result<(Self, ReadReport, Option<E>), File>, KernelError> {
         let path = path.as_ref().to_path_buf();
         let mut position: usize = prefix_frames.len();
         let mut first_err: Option<E> = None;
         let last_frame = prefix_frames.last().copied();
         let prefix_len = prefix_frames.len();
-        let Some(read) = frames::read_from(
-            &path,
+        let read = match frames::read_from_file(
+            file,
             STRICT_TAIL_RULE,
             start_offset,
             prefix_frames,
@@ -481,11 +511,11 @@ impl OpLogFile {
                 position = position.saturating_add(1);
                 Some(())
             },
-        )?
-        else {
-            return Ok(None);
+        )? {
+            Ok(read) => read,
+            Err(file) => return Ok(Err(file)),
         };
-        Ok(Some((
+        Ok(Ok((
             Self {
                 path,
                 file: Some(read.file),
