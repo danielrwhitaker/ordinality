@@ -909,7 +909,8 @@ def assert_mtime_restore_contract(test_case: unittest.TestCase) -> None:
 
 
 def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCase) -> None:
-    workflow_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+    check_path = ROOT / ".github" / "workflows" / "check.yml"
+    workflow_text = check_path.read_text(encoding="utf-8")
     expected_restore_step = (
         "      - name: Restore cargo-nextest cache\n"
         "        if: runner.environment == 'github-hosted'\n"
@@ -930,7 +931,8 @@ def assert_secondary_jobs_restore_cargo_nextest_cache(test_case: unittest.TestCa
 
 
 def assert_macos_job_caches_cargo_nextest_dual_paths_main_only(test_case: unittest.TestCase) -> None:
-    workflow_text = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+    check_path = ROOT / ".github" / "workflows" / "check.yml"
+    workflow_text = check_path.read_text(encoding="utf-8")
     match = re.search(r"^  macos_build:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow_text, flags=re.MULTILINE | re.DOTALL)
     test_case.assertIsNotNone(match, "missing job macos_build in check.yml")
     assert match is not None

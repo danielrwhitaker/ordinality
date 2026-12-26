@@ -936,24 +936,20 @@ class CiScopeSecondaryLanesTest(CiScopeTestBase):
                 },
                 1,
             ),
-            *[
+            *(
                 (
-                    f"static_scripts_only_with_windows_static_{label}",
+                    f"static_scripts_only_with_windows_static_{outcome}_{'passes' if rc == 0 else 'fails'}",
                     {
                         "SCOPE_RESULT": "success", "SCOPE_SKIP": "false", "SCOPE_WINDOWS_RUST": "false",
                         "SCOPE_STATIC_SCRIPTS": "true", "SCOPE_FAULT": "false", "SCOPE_NO_DEFAULT": "false",
                         "SCOPE_E5": "false", "WINDOWS_SECONDARY_LANES": "[]", "WINDOWS_BUILD_RESULT": "skipped",
-                        "WINDOWS_STATIC_RESULT": static_res, "WINDOWS_SECONDARY_RESULT": "skipped",
+                        "WINDOWS_STATIC_RESULT": outcome, "WINDOWS_SECONDARY_RESULT": "skipped",
                         "WINDOWS_SHARD_RESULT": "skipped",
                     },
                     rc,
                 )
-                for label, static_res, rc in (
-                    ("success_passes", "success", 0),
-                    ("skipped_passes", "skipped", 0),
-                    ("failure_fails", "failure", 1),
-                )
-            ],
+                for outcome, rc in (("success", 0), ("skipped", 0), ("failure", 1))
+            ),
         )
 
         self.run_gate_script_cases(
