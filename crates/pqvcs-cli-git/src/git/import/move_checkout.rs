@@ -1,7 +1,22 @@
 //! Structural three-way directory diff for Git HEAD moves.
 
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
 use super::super::convert::FilterState;
-use super::*;
+use super::{
+    attribute_probe_tree_inner, available_commit_root_tree, check_entry_name, convert,
+    convert_git_leaf, foreign_warning, is_supported_git_mode, join, load, object,
+    parse_commit_body, print_warning, store, validate_git_tree_budget, AttributeScratch,
+    Attributes, AttributesLoader, CatFile, CliError, EntryKind, FilterReusePolicy, ForeignEntry,
+    Git, GitCommitRecord, GitConfig, GitId, GitObjectType, ImportCaches, KernelError, Mapping,
+    ObjectId, ObjectStore, Origin, ParsedGitTreeCache, ProbeCache, ProbeOutcome, Repo, Tree,
+    TreeBudget, TreeBudgetCache, TreeEntry,
+};
+#[cfg(debug_assertions)]
+use super::{
+    record_checkout_move_git_tree_read, record_checkout_move_ord_tree_load, CheckoutMoveScope,
+};
 use crate::git::objects::GitTreeEntry;
 
 /// Controls whether `checkout_tree_for_move` may reuse entries from

@@ -28,7 +28,7 @@ use std::fmt;
 
 use zeroize::Zeroizing;
 
-use pqvcs_server_error::define_positioned_error;
+use pqvcs_server_error::impl_positioned_error;
 use pqvcs_server_identity::delegation_v2::MAX_WINDOW_MS;
 
 /// Environment variable containing the lowercase hexadecimal run identifier.
@@ -63,7 +63,6 @@ const ENV_TMP: &str = "TMP";
 const ENV_SYSTEMROOT: &str = "SYSTEMROOT";
 const ENV_PATHEXT: &str = "PATHEXT";
 const WINDOWS_PATHEXT: &[u8] = b".COM;.EXE;.BAT;.CMD";
-const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// Platform syntax and fixed essential-variable schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -250,25 +249,29 @@ impl EnvironmentErrorKind {
     }
 }
 
-define_positioned_error! {
-    /// A construction refusal with the decisive field and position.
-    ///
-    /// `position` is the zero-based byte offset for scalar syntax errors. For a
-    /// duplicate executable-path entry or pass-through refusal it is the zero-based
-    /// entry/request index. It is never derived from secret key material.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct EnvironmentError {
-        /// Refusal label.
-        pub kind: EnvironmentErrorKind,
-        /// Input field path using the public type's field names.
-        pub field: &'static str,
-        /// Decisive byte, entry, or request position as documented above.
-        pub position: usize,
-    }
-    format: "{} in {} at position {}",
+/// A construction refusal with the decisive field and position.
+///
+/// `position` is the zero-based byte offset for scalar syntax errors. For a
+/// duplicate executable-path entry or pass-through refusal it is the zero-based
+/// entry/request index. It is never derived from secret key material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentError {
+    /// Refusal label.
+    pub kind: EnvironmentErrorKind,
+    /// Input field path using the public type's field names.
+    pub field: &'static str,
+    /// Decisive byte, entry, or request position as documented above.
+    pub position: usize,
 }
 
+impl_positioned_error!(EnvironmentError, position, "{} in {} at position {}");
+
 impl EnvironmentError {
+    /// Stable machine-readable refusal code.
+    pub const fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
     const fn new(kind: EnvironmentErrorKind, field: &'static str, position: usize) -> Self {
         Self {
             kind,
@@ -1442,17 +1445,5 @@ fn join_child_path(platform: Platform, root: &[u8], child: &[u8]) -> Vec<u8> {
 }
 
 fn hex_lower(bytes: &[u8]) -> Vec<u8> {
-    let mut encoded = Vec::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        encoded.push(hex_digit(byte >> 4));
-        encoded.push(hex_digit(byte & 0x0f));
-    }
-    encoded
-}
-
-fn hex_digit(nibble: u8) -> u8 {
-    HEX_DIGITS
-        .get(usize::from(nibble & 0x0f))
-        .copied()
-        .unwrap_or(b'0')
+    pqvcs_server_foundation::id::hex_lower(bytes).into_bytes()
 }

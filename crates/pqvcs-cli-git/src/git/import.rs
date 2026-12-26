@@ -1,7 +1,6 @@
 //! Importing Git commits and managed refs before the working-copy snapshot.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use pqvcs_kernel::chunk::{store_file, ChunkerParams};
 use pqvcs_kernel::clock::{Clock, SystemClock};
@@ -658,7 +657,7 @@ use move_checkout::checkout_head_move;
 
 #[doc(hidden)]
 pub mod import_tree;
-use import_tree::*;
+use import_tree::flatten_tree;
 
 fn latest_revisions(
     object_store: &dyn ObjectStore,
